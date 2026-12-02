@@ -8,7 +8,7 @@ One Config per server, holding the server's settings beside the router's. config
 
 | Field | Type | Description |
 |-------|------|-------------|
-| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them. See [http/httpserver](../httpserver/README.md#configuration). |
+| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them. See [http/httpserver](../httpserver/README.md#configuration). |
 | body_limit | int64 | Bounds a request body, in bytes; a larger one is rejected with a 413. Zero means 1 MiB. |
 | context_timeout | duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
 | cors.enabled | bool | Installs the CORS middleware. Disabled settings aren't validated, so they can be staged. |
@@ -77,7 +77,7 @@ Every router handles requests the same way, whatever its handlers:
 4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
 5. The body limit, then the context timeout, then the route's own middleware and handler.
 
-Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() is the remote address's host, trusting no forwarding header.
+Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
 
 ### Standalone
 

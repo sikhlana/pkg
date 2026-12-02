@@ -17,6 +17,7 @@ import (
 
 	"github.com/sikhlana/pkg/config/configvalidator"
 	"github.com/sikhlana/pkg/http/httprouter"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
 func TestProviderServesStandalone(t *testing.T) {
@@ -158,19 +159,66 @@ func TestProviderRendersAnUnknownRouteAsNotFound(t *testing.T) {
 	requireProblem(t, do(router(t, plain(), get("/x", "x")), request(t, http.MethodGet, "/y", "")), http.StatusNotFound)
 }
 
-func TestProviderIgnoresForwardingHeaders(t *testing.T) {
+// served returns req carrying the resolver an httpserver server trusting p would put on its context.
+func served(t *testing.T, req *http.Request, p clientip.TrustedProxies) *http.Request {
+	t.Helper()
+
+	r, err := clientip.New(p)
+	require.NoError(t, err)
+
+	return req.WithContext(clientip.NewContext(req.Context(), r))
+}
+
+func TestProviderRealIPIgnoresAForgedHeader(t *testing.T) {
 	t.Parallel()
 
-	ip := route{method: http.MethodGet, path: "/ip", h: func(c *echo.Context) error {
-		return c.String(http.StatusOK, c.RealIP())
-	}}
+	e := router(t, plain(), realIP())
+
+	forged := func() *http.Request {
+		req := request(t, http.MethodGet, "/ip", "")
+		req.RemoteAddr = "10.0.0.5:4321"
+		req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")
+		req.Header.Set(echo.HeaderXRealIP, "203.0.113.9")
+
+		return req
+	}
+
+	assert.Equal(t, "10.0.0.5", do(e, served(t, forged(), clientip.TrustedProxies{})).Body.String())
+	assert.Equal(t, "10.0.0.5", do(e, forged()).Body.String(), "no resolver on the context")
+}
+
+func TestProviderRealIPBehindATrustedProxy(t *testing.T) {
+	t.Parallel()
 
 	req := request(t, http.MethodGet, "/ip", "")
-	req.RemoteAddr = "10.0.0.5:4321"
-	req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")
-	req.Header.Set(echo.HeaderXRealIP, "203.0.113.9")
+	req.RemoteAddr = "172.68.1.1:443"
+	req.Header.Set(echo.HeaderXForwardedFor, "6.6.6.6, 203.0.113.7")
 
-	assert.Equal(t, "10.0.0.5", do(router(t, plain(), ip), req).Body.String())
+	w := do(router(t, plain(), realIP()), served(t, req, clientip.TrustedProxies{Cloudflare: true}))
+
+	assert.Equal(t, "203.0.113.7", w.Body.String())
+}
+
+func TestProviderRealIPOutsideHTTPServer(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(router(t, plain(), realIP()))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/ip", nil)
+	require.NoError(t, err)
+
+	req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")
+
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, "127.0.0.1", string(body))
 }
 
 func TestProviderAnswersAllowedOrigins(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
 
@@ -34,7 +35,11 @@ func newSetup(t *testing.T) setup {
 	return setup{
 		ca:     ca,
 		server: server,
-		cfg:    tlsconfig.ServerConfig{Enabled: true, CertFile: server.CertFile, KeyFile: server.KeyFile},
+		cfg: tlsconfig.ServerConfig{
+			Enabled: true,
+			Cert:    fileURI(t, server.CertFile),
+			Key:     fileURI(t, server.KeyFile),
+		},
 	}
 }
 
@@ -80,7 +85,7 @@ func TestServerDisabled(t *testing.T) {
 	t.Run("incomplete", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ServerConfig{ClientAuth: "mandatory", ReloadInterval: -time.Second}
+		c := tlsconfig.ServerConfig{ClientAuth: "mandatory"}
 
 		cfg, err := c.TLSConfig(nil)
 		require.NoError(t, err)
@@ -94,7 +99,7 @@ func TestServerKeyPair(t *testing.T) {
 	t.Run("without a key file", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ServerConfig{Enabled: true, CertFile: "server.crt"}
+		c := tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(t, "/etc/tls/server.crt")}
 
 		_, err := c.TLSConfig(nil)
 		require.ErrorIs(t, err, tlsconfig.ErrMissingKeyPair)
@@ -108,9 +113,9 @@ func TestServerKeyPair(t *testing.T) {
 		other := ca.serverLeaf(t, "other")
 
 		_, err := tlsconfig.ServerConfig{
-			Enabled:  true,
-			CertFile: server.CertFile,
-			KeyFile:  other.KeyFile,
+			Enabled: true,
+			Cert:    fileURI(t, server.CertFile),
+			Key:     fileURI(t, other.KeyFile),
 		}.TLSConfig(
 			nil,
 		)
@@ -126,14 +131,15 @@ func TestServerKeyPair(t *testing.T) {
 		require.NoError(t, os.Remove(server.KeyFile))
 
 		_, err := tlsconfig.ServerConfig{
-			Enabled:  true,
-			CertFile: server.CertFile,
-			KeyFile:  server.KeyFile,
+			Enabled: true,
+			Cert:    fileURI(t, server.CertFile),
+			Key:     fileURI(t, server.KeyFile),
 		}.TLSConfig(
 			nil,
 		)
 		require.ErrorIs(t, err, os.ErrNotExist)
-		assert.Contains(t, err.Error(), server.CertFile)
+		assert.Contains(t, err.Error(), "loading key pair from cert and key: opening "+server.CertFile+", "+
+			server.KeyFile+": ")
 	})
 }
 
@@ -154,7 +160,7 @@ func TestServerWithoutServerName(t *testing.T) {
 
 		next := s.ca.serverLeaf(t, "next")
 		s.rotate(t, next)
-		time.Sleep(tlsconfig.DefaultReloadInterval)
+		time.Sleep(interval)
 
 		res = served(t, cfg)
 		require.NoError(t, res.ClientErr)
@@ -171,9 +177,8 @@ func TestServerRefresh(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			s := newSetup(t)
-			s.cfg.ReloadInterval = 10 * time.Second
 
-			cfg, err := s.cfg.TLSConfig(nil)
+			cfg, err := s.cfg.TLSConfig(nil, tlsconfig.WithReloadInterval(10*time.Second))
 			require.NoError(t, err)
 
 			next := s.ca.serverLeaf(t, "next")
@@ -211,13 +216,12 @@ func TestServerRefresh(t *testing.T) {
 		t.Parallel()
 
 		c := tlsconfig.ServerConfig{
-			Enabled:        true,
-			CertFile:       "server.crt",
-			KeyFile:        "server.key",
-			ReloadInterval: -time.Second,
+			Enabled: true,
+			Cert:    fileURI(t, "/etc/tls/server.crt"),
+			Key:     fileURI(t, "/etc/tls/server.key"),
 		}
 
-		_, err := c.TLSConfig(nil)
+		_, err := c.TLSConfig(nil, tlsconfig.WithReloadInterval(-time.Second))
 		require.ErrorIs(t, err, tlsconfig.ErrNegativeReloadInterval)
 	})
 }
@@ -237,11 +241,11 @@ func TestServerKeepsLastGoodPair(t *testing.T) {
 			next := s.ca.serverLeaf(t, "next")
 
 			copyFile(t, next.CertFile, s.server.CertFile)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, s.server)
 
 			copyFile(t, next.KeyFile, s.server.KeyFile)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, next)
 		})
 	})
@@ -256,7 +260,7 @@ func TestServerKeepsLastGoodPair(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NoError(t, os.Remove(s.server.KeyFile))
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, s.server)
 		})
 	})
@@ -293,7 +297,7 @@ func TestServerClientAuth(t *testing.T) {
 				s.cfg.ClientAuth = tt.policy
 
 				if tt.ca {
-					s.cfg.ClientCAFile = clientCA.File
+					s.cfg.ClientCA = fileURI(t, clientCA.File)
 				}
 
 				cfg, err := s.cfg.TLSConfig(nil)
@@ -325,7 +329,7 @@ func TestServerClientAuth(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := newSetup(t)
 			clientCA := newAuthority(t, "client-ca")
-			s.cfg.ClientCAFile = clientCA.File
+			s.cfg.ClientCA = fileURI(t, clientCA.File)
 
 			cfg, err := s.cfg.TLSConfig(nil)
 			require.NoError(t, err)
@@ -360,8 +364,8 @@ func TestServerClientAuth(t *testing.T) {
 		} {
 			c := tlsconfig.ServerConfig{
 				Enabled:    true,
-				CertFile:   "server.crt",
-				KeyFile:    "server.key",
+				Cert:       fileURI(t, "/etc/tls/server.crt"),
+				Key:        fileURI(t, "/etc/tls/server.key"),
 				ClientAuth: policy,
 			}
 
@@ -379,11 +383,11 @@ func TestServerClientAuth(t *testing.T) {
 			tlsconfig.ClientAuthRequire,
 		} {
 			c := tlsconfig.ServerConfig{
-				Enabled:      true,
-				CertFile:     "server.crt",
-				KeyFile:      "server.key",
-				ClientCAFile: "client-ca.crt",
-				ClientAuth:   policy,
+				Enabled:    true,
+				Cert:       fileURI(t, "/etc/tls/server.crt"),
+				Key:        fileURI(t, "/etc/tls/server.key"),
+				ClientCA:   fileURI(t, "/etc/tls/client-ca.crt"),
+				ClientAuth: policy,
 			}
 
 			_, err := c.TLSConfig(nil)
@@ -396,8 +400,8 @@ func TestServerClientAuth(t *testing.T) {
 
 		c := tlsconfig.ServerConfig{
 			Enabled:    true,
-			CertFile:   "server.crt",
-			KeyFile:    "server.key",
+			Cert:       fileURI(t, "/etc/tls/server.crt"),
+			Key:        fileURI(t, "/etc/tls/server.key"),
 			ClientAuth: "mandatory",
 		}
 
@@ -446,7 +450,7 @@ func TestServerRejectsPairOutsideValidity(t *testing.T) {
 				s.rotate(t, s.ca.serverLeafValid(t, "outside", notBefore, notAfter))
 
 				for range 2 {
-					time.Sleep(tlsconfig.DefaultReloadInterval)
+					time.Sleep(interval)
 					requireServes(t, cfg, s.server)
 				}
 
@@ -457,7 +461,7 @@ func TestServerRejectsPairOutsideValidity(t *testing.T) {
 
 				next := s.ca.serverLeaf(t, "next")
 				s.rotate(t, next)
-				time.Sleep(tlsconfig.DefaultReloadInterval)
+				time.Sleep(interval)
 				requireServes(t, cfg, next)
 			})
 		})
@@ -470,8 +474,14 @@ func TestServerRejectsPairOutsideValidity(t *testing.T) {
 			ca := newAuthority(t, "server-ca")
 			expired := ca.serverLeafValid(t, "expired", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
 
-			_, err := tlsconfig.ServerConfig{Enabled: true, CertFile: expired.CertFile, KeyFile: expired.KeyFile}.
-				TLSConfig(nil)
+			_, err := tlsconfig.ServerConfig{
+				Enabled: true,
+				Cert:    fileURI(t, expired.CertFile),
+				Key:     fileURI(t, expired.KeyFile),
+			}.
+				TLSConfig(
+					nil,
+				)
 			require.NoError(t, err)
 		})
 	})
@@ -483,7 +493,7 @@ func TestServerBackstop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newSetup(t)
 		clientCA := newAuthority(t, "client-ca")
-		s.cfg.ClientCAFile = clientCA.File
+		s.cfg.ClientCA = fileURI(t, clientCA.File)
 
 		cfg, err := s.cfg.TLSConfig(nil)
 		require.NoError(t, err)
@@ -515,13 +525,13 @@ func TestServerVerifyConnectionSet(t *testing.T) {
 	for policy, verifies := range verifying {
 		c := tlsconfig.ServerConfig{
 			Enabled:    true,
-			CertFile:   server.CertFile,
-			KeyFile:    server.KeyFile,
+			Cert:       fileURI(t, server.CertFile),
+			Key:        fileURI(t, server.KeyFile),
 			ClientAuth: policy,
 		}
 
 		if verifies {
-			c.ClientCAFile = clientCA.File
+			c.ClientCA = fileURI(t, clientCA.File)
 		}
 
 		cfg, err := c.TLSConfig(nil)
@@ -548,16 +558,17 @@ func TestServerClientCARefresh(t *testing.T) {
 			oldClient := oldCA.clientLeaf(t, "old")
 			newClient := newCA.clientLeaf(t, "new")
 
-			s.cfg.ClientCAFile = filepath.Join(t.TempDir(), "clients.pem")
-			copyFile(t, oldCA.File, s.cfg.ClientCAFile)
+			clients := filepath.Join(t.TempDir(), "clients.pem")
+			s.cfg.ClientCA = fileURI(t, clients)
+			copyFile(t, oldCA.File, clients)
 
 			cfg, err := s.cfg.TLSConfig(nil)
 			require.NoError(t, err)
 
 			assertAccepted(t, true, served(t, cfg, oldClient.Pair))
 
-			copyFile(t, newCA.File, s.cfg.ClientCAFile)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			copyFile(t, newCA.File, clients)
+			time.Sleep(interval)
 
 			assertAccepted(t, true, served(t, cfg, newClient.Pair))
 			assertAccepted(t, false, served(t, cfg, oldClient.Pair))
@@ -571,13 +582,13 @@ func TestServerClientCARefresh(t *testing.T) {
 			s := newSetup(t)
 			clientCA := newAuthority(t, "client-ca")
 			client := clientCA.clientLeaf(t, "client")
-			s.cfg.ClientCAFile = clientCA.File
+			s.cfg.ClientCA = fileURI(t, clientCA.File)
 
 			cfg, err := s.cfg.TLSConfig(nil)
 			require.NoError(t, err)
 
 			require.NoError(t, os.WriteFile(clientCA.File, []byte("no certificates here\n"), 0o600))
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 
 			assertAccepted(t, true, served(t, cfg, client.Pair))
 		})
@@ -592,10 +603,10 @@ func TestServerClientCARefresh(t *testing.T) {
 		require.NoError(t, os.WriteFile(empty, []byte("no certificates here\n"), 0o600))
 
 		_, err := tlsconfig.ServerConfig{
-			Enabled:      true,
-			CertFile:     server.CertFile,
-			KeyFile:      server.KeyFile,
-			ClientCAFile: empty,
+			Enabled:  true,
+			Cert:     fileURI(t, server.CertFile),
+			Key:      fileURI(t, server.KeyFile),
+			ClientCA: fileURI(t, empty),
 		}.TLSConfig(nil)
 		require.ErrorIs(t, err, tlsconfig.ErrNoCertificates)
 		assert.Contains(t, err.Error(), empty)
@@ -609,7 +620,7 @@ func TestServerClone(t *testing.T) {
 		s := newSetup(t)
 		clientCA := newAuthority(t, "client-ca")
 		client := clientCA.clientLeaf(t, "client")
-		s.cfg.ClientCAFile = clientCA.File
+		s.cfg.ClientCA = fileURI(t, clientCA.File)
 
 		base, err := s.cfg.TLSConfig(nil)
 		require.NoError(t, err)
@@ -619,7 +630,7 @@ func TestServerClone(t *testing.T) {
 
 		next := s.ca.serverLeaf(t, "next")
 		s.rotate(t, next)
-		time.Sleep(tlsconfig.DefaultReloadInterval)
+		time.Sleep(interval)
 
 		res := handshake(t, &tls.Config{
 			InsecureSkipVerify: true,
@@ -650,13 +661,15 @@ func TestServerLogging(t *testing.T) {
 
 			loaded := rec.matching(slog.LevelInfo, "tls server key pair loaded")
 			require.Len(t, loaded, 1)
+			assert.Contains(t, loaded[0], "cert="+s.server.CertFile)
+			assert.Contains(t, loaded[0], "key="+s.server.KeyFile)
 			assert.Contains(t, loaded[0], "subject=CN=server")
 			assert.Contains(t, loaded[0], "serial="+s.server.Cert.SerialNumber.String())
 			assert.Empty(t, rec.matching(slog.LevelInfo, "reloaded"))
 
 			next := s.ca.serverLeaf(t, "next")
 			s.rotate(t, next)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			served(t, cfg)
 
 			reloaded := rec.matching(slog.LevelInfo, "reloaded")
@@ -665,7 +678,7 @@ func TestServerLogging(t *testing.T) {
 			assert.Contains(t, reloaded[0], "serial="+next.Cert.SerialNumber.String())
 			assert.Empty(t, rec.matching(slog.LevelWarn, ""))
 
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			served(t, cfg)
 
 			assert.Len(t, rec.matching(slog.LevelInfo, "reloaded"), 1)
@@ -685,7 +698,7 @@ func TestServerLogging(t *testing.T) {
 			copyFile(t, s.ca.serverLeaf(t, "next").CertFile, s.server.CertFile)
 
 			for range 3 {
-				time.Sleep(tlsconfig.DefaultReloadInterval)
+				time.Sleep(interval)
 				requireServes(t, cfg, s.server)
 			}
 
@@ -709,7 +722,7 @@ func TestServerLogging(t *testing.T) {
 			require.NoError(t, os.Remove(s.server.KeyFile))
 
 			for range 3 {
-				time.Sleep(tlsconfig.DefaultReloadInterval)
+				time.Sleep(interval)
 				requireServes(t, cfg, s.server)
 			}
 
@@ -727,12 +740,12 @@ func TestServerLogging(t *testing.T) {
 			require.NoError(t, err)
 
 			copyFile(t, s.ca.serverLeaf(t, "broken").CertFile, s.server.CertFile)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, s.server)
 
 			next := s.ca.serverLeaf(t, "next")
 			s.rotate(t, next)
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, next)
 		})
 	})
@@ -751,9 +764,9 @@ func TestServerOmitsContents(t *testing.T) {
 		require.NoError(t, os.WriteFile(server.KeyFile, garbage, 0o600))
 
 		_, err := tlsconfig.ServerConfig{
-			Enabled:  true,
-			CertFile: server.CertFile,
-			KeyFile:  server.KeyFile,
+			Enabled: true,
+			Cert:    fileURI(t, server.CertFile),
+			Key:     fileURI(t, server.KeyFile),
 		}.TLSConfig(
 			nil,
 		)
@@ -772,7 +785,7 @@ func TestServerOmitsContents(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NoError(t, os.WriteFile(s.server.KeyFile, garbage, 0o600))
-			time.Sleep(tlsconfig.DefaultReloadInterval)
+			time.Sleep(interval)
 			requireServes(t, cfg, s.server)
 
 			warns := rec.matching(slog.LevelWarn, "")
@@ -793,7 +806,7 @@ func TestServerConcurrentHandshakes(t *testing.T) {
 
 		next := s.ca.serverLeaf(t, "next")
 		s.rotate(t, next)
-		time.Sleep(tlsconfig.DefaultReloadInterval)
+		time.Sleep(interval)
 
 		results := make(chan *x509.Certificate, 8)
 
@@ -818,5 +831,81 @@ func TestServerConcurrentHandshakes(t *testing.T) {
 		}
 
 		requireServes(t, cfg, next)
+	})
+}
+
+func TestServerMaterialForms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an inline key pair", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			rec := &recorder{}
+			server := newAuthority(t, "server-ca").serverLeaf(t, "server")
+
+			cfg, err := tlsconfig.ServerConfig{
+				Enabled: true,
+				Cert:    inline(t, server.CertFile),
+				Key:     inline(t, server.KeyFile),
+			}.TLSConfig(slog.New(rec))
+			require.NoError(t, err)
+
+			requireServes(t, cfg, server)
+
+			loaded := rec.matching(slog.LevelInfo, "tls server key pair loaded")
+			require.Len(t, loaded, 1)
+			assert.Contains(t, loaded[0], "cert=inline")
+			assert.Contains(t, loaded[0], "key=inline")
+			assert.NotContains(t, loaded[0], "BEGIN")
+		})
+	})
+
+	t.Run("a key pair by URI", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			rec := &recorder{}
+			s := newSetup(t)
+
+			cfg, err := tlsconfig.ServerConfig{
+				Enabled: true,
+				Cert:    fileURI(t, s.server.CertFile),
+				Key:     fileURI(t, s.server.KeyFile),
+			}.TLSConfig(slog.New(rec))
+			require.NoError(t, err)
+
+			requireServes(t, cfg, s.server)
+
+			next := s.ca.serverLeaf(t, "next")
+			s.rotate(t, next)
+			time.Sleep(interval)
+			requireServes(t, cfg, next)
+
+			loaded := rec.matching(slog.LevelInfo, "tls server key pair loaded")
+			require.Len(t, loaded, 1)
+			assert.Contains(t, loaded[0], "cert="+s.server.CertFile)
+			assert.Contains(t, loaded[0], "key="+s.server.KeyFile)
+		})
+	})
+
+	t.Run("an inline key beside a missing certificate file", func(t *testing.T) {
+		t.Parallel()
+
+		server := newAuthority(t, "server-ca").serverLeaf(t, "server")
+		missing := filepath.Join(t.TempDir(), "missing.crt")
+
+		keyPEM, err := os.ReadFile(server.KeyFile)
+		require.NoError(t, err)
+
+		_, err = tlsconfig.ServerConfig{
+			Enabled: true,
+			Cert:    fileURI(t, missing),
+			Key:     configvalue.Literal(keyPEM),
+		}.TLSConfig(nil)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "loading key pair from cert and key: opening "+missing+": ")
+		assert.NotContains(t, err.Error(), string(keyPEM))
+		assert.NotContains(t, err.Error(), "PRIVATE KEY")
 	})
 }

@@ -46,10 +46,10 @@ type Options[T any] struct {
 }
 
 // Load reads a T from o.Defaults, then the config file, then the environment, each overriding the one before for the
-// keys it sets, and validates it with configvalidator.Validate. Every leaf of T is settable through its env name and
-// that name followed by _FILE, which names a file holding the value. Load never modifies the process environment or
-// state shared with other loads. On any failure it returns the zero T and an error naming the keys, env variables or
-// paths involved, never a value.
+// keys it sets, and validates it with configvalidator.Validate. Every leaf of T is settable through its env name; a
+// field whose value may come from a file is a config/configvalue type, which Load decodes but never opens. Load never
+// modifies the process environment or state shared with other loads. On any failure it returns the zero T and an error
+// naming the keys, env variables or paths involved, never a value.
 func Load[T any](o Options[T]) (T, error) {
 	var zero T
 

@@ -11,7 +11,7 @@ import (
 	"github.com/sikhlana/pkg/config/configloader"
 )
 
-func TestKeyBesideItsFileTwinCollides(t *testing.T) {
+func TestKeyBesideItsFileTwinLoads(t *testing.T) {
 	isolate(t)
 
 	type config struct {
@@ -21,9 +21,13 @@ func TestKeyBesideItsFileTwinCollides(t *testing.T) {
 		} `mapstructure:"tls"`
 	}
 
-	_, err := configloader.Load(configloader.Options[config]{Name: name})
-	require.ErrorIs(t, err, configloader.ErrEnvNameCollision)
-	assert.ErrorContains(t, err, "tls.key and tls.key_file both use MY_SVC_TLS_KEY_FILE")
+	t.Setenv("MY_SVC_TLS_KEY", "inline")
+	t.Setenv("MY_SVC_TLS_KEY_FILE", "/etc/tls/tls.key")
+
+	cfg, err := configloader.Load(configloader.Options[config]{Name: name})
+	require.NoError(t, err)
+	assert.Equal(t, "inline", cfg.TLS.Key)
+	assert.Equal(t, "/etc/tls/tls.key", cfg.TLS.KeyFile)
 }
 
 func TestUnderscoreAmbiguityCollides(t *testing.T) {

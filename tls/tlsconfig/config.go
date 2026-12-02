@@ -2,11 +2,9 @@ package tlsconfig
 
 import (
 	"errors"
-	"time"
-)
 
-// DefaultReloadInterval is how often key pair and CA files are checked for changes when ReloadInterval is zero.
-const DefaultReloadInterval = 30 * time.Second
+	"github.com/sikhlana/pkg/config/configvalue"
+)
 
 // ClientAuth is a server's policy for client certificates.
 type ClientAuth string
@@ -29,14 +27,16 @@ const (
 )
 
 // ClientConfig is a client's operator TLS settings, for a client module to embed in its own Config. Every field but
-// Enabled is ignored while Enabled is false, so an operator can switch TLS off without removing the paths.
+// Enabled is ignored while Enabled is false, so an operator can switch TLS off without removing the settings.
+//
+// The CA and the key pair each take inline PEM or a file: URI. A file is re-read as it rotates; inline PEM never
+// changes.
 type ClientConfig struct {
 	// Enabled turns TLS on. When false, TLSConfig returns nil.
 	Enabled bool `mapstructure:"enabled"`
 
-	// CAFile names a PEM file whose certificates replace the system roots for verifying the server. Re-read as it
-	// rotates.
-	CAFile string `mapstructure:"ca_file"`
+	// CA holds PEM certificates that replace the system roots for verifying the server.
+	CA configvalue.Bytes `mapstructure:"ca"`
 
 	// ServerName is the name the server's certificate is verified against, and sent as SNI, in place of the dialled
 	// host.
@@ -45,69 +45,48 @@ type ClientConfig struct {
 	// InsecureSkipVerify accepts any server certificate. For development only.
 	InsecureSkipVerify bool `mapstructure:"insecure_skip_verify"`
 
-	// CertFile names a PEM certificate the client presents to servers that ask for one. Set with KeyFile. Re-read as
-	// it rotates.
-	CertFile string `mapstructure:"cert_file"`
+	// Cert is a PEM certificate the client presents to servers that ask for one. Set with Key.
+	Cert configvalue.Bytes `mapstructure:"cert"`
 
-	// KeyFile names the PEM private key for CertFile. Set with CertFile. Re-read as it rotates.
-	KeyFile string `mapstructure:"key_file"`
-
-	// ReloadInterval is the least time between checks of the CA and key pair files for changes. Zero means
-	// DefaultReloadInterval.
-	ReloadInterval time.Duration `mapstructure:"reload_interval"`
+	// Key is the PEM private key for Cert. Set with Cert.
+	Key configvalue.Bytes `mapstructure:"key"`
 }
 
-// Validate returns every problem with an enabled ClientConfig, joined: ErrIncompleteKeyPair and
-// ErrNegativeReloadInterval. A disabled ClientConfig is always valid. It reads no files.
+// Validate returns ErrIncompleteKeyPair for an enabled ClientConfig with only one of Cert and Key set. A disabled
+// ClientConfig is always valid. It reads no files.
 func (c ClientConfig) Validate() error {
-	if !c.Enabled {
-		return nil
+	if c.Enabled && c.Cert.IsSet() != c.Key.IsSet() {
+		return ErrIncompleteKeyPair
 	}
 
-	var errs []error
-
-	if (c.CertFile == "") != (c.KeyFile == "") {
-		errs = append(errs, ErrIncompleteKeyPair)
-	}
-
-	if c.ReloadInterval < 0 {
-		errs = append(errs, ErrNegativeReloadInterval)
-	}
-
-	return errors.Join(errs...)
-}
-
-// reloadInterval returns ReloadInterval, or DefaultReloadInterval when it's zero.
-func (c ClientConfig) reloadInterval() time.Duration {
-	return resolveInterval(c.ReloadInterval)
+	return nil
 }
 
 // ServerConfig is a server's operator TLS settings, for a server module to embed in its own Config. Every field but
-// Enabled is ignored while Enabled is false, so an operator can switch TLS off without removing the paths.
+// Enabled is ignored while Enabled is false, so an operator can switch TLS off without removing the settings.
+//
+// The key pair and the client CA each take inline PEM or a file: URI. A file is re-read as it rotates; inline PEM never
+// changes.
 type ServerConfig struct {
 	// Enabled turns TLS on. When false, TLSConfig returns nil.
 	Enabled bool `mapstructure:"enabled"`
 
-	// CertFile names the server's PEM certificate, with any intermediates after it. Re-read as it rotates.
-	CertFile string `mapstructure:"cert_file"`
+	// Cert is the server's PEM certificate, with any intermediates after it.
+	Cert configvalue.Bytes `mapstructure:"cert"`
 
-	// KeyFile names the PEM private key for CertFile. Re-read as it rotates.
-	KeyFile string `mapstructure:"key_file"`
+	// Key is the PEM private key for the certificate.
+	Key configvalue.Bytes `mapstructure:"key"`
 
-	// ClientCAFile names a PEM file of the CAs that client certificates must chain to. Re-read as it rotates.
-	ClientCAFile string `mapstructure:"client_ca_file"`
+	// ClientCA holds PEM certificates of the CAs that client certificates must chain to.
+	ClientCA configvalue.Bytes `mapstructure:"client_ca"`
 
-	// ClientAuth is the client certificate policy. Unset means ClientAuthRequireAndVerify when ClientCAFile is set,
+	// ClientAuth is the client certificate policy. Unset means ClientAuthRequireAndVerify when a client CA is set,
 	// and ClientAuthNone otherwise.
 	ClientAuth ClientAuth `mapstructure:"client_auth"`
-
-	// ReloadInterval is the least time between checks of the files for changes. Zero means DefaultReloadInterval.
-	ReloadInterval time.Duration `mapstructure:"reload_interval"`
 }
 
-// Validate returns every problem with an enabled ServerConfig, joined: ErrMissingKeyPair, ErrNegativeReloadInterval,
-// ErrUnknownClientAuth, ErrClientCARequired and ErrClientCAUnused. A disabled ServerConfig is always valid. It reads no
-// files.
+// Validate returns every problem with an enabled ServerConfig, joined: ErrMissingKeyPair, ErrUnknownClientAuth,
+// ErrClientCARequired and ErrClientCAUnused. A disabled ServerConfig is always valid. It reads no files.
 func (c ServerConfig) Validate() error {
 	if !c.Enabled {
 		return nil
@@ -115,21 +94,17 @@ func (c ServerConfig) Validate() error {
 
 	var errs []error
 
-	if c.CertFile == "" || c.KeyFile == "" {
+	if !c.Cert.IsSet() || !c.Key.IsSet() {
 		errs = append(errs, ErrMissingKeyPair)
-	}
-
-	if c.ReloadInterval < 0 {
-		errs = append(errs, ErrNegativeReloadInterval)
 	}
 
 	switch c.clientAuth() {
 	case ClientAuthNone, ClientAuthRequest, ClientAuthRequire:
-		if c.ClientCAFile != "" {
+		if c.ClientCA.IsSet() {
 			errs = append(errs, ErrClientCAUnused)
 		}
 	case ClientAuthVerifyIfGiven, ClientAuthRequireAndVerify:
-		if c.ClientCAFile == "" {
+		if !c.ClientCA.IsSet() {
 			errs = append(errs, ErrClientCARequired)
 		}
 	default:
@@ -139,17 +114,12 @@ func (c ServerConfig) Validate() error {
 	return errors.Join(errs...)
 }
 
-// reloadInterval returns ReloadInterval, or DefaultReloadInterval when it's zero.
-func (c ServerConfig) reloadInterval() time.Duration {
-	return resolveInterval(c.ReloadInterval)
-}
-
 // clientAuth returns ClientAuth, or the policy an unset one means.
 func (c ServerConfig) clientAuth() ClientAuth {
 	switch {
 	case c.ClientAuth != "":
 		return c.ClientAuth
-	case c.ClientCAFile != "":
+	case c.ClientCA.IsSet():
 		return ClientAuthRequireAndVerify
 	default:
 		return ClientAuthNone
@@ -159,12 +129,4 @@ func (c ServerConfig) clientAuth() ClientAuth {
 // verifies reports whether the policy verifies client certificates.
 func (a ClientAuth) verifies() bool {
 	return a == ClientAuthVerifyIfGiven || a == ClientAuthRequireAndVerify
-}
-
-func resolveInterval(d time.Duration) time.Duration {
-	if d == 0 {
-		return DefaultReloadInterval
-	}
-
-	return d
 }

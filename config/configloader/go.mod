@@ -6,6 +6,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/sikhlana/pkg/config/configvalidator v0.1.0
+	github.com/sikhlana/pkg/config/configvalue v0.1.0
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/fx v1.24.0

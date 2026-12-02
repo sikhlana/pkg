@@ -183,21 +183,19 @@ func TestEndToEnd(t *testing.T) {
 	f.issue(t, serverCA, clientCA, "first")
 
 	serverTLS, err := tlsconfig.ServerConfig{
-		Enabled:        true,
-		CertFile:       f.ServerCert,
-		KeyFile:        f.ServerKey,
-		ClientCAFile:   f.ClientCAs,
-		ReloadInterval: e2eInterval,
-	}.TLSConfig(nil)
+		Enabled:  true,
+		Cert:     fileURI(t, f.ServerCert),
+		Key:      fileURI(t, f.ServerKey),
+		ClientCA: fileURI(t, f.ClientCAs),
+	}.TLSConfig(nil, tlsconfig.WithReloadInterval(e2eInterval))
 	require.NoError(t, err)
 
 	clientTLS, err := tlsconfig.ClientConfig{
-		Enabled:        true,
-		CAFile:         f.ServerCAs,
-		CertFile:       f.ClientCert,
-		KeyFile:        f.ClientKey,
-		ReloadInterval: e2eInterval,
-	}.TLSConfig(nil)
+		Enabled: true,
+		CA:      fileURI(t, f.ServerCAs),
+		Cert:    fileURI(t, f.ClientCert),
+		Key:     fileURI(t, f.ClientKey),
+	}.TLSConfig(nil, tlsconfig.WithReloadInterval(e2eInterval))
 	require.NoError(t, err)
 
 	addr := startServer(t, &http.Server{TLSConfig: serverTLS, ReadHeaderTimeout: 5 * time.Second})
@@ -232,10 +230,10 @@ func TestEndToEnd(t *testing.T) {
 	t.Log("old CAs dropped")
 	stale := clientCA.clientLeaf(t, "stale")
 	staleTLS, err := tlsconfig.ClientConfig{
-		Enabled:  true,
-		CAFile:   f.ServerCAs,
-		CertFile: stale.CertFile,
-		KeyFile:  stale.KeyFile,
+		Enabled: true,
+		CA:      fileURI(t, f.ServerCAs),
+		Cert:    fileURI(t, stale.CertFile),
+		Key:     fileURI(t, stale.KeyFile),
 	}.TLSConfig(nil)
 	require.NoError(t, err)
 

@@ -1,6 +1,6 @@
 # configloader
 
-Reads an application's configuration from typed defaults, a config file and the environment into its config struct, with [viper](https://github.com/spf13/viper), so every field is settable from the file or the environment and secrets can come from files. The result is validated with [config/configvalidator](../configvalidator) before it's returned, so a misconfiguration stops the program at startup with errors naming the keys.
+Reads an application's configuration from typed defaults, a config file and the environment into its config struct, with [viper](https://github.com/spf13/viper), so every field is settable from the file or the environment. A value that may come from a file is a [config/configvalue](../configvalue) field, which loads like any other key and is read by the module that uses it. The result is validated with [config/configvalidator](../configvalidator) before it's returned, so a misconfiguration stops the program at startup with errors naming the keys.
 
 ## Configuration
 
@@ -25,11 +25,9 @@ None of its own. `configloader` loads the app's Config; what it reads that Confi
 | AsFilename | Annotates a string, or a constructor returning one, as the config file Provide reads. Wrap it in fx.Supply or fx.Provide. |
 | WithFilename | Supplies the config file Provide reads, such as a --config value. |
 | ErrInvalidName | Options.Name is empty, starts with a digit, or holds a character other than ASCII letters, digits, - and _. |
-| ErrEnvNameCollision | Two keys would share an env name, or one key's env name is another's _FILE name. Names both keys. |
+| ErrEnvNameCollision | Two keys would share an env name. Names both keys. |
 | ErrMalformedFile | The config file can't be parsed. Names the file, its format and the position the parser reports, never the parser's message. |
 | ErrUnknownKeys | The file sets keys that match no field. Lists them all, in full and sorted. |
-| ErrEnvAndFileSet | Both a key's env variable and its _FILE variable are non-empty. Names both variables. |
-| ErrSecretFileTooLarge | A _FILE variable names a file larger than 1 MiB. Names the variable and the path, never the contents. |
 
 ## Usage
 
@@ -94,17 +92,17 @@ Every leaf has an env name: the app's name uppercased with `-` replaced by `_`, 
 
 Names that normalise alike, such as `my-svc` and `my_svc`, share a prefix, so two loads in one process need names that don't.
 
-Only those names, and their `_FILE` twins, are read. A variable named after a section, such as `MY_SVC_HTTP`, changes nothing, and neither does a misspelt one.
+Only those names are read. A variable named after a section, such as `MY_SVC_HTTP`, changes nothing, and neither does a misspelt one.
 
-Two keys that would share an env name fail the load with `ErrEnvNameCollision`, naming both: `http.read_timeout` beside `http_read.timeout`, or `tls.key` beside `tls.key_file`, whose env name is `tls.key`'s `_FILE` twin. Name a field that holds a file the module reads itself `*_file`, with no `x` beside it, and a path used as a path `*_path`.
+Two keys that would share an env name fail the load with `ErrEnvNameCollision`, naming both, such as `http.read_timeout` beside `http_read.timeout`. `tls.key` beside `tls.key_file` is fine: they read `MY_SVC_TLS_KEY` and `MY_SVC_TLS_KEY_FILE`.
 
-Values decode by type wherever they come from: `30s` into a `time.Duration`, `a, b` into a slice with the spaces around each element trimmed, and a text-decoded type from its text form. A `[]byte` takes the string's bytes as they are, commas included, so a key can come from a `_FILE` secret. A value that fails to decode fails the load, naming the key and the type, never the value.
+Values decode by type wherever they come from: `30s` into a `time.Duration`, `a, b` into a slice with the spaces around each element trimmed, and a text-decoded type from its text form. A number or boolean in the config file headed for a struct that decodes itself from text, such as a configvalue Int, decodes from its text form too. A `[]byte` takes the string's bytes as they are, commas included, so a key a platform injects into a variable from a file loads unsplit. A value that fails to decode fails the load, naming the key and the type, never the value.
 
-#### Secrets from files
+#### Values from files
 
-`MY_SVC_DB_PASSWORD_FILE` names a file whose contents become `db.password`'s value, at environment priority, so it beats the config file. The file is read once, during the load, with trailing `\r` and `\n` removed and nothing else changed. It must be no larger than 1 MiB. Setting both `MY_SVC_DB_PASSWORD` and `MY_SVC_DB_PASSWORD_FILE` fails with `ErrEnvAndFileSet`; an empty `_FILE` variable counts as unset. The secret never goes into the process environment, and no error contains it.
+`Load` reads no file but the config file. A field the operator may set from a file is a [config/configvalue](../configvalue) type: its text is a literal or a `file:` URI, such as `MY_SVC_DB_PASSWORD=file:///run/secrets/db`, and the module that uses it opens it and keeps it current as the file rotates. `Load` decodes such a field like any other text-decoded type, so a malformed URI or literal fails the load naming the key, and a file that doesn't exist isn't noticed until the module opens it.
 
-The file isn't re-read, so a credential that rotates while the program runs belongs in a `*_file` field that the module re-reads itself.
+Migrating from the `_FILE` twin: `Load` no longer reads `<ENV>_FILE` for every key, and nothing warns about one that's still set. Give the field a configvalue type and set its variable to a `file:` URI, or set the value itself.
 
 #### Map entries
 
@@ -129,7 +127,6 @@ The decoded config goes through `configvalidator.Validate`, and every violation 
 | A config file is read, given or found | Info | loaded config file | path |
 | The search finds no file | Info | no config file found | searched |
 | A key is set from its env variable | Debug | config key set from environment | key, env |
-| A key is read through its _FILE variable | Debug | config key read from file | key, env, path |
 | An unknown key is ignored | Warn | ignoring unknown config key | key |
 
 Records name keys, env variables and paths, never a value. Failures are returned, not logged. Without a logger, `Load` loads the same way and reports nothing.

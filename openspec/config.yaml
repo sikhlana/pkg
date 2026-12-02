@@ -177,13 +177,14 @@ context: |
   - Config fields carry mapstructure snake_case tags. config.go holds
     only operator config, never structural values like component name
     or version.
-  - A Config never has both x and x_file, since config/configloader
-    reads X_FILE as a file holding X and the two env names would
-    collide.
-  - A *_file field names a file the module reads itself and may
-    re-read, a live counterpart to configloader's _FILE. A *_path
-    field is a path used as a path (a socket, a directory). A
-    credential that rotates belongs in a *_file field.
+  - A setting an operator may give from a file is a
+    config/configvalue Value, whose text is a literal or a file: URI;
+    the module that uses it opens it, which keeps it current as the
+    file rotates.
+  - A *_file field is a configvalue File only to keep an existing key
+    working, or a plain string path when the module reads the file
+    once itself. A *_path field is a path used as a path (a socket, a
+    directory).
   - Operator config reaches a module through configloader, with one
     exception: telemetry also honours OpenTelemetry's OTEL_*
     environment variables, below its Config, because operators and the

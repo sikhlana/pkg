@@ -34,7 +34,7 @@ configloader's `_FILE` twin reads a file once, at load, for every key, so a cred
 - `config/configvalue` (new): exposed as field types and plain functions. It has no Module, no Config of its own and no runner, because it starts nothing: refreshing happens during the calls that read a value. Standard library only, with `net/url` parsing `file:` URIs.
 - `config/configloader`: the exported API changes, because `ErrEnvAndFileSet` and `ErrSecretFileTooLarge` are removed. Loading changes in its internals (the env binding and the collision check), and a number or boolean in the config file now decodes into a struct that decodes itself from text, so `limit: 5` sets a `configvalue.Int`. Its go.mod gains a requirement on configvalue, for tests of configvalue's loading. The README, `docs/config.md` and the spec's Purpose line ("secrets can come from files") need updating.
 - `tls/tlsconfig`: the exported API changes:
-  - `ServerConfig` and `ClientConfig` gain `Value[[]byte]` fields and lose their `*File` fields;
+  - `ServerConfig` and `ClientConfig` gain `configvalue.Bytes` fields and lose their `*File` fields;
   - `ReloadInterval` and `DefaultReloadInterval` are removed;
   - both `TLSConfig` methods take variadic options;
   - `ErrNegativeReloadInterval` stays as an alias of configvalue's negative-interval sentinel.

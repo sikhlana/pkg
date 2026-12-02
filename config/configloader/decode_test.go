@@ -98,17 +98,14 @@ func TestByteSliceLoadsFromAString(t *testing.T) {
 	isolate(t)
 
 	type config struct {
-		Key  []byte `mapstructure:"key"`
-		Seed []byte `mapstructure:"seed"`
+		Key []byte `mapstructure:"key"`
 	}
 
 	t.Setenv("MY_SVC_KEY", "abc,def")
-	t.Setenv("MY_SVC_SEED_FILE", writeFile(t, t.TempDir(), "seed", "s3cret\n"))
 
 	cfg, err := configloader.Load(configloader.Options[config]{Name: name})
 	require.NoError(t, err)
 	assert.Equal(t, []byte("abc,def"), cfg.Key)
-	assert.Equal(t, []byte("s3cret"), cfg.Seed)
 }
 
 func TestCommaSeparatedSliceIsTrimmed(t *testing.T) {
@@ -118,4 +115,21 @@ func TestCommaSeparatedSliceIsTrimmed(t *testing.T) {
 	cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a.example.com", "b.example.com", "c.example.com"}, cfg.Hosts)
+}
+
+func TestNumberForANumericTextDecodedType(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Log struct {
+			Level slog.Level `mapstructure:"level"`
+		} `mapstructure:"log"`
+	}
+
+	cfg, err := configloader.Load(configloader.Options[config]{
+		Name:     name,
+		Filename: configFile(t, "log:\n  level: 4\n"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, slog.LevelWarn, cfg.Log.Level)
 }

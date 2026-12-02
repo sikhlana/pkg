@@ -11,7 +11,7 @@ import (
 // openPool opens ca, set under key, as a pool of CAs, named name in records.
 func openPool(
 	name, key string,
-	ca configvalue.Value[[]byte],
+	ca configvalue.Bytes,
 	logger *slog.Logger,
 	o options,
 ) (*configvalue.Reloader[*x509.CertPool], error) {

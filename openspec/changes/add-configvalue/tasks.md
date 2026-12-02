@@ -53,7 +53,7 @@
 ## 3. tls/tlsconfig (adopts configvalue; waits for configvalue's release before its go.mod can require it)
 
 - [x] 3.1 Change the configs:
-  - add `Cert`, `Key`, `CA` (client) and `ClientCA` (server) as `configvalue.Value[[]byte]` under `cert`, `key`, `ca` and `client_ca`;
+  - add `Cert`, `Key`, `CA` (client) and `ClientCA` (server) as `configvalue.Bytes` under `cert`, `key`, `ca` and `client_ca`;
   - change `CertFile`, `KeyFile`, `CAFile` and `ClientCAFile` to `configvalue.File[[]byte]` (superseded by 7.3: removed);
   - remove `ReloadInterval`, `DefaultReloadInterval` and the negative check in both `Validate` methods;
   - make `Validate`'s pair and client CA checks count either form as set, and add `ErrSetTwice` for a setting given in both forms, naming both keys (superseded by 7.3: removed).

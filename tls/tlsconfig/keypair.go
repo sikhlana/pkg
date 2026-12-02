@@ -13,7 +13,7 @@ import (
 // validity period, so a broken renewal can't replace a pair that still works.
 func openKeyPair(
 	name string,
-	cert, key configvalue.Value[[]byte],
+	cert, key configvalue.Bytes,
 	logger *slog.Logger,
 	o options,
 ) (*configvalue.Reloader[*tls.Certificate], error) {

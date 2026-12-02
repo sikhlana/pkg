@@ -395,10 +395,10 @@ func render(rec slog.Record) string {
 const interval = configvalue.DefaultInterval
 
 // fileURI returns a setting backed by path as a file: URI, as an operator would give it.
-func fileURI(t *testing.T, path string) configvalue.Value[[]byte] {
+func fileURI(t *testing.T, path string) configvalue.Bytes {
 	t.Helper()
 
-	var v configvalue.Value[[]byte]
+	var v configvalue.Bytes
 
 	require.NoError(t, v.UnmarshalText([]byte("file://"+path)))
 
@@ -406,7 +406,7 @@ func fileURI(t *testing.T, path string) configvalue.Value[[]byte] {
 }
 
 // inline returns a setting holding the contents of the file at path as inline PEM.
-func inline(t *testing.T, path string) configvalue.Value[[]byte] {
+func inline(t *testing.T, path string) configvalue.Bytes {
 	t.Helper()
 
 	data, err := os.ReadFile(path)

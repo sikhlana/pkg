@@ -36,7 +36,7 @@ type ClientConfig struct {
 	Enabled bool `mapstructure:"enabled"`
 
 	// CA holds PEM certificates that replace the system roots for verifying the server.
-	CA configvalue.Value[[]byte] `mapstructure:"ca"`
+	CA configvalue.Bytes `mapstructure:"ca"`
 
 	// ServerName is the name the server's certificate is verified against, and sent as SNI, in place of the dialled
 	// host.
@@ -46,10 +46,10 @@ type ClientConfig struct {
 	InsecureSkipVerify bool `mapstructure:"insecure_skip_verify"`
 
 	// Cert is a PEM certificate the client presents to servers that ask for one. Set with Key.
-	Cert configvalue.Value[[]byte] `mapstructure:"cert"`
+	Cert configvalue.Bytes `mapstructure:"cert"`
 
 	// Key is the PEM private key for Cert. Set with Cert.
-	Key configvalue.Value[[]byte] `mapstructure:"key"`
+	Key configvalue.Bytes `mapstructure:"key"`
 }
 
 // Validate returns ErrIncompleteKeyPair for an enabled ClientConfig with only one of Cert and Key set. A disabled
@@ -72,13 +72,13 @@ type ServerConfig struct {
 	Enabled bool `mapstructure:"enabled"`
 
 	// Cert is the server's PEM certificate, with any intermediates after it.
-	Cert configvalue.Value[[]byte] `mapstructure:"cert"`
+	Cert configvalue.Bytes `mapstructure:"cert"`
 
 	// Key is the PEM private key for the certificate.
-	Key configvalue.Value[[]byte] `mapstructure:"key"`
+	Key configvalue.Bytes `mapstructure:"key"`
 
 	// ClientCA holds PEM certificates of the CAs that client certificates must chain to.
-	ClientCA configvalue.Value[[]byte] `mapstructure:"client_ca"`
+	ClientCA configvalue.Bytes `mapstructure:"client_ca"`
 
 	// ClientAuth is the client certificate policy. Unset means ClientAuthRequireAndVerify when a client CA is set,
 	// and ClientAuthNone otherwise.

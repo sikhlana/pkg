@@ -231,3 +231,13 @@ The ban on `x` beside `x_file` goes, since nothing collides any more. A setting 
 3. Comments over 120 columns rewrapped in configloader.go (Load), reloader.go (Value.Open), provider.go (Provider), options.go (WithTLSReloadInterval), and errors.go (ErrUnsupportedType, over with tabs at 4); config_test.go's long slice literal moved to a variable.
 4. ServerConfig.TLSConfig's and ClientConfig.TLSConfig's second godoc paragraphs, and Value.Open's, refilled as continuous lines.
 5. ErrUnsupportedType's comment and its README row list string, []byte, int, float64 and text-decoding types.
+
+## What actually happened (archived 2026-12-02)
+
+- Released in three tiers as planned: #41 configvalue 0.1.0; #42 configloader 0.2.0 and tlsconfig 0.2.0; #43 httpserver 0.3.0 and telemetry 0.3.0. httpserver and telemetry require configvalue 0.1.0 directly, since their tests build TLS settings with it.
+- Deviations from the design, each recorded under "Changes after apply": tlsconfig's `_file` keys were removed instead of deprecated, with `ErrSetTwice`; `Int`, `Float` and `Bytes` were added, with a configloader hook so unquoted numbers in a config file reach them; both `TLSConfig` methods check a negative interval themselves; three extra configvalue sentinels and a `paths` record attribute.
+- In #42, tlsconfig's fields were renamed from `configvalue.Value[[]byte]` to the `configvalue.Bytes` alias in a follow-up commit; the type is identical.
+- Between #42 and #43 the workspace short sweep failed for httpserver and telemetry, whose unchanged tests set tlsconfig's removed fields; CI tested them with `GOWORK=off` against the published tlsconfig 0.1.0 and passed. #43 closed the gap.
+- Review fixes are listed under the two "Review fixes" sections above.
+- The rationale above was rolled into `docs/config.md` and `docs/tls.md`, including why `File` stays without a user, the number hook, and why the `_file` keys went rather than lingering as aliases.
+- Open follow-ups: making telemetry's `headers` a `configvalue.String` map if anyone needs header values from files again; `telemetry/trace/trace.go:48` has a comment over 120 columns that predates this change.

@@ -136,7 +136,7 @@ Every leaf the config struct declares SHALL be settable through its env name, wh
 
 ### Requirement: Only known env names are read
 
-The loader SHALL read no environment variable other than the env names of known keys and their `_FILE` names. A variable named after a section SHALL NOT affect the keys beneath it.
+The loader SHALL read no environment variable other than the env names of known keys. A variable named after a section SHALL NOT affect the keys beneath it, and a known key's env name followed by `_FILE` SHALL NOT affect that key.
 
 #### Scenario: Section-named variable
 - **WHEN** the file sets `http.port` to 9090 and `MY_SVC_HTTP` is set
@@ -146,13 +146,13 @@ The loader SHALL read no environment variable other than the env names of known 
 - **WHEN** `MY_SVC_HTTP_PROT` is set and no key has that env name
 - **THEN** the load is unaffected
 
+#### Scenario: A file variable beside a plain key
+- **WHEN** the config declares `db.password` and no `db.password_file`, the file sets `db.password`, and `MY_SVC_DB_PASSWORD_FILE` names a file
+- **THEN** the loaded `db.password` is the file's value, and the named file isn't read
+
 ### Requirement: Env names never collide
 
-When two keys would share an env name, or one key's env name equals another key's `_FILE` name, the load SHALL fail with an error naming both keys. This SHALL apply to map entries from the file and the defaults as well as to struct leaves.
-
-#### Scenario: Key beside its file twin
-- **WHEN** the config declares both `tls.key` and `tls.key_file`
-- **THEN** the load fails naming both keys
+When two keys would share an env name, the load SHALL fail with an error naming both keys. This SHALL apply to map entries from the file and the defaults as well as to struct leaves.
 
 #### Scenario: Underscore ambiguity
 - **WHEN** the config declares both `http.read_timeout` and `http_read.timeout`
@@ -162,41 +162,9 @@ When two keys would share an env name, or one key's env name equals another key'
 - **WHEN** the file defines map entries `tenants.acme-corp` and `tenants.acme_corp` that both have a `url`
 - **THEN** the load fails naming both keys
 
-### Requirement: Secrets can come from files
-
-For every key, when its env name followed by `_FILE` is set to a non-empty path, the loader SHALL use the contents of that file as the key's environment value, with trailing `\n` and `\r` characters removed and nothing else changed. The file SHALL be read once, during the load. A `_FILE` variable set to the empty string SHALL count as unset. When both a key's env variable and its `_FILE` variable are non-empty, the load SHALL fail naming both variables. When the file can't be read or is larger than 1 MiB, the load SHALL fail naming the variable and the path. No error SHALL contain the file's contents.
-
-#### Scenario: Trailing newline is stripped
-- **WHEN** `MY_SVC_DB_PASSWORD_FILE` names a file containing "s3cret\n"
-- **THEN** the loaded `db.password` is "s3cret"
-
-#### Scenario: Other whitespace is kept
-- **WHEN** the file contains " pass word \r\n"
-- **THEN** the loaded value is " pass word "
-
-#### Scenario: File over the config file
-- **WHEN** the config file sets `db.password` and `MY_SVC_DB_PASSWORD_FILE` names a file
-- **THEN** the loaded `db.password` is the file's contents
-
-#### Scenario: Non-string field
-- **WHEN** `MY_SVC_HTTP_PORT_FILE` names a file containing "8080\n"
-- **THEN** the loaded `http.port` is 8080
-
-#### Scenario: Both set
-- **WHEN** `MY_SVC_DB_PASSWORD` and `MY_SVC_DB_PASSWORD_FILE` are both non-empty
-- **THEN** the load fails naming both variables
-
-#### Scenario: Empty file variable
-- **WHEN** `MY_SVC_DB_PASSWORD_FILE` is set to the empty string and `MY_SVC_DB_PASSWORD` is set
-- **THEN** the loaded `db.password` is the value of `MY_SVC_DB_PASSWORD`
-
-#### Scenario: Missing file
-- **WHEN** `MY_SVC_DB_PASSWORD_FILE` names a path that doesn't exist
-- **THEN** the load fails naming the variable and the path
-
-#### Scenario: Oversized file
-- **WHEN** `MY_SVC_DB_PASSWORD_FILE` names a file larger than 1 MiB
-- **THEN** the load fails naming the variable and the path, and the error contains none of the file's contents
+#### Scenario: Key beside its file twin
+- **WHEN** the config declares both `tls.key` and `tls.key_file`
+- **THEN** the load succeeds, and each key is set through its own env name
 
 ### Requirement: Unknown keys in the file fail the load
 
@@ -231,7 +199,7 @@ Wherever a value comes from, the loader SHALL decode a duration from a string su
 - **THEN** the loaded `hosts` holds a and b, without a leading space
 
 #### Scenario: Byte slice from a secret file
-- **WHEN** `MY_SVC_KEY_FILE` names a file holding `abc,def` for a `[]byte` field
+- **WHEN** `MY_SVC_KEY` holds `abc,def` for a `[]byte` field, as a secret a platform injects from a file would
 - **THEN** the loaded key is those seven bytes, unsplit
 
 #### Scenario: Text-decoded types
@@ -267,7 +235,7 @@ The loader SHALL validate the decoded config with the shared validation rules be
 A load SHALL NOT modify the process environment or any state shared with other loads, and the loaded config SHALL share no map, slice or pointer with the caller's defaults. Loads with different names or config types in one process SHALL NOT affect each other.
 
 #### Scenario: Secret stays out of the environment
-- **WHEN** `db.password` is loaded through `MY_SVC_DB_PASSWORD_FILE`
+- **WHEN** a load sets `db.password` from the config file
 - **THEN** `MY_SVC_DB_PASSWORD` is still unset in the process environment afterwards
 
 #### Scenario: Loaded config doesn't alias the defaults
@@ -280,7 +248,7 @@ A load SHALL NOT modify the process environment or any state shared with other l
 
 ### Requirement: Loading is reported through the caller's logger
 
-The loader SHALL report through the logger it's given, or under fx through the app's logger when the app provides one. It SHALL report at Info which config file it read, or that the search found none, naming the directories it searched. It SHALL report at Debug each key set from its env variable or read through its file variable, naming the key, the variable and, for a file variable, the file's path. It SHALL report at Warn each unknown file key it ignores because unknown keys are allowed, naming the key. No record SHALL contain a config value or a secret file's contents. Failures SHALL be returned, not logged. Without a logger, the loader SHALL load the same way and report nothing.
+The loader SHALL report through the logger it's given, or under fx through the app's logger when the app provides one. It SHALL report at Info which config file it read, or that the search found none, naming the directories it searched. It SHALL report at Debug each key set from its env variable, naming the key and the variable. It SHALL report at Warn each unknown file key it ignores because unknown keys are allowed, naming the key. No record SHALL contain a config value. Failures SHALL be returned, not logged. Without a logger, the loader SHALL load the same way and report nothing.
 
 #### Scenario: File read
 - **WHEN** the search finds a config file
@@ -295,8 +263,8 @@ The loader SHALL report through the logger it's given, or under fx through the a
 - **THEN** a Debug record names `http.port` and `MY_SVC_HTTP_PORT`, and no record contains 9191
 
 #### Scenario: Key from a secret file
-- **WHEN** `db.password` is read through `MY_SVC_DB_PASSWORD_FILE`
-- **THEN** a Debug record names the key, the variable and the file's path, and no record contains the file's contents
+- **WHEN** the config declares a plain `db.password` and `MY_SVC_DB_PASSWORD_FILE` names a file
+- **THEN** no record names that variable or the file's path, since neither is read
 
 #### Scenario: Ignored unknown key
 - **WHEN** unknown keys are allowed and the file sets `htpp.port`
@@ -329,3 +297,16 @@ Providing a config type to an fx app SHALL load it once, from the config file pa
 #### Scenario: Failed load
 - **WHEN** the load fails
 - **THEN** the app fails to start, with the load error
+
+### Requirement: Numbers in the file reach text-decoded structs as text
+
+A number or boolean in the config file headed for a struct type that decodes itself from text SHALL decode from its text form, as the same text would from the environment. A field of a numeric kind SHALL keep taking the number as it is.
+
+#### Scenario: An unquoted number for a text-decoded struct
+- **WHEN** the file sets `limit` to an unquoted 5 for a field of a struct type that decodes itself from text
+- **THEN** the field decodes from the text `5`
+
+#### Scenario: A number for a numeric text-decoded type
+- **WHEN** the file sets `log.level` to 4 for a `slog.Level` field
+- **THEN** the loaded level is `slog.LevelWarn`
+

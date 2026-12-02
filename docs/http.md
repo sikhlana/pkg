@@ -62,7 +62,7 @@ net/http bounds each TLS handshake by the smallest of the read header, read and 
 
 ## httprouter is a layer over httpserver
 
-[http/httprouter/README.md](../http/httprouter/README.md) says how to declare a router server. The full discussion is in the archived [add-httprouter](../openspec/changes/archive/2026-12-02-add-httprouter/design.md) change.
+[http/httprouter/README.md](../http/httprouter/README.md) says how to declare a router server. The full discussion is in the [add-httprouter](../openspec/changes/add-httprouter/design.md) change.
 
 `httprouter.ProvideServer(name, config, handlers...)` builds the router and registers it through `httpserver.ProvideServer(name, ...)`, so the server is httpserver's in every respect but its handler: it runs through `httpserver.ProvideRunner`, takes middleware through `httpserver.ProvideMiddleware` and is injected under `httpserver.NameTag`. The constitution says a module doesn't import a sibling just to integrate with it, but httprouter isn't integrating with httpserver: sitting on it is its only job, as telemetry/trace sits on telemetry, and the constitution names that exception. The import-free shapes, a named handler the app's own httpserver constructor takes or a Provider every server's constructor calls, both put the same server in two declarations, with its name in three places.
 

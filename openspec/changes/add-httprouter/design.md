@@ -62,13 +62,13 @@ Alternatives considered:
 
 ### 3. The Config embeds httpserver's
 
-`httprouter.Config` embeds `httpserver.Config` with `mapstructure:",squash"`, so the operator writes one block per server, with `cors` and `csrf` tables under it. It adds `body_limit` (int64 bytes, as Echo v5 takes it; zero means `DefaultBodyLimit`, 1 MiB), `context_timeout` (zero means `DefaultContextTimeout`, 2.5s), and the `CORSConfig` and `CSRFConfig` blocks. Negative values fail validation with `ErrNegativeValue` under their key.
+`httprouter.Config` embeds `httpserver.Config` with `mapstructure:",squash"`, so the operator writes one block per server, with `cors` and `csrf` tables under it. It adds `body_limit` (int64 bytes, as Echo v5 takes it; zero means `DefaultBodyLimit`, 1 MiB), `context_timeout` (zero means `DefaultContextTimeout`, 2.5s), and the `CORSConfig` and `CSRFConfig` blocks. Negative values fail their `validate:"gte=0"` tags under their key, so they're reported in configvalidator's tag pass beside the server's host and port. *Code review fix (Finding 4): they were `ErrNegativeValue` from `Validate`, which configvalidator skips when any tag fails, so `port = 70000` hid them; the sentinel is gone.*
 
 Embedding gives `Config` httpserver's `Validate`, which would hide httprouter's own checks, so `Config.Validate` joins `configvalidator.ValidateField(&c, &c.Config)` with the router's checks, the pattern the httpserver README documents.
 
 Body limit and context timeout were go-modules options (`WithBodyLimit`, `WithContextTimeout`). An operator could tune both, and `ProvideServer` has no slot left for options, so they're Config, per the constitution's test. The 2.5s context timeout sits below httpserver's 10s write timeout deliberately: the handler gives up and renders a 503 before net/http cuts the connection. The README says so.
 
-CORS drops go-modules' `UnsafeWildcardOriginWithAllowCredentials`: Echo v5 refuses `*` with credentials and offers only a custom origin function as the escape, which is developer wiring, not config. `Validate` reports both v5 refusals (no origin, `*` with credentials) as sentinels at load time, so they don't first surface when the Provider builds the middleware. CSRF keeps go-modules' fields and checks (SameSite mode, `none` without Secure, token lookup syntax) and `trusted_origins`.
+CORS drops go-modules' `UnsafeWildcardOriginWithAllowCredentials`: Echo v5 refuses `*` with credentials and offers only a custom origin function as the escape, which is developer wiring, not config. `Validate` reports v5's refusals (no origin, `*` with credentials, and an origin that isn't `scheme://host[:port]`) as sentinels at load time, so they don't first surface when the Provider builds the middleware. CSRF keeps go-modules' fields and checks (SameSite mode, `none` without Secure, token lookup syntax) and `trusted_origins`, whose origins it checks the same way; its token lookup accepts `param` beside `header`, `query` and `form`, and refuses `cookie`, which would check the token against the cookie it came from. *Code review fixes (Findings 1 and 3): origins weren't checked, so a malformed one failed startup with Echo's unkeyed error, and `param` was refused although Echo reads it.*
 
 ### 4. A Provider builds every router
 
@@ -111,7 +111,7 @@ Tracing is split. otelhttp runs as httpserver middleware (the httpserver README'
 
 - names it `<METHOD> <route template>` and sets `http.route` (semconv's key) when a route matched, and only then (see below);
 - records the error the chain returned;
-- sets the status to error for a 5xx, taking the status from the error (`echo.HTTPStatusCoder`, else 500), since the error handler hasn't written the response yet; a 4xx leaves the status alone, per OpenTelemetry's server-span rules;
+- sets the status to error for a 5xx, taking the status the client gets: the status already sent when the response was committed (`echo.ResolveResponseStatus`), otherwise what `echo.ProblemDetailsHTTPErrorHandler` will render, in its order (an `*echo.ProblemError`'s status, a `ProblemErrorer`'s, the error's `HTTPStatusCoder`, else 500); a 4xx leaves the status alone, per OpenTelemetry's server-span rules. *Code review fix (Finding 2): it took `echo.HTTPStatusCoder`, else 500, which marked a `ProblemErrorer`'s 404 and a streamed 200 as 5xx;*
 - logs a `*middleware.PanicStackError` at Error with its stack, through the router's named logger, with the request's context so the record carries the trace id.
 
 A route counts as matched only when `c.RouteInfo().Name` is neither `echo.NotFoundRouteName` nor `echo.MethodNotAllowedRouteName` (`router.go:54-56`), and `c.RouteInfo().Method` isn't `echo.RouteNotFound` (`echo.go:185`). `c.Path()` can't decide it, because Echo sets it even when no route matched:
@@ -163,6 +163,17 @@ Roll up Decision 1 (why httprouter is a layer over httpserver), Decision 2's pri
 - **Duplicate routes needed an explicit router.** Decision 2 and Decision 7 say Echo v5 rejects a duplicate method and path. Only its router does, when `AllowOverwritingRoute` is false: `echo.New` builds the default router with it true (`echo.go:413-415`), so the later route silently wins. The Provider passes `Router: echo.NewRouter(echo.RouterConfig{})` in `echo.NewWithConfig`, which flips that one setting. Behaviour now matches the spec; the README and docs/http.md say why.
 - **The panicking-Register test writes to a nil map, not through a nil pointer.** Task 3.4 (review round 2, Finding F) asks for a nil dereference. On this workstation (Go 1.27.4, darwin/arm64, macOS 27.2) a nil-pointer fault hangs the process instead of panicking, inside and outside the sandbox, while non-signal runtime panics recover normally (reproduced with a ten-line program). The test uses an assignment to a nil map, also a `runtime.Error` unrelated to routing, and asserts it's wrapped in `ErrRouteRegistration` naming the handler's type. The recovery path is the same.
 - **report lives in its own file.** The task list names `provider.go` for the Provider and is silent on the report middleware; it went in `report.go`, one file per idea, with its tests in `report_test.go`.
+
+## Fixes from code review
+
+Review of commit 9646971, approved by Saif on 2026-12-02. Each fix has a test that failed before it.
+
+1. **Malformed origins passed validation.** `CORSConfig.Validate` and `CSRFConfig.Validate` now return `ErrInvalidOrigin` under `allow_origins` or `trusted_origins` for an origin other than `*` without a scheme or host, or with a path, query or fragment, as Echo's `validateOrigin` refuses. Decision 3 amended.
+2. **The span's status could disagree with the response.** `report` takes the status the client gets (Decision 8, amended): a committed response's status, else the error handler's own precedence, so a `ProblemErrorer` with status 404 and an error after a streamed 200 no longer set the status to error. `ProblemErrorer` isn't an error interface, so `errors.AsType` goes through a local `problemErrorer` interface that embeds `error`.
+3. **`param` token lookups were refused.** Accepted now; `cookie` stays refused, with the reason in the godoc, README and spec.
+4. **A failing tag hid the router's problems.** `body_limit` and `context_timeout` are `gte=0` tags, so they're reported with the server's host and port in one pass, and `ErrNegativeValue` is removed. The trade-off: httpserver checks its timeouts in `Validate`, which configvalidator skips once any tag fails, so a negative `body_limit` now hides a negative `shutdown_timeout` until it's fixed, where before it was the other way round. The spec's "Server and router problems together" scenario now pairs `shutdown_timeout` with missing CORS origins, both `Validate` checks, and a new "Shape problems are reported first" requirement covers the tag pass. Moving httpserver's timeouts to tags would remove the trade-off; that's an httpserver change, not made here.
+5. **docs/http.md linked an archive that doesn't exist yet.** It links this change's design.md; a workflow follow-up repoints it on archive.
+6. **The tag form with an action and an instance name was undefined.** The constitution now says the name goes last, `<module>:<purpose>::<action>:<name>`, as httprouter's private tags already do. No existing private tag carries an instance name, so nothing else changes.
 
 ## Migration Plan
 

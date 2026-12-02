@@ -148,7 +148,9 @@ context: |
     name:"<module>:<purpose>::<action>" (name:"kernelrun:runner::built",
     name:"telemetry/trace:provider::supplied"). Instance names can't
     contain ":", so such a tag can't collide with one built from an
-    instance name.
+    instance name. A private tag with both an action and an instance
+    name puts the name last: "<module>:<purpose>::<action>:<name>"
+    (group:"httprouter:handler::provided:<name>").
   - Instance names (a named server) are non-empty and limited to
     letters, digits, "-", "_" and ".", so they read cleanly in tags,
     runner names and logs. Every helper that takes one checks it, and

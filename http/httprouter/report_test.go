@@ -185,3 +185,51 @@ func attr(attrs []attribute.KeyValue, key attribute.Key) string {
 
 	return ""
 }
+
+// problemOnlyError is an error that renders through its ProblemError, without a StatusCode method of its own.
+type problemOnlyError struct{}
+
+func (problemOnlyError) Error() string {
+	return "no such user"
+}
+
+func (problemOnlyError) ProblemError() *echo.ProblemError {
+	return &echo.ProblemError{Status: http.StatusNotFound, Title: "Not Found"}
+}
+
+func TestSpanTakesTheStatusFromAProblemErrorer(t *testing.T) {
+	t.Parallel()
+
+	var status int
+
+	span := tracedWith(
+		t,
+		router(t, plain(), failing("/user", problemOnlyError{})),
+		request(t, http.MethodGet, "/user", ""),
+		&status,
+	)
+
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Equal(t, codes.Unset, span.Status().Code)
+	assert.Len(t, span.Events(), 1)
+}
+
+func TestSpanKeepsACommittedStatus(t *testing.T) {
+	t.Parallel()
+
+	late := route{method: http.MethodGet, path: "/stream", h: func(c *echo.Context) error {
+		if err := c.String(http.StatusOK, "partial"); err != nil {
+			return err
+		}
+
+		return errors.New("stream broke")
+	}}
+
+	var status int
+
+	span := tracedWith(t, router(t, plain(), late), request(t, http.MethodGet, "/stream", ""), &status)
+
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, codes.Unset, span.Status().Code)
+	assert.Len(t, span.Events(), 1)
+}

@@ -6,23 +6,31 @@ Routes HTTP for an fx app's servers: one declaration gives a named httpserver se
 
 ### Requirement: Config defaults and validation
 
-A router's config SHALL carry its server's config, validated as httpserver defines, beside its own settings, and validating it SHALL report the problems of both, each under its config key. A zero body limit SHALL mean 1 MiB and a zero context timeout SHALL mean 2.5s. A negative body limit or context timeout SHALL make the config invalid with an error matching an exported sentinel that names the field. A config loaded through configloader SHALL be validated at startup.
+A router's config SHALL carry its server's config, validated as httpserver defines, beside its own settings, and validating it SHALL report the problems of both, each under its config key. A zero body limit SHALL mean 1 MiB and a zero context timeout SHALL mean 2.5s. A negative body limit or context timeout SHALL make the config invalid with a rule violation under the field's key. A config loaded through configloader SHALL be validated at startup.
 
 #### Scenario: Zero values use the defaults
 - **WHEN** a router is built from a config that sets neither a body limit nor a context timeout
 - **THEN** it accepts request bodies up to 1 MiB and ends each request's context after 2.5s
 
 #### Scenario: Server and router problems together
-- **WHEN** a config sets a negative `shutdown_timeout` and a negative `body_limit`
-- **THEN** validating it fails with both problems, matching httpserver's negative-timeout sentinel under `shutdown_timeout` and httprouter's negative-value sentinel under `body_limit`
+- **WHEN** a config sets a negative `shutdown_timeout` and enables CORS without any allowed origin
+- **THEN** validating it fails with both problems, matching httpserver's negative-timeout sentinel under `shutdown_timeout` and httprouter's missing-origins sentinel under `cors.allow_origins`
 
 #### Scenario: One block for a server
 - **WHEN** an app loads a section setting `port`, `body_limit` and `cors.enabled` side by side
 - **THEN** the server listens on that port and its router uses that body limit and installs CORS
 
+### Requirement: Shape problems are reported first
+
+Validating a router's config SHALL report every field-shape violation together, the server's host and port and the router's negative body limit or context timeout among them. The router's cross-field checks, and the server's own, SHALL be reported once the config has no shape violation.
+
+#### Scenario: Shape problems together
+- **WHEN** a config sets `port` to 70000 and a negative `body_limit`, and enables CORS without any allowed origin
+- **THEN** validating it fails with the `port` and `body_limit` violations together, and the missing origins are reported once those are fixed
+
 ### Requirement: CORS only when enabled
 
-The router SHALL handle cross-origin requests only when its CORS settings are enabled. Enabled settings SHALL list at least one allowed origin, and SHALL NOT pair the `*` origin with credentials; either problem SHALL make the config invalid with an error matching an exported sentinel. Disabled settings SHALL NOT be validated, so an operator can stage them.
+The router SHALL handle cross-origin requests only when its CORS settings are enabled. Enabled settings SHALL list at least one allowed origin, SHALL NOT pair the `*` origin with credentials, and SHALL write every other origin as `scheme://host[:port]`, without a path, query or fragment; each problem SHALL make the config invalid with an error matching an exported sentinel. Disabled settings SHALL NOT be validated, so an operator can stage them.
 
 #### Scenario: Disabled by default
 - **WHEN** a router built from a config with no CORS settings receives a preflight request from another origin
@@ -40,13 +48,21 @@ The router SHALL handle cross-origin requests only when its CORS settings are en
 - **WHEN** a config enables CORS without any allowed origin
 - **THEN** validating it fails with an error matching the missing-origins sentinel
 
+#### Scenario: A malformed origin
+- **WHEN** a config enables CORS for `app.example.com` or `https://app.example.com/path`
+- **THEN** validating it fails with an error matching the invalid-origin sentinel under `cors.allow_origins`
+
+#### Scenario: Well-formed origins
+- **WHEN** a config enables CORS for `https://app.example.com` and `http://localhost:8080`
+- **THEN** validating it succeeds
+
 #### Scenario: A staged, invalid block
-- **WHEN** a config's CORS settings pair `*` with credentials but leave CORS disabled
+- **WHEN** a config's CORS settings pair `*` with credentials and list `app.example.com`, but leave CORS disabled
 - **THEN** validating it succeeds and no CORS handling is installed
 
 ### Requirement: CSRF only when enabled
 
-The router SHALL check CSRF tokens only when its CSRF settings are enabled. Enabled settings SHALL be invalid, with an error matching an exported sentinel, when the cookie's SameSite mode is not `default`, `lax`, `strict` or `none`, when SameSite `none` is paired with a cookie that isn't Secure, or when the token lookup isn't a comma-separated list of `header`, `query` or `form` sources with names. Disabled settings SHALL NOT be validated.
+The router SHALL check CSRF tokens only when its CSRF settings are enabled. Enabled settings SHALL be invalid, with an error matching an exported sentinel, when the cookie's SameSite mode is not `default`, `lax`, `strict` or `none`, or when SameSite `none` is paired with a cookie that isn't Secure. Disabled settings SHALL NOT be validated.
 
 #### Scenario: A state-changing request without a token
 - **WHEN** CSRF is enabled and a POST request arrives without a token or a Sec-Fetch-Site header
@@ -59,6 +75,18 @@ The router SHALL check CSRF tokens only when its CSRF settings are enabled. Enab
 #### Scenario: SameSite none without Secure
 - **WHEN** a config enables CSRF with SameSite `none` and the cookie not Secure
 - **THEN** validating it fails with an error matching the SameSite-none sentinel
+
+### Requirement: CSRF token sources and trusted origins
+
+Enabled CSRF settings SHALL be invalid, with an error matching an exported sentinel, when the token lookup isn't a comma-separated list of `header`, `query`, `form` or `param` sources with names, or when a trusted origin isn't `scheme://host[:port]` without a path, query or fragment. A `cookie` token source SHALL be refused, since the token would be checked against the cookie it came from.
+
+#### Scenario: A path parameter token lookup
+- **WHEN** a config enables CSRF with the token lookup `param:csrf`
+- **THEN** validating it succeeds
+
+#### Scenario: A malformed trusted origin
+- **WHEN** a config enables CSRF with the trusted origin `app.example.com` or `https://app.example.com/path`
+- **THEN** validating it fails with an error matching the invalid-origin sentinel under `csrf.trusted_origins`
 
 #### Scenario: A malformed token lookup
 - **WHEN** a config enables CSRF with the token lookup `cookie:_csrf`
@@ -162,11 +190,23 @@ Errors a handler returns, and the router's own (not found, method not allowed, b
 
 ### Requirement: The route reaches the request's span
 
-When a request's context carries a recording span, the router SHALL name the span after the method and matched route template, and SHALL set the span's `http.route` attribute to the template. A handler's error SHALL be recorded on the span, and a 5xx response SHALL set the span's status to error; a 4xx SHALL NOT. A request that matches no route SHALL leave the span's name alone. The router SHALL NOT start a span itself.
+When a request's context carries a recording span, the router SHALL name the span after the method and matched route template, and SHALL set the span's `http.route` attribute to the template. A handler's error SHALL be recorded on the span. A request that matches no route SHALL leave the span's name alone. The router SHALL NOT start a span itself.
 
 #### Scenario: A matched route
 - **WHEN** `GET /users/42` matches the route `/users/:id` inside a recording span
 - **THEN** the span is named `GET /users/:id` and carries `http.route=/users/:id`
+
+#### Scenario: A method not allowed
+- **WHEN** `POST /users` arrives inside a recording span and only `GET /users` is routed, so the response is 405
+- **THEN** the span's name is left alone and it carries no `http.route`
+
+#### Scenario: No span
+- **WHEN** a request arrives whose context carries no span
+- **THEN** it's handled as usual and no span is created
+
+### Requirement: The span's status follows the response
+
+When a request's context carries a recording span and the chain returns an error, a 5xx response SHALL set the span's status to error; a 4xx SHALL NOT. The status SHALL be the one the client receives: the status already sent when the response was committed before the error, otherwise the status the error renders with.
 
 #### Scenario: A failing handler
 - **WHEN** a handler returns an error that renders as a 500 inside a recording span
@@ -176,13 +216,13 @@ When a request's context carries a recording span, the router SHALL name the spa
 - **WHEN** a handler returns an HTTP error with status 404 inside a recording span
 - **THEN** the span records the error and its status isn't error
 
-#### Scenario: A method not allowed
-- **WHEN** `POST /users` arrives inside a recording span and only `GET /users` is routed, so the response is 405
-- **THEN** the span's name is left alone and it carries no `http.route`
+#### Scenario: A problem with its own status
+- **WHEN** a handler returns an error that renders as a problem with status 404 but carries no status code of its own, inside a recording span
+- **THEN** the response is 404, and the span records the error and its status isn't error
 
-#### Scenario: No span
-- **WHEN** a request arrives whose context carries no span
-- **THEN** it's handled as usual and no span is created
+#### Scenario: An error after the response was sent
+- **WHEN** a handler writes a 200 response and then returns an error, inside a recording span
+- **THEN** the span records the error and its status isn't error
 
 ### Requirement: The client IP is the remote address
 
@@ -202,4 +242,4 @@ A router SHALL be buildable without fx from a config, handlers and an optional n
 
 #### Scenario: An invalid config handed to the Provider
 - **WHEN** the Provider is handed a config with a negative body limit
-- **THEN** it fails with an error matching the negative-value sentinel
+- **THEN** it fails with a rule violation under `body_limit`

@@ -20,7 +20,7 @@ One Config per server, holding the server's settings beside the router's. config
 | cors.max_age | int | How long, in seconds, a client may cache a preflight's answer. Zero sends no Access-Control-Max-Age. |
 | csrf.enabled | bool | Installs the CSRF middleware. Disabled settings aren't validated. |
 | csrf.token_length | uint8 | The length of a generated token. Zero means 32. |
-| csrf.token_lookup | string | Where a request's token is read from: comma-separated source:name entries, with source header, query or form; a header entry may add :prefix to cut. Empty means header:X-CSRF-Token. |
+| csrf.token_lookup | string | Where a request's token is read from: comma-separated source:name entries, with source header, query, form or param (a path parameter); a header entry may add :prefix to cut. Empty means header:X-CSRF-Token. A cookie source is refused: the token would be checked against the cookie it came from, so the check would always pass. |
 | csrf.context_key | string | The key a handler reads the request's token under, to render it into a form. Empty means csrf. |
 | csrf.cookie_name | string | The cookie holding the token. Empty means _csrf. |
 | csrf.cookie_domain | string | The cookie's Domain attribute. Empty sends none. |
@@ -31,7 +31,7 @@ One Config per server, holding the server's settings beside the router's. config
 | csrf.cookie_same_site | string | The cookie's SameSite mode: default, lax, strict or none. Empty means default. |
 | csrf.trusted_origins | []string | Origins, each scheme://host[:port], whose cross-site requests pass without a token when they carry a Sec-Fetch-Site header. |
 
-A negative body_limit or context_timeout fails validation with ErrNegativeValue under its key. Enabled CORS settings with no origin fail with ErrCORSNoOrigins, and ones allowing * with credentials with ErrCORSWildcardCredentials, both under cors.allow_origins. Enabled CSRF settings fail with ErrCSRFInvalidSameSite for an unknown cookie_same_site, ErrCSRFSameSiteNoneRequiresSecure for none without cookie_secure, and ErrCSRFInvalidTokenLookup for a malformed token_lookup. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
+A negative body_limit or context_timeout fails its validate tag under its key, reported with the server's host and port problems. The checks below run once those pass. Enabled CORS settings with no origin fail with ErrCORSNoOrigins, ones allowing * with credentials with ErrCORSWildcardCredentials, and an origin that isn't scheme://host[:port] with ErrInvalidOrigin, all under cors.allow_origins. Enabled CSRF settings fail with ErrCSRFInvalidSameSite for an unknown cookie_same_site, ErrCSRFSameSiteNoneRequiresSecure for none without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed token_lookup, and ErrInvalidOrigin for a malformed trusted origin. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
 
 **Keep context_timeout below write_timeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising context_timeout past write_timeout lets net/http cut a response the handler is still writing; validation doesn't couple the two, since streaming handlers extend their own deadlines.
 
@@ -51,19 +51,19 @@ A negative body_limit or context_timeout fails validation with ErrNegativeValue 
 | NewProvider | Returns a Provider whose routers log through ProviderParams.Logger. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
-| Config.Validate | Returns the server's problems, ErrNegativeValue for a negative body_limit or context_timeout, and the CORS and CSRF settings' own, only for those enabled, each under its config key. |
+| Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
 | CORSConfig | A router's cross-origin settings, used only when enabled. |
-| CORSConfig.Validate | Returns ErrCORSNoOrigins or ErrCORSWildcardCredentials under allow_origins, checking the settings as if enabled. |
+| CORSConfig.Validate | Returns ErrCORSNoOrigins, ErrCORSWildcardCredentials or ErrInvalidOrigin under allow_origins, checking the settings as if enabled. |
 | CSRFConfig | A router's CSRF settings, used only when enabled. |
-| CSRFConfig.Validate | Returns ErrCSRFInvalidSameSite, ErrCSRFSameSiteNoneRequiresSecure and ErrCSRFInvalidTokenLookup, joined, each under its key, checking the settings as if enabled. |
+| CSRFConfig.Validate | Returns ErrCSRFInvalidSameSite, ErrCSRFSameSiteNoneRequiresSecure, ErrCSRFInvalidTokenLookup and ErrInvalidOrigin, joined, each under its key, checking the settings as if enabled. |
 | DefaultBodyLimit | 1 MiB, used when body_limit is zero. |
 | DefaultContextTimeout | 2.5s, used when context_timeout is zero. |
-| ErrNegativeValue | A negative body_limit or context_timeout. Carried under the field's key. |
 | ErrCORSNoOrigins | Enabled CORS settings allowing no origin. |
 | ErrCORSWildcardCredentials | Enabled CORS settings allowing the * origin with credentials, which Echo refuses. |
+| ErrInvalidOrigin | An origin in enabled CORS or CSRF settings without a scheme or host, or with a path, query or fragment, which Echo refuses. Carries the origin. |
 | ErrCSRFInvalidSameSite | Enabled CSRF settings with a cookie_same_site other than default, lax, strict or none. Carries the value. |
 | ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
-| ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query or form sources with names. Carries the entry. |
+| ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |
 | ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
 | ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 
@@ -152,7 +152,7 @@ enabled = true
 allow_origins = ["https://app.example.com"]
 ```
 
-otelhttp starts the span and the router names it, so a request to /users/42 shows up as GET /users/:id with http.route set. A 5xx sets the span's status to error; a 4xx records the error without it.
+otelhttp starts the span and the router names it, so a request to /users/42 shows up as GET /users/:id with http.route set. A 5xx sets the span's status to error; a 4xx records the error without it. The status is the one the client gets: a response already sent stays at its status whatever the handler returns afterwards.
 
 #### Handlers
 

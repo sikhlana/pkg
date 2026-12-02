@@ -3,15 +3,17 @@ package httprouter
 import "errors"
 
 var (
-	// ErrNegativeValue reports a negative body_limit or context_timeout. The error carries the field's key.
-	ErrNegativeValue = errors.New("value must not be negative")
-
 	// ErrCORSNoOrigins reports enabled CORS settings that allow no origin. The error carries the allow_origins key.
 	ErrCORSNoOrigins = errors.New("cors needs at least one allowed origin")
 
 	// ErrCORSWildcardCredentials reports enabled CORS settings that allow the "*" origin with credentials, which Echo
 	// refuses as insecure. The error carries the allow_origins key.
 	ErrCORSWildcardCredentials = errors.New(`cors can't allow the "*" origin with credentials`)
+
+	// ErrInvalidOrigin reports an origin in enabled CORS or CSRF settings that isn't "scheme://host[:port]": the
+	// scheme or host is missing, or it has a path, query or fragment. Echo refuses such an origin. The error carries the
+	// allow_origins or trusted_origins key and the origin.
+	ErrInvalidOrigin = errors.New("invalid origin")
 
 	// ErrCSRFInvalidSameSite reports enabled CSRF settings whose cookie_same_site isn't default, lax, strict or none.
 	// The error carries the key and the value.
@@ -22,7 +24,8 @@ var (
 	ErrCSRFSameSiteNoneRequiresSecure = errors.New(`csrf cookie samesite mode "none" requires a secure cookie`)
 
 	// ErrCSRFInvalidTokenLookup reports enabled CSRF settings whose token_lookup isn't a comma-separated list of
-	// header, query or form sources, each with a name. The error carries the key and the offending entry.
+	// header, query, form or param sources, each with a name. A cookie source is refused, since the token would be
+	// checked against the cookie it came from. The error carries the key and the offending entry.
 	ErrCSRFInvalidTokenLookup = errors.New("invalid csrf token lookup")
 
 	// ErrRouteRegistration is returned by a Provider when a handler panics while registering its routes, as Echo does

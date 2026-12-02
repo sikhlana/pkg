@@ -57,7 +57,7 @@ The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't cha
   - it uses `trace.SpanFromContext`;
   - when a route matched, it names the span `<METHOD> <route template>` and sets semconv's `http.route`. A route counts as matched only when `c.RouteInfo().Name` is neither `echo.NotFoundRouteName` nor `echo.MethodNotAllowedRouteName` and `c.RouteInfo().Method` isn't `echo.RouteNotFound`, never by `c.Path()` (Decision 8, review Finding D);
   - it records the chain's error;
-  - it sets the span's status to error for a 5xx, taking the status from `echo.HTTPStatusCoder` or 500, and leaves the status alone for a 4xx;
+  - it sets the span's status to error for a 5xx, taking the status the client gets (a committed response's, else what the error handler renders: `*echo.ProblemError`, `ProblemErrorer`, `echo.HTTPStatusCoder`, else 500), and leaves the status alone for a 4xx (amended by code review Finding 2, task 7.2);
   - it logs a `*middleware.PanicStackError` at Error with its stack, through the named logger with the request's context;
   - it starts no span.
 
@@ -160,8 +160,18 @@ The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't cha
   Done when each command exits 0.
 - [x] 6.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix it and repeat 6.1 and 6.2. Done when the sweep prints a passing line for every module.
 
+## 7. Code review fixes
+
+- [x] 7.1 Malformed origins fail validation: `ErrInvalidOrigin` from `CORSConfig.Validate` (allow_origins) and `CSRFConfig.Validate` (trusted_origins). Tests: `TestConfigRejectsMalformedOrigins` (`app.example.com` and `https://app.example.com/path`, both blocks), `TestConfigAcceptsWellFormedOrigins` (`https://app.example.com`, `http://localhost:8080`), and `TestConfigIgnoresDisabledBlocks` with bad origins in disabled blocks.
+- [x] 7.2 The span's status follows the response: committed status, else the error handler's precedence. Tests: `TestSpanTakesTheStatusFromAProblemErrorer` (a ProblemErrorer-only 404 leaves the status unset) and `TestSpanKeepsACommittedStatus` (an error after a written 200 leaves it unset).
+- [x] 7.3 `param:` token lookups are accepted; `cookie:` stays refused, with the reason documented. Tests: `TestConfigAcceptsValidCSRF` with `param:csrf`, and the `cookie source` case of `TestConfigValidatesEnabledCSRF`.
+- [x] 7.4 `body_limit` and `context_timeout` move to `gte=0` tags and `ErrNegativeValue` is removed. Tests: `TestConfigReportsTagProblemsTogether` (`port = 70000` with `body_limit = -1` reports both), `TestConfigRejectsNegativeLimits`, `TestConfigReportsServerAndRouterProblemsTogether` and `TestProviderRejectsAnInvalidConfig` reworked.
+- [x] 7.5 docs/http.md links this change's design.md, with a follow-up to repoint it on archive. No test: a docs link.
+- [x] 7.6 The constitution defines the tag form with an action and an instance name, `<module>:<purpose>::<action>:<name>`. No test: a constitution rule; httpserver's private tags checked first.
+
 ## Workflow follow-up
 
 - Open the pull request as a draft, titled `feat(httprouter): add httprouter on echo v5`. Mark it ready once CI is green and Saif says so.
 - After merge, check that `http/httprouter/v0.1.0` was published.
+- On archive, repoint docs/http.md's add-httprouter link at the archived path.
 - Archive the change, recording deviations and review fixes in design.md and rolling the flagged rationale into `docs/http.md`.

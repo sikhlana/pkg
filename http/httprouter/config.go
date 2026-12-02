@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -30,11 +31,11 @@ type Config struct {
 	httpserver.Config `mapstructure:",squash"`
 
 	// BodyLimit bounds a request body, in bytes; a larger one is rejected with a 413. Zero means DefaultBodyLimit.
-	BodyLimit int64 `mapstructure:"body_limit"`
+	BodyLimit int64 `mapstructure:"body_limit" validate:"gte=0"`
 
 	// ContextTimeout ends each request's context after it, and a handler that fails because of it renders a 503. Zero
 	// means DefaultContextTimeout. Keep it below the server's write timeout, after which net/http cuts the response.
-	ContextTimeout time.Duration `mapstructure:"context_timeout"`
+	ContextTimeout time.Duration `mapstructure:"context_timeout" validate:"gte=0"`
 
 	// CORS handles cross-origin requests when enabled. Disabled settings aren't validated.
 	CORS CORSConfig `mapstructure:"cors" validate:"-"`
@@ -79,8 +80,8 @@ type CSRFConfig struct {
 	TokenLength uint8 `mapstructure:"token_length"`
 
 	// TokenLookup says where a request's token is read from: comma-separated "<source>:<name>" entries, with source
-	// header, query or form, and a header entry optionally followed by ":<prefix>" to cut. Empty means
-	// "header:X-CSRF-Token".
+	// header, query, form or param, and a header entry optionally followed by ":<prefix>" to cut. Empty means
+	// "header:X-CSRF-Token". A cookie source is refused: the token would be checked against the cookie it came from.
 	TokenLookup string `mapstructure:"token_lookup"`
 
 	// ContextKey is the key a handler reads the request's token under, for rendering it into a form. Empty means
@@ -113,19 +114,12 @@ type CSRFConfig struct {
 	TrustedOrigins []string `mapstructure:"trusted_origins"`
 }
 
-// Validate returns every problem with the Config, joined, each under its config key: the server's, as httpserver
-// defines them; ErrNegativeValue for a negative body_limit or context_timeout; and the CORS and CSRF settings' own,
-// only for those enabled.
+// Validate returns the problems the validate tags can't express, joined, each under its config key: the server's, as
+// httpserver defines them, and the CORS and CSRF settings' own, only for those enabled. configvalidator calls it only
+// once every tag passed, a negative body_limit or context_timeout and the server's host and port among them, so those
+// are reported first and these checks after they're fixed.
 func (c Config) Validate() error {
 	errs := []error{configvalidator.ValidateField(&c, &c.Config)}
-
-	if c.BodyLimit < 0 {
-		errs = append(errs, &configvalidator.Error{Key: "body_limit", Err: ErrNegativeValue})
-	}
-
-	if c.ContextTimeout < 0 {
-		errs = append(errs, &configvalidator.Error{Key: "context_timeout", Err: ErrNegativeValue})
-	}
 
 	// Only here, since the fields' validate:"-" keeps disabled settings out of the tag pass too.
 	if c.CORS.Enabled {
@@ -149,18 +143,26 @@ func (c Config) contextTimeout() time.Duration {
 	return cmp.Or(c.ContextTimeout, DefaultContextTimeout)
 }
 
-// Validate returns ErrCORSNoOrigins when no origin is allowed, and ErrCORSWildcardCredentials when "*" is allowed
-// with credentials, each under allow_origins. It checks the settings as if they were enabled; Config.Validate calls
-// it only when they are.
+// Validate returns ErrCORSNoOrigins when no origin is allowed, ErrCORSWildcardCredentials when "*" is allowed with
+// credentials, and ErrInvalidOrigin for the first other origin that isn't "scheme://host[:port]", each under
+// allow_origins. It checks the settings as if they were enabled; Config.Validate calls it only when they are.
 func (c CORSConfig) Validate() error {
+	var err error
+
 	switch {
 	case len(c.AllowOrigins) == 0:
-		return &configvalidator.Error{Key: "allow_origins", Err: ErrCORSNoOrigins}
+		err = ErrCORSNoOrigins
 	case c.AllowCredentials && slices.Contains(c.AllowOrigins, "*"):
-		return &configvalidator.Error{Key: "allow_origins", Err: ErrCORSWildcardCredentials}
+		err = ErrCORSWildcardCredentials
 	default:
-		return nil
+		err = checkOrigins(c.AllowOrigins)
 	}
+
+	if err != nil {
+		return &configvalidator.Error{Key: "allow_origins", Err: err}
+	}
+
+	return nil
 }
 
 // echoConfig returns the settings as Echo's CORS middleware takes them.
@@ -176,8 +178,8 @@ func (c CORSConfig) echoConfig() middleware.CORSConfig {
 }
 
 // Validate returns every problem with the settings, joined: ErrCSRFInvalidSameSite for an unknown cookie_same_site,
-// ErrCSRFSameSiteNoneRequiresSecure for "none" without cookie_secure, and ErrCSRFInvalidTokenLookup for a malformed
-// token_lookup. It checks the settings as if they were enabled; Config.Validate calls it only when they are.
+// ErrCSRFSameSiteNoneRequiresSecure for "none" without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed
+// token_lookup, and ErrInvalidOrigin for the first trusted origin that isn't "scheme://host[:port]". It checks the settings as if they were enabled; Config.Validate calls it only when they are.
 func (c CSRFConfig) Validate() error {
 	var errs []error
 
@@ -196,6 +198,10 @@ func (c CSRFConfig) Validate() error {
 		if err := checkTokenLookup(c.TokenLookup); err != nil {
 			errs = append(errs, &configvalidator.Error{Key: "token_lookup", Err: err})
 		}
+	}
+
+	if err := checkOrigins(c.TrustedOrigins); err != nil {
+		errs = append(errs, &configvalidator.Error{Key: "trusted_origins", Err: err})
 	}
 
 	return errors.Join(errs...)
@@ -237,9 +243,28 @@ func sameSiteMode(s string) (http.SameSite, bool) {
 	}
 }
 
+// checkOrigins returns ErrInvalidOrigin, naming the origin, for the first of origins other than "*" that Echo would
+// refuse: one without a scheme or host, or with a path, query or fragment.
+func checkOrigins(origins []string) error {
+	for _, o := range origins {
+		if o == "*" {
+			continue
+		}
+
+		u, err := url.Parse(o)
+
+		if err != nil || u.Scheme == "" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("%w: %q", ErrInvalidOrigin, o)
+		}
+	}
+
+	return nil
+}
+
 // checkTokenLookup returns ErrCSRFInvalidTokenLookup, naming the entry, for the first entry of lookup that isn't
-// "<source>:<name>" with source header, query or form and a non-empty name. Only a header entry may add a third,
-// ":<prefix>" part.
+// "<source>:<name>" with source header, query, form or param and a non-empty name. Only a header entry may add a
+// third, ":<prefix>" part. Echo also reads a cookie source, which is refused here: the token would come from the very
+// cookie it's checked against, so the double-submit check would always pass.
 func checkTokenLookup(lookup string) error {
 	for entry := range strings.SplitSeq(lookup, ",") {
 		parts := strings.SplitN(entry, ":", 3)
@@ -249,7 +274,7 @@ func checkTokenLookup(lookup string) error {
 		if valid {
 			switch parts[0] {
 			case "header":
-			case "query", "form":
+			case "query", "form", "param":
 				valid = len(parts) == 2
 			default:
 				valid = false

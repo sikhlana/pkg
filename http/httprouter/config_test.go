@@ -61,16 +61,32 @@ func TestConfigZeroValuesUseDefaults(t *testing.T) {
 func TestConfigReportsServerAndRouterProblemsTogether(t *testing.T) {
 	t.Parallel()
 
-	cfg := httprouter.Config{ShutdownTimeout: -1, BodyLimit: -1, ContextTimeout: -1}
+	cfg := plain()
+	cfg.ShutdownTimeout = -1
+	cfg.CORS = httprouter.CORSConfig{Enabled: true}
 
 	err := configvalidator.Validate(&cfg)
 	require.ErrorIs(t, err, httpserver.ErrNegativeTimeout)
-	require.ErrorIs(t, err, httprouter.ErrNegativeValue)
+	require.ErrorIs(t, err, httprouter.ErrCORSNoOrigins)
 
 	assert.Equal(t, map[string]error{
-		"shutdown_timeout": httpserver.ErrNegativeTimeout,
-		"body_limit":       httprouter.ErrNegativeValue,
-		"context_timeout":  httprouter.ErrNegativeValue,
+		"shutdown_timeout":   httpserver.ErrNegativeTimeout,
+		"cors.allow_origins": httprouter.ErrCORSNoOrigins,
+	}, byKey(t, err))
+}
+
+func TestConfigRejectsNegativeLimits(t *testing.T) {
+	t.Parallel()
+
+	cfg := plain()
+	cfg.BodyLimit = -1
+	cfg.ContextTimeout = -1
+
+	err := configvalidator.Validate(&cfg)
+
+	assert.Equal(t, map[string]error{
+		"body_limit":      &configvalidator.RuleError{Tag: "gte", Param: "0"},
+		"context_timeout": &configvalidator.RuleError{Tag: "gte", Param: "0"},
 	}, byKey(t, err))
 }
 
@@ -204,7 +220,7 @@ func TestConfigAcceptsValidCSRF(t *testing.T) {
 		Enabled:        true,
 		CookieSameSite: "none",
 		CookieSecure:   true,
-		TokenLookup:    "header:Authorization:Bearer ,query:csrf,form:_csrf",
+		TokenLookup:    "header:Authorization:Bearer ,query:csrf,form:_csrf,param:csrf",
 	}
 
 	require.NoError(t, configvalidator.Validate(&cfg))
@@ -214,8 +230,13 @@ func TestConfigIgnoresDisabledBlocks(t *testing.T) {
 	t.Parallel()
 
 	cfg := plain()
-	cfg.CORS = httprouter.CORSConfig{AllowOrigins: []string{"*"}, AllowCredentials: true, MaxAge: -1}
-	cfg.CSRF = httprouter.CSRFConfig{CookieSameSite: "none", TokenLookup: "cookie:_csrf", CookieMaxAge: -1}
+	cfg.CORS = httprouter.CORSConfig{AllowOrigins: []string{"*", "app.example.com"}, AllowCredentials: true, MaxAge: -1}
+	cfg.CSRF = httprouter.CSRFConfig{
+		CookieSameSite: "none",
+		TokenLookup:    "cookie:_csrf",
+		CookieMaxAge:   -1,
+		TrustedOrigins: []string{"https://app.example.com/path"},
+	}
 
 	require.NoError(t, configvalidator.Validate(&cfg))
 
@@ -235,9 +256,9 @@ func byKey(t *testing.T, err error) map[string]error {
 
 	sentinels := []error{
 		httpserver.ErrNegativeTimeout,
-		httprouter.ErrNegativeValue,
 		httprouter.ErrCORSNoOrigins,
 		httprouter.ErrCORSWildcardCredentials,
+		httprouter.ErrInvalidOrigin,
 		httprouter.ErrCSRFInvalidSameSite,
 		httprouter.ErrCSRFSameSiteNoneRequiresSecure,
 		httprouter.ErrCSRFInvalidTokenLookup,
@@ -270,4 +291,69 @@ func preflight(t *testing.T, target, origin string) *http.Request {
 	req.Header.Set(echo.HeaderAccessControlRequestMethod, http.MethodPost)
 
 	return req
+}
+
+func TestConfigRejectsMalformedOrigins(t *testing.T) {
+	t.Parallel()
+
+	for _, origin := range []string{"app.example.com", "https://app.example.com/path"} {
+		t.Run("cors "+origin, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := plain()
+			cfg.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{origin}}
+
+			err := configvalidator.Validate(&cfg)
+			require.ErrorIs(t, err, httprouter.ErrInvalidOrigin)
+			assert.Equal(t, map[string]error{"cors.allow_origins": httprouter.ErrInvalidOrigin}, byKey(t, err))
+		})
+
+		t.Run("csrf "+origin, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := plain()
+			cfg.CSRF = httprouter.CSRFConfig{Enabled: true, TrustedOrigins: []string{origin}}
+
+			err := configvalidator.Validate(&cfg)
+			require.ErrorIs(t, err, httprouter.ErrInvalidOrigin)
+			assert.Equal(t, map[string]error{"csrf.trusted_origins": httprouter.ErrInvalidOrigin}, byKey(t, err))
+		})
+	}
+}
+
+func TestConfigAcceptsWellFormedOrigins(t *testing.T) {
+	t.Parallel()
+
+	origins := []string{"https://app.example.com", "http://localhost:8080"}
+
+	cfg := plain()
+	cfg.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: origins}
+	cfg.CSRF = httprouter.CSRFConfig{Enabled: true, TrustedOrigins: origins}
+
+	require.NoError(t, configvalidator.Validate(&cfg))
+
+	router(t, cfg)
+}
+
+func TestConfigReportsTagProblemsTogether(t *testing.T) {
+	t.Parallel()
+
+	cfg := plain()
+	cfg.Port = 70000
+	cfg.BodyLimit = -1
+	cfg.CORS = httprouter.CORSConfig{Enabled: true}
+
+	keys := make([]string, 0, 2)
+
+	violations, ok := errors.AsType[configvalidator.Errors](configvalidator.Validate(&cfg))
+	require.True(t, ok)
+
+	for _, v := range violations {
+		e, isError := errors.AsType[*configvalidator.Error](v)
+		require.True(t, isError)
+
+		keys = append(keys, e.Key)
+	}
+
+	assert.ElementsMatch(t, []string{"port", "body_limit"}, keys)
 }

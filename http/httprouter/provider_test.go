@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sikhlana/pkg/config/configvalidator"
 	"github.com/sikhlana/pkg/http/httprouter"
 )
 
@@ -46,7 +47,11 @@ func TestProviderRejectsAnInvalidConfig(t *testing.T) {
 	cfg.BodyLimit = -1
 
 	_, err := httprouter.NewProvider(httprouter.ProviderParams{})(cfg, nil)
-	require.ErrorIs(t, err, httprouter.ErrNegativeValue)
+
+	rule, ok := errors.AsType[*configvalidator.RuleError](err)
+	require.True(t, ok, "not a rule violation: %v", err)
+	assert.Equal(t, "gte", rule.Tag)
+	assert.Contains(t, err.Error(), "body_limit")
 }
 
 func TestProviderRemovesATrailingSlash(t *testing.T) {

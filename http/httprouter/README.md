@@ -1,0 +1,231 @@
+# http/httprouter
+
+Routes HTTP for an fx app's servers on [Echo v5](https://echo.labstack.com). One call declares an [http/httpserver](../httpserver/README.md) server, its router settings and the handlers that mount its routes; every router gets the same request handling, renders errors as RFC 9457 problem details and names the request's trace span after the matched route.
+
+## Configuration
+
+One Config per server, holding the server's settings beside the router's. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them. See [http/httpserver](../httpserver/README.md#configuration). |
+| body_limit | int64 | Bounds a request body, in bytes; a larger one is rejected with a 413. Zero means 1 MiB. |
+| context_timeout | duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
+| cors.enabled | bool | Installs the CORS middleware. Disabled settings aren't validated, so they can be staged. |
+| cors.allow_origins | []string | The origins allowed, each scheme://host[:port] and matched exactly, ignoring case, or * for any. At least one is required. |
+| cors.allow_methods | []string | The methods a preflight allows. Empty means the route's own methods, or GET, HEAD, PUT, PATCH, POST and DELETE. |
+| cors.allow_headers | []string | The request headers a preflight allows. Empty echoes the headers the preflight asks for. |
+| cors.allow_credentials | bool | Lets requests carry credentials. Can't be paired with the * origin. |
+| cors.expose_headers | []string | The response headers a client may read. |
+| cors.max_age | int | How long, in seconds, a client may cache a preflight's answer. Zero sends no Access-Control-Max-Age. |
+| csrf.enabled | bool | Installs the CSRF middleware. Disabled settings aren't validated. |
+| csrf.token_length | uint8 | The length of a generated token. Zero means 32. |
+| csrf.token_lookup | string | Where a request's token is read from: comma-separated source:name entries, with source header, query, form or param (a path parameter); a header entry may add :prefix to cut. Empty means header:X-CSRF-Token. A cookie source is refused: the token would be checked against the cookie it came from, so the check would always pass. |
+| csrf.context_key | string | The key a handler reads the request's token under, to render it into a form. Empty means csrf. |
+| csrf.cookie_name | string | The cookie holding the token. Empty means _csrf. |
+| csrf.cookie_domain | string | The cookie's Domain attribute. Empty sends none. |
+| csrf.cookie_path | string | The cookie's Path attribute. Empty sends none. |
+| csrf.cookie_max_age | int | The cookie's lifetime in seconds. Zero means 86400. |
+| csrf.cookie_secure | bool | Marks the cookie Secure. Required with cookie_same_site none. |
+| csrf.cookie_http_only | bool | Marks the cookie HttpOnly. |
+| csrf.cookie_same_site | string | The cookie's SameSite mode: default, lax, strict or none. Empty means default. |
+| csrf.trusted_origins | []string | Origins, each scheme://host[:port] and never *, whose cross-site requests pass without a token when they carry a Sec-Fetch-Site header. |
+
+A negative body_limit or context_timeout fails its validate tag under its key, reported with the server's host and port problems. The checks below run once those pass. Enabled CORS settings with no origin fail with ErrCORSNoOrigins, ones allowing * with credentials with ErrCORSWildcardCredentials, and an origin that isn't scheme://host[:port] with ErrInvalidOrigin, all under cors.allow_origins. Enabled CSRF settings fail with ErrCSRFInvalidSameSite for an unknown cookie_same_site, ErrCSRFSameSiteNoneRequiresSecure for none without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed token_lookup, and ErrInvalidOrigin for a malformed trusted origin. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
+
+**Keep context_timeout below write_timeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising context_timeout past write_timeout lets net/http cut a response the handler is still writing; validation doesn't couple the two, since streaming handlers extend their own deadlines.
+
+## Exported Members
+
+| Name | Description |
+|------|-------------|
+| Module | Provides the Provider, over the app's *slog.Logger when it has one. List it beside httpserver.Module. |
+| ProvideServer | Provides the httpserver server under a name, serving a router built from the Config a constructor returns and the Handlers the handler constructors return. The server runs, takes middleware and is injected through httpserver under the same name, and is built only when something injects it. The Config and Handlers are built for that server alone; a handler constructor listed for two servers builds one for each, and one returning a nil Handler leaves it out. An invalid name fails startup with ErrInvalidName, a name httpserver.ProvideServer also provides fails it, and so does a constructor whose result isn't a Handler. Every failure to build the router names the server. Takes no fx annotations. |
+| Handler | Mounts its routes on a router: Register(g *echo.Group). |
+| Handler.Register | Registers the handler's routes on a group of its own, with no prefix. Middleware added with g.Use runs only on routes registered on g afterwards. |
+| Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
+| Option | A per-build setting of a Provider. |
+| WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
+| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger. |
+| Config | A router's operator settings, its server's among them. |
+| Config.Config | The server's httpserver.Config, squashed into the router's block. |
+| Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
+| CORSConfig | A router's cross-origin settings, used only when enabled. |
+| CORSConfig.Validate | Returns ErrCORSNoOrigins, ErrCORSWildcardCredentials or ErrInvalidOrigin under allow_origins, checking the settings as if enabled. |
+| CSRFConfig | A router's CSRF settings, used only when enabled. |
+| CSRFConfig.Validate | Returns ErrCSRFInvalidSameSite, ErrCSRFSameSiteNoneRequiresSecure, ErrCSRFInvalidTokenLookup and ErrInvalidOrigin, joined, each under its key, checking the settings as if enabled. |
+| DefaultBodyLimit | 1 MiB, used when body_limit is zero. |
+| DefaultContextTimeout | 2.5s, used when context_timeout is zero. |
+| ErrCORSNoOrigins | Enabled CORS settings allowing no origin. |
+| ErrCORSWildcardCredentials | Enabled CORS settings allowing the * origin with credentials, which Echo refuses. |
+| ErrInvalidOrigin | An origin in enabled CORS or CSRF settings without a scheme or host, or with a path, query or fragment, which Echo refuses. CORS also allows *; a CSRF trusted origin can't be *. Carries the origin. |
+| ErrCSRFInvalidSameSite | Enabled CSRF settings with a cookie_same_site other than default, lax, strict or none. Carries the value. |
+| ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
+| ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |
+| ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
+| ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+
+## Usage
+
+Every router handles requests the same way, whatever its handlers:
+
+1. A trailing slash is removed before routing, so GET /users/ reaches GET /users.
+2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it.
+3. A panic is recovered, logged with its stack and rendered as a 500; http.ErrAbortHandler still aborts the response.
+4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
+5. The body limit, then the context timeout, then the route's own middleware and handler.
+
+Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() is the remote address's host, trusting no forwarding header.
+
+### Standalone
+
+Build a router through a Provider and serve it with anything that takes an `http.Handler`:
+
+```go
+type pingHandler struct{}
+
+func (pingHandler) Register(g *echo.Group) {
+	g.GET("/ping", func(c *echo.Context) error {
+		return c.String(http.StatusOK, "pong")
+	})
+}
+
+p := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger})
+
+e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
+if err != nil {
+	return err
+}
+
+srv := httptest.NewServer(e)
+defer srv.Close()
+```
+
+### With fx
+
+`ProvideServer` declares a server, its config and its routes in one place. The server is httpserver's: list `httpserver.ProvideRunner` in the commands that serve it, and wire otelhttp, auth and other middleware that wraps the whole router through `httpserver.ProvideMiddleware`:
+
+```go
+package api
+
+// Config is the API's operator settings.
+type Config struct {
+	Router httprouter.Config `mapstructure:"router"`
+}
+
+var Module = fx.Module("api",
+	httprouter.ProvideServer("api",
+		func(c Config) httprouter.Config { return c.Router },
+		NewUsersHandler,
+		NewDebugHandler,
+	),
+	httpserver.ProvideMiddleware("api", func(tp trace.TracerProvider, prop propagation.TextMapPropagator) httpserver.Middleware {
+		wrap := otelhttp.NewMiddleware("api", otelhttp.WithTracerProvider(tp), otelhttp.WithPropagators(prop))
+
+		return httpserver.Ordered(-900, httpserver.MiddlewareFunc(
+			func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				wrap(next).ServeHTTP(w, r)
+			},
+		))
+	}),
+)
+```
+
+```go
+app := kernel.New(kernel.Options{
+	// ...
+	Shared: fx.Options(httpserver.Module, httprouter.Module, api.Module),
+})
+
+cmd.AddCommand(app.Command("serve", "Serve the API", httpserver.ProvideRunner("api")))
+```
+
+```toml
+[api.router]
+port = 8080
+body_limit = 10485760
+
+[api.router.cors]
+enabled = true
+allow_origins = ["https://app.example.com"]
+```
+
+otelhttp starts the span and the router names it, so a request to /users/42 shows up as GET /users/:id with http.route set. A 5xx sets the span's status to error; a 4xx records the error without it. The status is the one the client gets: a response already sent stays at its status whatever the handler returns afterwards.
+
+#### Handlers
+
+Each handler registers on a group of its own, with no prefix. Middleware it adds with `g.Use` runs only on the routes it registers on that group afterwards, never on another handler's routes or on unknown paths, so call `Use` before adding the routes it should cover. A handler can't change the server's middleware stack, error rendering or client IP. Return `echo.NewHTTPError` or an `*echo.ProblemError` for a failure the client should see:
+
+```go
+type UsersHandler struct {
+	store *Store
+	auth  echo.MiddlewareFunc
+}
+
+func NewUsersHandler(store *Store, auth *Auth) *UsersHandler {
+	return &UsersHandler{store: store, auth: auth.Middleware()}
+}
+
+func (h *UsersHandler) Register(g *echo.Group) {
+	v1 := g.Group("/v1")
+	v1.Use(h.auth)
+
+	v1.GET("/users/:id", h.get)
+}
+
+func (h *UsersHandler) get(c *echo.Context) error {
+	u, err := h.store.User(c.Request().Context(), c.Param("id"))
+	if errors.Is(err, ErrNotFound) {
+		return echo.NewHTTPError(http.StatusNotFound, "no such user")
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, u)
+}
+```
+
+A constructor whose routes depend on a condition known only when the server is built returns nil to leave them out. It has to return the `Handler` interface for that, or a nil pointer:
+
+```go
+func NewDebugHandler(c Config) httprouter.Handler {
+	if !c.Debug {
+		return nil
+	}
+
+	return debugHandler{}
+}
+```
+
+Two handlers registering the same method and path fail startup with `ErrRouteRegistration`, naming the server and one of the handlers, rather than letting one silently win. A handler constructor listed for two servers builds an instance for each.
+
+Configure CORS in the router's `cors` block rather than with Echo's CORS middleware on a handler's group: group middleware doesn't run on unmatched paths, so a per-group CORS middleware doesn't answer preflights for paths the group doesn't route.
+
+#### Decorating the Provider
+
+Every router `ProvideServer` builds goes through the Provider, so an `fx.Decorate` of the Provider at the app's root reaches them all and can change the `*echo.Echo`, such as adding middleware to every router. Pass the build's options on, or the router loses its name on its records:
+
+```go
+fx.Decorate(func(p httprouter.Provider, m *Metrics) httprouter.Provider {
+	return func(cfg httprouter.Config, hs []httprouter.Handler, opts ...httprouter.Option) (*echo.Echo, error) {
+		e, err := p(cfg, hs, opts...)
+		if err != nil {
+			return nil, err
+		}
+
+		e.Use(m.Echo())
+
+		return e, nil
+	}
+})
+```
+
+Middleware a decoration adds runs innermost: after CORS, CSRF, the body limit and the context timeout, just before the route's own middleware, and inside the panic recovery and the span reporting, so its panics are recovered, logged and rendered like a handler's. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in `httpserver.ProvideMiddleware` instead.
+
+#### Logging
+
+A recovered panic is logged as `http handler panicked` at Error, through the app's `*slog.Logger` with the request's context, carrying the panic as `error`, the goroutine's stack as `stack`, and the server's name as `server`. The router logs nothing else per request; otelhttp's spans cover that.

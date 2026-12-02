@@ -59,3 +59,29 @@ The module checks the `Spec`'s handler before building, with the same reflection
 ## Timeouts and the TLS handshake
 
 net/http bounds each TLS handshake by the smallest of the read header, read and write timeouts, and a handshake that runs out of time is only logged at Debug. The read header timeout defaults to 5s, matching the read timeout, rather than the 1s go-modules used, so a distant client's handshake isn't cut silently; a whole request is bounded by the same 5s anyway. Timeouts can't be turned off: handlers that stream or take large uploads extend their own deadlines with `http.ResponseController`, leaving the rest of the server protected from slow clients.
+
+## httprouter is a layer over httpserver
+
+[http/httprouter/README.md](../http/httprouter/README.md) says how to declare a router server. The full discussion is in the [add-httprouter](../openspec/changes/add-httprouter/design.md) change.
+
+`httprouter.ProvideServer(name, config, handlers...)` builds the router and registers it through `httpserver.ProvideServer(name, ...)`, so the server is httpserver's in every respect but its handler: it runs through `httpserver.ProvideRunner`, takes middleware through `httpserver.ProvideMiddleware` and is injected under `httpserver.NameTag`. The constitution says a module doesn't import a sibling just to integrate with it, but httprouter isn't integrating with httpserver: sitting on it is its only job, as telemetry/trace sits on telemetry, and the constitution names that exception. The import-free shapes, a named handler the app's own httpserver constructor takes or a Provider every server's constructor calls, both put the same server in two declarations, with its name in three places.
+
+### Handlers are private to their server
+
+Each handler constructor is annotated into a private group, `group:"httprouter:handler::provided:<name>"`, which the server's constructor collects. The call is then the one place a server's routes are listed: nothing else can inject them, a typo'd server name can't contribute routes to a server that doesn't exist, and a constructor listed for two servers builds an instance for each. `ProvideServer` takes no annotations, because its variadic is the handlers and an annotation would have no single constructor to apply to; a constructor that needs a tagged dependency takes an `fx.In` struct with static tags, and the constitution names that exception too.
+
+Dig shuffles groups, so the order handlers register in is unspecified, and nothing may depend on it. Two things make that hold. `echo.New` lets a later route replace an earlier one with the same method and path, so the Provider builds Echo with a router that refuses the second, and the refusal fails startup with `ErrRouteRegistration` rather than letting dig pick the winner. And each handler registers on a group of its own, `e.Group("")`, not on the `*echo.Echo`: its `Use` reaches only the routes it adds to that group afterwards, and it can't touch `e.Use`, `e.Pre`, the error handler or the IP extractor. With go-modules' `Register(e *echo.Echo)`, one handler's `e.Use` ran on every route on the server, innermost, at a position dig chose.
+
+### Why groups don't register not-found routes
+
+Echo's `Group.Use` normally registers not-found routes for the group's prefix, so the group's middleware runs on unknown paths under it. Every handler's group has the empty prefix, so the first handler to call `Use` would claim every unknown path on the server, which handler's middleware ran would depend on dig's order, and auth on one handler's group would answer 401 for any path nobody routes. The Provider sets `NoGroupAutoRegister404Routes`, so a group's middleware runs only on the routes registered through it. An unknown path gets the router's 404 every time. That stops per-group CORS answering preflights on unmatched paths, which is why CORS is router-wide, in the Config's `cors` block.
+
+### Where decorated middleware lands
+
+A decoration of the Provider at the app's root reaches every router, as it reaches every httpserver server, and gets the `*echo.Echo` to change. Its `e.Use` runs innermost: the Provider has already installed the standard stack, and Echo appends a later `Use`, so it runs after CORS, CSRF, the body limit and the context timeout, just before the route, and inside the panic recovery and the span reporting. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in httpserver's chain instead.
+
+### Tracing is split between the two
+
+otelhttp runs as httpserver middleware, so its span covers every request, including those httpserver middleware turns away before Echo sees them. The router starts no span and needs no tracer provider: its first middleware after routing enriches whatever span the request's context carries, naming it `<METHOD> <route template>`, setting `http.route`, recording the error the rest of the chain returns, and setting the status to error for a 5xx only, as OpenTelemetry's server-span rules ask. Only Echo knows the route template, and only after routing, which is why that middleware is the first `Use`, not a `Pre`.
+
+Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so a span is never named after a route that didn't serve the request. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.

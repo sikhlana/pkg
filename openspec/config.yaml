@@ -136,7 +136,10 @@ context: |
     fx.OnStop); one that repeats what the helper sets fails startup
     with fx's error, and the godoc says so. A helper that annotates a
     value or a constructor with fixed dependencies (AsX) doesn't take
-    them: an fx.In struct with static tags covers that.
+    them: an fx.In struct with static tags covers that. Nor does a
+    helper whose variadic is constructors it provides
+    (httprouter.ProvideServer's handlers): no single constructor would
+    take them, so those constructors take an fx.In struct instead.
   - A helper that builds named instances builds each one itself,
     through the module's Provider, passing the name as an option; it
     never decorates the Provider.
@@ -145,7 +148,9 @@ context: |
     name:"<module>:<purpose>::<action>" (name:"kernelrun:runner::built",
     name:"telemetry/trace:provider::supplied"). Instance names can't
     contain ":", so such a tag can't collide with one built from an
-    instance name.
+    instance name. A private tag with both an action and an instance
+    name puts the name last: "<module>:<purpose>::<action>:<name>"
+    (group:"httprouter:handler::provided:<name>").
   - Instance names (a named server) are non-empty and limited to
     letters, digits, "-", "_" and ".", so they read cleanly in tags,
     runner names and logs. Every helper that takes one checks it, and
@@ -219,7 +224,10 @@ context: |
     ready.
   - A module doesn't import a sibling just to integrate with it. It
     exposes a value (a check func, a handler) and the consuming app
-    wires the integration.
+    wires the integration. The exception is a module that is a layer
+    over a sibling, whose only job is to sit on it (httprouter over
+    httpserver): it imports the sibling and uses its API, as
+    telemetry/trace sits on telemetry.
   - Modules take trace.TracerProvider and
     propagation.TextMapPropagator (and, later, metric.MeterProvider)
     by injection, never from OpenTelemetry's globals. Only

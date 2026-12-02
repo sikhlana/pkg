@@ -1081,9 +1081,10 @@ func TestServerResolvesTheClientIPWhileServing(t *testing.T) {
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 
+	defer resp.Body.Close()
+
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
 
 	assert.Equal(t, "203.0.113.7", string(body))
 

@@ -23,7 +23,7 @@ const (
 // every request to its remote address. A Resolver is immutable and safe for concurrent use.
 type Resolver struct {
 	trusted   []net.IPNet
-	forwarded realclientip.Strategy
+	forwarded realclientip.RightmostTrustedRangeStrategy
 }
 
 // New returns a Resolver trusting the proxies p lists. Cloudflare's ranges are copied from realclientip's list when
@@ -48,9 +48,10 @@ func New(p TrustedProxies) (Resolver, error) {
 		builtin = append(builtin, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
 	}
 
+	// The built-in ranges are literals and realclientip's own list, so a parse failure is a bug, not bad input.
 	trusted, err := realclientip.AddressesAndRangesToIPNets(builtin...)
 	if err != nil {
-		return Resolver{}, fmt.Errorf("parsing built-in ranges: %w", err)
+		panic("clientip: New: parsing built-in ranges: " + err.Error())
 	}
 
 	for i, entry := range p.Additional {
@@ -66,10 +67,13 @@ func New(p TrustedProxies) (Resolver, error) {
 		return Resolver{}, nil
 	}
 
-	return Resolver{
-		trusted:   trusted,
-		forwarded: realclientip.Must(realclientip.NewRightmostTrustedRangeStrategy(headerXForwardedFor, trusted)),
-	}, nil
+	// It fails only for a header other than X-Forwarded-For or Forwarded.
+	forwarded, err := realclientip.NewRightmostTrustedRangeStrategy(headerXForwardedFor, trusted)
+	if err != nil {
+		panic("clientip: New: building the X-Forwarded-For strategy: " + err.Error())
+	}
+
+	return Resolver{trusted: trusted, forwarded: forwarded}, nil
 }
 
 // ClientIP returns req's client IP. When req's remote address is trusted, that's the rightmost of the last 20

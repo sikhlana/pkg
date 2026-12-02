@@ -365,7 +365,7 @@ func (m rateLimit) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.H
 }
 ```
 
-Its type is Echo's `IPExtractor`, so an Echo router served by httpserver gets the client IP from `c.RealIP()` (httprouter sets it for you):
+Its type is Echo's `IPExtractor`, so an Echo router served by httpserver gets the client IP from `c.RealIP()`:
 
 ```go
 e.IPExtractor = clientip.FromRequest

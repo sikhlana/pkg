@@ -46,6 +46,8 @@ The base context still drops the serve context's cancellation, as today; the res
 
 `FromRequest` is named so that it doesn't repeat the package name (`clientip.ClientIP`), as the constitution requires. Its type is `func(*http.Request) string`, which is assignable to `echo.IPExtractor` without an adapter.
 
+`FromRequest` is treated as the package's entry point, since it's what most callers use, so `clientip.go` holds it with `NewContext` and the package doc. `New` is `Resolver`'s constructor and sits with it in `resolver.go`.
+
 ### 4. Malformed entries are tag failures
 
 `Additional`'s `dive,ip|cidr` tags report a bad entry as `trusted_proxies.additional[N]`, along with the config's other tag problems, in one pass. This follows the parked plan to move httpserver's timeout checks to tags. go-modules checked entries in a `Validate` method, which configvalidator skips when any tag fails. The validator's `ip` and `cidr` rules parse with `net.ParseIP` and `net.ParseCIDR`, as realclientip does, and both reject zones, so whatever the tags accept, `New` parses. The Provider wraps a `New` error as it wraps tlsconfig's.
@@ -98,9 +100,20 @@ Two topics carry over to `docs/client-ip.md` in this change: why the resolver is
 - [`private` trusts the whole cluster] → With `private` on, any pod or node that reaches the listener can still forge the header; the peer check only rejects callers outside the trusted ranges. The docs say so, and point at a narrower `additional` range or a NetworkPolicy where it matters.
 - [An unparseable entry just right of the real client] → Resolves to the remote address, as realclientip does, rather than skipping it. Trusted proxies append valid addresses, so this only happens with a misbehaving proxy (spec scenario "An unparseable entry where the client should be").
 - [A handler swaps in `context.Background()`] → It gets the remote address. That's documented, and matches go-modules.
+- [An X-Forwarded-For entry carries an IPv6 zone] → `Resolver.ClientIP` returns it with the zone attached, as realclientip does (`198.51.100.1%evil` behind a trusted loopback peer). A trusted proxy appends the address it saw, so this is reachable only when a trusted proxy passes the client's header through without appending, and then the client can already claim any IP. Noted, not acted on.
 
 ## Migration Plan
 
 - No operator action. Without `trusted_proxies`, every server trusts nothing and resolves to the remote address, which is what httprouter's `RealIP` already returns. An operator coming from go-modules' config adds the ingress's range (Decision 9).
 - Release order: add-configvalue's httpserver 0.3.0 is released (`http/httpserver/v0.3.0`). This change's httpserver minor release (0.4.0) builds on it. httprouter's go.mod can require it only once it's published, so httprouter's part goes in a second pull request.
 - Rollback: unset `trusted_proxies`, and the remote address comes back.
+
+## Fixes from code review
+
+Review of the httpserver part (groups 1 to 3) at `7f482f5`:
+
+- `http/httpserver/README.md` said httprouter sets Echo's `IPExtractor`, but that wiring is group 4, a separate pull request after httpserver 0.4.0 publishes. The claim is dropped; task 4.4 adds httprouter's wording when it lands.
+- `clientip.New` returned an error for parsing the built-in ranges, which can't fail (literals plus `ranges.Cloudflare`), and used `realclientip.Must`, which can't panic (the header is fixed and the ranges are non-empty there) and whose panic text lacks the package-and-function prefix. Both are now invariant panics prefixed `clientip: New: `, and only `Additional` entries return errors (`ErrInvalidTrustedProxy`). The resolver keeps the concrete `RightmostTrustedRangeStrategy` rather than the `Strategy` interface. The unreachable paths have no tests.
+- `TestServerResolvesTheClientIPWhileServing` closed the response body only after a successful read, so a failed read leaked the connection. It now defers the close straight after `Do`, as `fetch` in `helpers_test.go` does.
+- An IPv6 zone on an `X-Forwarded-For` entry survives resolution: recorded in Risks / Trade-offs, noted, not acted on.
+- `FromRequest` is the package's entry point, so it stays in `clientip.go` while `New` stays with `Resolver`: recorded under Decision 3.

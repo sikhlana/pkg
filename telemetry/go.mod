@@ -5,7 +5,8 @@ go 1.27
 require (
 	github.com/go-logr/logr v1.4.4
 	github.com/sikhlana/pkg/config/configvalidator v0.1.1
-	github.com/sikhlana/pkg/tls/tlsconfig v0.1.0
+	github.com/sikhlana/pkg/config/configvalue v0.1.0
+	github.com/sikhlana/pkg/tls/tlsconfig v0.2.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0

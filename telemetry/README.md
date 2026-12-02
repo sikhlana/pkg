@@ -18,7 +18,9 @@ Shared by every signal.
 |-------|------|-----------|-------------|
 | endpoint | string | OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT | The collector's base URL, an http or https URL with a host (the http_url validate tag), such as http://collector:4318. The HTTP exporter appends /v1/traces; the gRPC exporter uses only its host and port. The scheme picks plaintext (http) or TLS (https). |
 | headers | map of string to string | OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_TRACES_HEADERS | Sent with every export request. Names and values must be valid HTTP field names and values. |
-| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY, OTEL_EXPORTER_OTLP_INSECURE and their TRACES_ forms | How an https endpoint is verified, and the key pair presented to it, re-read as the files rotate. Enabling it needs an https endpoint in the same Config. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
+| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY, OTEL_EXPORTER_OTLP_INSECURE and their TRACES_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
+
+Migrating from an earlier version: `headers` entries can no longer come from `_FILE` variables, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION_FILE`, since `config/configloader` dropped its `_FILE` twin. Set them in the config file, or override an entry the file defines through its env name, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION`. In the `tls` section, `reload_interval`, `ca_file`, `cert_file` and `key_file` now fail the load: drop the first, and move each path to `ca`, `cert` or `key` as a `file:` URI.
 
 ### trace.Config
 
@@ -165,7 +167,7 @@ telemetry:
     authorization: Bearer abc
   tls:
     enabled: true
-    ca_file: /etc/otel/ca.pem
+    ca: file:///etc/otel/ca.pem
 trace:
   sampler: parentbased_traceidratio
   sampler_arg: "0.1"

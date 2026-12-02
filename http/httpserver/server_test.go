@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log" //nolint:depguard // the test proves nothing reaches the standard library's log output
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -238,20 +239,23 @@ func TestServeReturnsAListenerFailure(t *testing.T) {
 }
 
 // tlsServer builds and binds a TLS server for pair on 127.0.0.1:0, serving until the end of the test.
-func tlsServer(t *testing.T, pair keyPair, reload time.Duration, logger *slog.Logger) *httpserver.Server {
+func tlsServer(t *testing.T, pair keyPair, logger *slog.Logger, opts ...httpserver.Option) *httpserver.Server {
 	t.Helper()
 
-	s := build(t, httpserver.Config{
+	return serveTLS(t, httpserver.Config{
 		Host: "127.0.0.1",
-		TLS: tlsconfig.ServerConfig{
-			Enabled:        true,
-			CertFile:       pair.CertFile,
-			KeyFile:        pair.KeyFile,
-			ReloadInterval: reload,
-		},
-	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(pair.CertFile), Key: fileURI(pair.KeyFile)},
+	}, logger, opts...)
+}
+
+// serveTLS builds and binds a server for cfg, which enables TLS, serving the request's protocol until the end of the
+// test.
+func serveTLS(t *testing.T, cfg httpserver.Config, logger *slog.Logger, opts ...httpserver.Option) *httpserver.Server {
+	t.Helper()
+
+	s := build(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, r.Proto)
-	}), logger)
+	}), logger, opts...)
 
 	require.NoError(t, s.Listen(t.Context()))
 
@@ -287,7 +291,7 @@ func TestTLSNegotiatesHTTP2(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), 0, nil)
+	s := tlsServer(t, ca.issue(t, t.TempDir()), nil)
 
 	state := handshake(t, s.Addr(), ca.clientConfig("h2", "http/1.1"))
 
@@ -298,7 +302,7 @@ func TestTLSServesHTTP1(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), 0, nil)
+	s := tlsServer(t, ca.issue(t, t.TempDir()), nil)
 
 	state := handshake(t, s.Addr(), ca.clientConfig("http/1.1"))
 	assert.Equal(t, "http/1.1", state.NegotiatedProtocol)
@@ -318,29 +322,123 @@ func TestTLSServesHTTP1(t *testing.T) {
 	assert.Equal(t, "HTTP/1.1", string(body))
 }
 
-func TestTLSPicksUpARotatedKeyPair(t *testing.T) {
-	t.Parallel()
+// rotate writes next's key pair over pair's files.
+func rotate(t *testing.T, next, pair keyPair) {
+	t.Helper()
 
-	ca := newAuthority(t)
-	dir := t.TempDir()
-	first := ca.issue(t, dir)
-	s := tlsServer(t, first, 10*time.Millisecond, nil)
-
-	assert.Equal(t, first.Cert.SerialNumber, handshake(t, s.Addr(), ca.clientConfig()).PeerCertificates[0].SerialNumber)
-
-	second := ca.issue(t, t.TempDir())
-
-	for _, f := range [][2]string{{second.CertFile, first.CertFile}, {second.KeyFile, first.KeyFile}} {
+	for _, f := range [][2]string{{next.CertFile, pair.CertFile}, {next.KeyFile, pair.KeyFile}} {
 		contents, err := os.ReadFile(f[0])
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(f[1], contents, 0o600))
 	}
+}
 
-	assert.Eventually(t, func() bool {
-		serial := handshake(t, s.Addr(), ca.clientConfig()).PeerCertificates[0].SerialNumber
+// servedSerial returns the serial of the certificate the server at addr presents to a client trusting ca.
+func servedSerial(t *testing.T, addr net.Addr, ca authority) *big.Int {
+	t.Helper()
 
-		return serial.Cmp(second.Cert.SerialNumber) == 0
-	}, 5*time.Second, 20*time.Millisecond)
+	return handshake(t, addr, ca.clientConfig()).PeerCertificates[0].SerialNumber
+}
+
+func TestTLSReloadInterval(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a short interval", func(t *testing.T) {
+		t.Parallel()
+
+		ca := newAuthority(t)
+		first := ca.issue(t, t.TempDir())
+		s := tlsServer(t, first, nil, httpserver.WithTLSReloadInterval(100*time.Millisecond))
+
+		assert.Equal(t, first.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
+
+		second := ca.issue(t, t.TempDir())
+		rotate(t, second, first)
+		time.Sleep(100 * time.Millisecond)
+
+		assert.Equal(t, second.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
+	})
+
+	t.Run("no interval set", func(t *testing.T) {
+		t.Parallel()
+
+		ca := newAuthority(t)
+		first := ca.issue(t, t.TempDir())
+		s := tlsServer(t, first, nil)
+
+		rotate(t, ca.issue(t, t.TempDir()), first)
+
+		assert.Equal(t, first.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
+	})
+
+	t.Run("through a decoration", func(t *testing.T) {
+		t.Parallel()
+
+		ca := newAuthority(t)
+		first := ca.issue(t, t.TempDir())
+		second := ca.issue(t, t.TempDir())
+		cfg := plain()
+		cfg.TLS = tlsconfig.ServerConfig{
+			Enabled: true,
+			Cert:    fileURI(first.CertFile),
+			Key:     fileURI(first.KeyFile),
+		}
+
+		var (
+			calls  atomic.Int32
+			served []*big.Int
+		)
+
+		dial := func(ctx context.Context, addr net.Addr) error {
+			conn, err := (&tls.Dialer{Config: ca.clientConfig()}).DialContext(ctx, "tcp", addr.String())
+			if err != nil {
+				return err
+			}
+
+			served = append(served, conn.(*tls.Conn).ConnectionState().PeerCertificates[0].SerialNumber)
+
+			return conn.Close()
+		}
+
+		err := run(t,
+			shared(slog.New(slog.DiscardHandler), configs{"api": cfg},
+				provide("api", &calls),
+				fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
+					return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
+						return p(cfg, h, append(opts, httpserver.WithTLSReloadInterval(100*time.Millisecond))...)
+					}
+				}),
+			),
+			httpserver.ProvideRunner("api"),
+			probe(func(ctx context.Context, s servers) error {
+				if err := dial(ctx, s.API.Addr()); err != nil {
+					return err
+				}
+
+				rotate(t, second, first)
+				time.Sleep(100 * time.Millisecond)
+
+				return dial(ctx, s.API.Addr())
+			}),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []*big.Int{first.Cert.SerialNumber, second.Cert.SerialNumber}, served)
+	})
+
+	t.Run("a negative interval", func(t *testing.T) {
+		t.Parallel()
+
+		pair := newAuthority(t).issue(t, t.TempDir())
+
+		_, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Config{
+			TLS: tlsconfig.ServerConfig{
+				Enabled: true,
+				Cert:    fileURI(pair.CertFile),
+				Key:     fileURI(pair.KeyFile),
+			},
+		}, http.NotFoundHandler(), httpserver.WithTLSReloadInterval(-time.Second))
+		require.ErrorIs(t, err, tlsconfig.ErrNegativeReloadInterval)
+	})
 }
 
 func TestPlaintextServesHTTP1Only(t *testing.T) {
@@ -415,7 +513,7 @@ func TestLogsAFailedHandshakeAtDebug(t *testing.T) {
 
 	rec := newRecorder()
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), 0, slog.New(rec))
+	s := tlsServer(t, ca.issue(t, t.TempDir()), slog.New(rec))
 
 	var d net.Dialer
 
@@ -449,7 +547,7 @@ func TestServeReleasesTheListenerWhenTLSFailsToStart(t *testing.T) {
 
 	s := build(t, httpserver.Config{
 		Host: "127.0.0.1",
-		TLS:  tlsconfig.ServerConfig{Enabled: true, CertFile: pair.CertFile, KeyFile: pair.KeyFile},
+		TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(pair.CertFile), Key: fileURI(pair.KeyFile)},
 	}, ok, nil)
 
 	require.NoError(t, s.Listen(t.Context()))
@@ -520,9 +618,9 @@ func TestUnusedServerIsNotBuilt(t *testing.T) {
 	broken := httpserver.Config{
 		Host: "127.0.0.1",
 		TLS: tlsconfig.ServerConfig{
-			Enabled:  true,
-			CertFile: filepath.Join(t.TempDir(), "missing.crt"),
-			KeyFile:  filepath.Join(t.TempDir(), "missing.key"),
+			Enabled: true,
+			Cert:    fileURI(filepath.Join(t.TempDir(), "missing.crt")),
+			Key:     fileURI(filepath.Join(t.TempDir(), "missing.key")),
 		},
 	}
 
@@ -576,7 +674,11 @@ func TestRecordsCarryTheServerName(t *testing.T) {
 	pair := ca.issue(t, t.TempDir())
 
 	secure := plain()
-	secure.TLS = tlsconfig.ServerConfig{Enabled: true, CertFile: pair.CertFile, KeyFile: pair.KeyFile}
+	secure.TLS = tlsconfig.ServerConfig{
+		Enabled: true,
+		Cert:    fileURI(pair.CertFile),
+		Key:     fileURI(pair.KeyFile),
+	}
 
 	var calls atomic.Int32
 
@@ -659,9 +761,9 @@ func TestBuildFailuresNameTheServer(t *testing.T) {
 
 	broken := plain()
 	broken.TLS = tlsconfig.ServerConfig{
-		Enabled:  true,
-		CertFile: filepath.Join(t.TempDir(), "missing.crt"),
-		KeyFile:  filepath.Join(t.TempDir(), "missing.key"),
+		Enabled: true,
+		Cert:    fileURI(filepath.Join(t.TempDir(), "missing.crt")),
+		Key:     fileURI(filepath.Join(t.TempDir(), "missing.key")),
 	}
 
 	var calls atomic.Int32

@@ -32,6 +32,7 @@ import (
 
 	oteltrace "go.opentelemetry.io/otel/trace"
 
+	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/telemetry"
 	"github.com/sikhlana/pkg/telemetry/trace"
 )
@@ -367,6 +368,17 @@ func attrValue(r slog.Record, key string) string {
 
 		return true
 	})
+
+	return v
+}
+
+// fileURI returns a TLS setting backed by path as a file: URI, as an operator would give it. path must be absolute.
+func fileURI(path string) configvalue.Bytes {
+	var v configvalue.Bytes
+
+	if err := v.UnmarshalText([]byte("file://" + path)); err != nil {
+		panic(err)
+	}
 
 	return v
 }

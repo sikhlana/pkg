@@ -97,7 +97,7 @@ func TestTLS(t *testing.T) {
 
 		run(t, &recorder{}, fx.Supply(telemetry.Config{
 			Endpoint: c.URL,
-			TLS:      tlsconfig.ClientConfig{Enabled: true, CAFile: trusted.CAFile, ServerName: "127.0.0.1"},
+			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(trusted.CAFile), ServerName: "127.0.0.1"},
 		}))
 
 		assert.Equal(t, []string{"served"}, c.spans())
@@ -112,7 +112,7 @@ func TestTLS(t *testing.T) {
 
 		run(t, rec, fx.Supply(telemetry.Config{
 			Endpoint: c.URL,
-			TLS:      tlsconfig.ClientConfig{Enabled: true, CAFile: newPKI(t).CAFile, ServerName: "127.0.0.1"},
+			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(newPKI(t).CAFile), ServerName: "127.0.0.1"},
 		}))
 
 		assert.Empty(t, c.all())
@@ -198,7 +198,7 @@ func TestTLSOnlyForHTTPS(t *testing.T) {
 	// An unvalidated Config pairing TLS with a plaintext endpoint still exports in plaintext.
 	run(t, &recorder{}, fx.Supply(telemetry.Config{
 		Endpoint: c.URL,
-		TLS:      tlsconfig.ClientConfig{Enabled: true, CAFile: newPKI(t).CAFile},
+		TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(newPKI(t).CAFile)},
 	}))
 
 	assert.Equal(t, []string{"served"}, c.spans())

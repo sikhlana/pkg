@@ -88,41 +88,41 @@
 
 ## 4. http/httpserver (waits for tlsconfig's release before its go.mod can require it)
 
-- [ ] 4.1 Add a per-build Provider option beside `WithName` that sets the TLS reload interval and passes it to `TLSConfig`; verify `go build ./...` passes
-- [ ] 4.2 Update the tests:
+- [x] 4.1 Add a per-build Provider option beside `WithName` that sets the TLS reload interval and passes it to `TLSConfig`; verify `go build ./...` passes
+- [x] 4.2 Update the tests:
   - rewrite `tlsServer` in `server_test.go` to set the interval through the new option, and fix tests that assign string paths to the TLS file fields;
   - add tests for every scenario of "The TLS reload interval is developer wiring";
   - add tests for every scenario of "A server's TLS settings load without reading files" in `config_test.go`, through its existing `configloader.Load` helper.
 
   Verify they run and pass with `-v`.
-- [ ] 4.3 Update `http/httpserver/README.md`: the new option in Exported Members, a usage note on setting it for fx-built servers through a decoration, and the TLS env names at line 166 (the new keys beside the deprecated `_FILE` ones); verify the README tables are consistent
-- [ ] 4.4 Require the published tlsconfig 0.2.0 in `http/httpserver/go.mod` once it's released, and the published configvalue 0.1.0 directly, since `helpers_test.go` imports it; verify `GOWORK=off go build ./... && GOWORK=off go test ./...` passes
-- [ ] 4.5 Bump `http/httpserver/VERSION` minor (0.2.0 to 0.3.0)
-- [ ] 4.6 Run the verification chain on `http/httpserver`; verify each step passes
+- [x] 4.3 Update `http/httpserver/README.md`: the new option in Exported Members, a usage note on setting it for fx-built servers through a decoration, and the TLS env names at line 166 (the new keys beside the deprecated `_FILE` ones); verify the README tables are consistent
+- [x] 4.4 Require the published tlsconfig 0.2.0 in `http/httpserver/go.mod` once it's released, and the published configvalue 0.1.0 directly, since `helpers_test.go` imports it; verify `GOWORK=off go build ./... && GOWORK=off go test ./...` passes
+- [x] 4.5 Bump `http/httpserver/VERSION` minor (0.2.0 to 0.3.0)
+- [x] 4.6 Run the verification chain on `http/httpserver`; verify each step passes
 
 ## 5. telemetry (waits for tlsconfig's release before its go.mod can require it)
 
-- [ ] 5.1 Fix any test that assigns a string to a TLS file field or sets `ReloadInterval`; verify `go test ./...` passes against the workspace tlsconfig
-- [ ] 5.2 Update `telemetry/README.md`:
+- [x] 5.1 Fix any test that assigns a string to a TLS file field or sets `ReloadInterval`; verify `go test ./...` passes against the workspace tlsconfig
+- [x] 5.2 Update `telemetry/README.md`:
   - a migration note: `headers` entries can no longer come from `_FILE` variables (such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION_FILE`); set them in the config file, or override an entry the file defines through its env name;
   - TLS rows or env names, wherever they list the old keys.
 
   Verify the note is present and the README tables are consistent.
-- [ ] 5.3 Require the published tlsconfig 0.2.0 in `telemetry/go.mod` once it's released, and the published configvalue 0.1.0 directly, since `config_test.go` and `trace/helpers_test.go` import it; verify `GOWORK=off go build ./... && GOWORK=off go test ./...` passes
-- [ ] 5.4 Bump `telemetry/VERSION` minor (0.2.0 to 0.3.0), since its go.mod raises a requirement to a higher minor
-- [ ] 5.5 Run the verification chain on `telemetry`; verify each step passes
+- [x] 5.3 Require the published tlsconfig 0.2.0 in `telemetry/go.mod` once it's released, and the published configvalue 0.1.0 directly, since `config_test.go` and `trace/helpers_test.go` import it; verify `GOWORK=off go build ./... && GOWORK=off go test ./...` passes
+- [x] 5.4 Bump `telemetry/VERSION` minor (0.2.0 to 0.3.0), since its go.mod raises a requirement to a higher minor
+- [x] 5.5 Run the verification chain on `telemetry`; verify each step passes
 
 ## 6. Integration
 
-- [ ] 6.1 Run `go test -short ./...` across every module in `go.work`; if it fails, fix it, then repeat the affected module's verification chain and this sweep until both pass
+- [x] 6.1 Run `go test -short ./...` across every module in `go.work`; if it fails, fix it, then repeat the affected module's verification chain and this sweep until both pass
 
 ## 7. Changes after apply (design.md, "Changes after apply")
 
 - [x] 7.1 Add `Bytes`, `Int` and `Float` to configvalue, decoding `int` and `float64` literals and file contents and giving int and float64 literal sources their text; test them, valid and bad, and list them in the README
 - [x] 7.2 Add configloader's hook that turns a number or boolean from the config file into text for a struct that decodes itself from text, leaving numeric kinds such as `slog.Level` alone; test both scenarios of "Numbers in the file reach text-decoded structs as text" and an `Int`, `Float` and `Bytes` load; note it in the configloader and configvalue READMEs
-- [ ] 7.3 Remove tlsconfig's `CertFile`, `KeyFile`, `CAFile` and `ClientCAFile`, `ErrSetTwice` and the `setting` type; label records by `cert`, `key`, `ca` and `client_ca`; move every test to the `Value` fields; test "A removed _file key in the config file" in httpserver; drop the deprecated keys from the tlsconfig, httpserver and telemetry READMEs and `docs/tls.md`, with migration notes
+- [x] 7.3 Remove tlsconfig's `CertFile`, `KeyFile`, `CAFile` and `ClientCAFile`, `ErrSetTwice` and the `setting` type; label records by `cert`, `key`, `ca` and `client_ca`; move every test to the `Value` fields; test "A removed _file key in the config file" in httpserver; drop the deprecated keys from the tlsconfig, httpserver and telemetry READMEs and `docs/tls.md`, with migration notes
 - [x] 7.4 Check a negative reload interval in both `TLSConfig` methods before opening anything, and test "A negative interval with nothing to read"
-- [ ] 7.5 Re-run the verification chain on configvalue, configloader, tlsconfig, httpserver and telemetry, then the short sweep
+- [x] 7.5 Re-run the verification chain on configvalue, configloader, tlsconfig, httpserver and telemetry, then the short sweep
 
 ## Workflow follow-up
 

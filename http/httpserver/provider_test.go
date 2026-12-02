@@ -55,9 +55,9 @@ func TestProviderFails(t *testing.T) {
 			cfg: httpserver.Config{
 				Host: "127.0.0.1",
 				TLS: tlsconfig.ServerConfig{
-					Enabled:  true,
-					CertFile: pair.CertFile,
-					KeyFile:  filepath.Join(dir, "missing.key"),
+					Enabled: true,
+					Cert:    fileURI(pair.CertFile),
+					Key:     fileURI(filepath.Join(dir, "missing.key")),
 				},
 			},
 			handler: ok,

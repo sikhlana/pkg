@@ -17,7 +17,7 @@ func TestWithNameNamesAServerBuiltByHand(t *testing.T) {
 	pair := newAuthority(t).issue(t, t.TempDir())
 	cfg := httpserver.Config{
 		Host: "127.0.0.1",
-		TLS:  tlsconfig.ServerConfig{Enabled: true, CertFile: pair.CertFile, KeyFile: pair.KeyFile},
+		TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(pair.CertFile), Key: fileURI(pair.KeyFile)},
 	}
 
 	tests := []struct {

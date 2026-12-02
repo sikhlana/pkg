@@ -16,6 +16,7 @@ import (
 	"github.com/sikhlana/pkg/config/configloader"
 	"github.com/sikhlana/pkg/config/configvalidator"
 	"github.com/sikhlana/pkg/http/httpserver"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
 
@@ -192,6 +193,11 @@ func TestConfigLoadFails(t *testing.T) {
 			key:      "http.tls",
 			want:     tlsconfig.ErrMissingKeyPair,
 		},
+		{
+			name:     "a malformed additional trusted proxy",
+			contents: "http:\n  trusted_proxies:\n    additional: [\"10.0.0.0/8\", \"proxy.internal\"]\n",
+			key:      "http.trusted_proxies.additional[1]",
+		},
 	}
 
 	for _, tt := range tests {
@@ -210,6 +216,55 @@ func TestConfigLoadFails(t *testing.T) {
 			assert.Equal(t, tt.key, violation.Key)
 		})
 	}
+}
+
+func TestConfigTrustsNothingByDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(t, "http:\n  host: 127.0.0.1\n")
+	require.NoError(t, err)
+
+	assert.Zero(t, cfg.HTTP.TrustedProxies)
+
+	s := build(t, cfg.HTTP, answerClientIP, nil)
+
+	assert.Equal(t, "127.0.0.1", through(t, s, "127.0.0.1:51000", "203.0.113.7"))
+}
+
+func TestConfigLoadsTrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(t, "http:\n  trusted_proxies:\n    cloudflare: true\n    loopback: true\n    link_local: true\n"+
+		"    private: true\n    additional: [\"198.51.100.0/24\", \"2001:db8::1\"]\n")
+	require.NoError(t, err)
+
+	assert.Equal(t, clientip.TrustedProxies{
+		Cloudflare: true,
+		Loopback:   true,
+		LinkLocal:  true,
+		Private:    true,
+		Additional: []string{"198.51.100.0/24", "2001:db8::1"},
+	}, cfg.HTTP.TrustedProxies)
+}
+
+func TestConfigReportsTrustedProxiesWithTheOtherFieldProblems(t *testing.T) {
+	t.Parallel()
+
+	cfg := httpserver.Config{Port: 65536, TrustedProxies: clientip.TrustedProxies{Additional: []string{"nope"}}}
+
+	violations, found := errors.AsType[configvalidator.Errors](configvalidator.Validate(&cfg))
+	require.True(t, found)
+
+	var keys []string
+
+	for _, v := range violations {
+		violation, isViolation := errors.AsType[*configvalidator.Error](v)
+		require.True(t, isViolation)
+
+		keys = append(keys, violation.Key)
+	}
+
+	assert.ElementsMatch(t, []string{"port", "trusted_proxies.additional[0]"}, keys)
 }
 
 // apiConfig is a module's own config embedding a server's, as the README's fx example does.

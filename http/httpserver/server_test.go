@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log" //nolint:depguard // the test proves nothing reaches the standard library's log output
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/sikhlana/pkg/http/httpserver"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
 
@@ -971,4 +973,121 @@ func TestADecorationInAnEnclosingModuleReachesItsServers(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"200"}, tr.all())
+}
+
+// cloudflare trusts Cloudflare's ranges, of which cloudflareEdge is one address.
+var cloudflare = httpserver.Config{
+	Host:           "127.0.0.1",
+	TrustedProxies: clientip.TrustedProxies{Cloudflare: true},
+}
+
+const cloudflareEdge = "172.68.1.1:443"
+
+func TestServerResolvesTheClientIPBehindATrustedProxyChain(t *testing.T) {
+	t.Parallel()
+
+	s := build(t, cloudflare, answerClientIP, nil)
+
+	assert.Equal(t, "203.0.113.7", through(t, s, cloudflareEdge, "6.6.6.6, 203.0.113.7, 172.68.1.1"))
+}
+
+func TestServerResolvesTheClientIPFromTheOutermostMiddleware(t *testing.T) {
+	t.Parallel()
+
+	var (
+		got  servers
+		seen atomic.Value
+	)
+
+	app := fxtest.New(t,
+		shared(
+			slog.New(slog.DiscardHandler),
+			configs{"api": cloudflare},
+			httpserver.ProvideServer("api", func(c configs) httpserver.Spec {
+				return httpserver.Spec{Config: c["api"], Handler: ok}
+			}),
+			httpserver.ProvideMiddleware("api", func() httpserver.OrderedMiddleware {
+				return httpserver.Ordered(math.MinInt, httpserver.MiddlewareFunc(
+					func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+						seen.Store(clientip.FromRequest(r))
+						next.ServeHTTP(w, r)
+					},
+				))
+			}),
+		),
+		fx.Invoke(func(s servers) { got = s }),
+	)
+	app.RequireStart()
+
+	assert.Equal(t, "ok", through(t, got.API, cloudflareEdge, "203.0.113.7"))
+	assert.Equal(t, "203.0.113.7", seen.Load())
+
+	app.RequireStop()
+}
+
+func TestServerGivesAHandlerThatReplacedTheContextTheRemoteAddress(t *testing.T) {
+	t.Parallel()
+
+	s := build(t, cloudflare, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		before := clientip.FromRequest(r)
+		replaced := r.WithContext(context.Background()) //nolint:usetesting // the replacement the scenario tests
+		after := clientip.FromRequest(replaced)
+
+		_, _ = io.WriteString(w, before+" "+after)
+	}), nil)
+
+	assert.Equal(t, "203.0.113.7 172.68.1.1", through(t, s, cloudflareEdge, "203.0.113.7"))
+}
+
+func TestServerTrustedProxiesApplyPerServer(t *testing.T) {
+	t.Parallel()
+
+	var public, internal *httpserver.Server
+
+	spec := func(cfg httpserver.Config) func() httpserver.Spec {
+		return func() httpserver.Spec { return httpserver.Spec{Config: cfg, Handler: answerClientIP} }
+	}
+
+	app := fxtest.New(t,
+		httpserver.Module,
+		httpserver.ProvideServer("public", spec(cloudflare)),
+		httpserver.ProvideServer("internal", spec(httpserver.Config{Host: "127.0.0.1"})),
+		fx.Invoke(fx.Annotate(
+			func(p, i *httpserver.Server) { public, internal = p, i },
+			fx.ParamTags(httpserver.NameTag("public"), httpserver.NameTag("internal")),
+		)),
+	)
+	app.RequireStart()
+
+	assert.Equal(t, "203.0.113.7", through(t, public, cloudflareEdge, "203.0.113.7"))
+	assert.Equal(t, "172.68.1.1", through(t, internal, cloudflareEdge, "203.0.113.7"))
+
+	app.RequireStop()
+}
+
+func TestServerResolvesTheClientIPWhileServing(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{TrustedProxies: clientip.TrustedProxies{Loopback: true}}, answerClientIP)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+s.Addr().String()+"/", nil)
+	require.NoError(t, err)
+
+	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, "203.0.113.7", string(body))
+
+	cancel()
+	require.NoError(t, waitFor(t, done))
 }

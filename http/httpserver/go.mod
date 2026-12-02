@@ -3,6 +3,7 @@ module github.com/sikhlana/pkg/http/httpserver
 go 1.27
 
 require (
+	github.com/realclientip/realclientip-go v1.0.0
 	github.com/sikhlana/pkg/config/configloader v0.1.3
 	github.com/sikhlana/pkg/config/configvalidator v0.1.2
 	github.com/sikhlana/pkg/config/configvalue v0.1.0

@@ -8,15 +8,17 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
 
 // Provider builds a Server from a Config and the handler it serves. The Config is validated, and with TLS enabled its
 // key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they rotate;
-// a pair that can't be loaded fails the build. It returns ErrNilHandler for a nil handler, or a nil pointer or func
-// behind the interface. The Server it returns is inert until Listen is called. opts set per-build settings, such as
-// WithName and WithTLSReloadInterval, and a nil Option is skipped; a decoration of a Provider passes them on to keep
-// them.
+// a pair that can't be loaded fails the build. The Config's TrustedProxies build the server's clientip.Resolver, which
+// every request it serves carries on its context for clientip.FromRequest. It returns ErrNilHandler for a nil
+// handler, or a nil pointer or func behind the interface. The Server it returns is inert until Listen is called. opts
+// set per-build settings, such as WithName and WithTLSReloadInterval, and a nil Option is skipped; a decoration of a
+// Provider passes them on to keep them.
 type Provider func(cfg Config, handler http.Handler, opts ...Option) (*Server, error)
 
 // ProviderParams is NewProvider's input.
@@ -64,6 +66,11 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}
 
-		return &Server{cfg: cfg, handler: handler, tlsConfig: tlsConfig, logger: logger}, nil
+		resolver, err := clientip.New(cfg.TrustedProxies)
+		if err != nil {
+			return nil, fmt.Errorf("building client ip resolver: %w", err)
+		}
+
+		return &Server{cfg: cfg, handler: handler, tlsConfig: tlsConfig, resolver: resolver, logger: logger}, nil
 	}
 }

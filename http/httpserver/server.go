@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"go.uber.org/fx"
+
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
 // state is where a Server is in its life: built, listening, serving, then closed.
@@ -30,6 +32,7 @@ type Server struct {
 	cfg       Config
 	handler   http.Handler
 	tlsConfig *tls.Config
+	resolver  clientip.Resolver
 	logger    *slog.Logger
 
 	mu       sync.Mutex
@@ -66,7 +69,8 @@ func (s *Server) Listen(ctx context.Context) error {
 // ErrNotListening before Listen or after Close, and ErrAlreadyServing while another call is serving.
 //
 // Requests' contexts carry ctx's values, but not its cancellation: ending ctx starts the drain rather than cancelling
-// the requests in flight.
+// the requests in flight. They also carry the server's client IP resolver, so clientip.FromRequest resolves through
+// the Config's TrustedProxies anywhere in a request, from the outermost middleware on.
 //
 // Once ctx ends, Serve stops accepting connections and waits up to the shutdown timeout for in-flight requests, then
 // returns nil. Connections still active when the timeout passes are closed, and Serve returns an error matching
@@ -151,9 +155,9 @@ func (s *Server) Addr() net.Addr {
 }
 
 // httpServer returns the net/http server Serve runs, with the Config's timeouts, net/http's error reports logged at
-// Debug, and requests' contexts carrying ctx's values without its cancellation.
+// Debug, and requests' contexts carrying ctx's values without its cancellation, plus the client IP resolver.
 func (s *Server) httpServer(ctx context.Context) *http.Server {
-	base := context.WithoutCancel(ctx)
+	base := clientip.NewContext(context.WithoutCancel(ctx), s.resolver)
 
 	return &http.Server{
 		Handler:           s.handler,

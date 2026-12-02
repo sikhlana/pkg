@@ -60,6 +60,10 @@ The module checks the `Spec`'s handler before building, with the same reflection
 
 net/http bounds each TLS handshake by the smallest of the read header, read and write timeouts, and a handshake that runs out of time is only logged at Debug. The read header timeout defaults to 5s, matching the read timeout, rather than the 1s go-modules used, so a distant client's handshake isn't cut silently; a whole request is bounded by the same 5s anyway. Timeouts can't be turned off: handlers that stream or take large uploads extend their own deadlines with `http.ResponseController`, leaving the rest of the server protected from slow clients.
 
+## The client IP rides on the request's context
+
+Each server builds a client IP resolver from its `trusted_proxies` and puts it on the base context every request starts with, so `clientip.FromRequest` works from the outermost middleware inwards without being middleware itself, and costs nothing until something asks. The remote address has to be trusted before `X-Forwarded-For` is read. [client-ip.md](client-ip.md) says why, and what to trust.
+
 ## httprouter is a layer over httpserver
 
 [http/httprouter/README.md](../http/httprouter/README.md) says how to declare a router server. The full discussion is in the archived [add-httprouter](../openspec/changes/archive/2026-12-02-add-httprouter/design.md) change.

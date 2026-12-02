@@ -3,6 +3,7 @@ package configloader_test
 import (
 	"errors"
 	"log/slog"
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/sikhlana/pkg/config/configloader"
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/config/configvalue"
 )
 
 func TestNameIsChecked(t *testing.T) {
@@ -224,7 +226,7 @@ func TestNoRecordHoldsAValue(t *testing.T) {
 	records, logger := newCapture()
 
 	t.Setenv("MY_SVC_HTTP_HOST", "planted-env")
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", "planted-secret\n"))
+	t.Setenv("MY_SVC_DB_PASSWORD", "planted-secret")
 
 	_, err := configloader.Load(configloader.Options[testConfig]{
 		Name:             name,
@@ -272,4 +274,248 @@ func TestNoLoggerLoadsTheSame(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, records.all())
 	assert.Equal(t, with, without)
+}
+
+// valueConfig has a field of each configvalue type.
+type valueConfig struct {
+	DB struct {
+		Password configvalue.String `mapstructure:"password"`
+	} `mapstructure:"db"`
+
+	Trusted configvalue.Value[netip.Prefix] `mapstructure:"trusted"`
+
+	TLS struct {
+		CertFile configvalue.File[[]byte] `mapstructure:"cert_file"`
+	} `mapstructure:"tls"`
+}
+
+func TestValueFileURIs(t *testing.T) {
+	for _, tc := range []struct{ name, text, path string }{
+		{"full form", "file:///run/secrets/db", "/run/secrets/db"},
+		{"minimal form", "file:/run/secrets/db", "/run/secrets/db"},
+		{"localhost", "file://localhost/run/secrets/db", "/run/secrets/db"},
+		{"percent-encoding", "file:///run/my%20secrets/db", "/run/my secrets/db"},
+	} {
+		t.Run(tc.name+" from the environment", func(t *testing.T) {
+			isolate(t)
+			t.Setenv("MY_SVC_DB_PASSWORD", tc.text)
+
+			cfg, err := configloader.Load(configloader.Options[valueConfig]{Name: name})
+			require.NoError(t, err)
+
+			path, ok := cfg.DB.Password.Path()
+
+			assert.True(t, ok)
+			assert.Equal(t, tc.path, path)
+		})
+
+		t.Run(tc.name+" from the config file", func(t *testing.T) {
+			isolate(t)
+
+			cfg, err := configloader.Load(configloader.Options[valueConfig]{
+				Name:     name,
+				Filename: configFile(t, "db:\n  password: \""+tc.text+"\"\n"),
+			})
+			require.NoError(t, err)
+
+			path, ok := cfg.DB.Password.Path()
+
+			assert.True(t, ok)
+			assert.Equal(t, tc.path, path)
+		})
+	}
+}
+
+func TestValueBadFileURIFailsNamingTheKey(t *testing.T) {
+	for _, text := range []string{"file://etc/secret", "file:secrets/db", "file:///run/secrets/db?watch=1"} {
+		t.Run(text, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("MY_SVC_DB_PASSWORD", text)
+
+			_, err := configloader.Load(configloader.Options[valueConfig]{Name: name})
+			require.Error(t, err)
+			require.ErrorContains(t, err, "db.password")
+			assert.NotContains(t, err.Error(), text)
+		})
+	}
+}
+
+func TestValueLiterals(t *testing.T) {
+	for _, text := range []string{"hunter2", "https://example.com/token"} {
+		t.Run(text, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("MY_SVC_DB_PASSWORD", text)
+
+			cfg, err := configloader.Load(configloader.Options[valueConfig]{Name: name})
+			require.NoError(t, err)
+
+			_, ok := cfg.DB.Password.Path()
+
+			assert.False(t, ok)
+
+			r, err := cfg.DB.Password.Open(configvalue.Options[string]{})
+			require.NoError(t, err)
+			assert.Equal(t, text, r.Get(t.Context()))
+		})
+	}
+}
+
+func TestValueEmptyTextInTheConfigFileIsUnset(t *testing.T) {
+	isolate(t)
+
+	var defaults valueConfig
+
+	defaults.DB.Password = configvalue.Literal("from-defaults")
+
+	cfg, err := configloader.Load(configloader.Options[valueConfig]{
+		Name:     name,
+		Defaults: defaults,
+		Filename: configFile(t, "db:\n  password: \"\"\n"),
+	})
+	require.NoError(t, err)
+	assert.False(t, cfg.DB.Password.IsSet())
+}
+
+func TestValueDefaultFromLiteral(t *testing.T) {
+	isolate(t)
+
+	var defaults valueConfig
+
+	defaults.DB.Password = configvalue.Literal("from-defaults")
+
+	cfg, err := configloader.Load(configloader.Options[valueConfig]{Name: name, Defaults: defaults})
+	require.NoError(t, err)
+
+	r, err := cfg.DB.Password.Open(configvalue.Options[string]{})
+	require.NoError(t, err)
+	assert.Equal(t, "from-defaults", r.Get(t.Context()))
+}
+
+func TestFileFieldTextIsAPath(t *testing.T) {
+	for _, text := range []string{"/etc/tls/tls.crt", "file:///etc/tls/tls.crt"} {
+		t.Run(text, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("MY_SVC_TLS_CERT_FILE", text)
+
+			cfg, err := configloader.Load(configloader.Options[valueConfig]{Name: name})
+			require.NoError(t, err)
+			assert.Equal(t, text, cfg.TLS.CertFile.Path())
+		})
+	}
+}
+
+func TestValueTextDecodedLiteral(t *testing.T) {
+	isolate(t)
+
+	cfg, err := configloader.Load(configloader.Options[valueConfig]{
+		Name:     name,
+		Filename: configFile(t, "trusted: 10.0.0.0/8\n"),
+	})
+	require.NoError(t, err)
+
+	r, err := cfg.Trusted.Open(configvalue.Options[netip.Prefix]{})
+	require.NoError(t, err)
+	assert.Equal(t, netip.MustParsePrefix("10.0.0.0/8"), r.Get(t.Context()))
+}
+
+func TestValueBadLiteralNamesTheKeyAndTypeButNotTheLiteral(t *testing.T) {
+	isolate(t)
+
+	_, err := configloader.Load(configloader.Options[valueConfig]{
+		Name:     name,
+		Filename: configFile(t, "trusted: hunter2\n"),
+	})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "trusted")
+	require.ErrorContains(t, err, "netip.Prefix")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+func TestValueOfAnUnsupportedTypeNamesTheKeyAndType(t *testing.T) {
+	isolate(t)
+
+	type opaque struct{ A int }
+
+	type config struct {
+		Secret configvalue.Value[opaque] `mapstructure:"secret"`
+	}
+
+	t.Setenv("MY_SVC_SECRET", "hunter2")
+
+	_, err := configloader.Load(configloader.Options[config]{Name: name})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "secret")
+	require.ErrorContains(t, err, "opaque")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+func TestLoadingReadsNoValueFiles(t *testing.T) {
+	isolate(t)
+
+	records, logger := newCapture()
+
+	cfg, err := configloader.Load(configloader.Options[valueConfig]{
+		Name:     name,
+		Filename: configFile(t, "db:\n  password: file:///missing\ntls:\n  cert_file: /missing\n"),
+		Logger:   logger,
+	})
+	require.NoError(t, err)
+	assert.True(t, cfg.DB.Password.IsSet())
+	assert.True(t, cfg.TLS.CertFile.IsSet())
+	assert.NotContains(t, records.rendered(), "missing")
+}
+
+func TestValueUnsetByEveryLayer(t *testing.T) {
+	isolate(t)
+
+	cfg, err := configloader.Load(configloader.Options[valueConfig]{Name: name})
+	require.NoError(t, err)
+	assert.False(t, cfg.DB.Password.IsSet())
+	assert.False(t, cfg.Trusted.IsSet())
+	assert.False(t, cfg.TLS.CertFile.IsSet())
+}
+
+func TestValueNumbersLoad(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Limit configvalue.Int   `mapstructure:"limit"`
+		Ratio configvalue.Float `mapstructure:"ratio"`
+		Key   configvalue.Bytes `mapstructure:"key"`
+	}
+
+	t.Setenv("MY_SVC_KEY", "abc,def")
+
+	cfg, err := configloader.Load(configloader.Options[config]{
+		Name:     name,
+		Filename: configFile(t, "limit: 5\nratio: 0.5\n"),
+	})
+	require.NoError(t, err)
+
+	limit, err := cfg.Limit.Open(configvalue.Options[int]{})
+	require.NoError(t, err)
+	assert.Equal(t, 5, limit.Get(t.Context()))
+
+	ratio, err := cfg.Ratio.Open(configvalue.Options[float64]{})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5, ratio.Get(t.Context()), 0)
+
+	key, err := cfg.Key.Open(configvalue.Options[[]byte]{})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("abc,def"), key.Get(t.Context()))
+}
+
+func TestValueNumberFromTheEnvironment(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Limit configvalue.Int `mapstructure:"limit"`
+	}
+
+	t.Setenv("MY_SVC_LIMIT", "hunter2")
+
+	_, err := configloader.Load(configloader.Options[config]{Name: name})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "limit")
+	assert.NotContains(t, err.Error(), "hunter2")
 }

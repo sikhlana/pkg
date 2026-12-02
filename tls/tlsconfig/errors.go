@@ -1,31 +1,36 @@
 package tlsconfig
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/sikhlana/pkg/config/configvalue"
+)
 
 var (
-	// ErrIncompleteKeyPair reports an enabled ClientConfig with only one of cert_file and key_file set.
-	ErrIncompleteKeyPair = errors.New("cert_file and key_file must be set together")
+	// ErrIncompleteKeyPair reports an enabled ClientConfig with only one of cert and key set.
+	ErrIncompleteKeyPair = errors.New("cert and key must be set together")
 
-	// ErrMissingKeyPair reports an enabled ServerConfig without both cert_file and key_file.
-	ErrMissingKeyPair = errors.New("cert_file and key_file are required when enabled")
+	// ErrMissingKeyPair reports an enabled ServerConfig without both cert and key.
+	ErrMissingKeyPair = errors.New("cert and key are required when enabled")
 
 	// ErrUnknownClientAuth reports a client_auth other than the ClientAuth constants.
 	ErrUnknownClientAuth = errors.New("unknown client_auth")
 
-	// ErrClientCARequired reports a verifying client_auth without a client_ca_file.
-	ErrClientCARequired = errors.New("client_ca_file is required to verify client certificates")
+	// ErrClientCARequired reports a verifying client_auth without a client_ca.
+	ErrClientCARequired = errors.New("client_ca is required to verify client certificates")
 
-	// ErrClientCAUnused reports a client_ca_file beside a client_auth that doesn't verify, which would never read it.
-	ErrClientCAUnused = errors.New("client_ca_file is only used by verify_if_given and require_and_verify")
+	// ErrClientCAUnused reports a client_ca beside a client_auth that doesn't verify, which would never read it.
+	ErrClientCAUnused = errors.New("client_ca is only used by verify_if_given and require_and_verify")
 
-	// ErrNegativeReloadInterval reports a negative reload_interval.
-	ErrNegativeReloadInterval = errors.New("reload_interval must not be negative")
+	// ErrNegativeReloadInterval reports a negative WithReloadInterval, checked when TLSConfig is called whether or not
+	// there's anything to open. It's configvalue.ErrNegativeInterval.
+	ErrNegativeReloadInterval = configvalue.ErrNegativeInterval
 
-	// ErrNoCertificates reports a CA file that holds no PEM certificates.
-	ErrNoCertificates = errors.New("no certificates in file")
+	// ErrNoCertificates reports a CA that holds no PEM certificates.
+	ErrNoCertificates = errors.New("no PEM certificates")
 
 	// ErrNoServerName fails a client's handshake with no server name to verify the server's certificate against: with
-	// a CAFile, the client dialled an IP address, or nothing, without ServerName.
+	// a CA, the client dialled an IP address, or nothing, without ServerName.
 	ErrNoServerName = errors.New("no server name to verify the server certificate against: set server_name, " +
 		"to the server's IP address when dialling one")
 

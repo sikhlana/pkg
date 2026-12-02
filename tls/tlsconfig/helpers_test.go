@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sikhlana/pkg/config/configvalue"
 )
 
 // marker is a string planted in malformed files, to check that no error or record repeats their contents.
@@ -387,4 +389,28 @@ func render(rec slog.Record) string {
 	})
 
 	return text
+}
+
+// interval is the reload interval when none is set.
+const interval = configvalue.DefaultInterval
+
+// fileURI returns a setting backed by path as a file: URI, as an operator would give it.
+func fileURI(t *testing.T, path string) configvalue.Value[[]byte] {
+	t.Helper()
+
+	var v configvalue.Value[[]byte]
+
+	require.NoError(t, v.UnmarshalText([]byte("file://"+path)))
+
+	return v
+}
+
+// inline returns a setting holding the contents of the file at path as inline PEM.
+func inline(t *testing.T, path string) configvalue.Value[[]byte] {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	return configvalue.Literal(data)
 }

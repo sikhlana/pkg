@@ -10,20 +10,20 @@ import (
 )
 
 // TLSConfig returns the TLS configuration for a client to dial with, or nil and no error when the ClientConfig is
-// disabled. It runs Validate, then reads CAFile and the key pair, returning errors that name the path and never a
-// file's contents.
+// disabled. It runs Validate, then reads the CA and the key pair, returning errors that name the keys read and every
+// file path, and never a file's contents or inline PEM. opts are developer wiring, such as WithReloadInterval.
 //
-// The returned configuration keeps both current as their files rotate: during a handshake, once ReloadInterval has
-// passed since the last check, the files are re-read and changed contents that parse are swapped in. The key pair is
-// checked during handshakes in which the server asks for a certificate. A refresh that fails, or that brings a key pair
-// whose leaf has expired or isn't valid yet (ErrCertificateNotCurrent), keeps the last good value. Each value is logged
-// at Info when it's loaded and when it's swapped, a key pair with its leaf's subject, serial and expiry, and failures
-// at Warn, through logger; a nil logger discards them. Nothing needs starting, and copies made with Clone keep
-// refreshing.
+// The returned configuration keeps both current as their files rotate: during a handshake, once the reload interval has
+// passed since the last check, the files are re-read and changed contents that parse are swapped in. Inline PEM never
+// changes. The key pair is checked during handshakes in which the server asks for a certificate. A refresh that fails,
+// or that brings a key pair whose leaf has expired or isn't valid yet (ErrCertificateNotCurrent), keeps the last good
+// value. Each value is logged at Info when it's loaded and when it's swapped, a key pair with its leaf's subject,
+// serial and expiry, and failures at Warn, through logger; a nil logger discards them. Nothing needs starting, and
+// copies made with Clone keep refreshing.
 //
 // The key pair is presented through GetClientCertificate only, so Certificates must stay empty. As with Certificates,
 // it isn't sent when the server's request doesn't accept it, by signature scheme or by the CAs the server lists. With a
-// CAFile, the server's certificate is verified in VerifyConnection, against the current CAs and the connection's server
+// CA, the server's certificate is verified in VerifyConnection, against the current CAs and the connection's server
 // name, because crypto/tls can't swap RootCAs per handshake. The connection's server name is empty for an IP address,
 // so ServerName is used then: unlike native verification, a client dialling an IP address must set ServerName to it, or
 // every handshake fails with ErrNoServerName. InsecureSkipVerify is set to turn native verification off, and RootCAs
@@ -31,7 +31,7 @@ import (
 // as a backstop, but not the server name. Both check expiry against the Time of the configuration returned here, read
 // at each handshake: set Time on this configuration, not on a copy. ConnectionState.VerifiedChains stays empty; once
 // the handshake succeeds, ConnectionState.PeerCertificates holds the verified server chain.
-func (c ClientConfig) TLSConfig(logger *slog.Logger) (*tls.Config, error) {
+func (c ClientConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Config, error) {
 	if !c.Enabled {
 		return nil, nil //nolint:nilnil // nil is the "no TLS settings" every consumer understands
 	}
@@ -40,8 +40,10 @@ func (c ClientConfig) TLSConfig(logger *slog.Logger) (*tls.Config, error) {
 		return nil, err
 	}
 
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
+	o := buildOptions(opts)
+
+	if o.interval < 0 {
+		return nil, ErrNegativeReloadInterval
 	}
 
 	cfg := &tls.Config{
@@ -49,30 +51,23 @@ func (c ClientConfig) TLSConfig(logger *slog.Logger) (*tls.Config, error) {
 		InsecureSkipVerify: c.InsecureSkipVerify, //nolint:gosec // operator opt-in for development, documented as unsafe
 	}
 
-	if c.CAFile != "" && !c.InsecureSkipVerify {
-		if err := c.verifyWithCAFile(cfg, logger); err != nil {
+	if c.CA.IsSet() && !c.InsecureSkipVerify {
+		if err := c.verifyWithCA(cfg, logger, o); err != nil {
 			return nil, err
 		}
 	}
 
-	if c.CertFile == "" {
+	if !c.Cert.IsSet() {
 		return cfg, nil
 	}
 
-	pair, err := newReloader(
-		"tls client key pair",
-		[]string{c.CertFile, c.KeyFile},
-		[]slog.Attr{slog.String("cert_file", c.CertFile), slog.String("key_file", c.KeyFile)},
-		keyPairFormat,
-		c.reloadInterval(),
-		logger,
-	)
+	pair, err := openKeyPair("tls client key pair", c.Cert, c.Key, logger, o)
 	if err != nil {
-		return nil, fmt.Errorf("loading key pair %s and %s: %w", c.CertFile, c.KeyFile, err)
+		return nil, err
 	}
 
 	cfg.GetClientCertificate = func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-		cert := pair.get(info.Context())
+		cert := pair.Get(info.Context())
 
 		// crypto/tls sends no certificate when none in Certificates suits the request, so a server that only asks
 		// for one can still complete the handshake. The hook replaces that choice, so it makes it too.
@@ -86,23 +81,16 @@ func (c ClientConfig) TLSConfig(logger *slog.Logger) (*tls.Config, error) {
 	return cfg, nil
 }
 
-// verifyWithCAFile sets cfg up to verify servers in its hooks, against CAFile's current CAs.
-func (c ClientConfig) verifyWithCAFile(cfg *tls.Config, logger *slog.Logger) error {
-	cas, err := newReloader(
-		"tls CAs",
-		[]string{c.CAFile},
-		[]slog.Attr{slog.String("ca_file", c.CAFile)},
-		poolFormat,
-		c.reloadInterval(),
-		logger,
-	)
+// verifyWithCA sets cfg up to verify servers in its hooks, against the current CAs.
+func (c ClientConfig) verifyWithCA(cfg *tls.Config, logger *slog.Logger, o options) error {
+	cas, err := openPool("tls CAs", "ca", c.CA, logger, o)
 	if err != nil {
-		return fmt.Errorf("loading ca_file %s: %w", c.CAFile, err)
+		return err
 	}
 
 	// Native verification can't see rotated CAs, so it's off and the hooks below verify instead. RootCAs keeps the
 	// first CAs for a copy that turns it back on.
-	cfg.RootCAs = cas.get(context.Background())
+	cfg.RootCAs = cas.Get(context.Background())
 	cfg.InsecureSkipVerify = true
 
 	// crypto/tls leaves ConnectionState.ServerName empty when the name is an IP address, since SNI can't carry one,
@@ -121,7 +109,7 @@ func (c ClientConfig) verifyWithCAFile(cfg *tls.Config, logger *slog.Logger) err
 			return ErrNoServerName
 		}
 
-		return verifyServer(cs.PeerCertificates, cas.get(context.Background()), name, cfg.Time)
+		return verifyServer(cs.PeerCertificates, cas.Get(context.Background()), name, cfg.Time)
 	}
 
 	//nolint:gosec // VerifyConnection, set above, covers resumed sessions; this is the backstop for full ones
@@ -131,7 +119,7 @@ func (c ClientConfig) verifyWithCAFile(cfg *tls.Config, logger *slog.Logger) err
 			return parseErr
 		}
 
-		return verifyServer(certs, cas.get(context.Background()), "", cfg.Time)
+		return verifyServer(certs, cas.Get(context.Background()), "", cfg.Time)
 	}
 
 	return nil

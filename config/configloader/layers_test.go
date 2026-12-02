@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -199,105 +198,42 @@ func TestUnknownPrefixedVariableChangesNothing(t *testing.T) {
 	assert.Equal(t, HTTPConfig{Port: 9090}, cfg.HTTP)
 }
 
-func TestFileVariableStripsTrailingNewlines(t *testing.T) {
-	for _, tc := range []struct{ contents, want string }{
-		{"s3cret\n", "s3cret"},
-		{" pass word \r\n", " pass word "},
-		{"a\n\n", "a"},
-	} {
-		t.Run(tc.want, func(t *testing.T) {
-			isolate(t)
-			t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", tc.contents))
-
-			cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, cfg.DB.Password)
-		})
-	}
-}
-
-func TestFileVariableOverTheConfigFile(t *testing.T) {
+func TestFileVariableBesideAPlainKey(t *testing.T) {
 	isolate(t)
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", "from-secret\n"))
+
+	records, logger := newCapture()
+	path := writeFile(t, t.TempDir(), "password", "from-secret\n")
+	t.Setenv("MY_SVC_DB_PASSWORD_FILE", path)
 
 	cfg, err := configloader.Load(configloader.Options[testConfig]{
 		Name:     name,
 		Filename: configFile(t, "db:\n  password: from-file\n"),
+		Logger:   logger,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "from-secret", cfg.DB.Password)
+	assert.Equal(t, "from-file", cfg.DB.Password)
+	assert.NotContains(t, records.rendered(), "MY_SVC_DB_PASSWORD_FILE")
+	assert.NotContains(t, records.rendered(), path)
 }
 
-func TestFileVariableForANonStringField(t *testing.T) {
+func TestFileVariableNamingAMissingFileIsIgnored(t *testing.T) {
 	isolate(t)
-	t.Setenv("MY_SVC_HTTP_PORT_FILE", writeFile(t, t.TempDir(), "port", "8080\n"))
+	t.Setenv("MY_SVC_DB_PASSWORD_FILE", filepath.Join(t.TempDir(), "password"))
 
 	cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
 	require.NoError(t, err)
-	assert.Equal(t, 8080, cfg.HTTP.Port)
-}
-
-func TestVariableAndFileVariableBothSet(t *testing.T) {
-	isolate(t)
-	t.Setenv("MY_SVC_DB_PASSWORD", "from-env")
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", "from-secret"))
-
-	_, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.ErrorIs(t, err, configloader.ErrEnvAndFileSet)
-	require.ErrorContains(t, err, "MY_SVC_DB_PASSWORD and MY_SVC_DB_PASSWORD_FILE")
-}
-
-func TestEmptyFileVariableCountsAsUnset(t *testing.T) {
-	isolate(t)
-	t.Setenv("MY_SVC_DB_PASSWORD", "from-env")
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", "")
-
-	cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.NoError(t, err)
-	assert.Equal(t, "from-env", cfg.DB.Password)
-}
-
-func TestFileVariableNamesAMissingFile(t *testing.T) {
-	isolate(t)
-
-	path := filepath.Join(t.TempDir(), "password")
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", path)
-
-	_, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.ErrorContains(t, err, "MY_SVC_DB_PASSWORD_FILE")
-	require.ErrorContains(t, err, path)
-}
-
-func TestFileVariableNamesAnOversizedFile(t *testing.T) {
-	isolate(t)
-
-	planted := "hunter2"
-	path := writeFile(t, t.TempDir(), "password", strings.Repeat(planted, (1<<20)/len(planted)+1))
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", path)
-
-	_, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.ErrorIs(t, err, configloader.ErrSecretFileTooLarge)
-	require.ErrorContains(t, err, "MY_SVC_DB_PASSWORD_FILE")
-	require.ErrorContains(t, err, path)
-	assert.NotContains(t, err.Error(), planted)
-}
-
-func TestFileVariableOfExactlyTheLimitIsRead(t *testing.T) {
-	isolate(t)
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", strings.Repeat("a", 1<<20)))
-
-	cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.NoError(t, err)
-	assert.Len(t, cfg.DB.Password, 1<<20)
+	assert.Empty(t, cfg.DB.Password)
 }
 
 func TestSecretStaysOutOfTheEnvironment(t *testing.T) {
 	isolate(t)
-	t.Setenv("MY_SVC_DB_PASSWORD_FILE", writeFile(t, t.TempDir(), "password", "s3cret\n"))
 
-	_, err := configloader.Load(configloader.Options[testConfig]{Name: name})
+	cfg, err := configloader.Load(configloader.Options[testConfig]{
+		Name:     name,
+		Filename: configFile(t, "db:\n  password: s3cret\n"),
+	})
 	require.NoError(t, err)
+	require.Equal(t, "s3cret", cfg.DB.Password)
 
 	_, set := os.LookupEnv("MY_SVC_DB_PASSWORD")
 	assert.False(t, set)
@@ -374,10 +310,7 @@ func TestReportsAKeyFromASecretFile(t *testing.T) {
 
 	_, err := configloader.Load(configloader.Options[testConfig]{Name: name, Logger: logger})
 	require.NoError(t, err)
-	assert.Contains(t, records.all(), record{
-		Level:   slog.LevelDebug,
-		Message: "config key read from file",
-		Attrs:   map[string]any{"key": "db.password", "env": "MY_SVC_DB_PASSWORD_FILE", "path": path},
-	})
+	assert.NotContains(t, records.rendered(), "MY_SVC_DB_PASSWORD_FILE")
+	assert.NotContains(t, records.rendered(), path)
 	assert.NotContains(t, records.rendered(), "s3cret")
 }

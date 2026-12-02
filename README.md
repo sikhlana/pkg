@@ -9,7 +9,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | Module | Description |
 |--------|-------------|
 | [cli](./cli) | Cobra scaffolding for a program's main: signal handling, exit codes, root and version commands, build info |
-| [config/configloader](./config/configloader) | Loads the app's config struct from typed defaults, a config file and the environment, with _FILE secrets, then validates it |
+| [config/configloader](./config/configloader) | Loads the app's config struct from typed defaults, a config file and the environment, then validates it |
 | [config/configvalidator](./config/configvalidator) | Validates a config struct with its validate tags and Validate methods, reporting every violation by config key |
 | [config/configvalue](./config/configvalue) | Config values an operator gives inline or as a file: URI, opened by the module that uses them and re-read as their files rotate, keeping the last good value |
 | [http/httprouter](./http/httprouter) | Echo v5 routers for httpserver servers, declared with their routes in one call: per-handler middleware scopes, opt-in CORS and CSRF, RFC 9457 errors and the route on the request's span |

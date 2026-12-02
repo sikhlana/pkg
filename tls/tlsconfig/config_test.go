@@ -3,7 +3,6 @@ package tlsconfig_test
 import (
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +17,7 @@ func TestClientConfigValidate(t *testing.T) {
 		t.Parallel()
 
 		missing := filepath.Join(t.TempDir(), "missing")
-		c := tlsconfig.ClientConfig{CAFile: missing, CertFile: missing, KeyFile: missing}
+		c := tlsconfig.ClientConfig{CA: fileURI(t, missing), Cert: fileURI(t, missing), Key: fileURI(t, missing)}
 
 		assert.NoError(t, c.Validate())
 	})
@@ -26,13 +25,13 @@ func TestClientConfigValidate(t *testing.T) {
 	t.Run("disabled, with half a key pair", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, tlsconfig.ClientConfig{CertFile: "client.crt"}.Validate())
+		assert.NoError(t, tlsconfig.ClientConfig{Cert: fileURI(t, "/etc/tls/client.crt")}.Validate())
 	})
 
 	t.Run("only the certificate file", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ClientConfig{Enabled: true, CertFile: "client.crt"}
+		c := tlsconfig.ClientConfig{Enabled: true, Cert: fileURI(t, "/etc/tls/client.crt")}
 
 		require.ErrorIs(t, c.Validate(), tlsconfig.ErrIncompleteKeyPair)
 	})
@@ -40,17 +39,9 @@ func TestClientConfigValidate(t *testing.T) {
 	t.Run("only the key file", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ClientConfig{Enabled: true, KeyFile: "client.key"}
+		c := tlsconfig.ClientConfig{Enabled: true, Key: fileURI(t, "/etc/tls/client.key")}
 
 		require.ErrorIs(t, c.Validate(), tlsconfig.ErrIncompleteKeyPair)
-	})
-
-	t.Run("a negative interval", func(t *testing.T) {
-		t.Parallel()
-
-		c := tlsconfig.ClientConfig{Enabled: true, ReloadInterval: -time.Second}
-
-		require.ErrorIs(t, c.Validate(), tlsconfig.ErrNegativeReloadInterval)
 	})
 }
 
@@ -60,7 +51,7 @@ func TestServerConfigValidate(t *testing.T) {
 	t.Run("disabled and incomplete", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ServerConfig{ClientAuth: "mandatory", ReloadInterval: -time.Second}
+		c := tlsconfig.ServerConfig{ClientAuth: "mandatory"}
 
 		require.NoError(t, c.Validate())
 	})
@@ -68,22 +59,9 @@ func TestServerConfigValidate(t *testing.T) {
 	t.Run("without a key file", func(t *testing.T) {
 		t.Parallel()
 
-		c := tlsconfig.ServerConfig{Enabled: true, CertFile: "server.crt"}
+		c := tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(t, "/etc/tls/server.crt")}
 
 		require.ErrorIs(t, c.Validate(), tlsconfig.ErrMissingKeyPair)
-	})
-
-	t.Run("a negative interval", func(t *testing.T) {
-		t.Parallel()
-
-		c := tlsconfig.ServerConfig{
-			Enabled:        true,
-			CertFile:       "server.crt",
-			KeyFile:        "server.key",
-			ReloadInterval: -time.Second,
-		}
-
-		require.ErrorIs(t, c.Validate(), tlsconfig.ErrNegativeReloadInterval)
 	})
 
 	t.Run("a verifying policy without a client CA file", func(t *testing.T) {
@@ -95,8 +73,8 @@ func TestServerConfigValidate(t *testing.T) {
 		} {
 			c := tlsconfig.ServerConfig{
 				Enabled:    true,
-				CertFile:   "server.crt",
-				KeyFile:    "server.key",
+				Cert:       fileURI(t, "/etc/tls/server.crt"),
+				Key:        fileURI(t, "/etc/tls/server.key"),
 				ClientAuth: policy,
 			}
 
@@ -113,11 +91,11 @@ func TestServerConfigValidate(t *testing.T) {
 			tlsconfig.ClientAuthRequire,
 		} {
 			c := tlsconfig.ServerConfig{
-				Enabled:      true,
-				CertFile:     "server.crt",
-				KeyFile:      "server.key",
-				ClientCAFile: "client-ca.crt",
-				ClientAuth:   policy,
+				Enabled:    true,
+				Cert:       fileURI(t, "/etc/tls/server.crt"),
+				Key:        fileURI(t, "/etc/tls/server.key"),
+				ClientCA:   fileURI(t, "/etc/tls/client-ca.crt"),
+				ClientAuth: policy,
 			}
 
 			require.ErrorIs(t, c.Validate(), tlsconfig.ErrClientCAUnused, policy)
@@ -129,8 +107,8 @@ func TestServerConfigValidate(t *testing.T) {
 
 		c := tlsconfig.ServerConfig{
 			Enabled:    true,
-			CertFile:   "server.crt",
-			KeyFile:    "server.key",
+			Cert:       fileURI(t, "/etc/tls/server.crt"),
+			Key:        fileURI(t, "/etc/tls/server.key"),
 			ClientAuth: "mandatory",
 		}
 

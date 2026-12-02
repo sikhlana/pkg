@@ -4,7 +4,9 @@
 
 ## One module for both sides
 
-Client and server settings barely overlap as config, but they share the hardest code in the module: the reloader that keeps a key pair current as its files rotate. Two modules would have had to copy it, or put it in a third module both require, published first, with its API made public since the repo has no `internal/` packages. Neither side has a dependency outside the standard library, so the usual reason to split a module, keeping one consumer from building another's dependencies, doesn't apply.
+Client and server settings barely overlap as config, and the code they share, the reloader that keeps a key pair current as its files rotate, now lives in [config/configvalue](../config/configvalue). Neither side has a dependency outside the standard library and configvalue, so the usual reason to split a module, keeping one consumer from building another's dependencies, doesn't apply.
+
+The reloader started inside this module, and a shared reloader module was turned down while tlsconfig was its only user: it would have meant a third module, published first, with its API made public since the repo has no `internal/` packages. That cost became worth paying when configloader's read-once `_FILE` twin was replaced by configvalue's field types, which need a public reloader to open them. tlsconfig is still its only user; the case for the shared module is that it replaces the twin, not a second consumer ([config.md](config.md)).
 
 ## Disabled means nil
 
@@ -18,9 +20,9 @@ crypto/tls calls a config's `GetCertificate` hook only when `Certificates` is em
 
 `Clone` copies function fields, so the hook survives `http.Server` cloning the config to add `h2`, and any copy a server module makes.
 
-## Refreshing is lazy and lives in the module
+## Refreshing is lazy and needs nothing run
 
-Key pairs and CA files, on both sides, are re-read during a handshake, at most once per `reload_interval`, rather than by a file watcher:
+Key pairs and CAs given as files, on both sides, are re-read during a handshake, at most once per reload interval, rather than by a file watcher. The reading and remembering is configvalue's `Reloader`; tlsconfig calls its `Get` from the handshake hooks. The interval is developer wiring, set with `WithReloadInterval` and 30 seconds otherwise: no operator was known to tune `reload_interval`, and httpserver's own tests needed a shorter one on a real socket, where `testing/synctest` can't fake the time.
 
 - **There's nothing to run.** A watcher needs a loop, so every consumer would have to remember to start one, and a forgotten one fails silently with a stale certificate. Under the constitution's runner rule it would also need its own `ProvideRunner`. A check inside the handshake runs whenever the certificate is needed, which is exactly when it matters.
 - **A watcher wasn't the real guarantee anyway.** go-modules' fsnotify reloader also ran a safety-net ticker, because events get lost on atomic renames and network filesystems, and the ticker is what actually made rotation reliable. Kubernetes secret updates lag by about a minute too, so a 30-second check costs nothing an operator would notice.
@@ -32,20 +34,20 @@ Contents are compared rather than modification times, by digest so that a second
 
 Each value is logged at Info when it's first loaded and whenever it's swapped, and a key pair's records name its leaf by subject, serial and expiry. During a rotation incident the first questions are which certificate a process is using and when it expires, and the log answers both without anything secret in it.
 
-Rotation lives in this module rather than in each server module, as go-modules had it in `http/server`, so a second server module, or any client, gets it by calling `TLSConfig` instead of writing it again.
+Rotation lives behind `TLSConfig` rather than in each server module, as go-modules had it in `http/server`, so a second server module, or any client, gets it by calling `TLSConfig` instead of writing it again.
 
 A client's key pair refreshes the same way, through `GetClientCertificate`, which crypto/tls calls on every handshake in which the server asks for a certificate. Without it, mutual TLS against a cert-manager issuer would fail once the client's first certificate expired, and gradually, as kept-alive connections were recycled, so it would look like a flaky network.
 
 ## A client's CAs are verified in its hooks, with a backstop
 
-A client's `ca_file` refreshes too, which is harder: crypto/tls has no per-handshake hook for `RootCAs`. Read once, it would make every CA rotation need a client restart between distributing the new CA and re-issuing the servers' certificates, a manual step that's easy to forget because CA rotations are rare.
+A client's CA refreshes too, when it's a file, which is harder: crypto/tls has no per-handshake hook for `RootCAs`. Read once, it would make every CA rotation need a client restart between distributing the new CA and re-issuing the servers' certificates, a manual step that's easy to forget because CA rotations are rare.
 
-So with `ca_file`, the client follows crypto/tls's own `ExampleConfig_verifyConnection`: `InsecureSkipVerify` turns native verification off, and `VerifyConnection` verifies the chain against the current CAs and the leaf against `ConnectionState.ServerName`. crypto/tls leaves that empty for an IP address, since SNI can't carry one, so `server_name` stands in, and x509 matches it against IP SANs. A dialled IP address can't stand in: `tls.Dial` and `http.Transport` set it on a copy of the config the hook never sees. So a client dialling an IP address with `ca_file` must set `server_name` to it, where native verification would check the dialled address on its own, and a handshake with no name at all fails, saying so. That pattern fails open: a consumer that replaced the hook instead of wrapping it would verify nothing. Two things narrow it:
+So with a CA, the client follows crypto/tls's own `ExampleConfig_verifyConnection`: `InsecureSkipVerify` turns native verification off, and `VerifyConnection` verifies the chain against the current CAs and the leaf against `ConnectionState.ServerName`. crypto/tls leaves that empty for an IP address, since SNI can't carry one, so `server_name` stands in, and x509 matches it against IP SANs. A dialled IP address can't stand in: `tls.Dial` and `http.Transport` set it on a copy of the config the hook never sees. So a client dialling an IP address with a CA must set `server_name` to it, where native verification would check the dialled address on its own, and a handshake with no name at all fails, saying so. That pattern fails open: a consumer that replaced the hook instead of wrapping it would verify nothing. Two things narrow it:
 
 - **`VerifyPeerCertificate` checks the chain as well,** against the current CAs. Replacing `VerifyConnection`, the likely mistake when adding a pin or a tenant check, still rejects a certificate no current CA issued. It can't check the server name, since that hook isn't given one, so that check is what's lost; an impersonator would need a certificate from the operator's own private CA. The chain is verified twice per full handshake, which costs microseconds. Resumed connections skip `VerifyPeerCertificate` but still run `VerifyConnection`, and their session came from a handshake that was verified in full.
 - **`RootCAs` holds the CAs first read.** A copy that sets `InsecureSkipVerify` back to false gets native verification against them, which fails once the CAs rotate rather than trusting too much.
 
-Without `ca_file`, or with `insecure_skip_verify`, none of this applies: the system roots don't come from a file, and nothing needs verifying.
+Without a CA, or with `insecure_skip_verify`, none of this applies: the system roots don't come from a file, and nothing needs verifying. An inline CA never changes but is verified the same way.
 
 ## A server's client CAs are verified in VerifyConnection
 

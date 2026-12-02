@@ -12,9 +12,6 @@ import (
 	"github.com/sikhlana/pkg/config/configvalidator"
 )
 
-// fileSuffix ends the name of the env variable that names a file holding a key's value.
-const fileSuffix = "_FILE"
-
 var textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
 
 // leaf is a key that holds a single value, with the env name it's read from.
@@ -66,13 +63,11 @@ func (t *table) checkCollisions() error {
 	owners := map[string]string{}
 
 	for _, l := range t.leaves {
-		for _, name := range []string{l.env, l.env + fileSuffix} {
-			if other, ok := owners[name]; ok && other != l.key {
-				return fmt.Errorf("%w: %s and %s both use %s", ErrEnvNameCollision, other, l.key, name)
-			}
-
-			owners[name] = l.key
+		if other, ok := owners[l.env]; ok && other != l.key {
+			return fmt.Errorf("%w: %s and %s both use %s", ErrEnvNameCollision, other, l.key, l.env)
 		}
+
+		owners[l.env] = l.key
 	}
 
 	return nil

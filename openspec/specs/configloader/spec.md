@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Reads an application's configuration from typed defaults, a config file and the environment into its config struct, so every field is settable from the file or the environment, secrets can come from files, and a misconfiguration stops the program at startup with errors naming the keys.
+Reads an application's configuration from typed defaults, a config file and the environment into its config struct, so every field is settable from the file or the environment, and a misconfiguration stops the program at startup with errors naming the keys.
 
 ## Requirements
 

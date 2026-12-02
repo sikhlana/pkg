@@ -136,7 +136,10 @@ context: |
     fx.OnStop); one that repeats what the helper sets fails startup
     with fx's error, and the godoc says so. A helper that annotates a
     value or a constructor with fixed dependencies (AsX) doesn't take
-    them: an fx.In struct with static tags covers that.
+    them: an fx.In struct with static tags covers that. Nor does a
+    helper whose variadic is constructors it provides
+    (httprouter.ProvideServer's handlers): no single constructor would
+    take them, so those constructors take an fx.In struct instead.
   - A helper that builds named instances builds each one itself,
     through the module's Provider, passing the name as an option; it
     never decorates the Provider.
@@ -219,7 +222,10 @@ context: |
     ready.
   - A module doesn't import a sibling just to integrate with it. It
     exposes a value (a check func, a handler) and the consuming app
-    wires the integration.
+    wires the integration. The exception is a module that is a layer
+    over a sibling, whose only job is to sit on it (httprouter over
+    httpserver): it imports the sibling and uses its API, as
+    telemetry/trace sits on telemetry.
   - Modules take trace.TracerProvider and
     propagation.TextMapPropagator (and, later, metric.MeterProvider)
     by injection, never from OpenTelemetry's globals. Only

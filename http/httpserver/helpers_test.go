@@ -26,6 +26,7 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/http/httpserver"
 	"github.com/sikhlana/pkg/kernelrun"
 )
@@ -356,3 +357,14 @@ func probe(f func(ctx context.Context, s servers) error) fx.Option {
 
 // idle registers a runner that returns at once, for commands that run nothing else.
 var idle = kernelrun.WithRunner("idle", func(context.Context) error { return nil })
+
+// fileURI returns a TLS setting backed by path as a file: URI, as an operator would give it. path must be absolute.
+func fileURI(path string) configvalue.Bytes {
+	var v configvalue.Bytes
+
+	if err := v.UnmarshalText([]byte("file://" + path)); err != nil {
+		panic(err)
+	}
+
+	return v
+}

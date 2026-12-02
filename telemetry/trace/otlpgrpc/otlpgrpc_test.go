@@ -29,6 +29,7 @@ import (
 
 	oteltrace "go.opentelemetry.io/otel/trace"
 
+	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/telemetry"
 	"github.com/sikhlana/pkg/telemetry/trace"
 	"github.com/sikhlana/pkg/telemetry/trace/otlpgrpc"
@@ -200,7 +201,7 @@ func TestTLSOnlyForHTTPS(t *testing.T) {
 		fx.Supply(slog.New(slog.DiscardHandler)),
 		fx.Supply(telemetry.Config{
 			Endpoint: endpoint,
-			TLS:      tlsconfig.ClientConfig{Enabled: true, CAFile: filepath.Join(t.TempDir(), "ca.pem")},
+			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal([]byte("unused"))},
 		}),
 		fx.Populate(&tp),
 	)

@@ -3,8 +3,10 @@ package httpserver_test
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,7 +97,7 @@ func TestConfigValidate(t *testing.T) {
 			name: "tls without a key file",
 			cfg: httpserver.Config{
 				Port: 8443,
-				TLS:  tlsconfig.ServerConfig{Enabled: true, CertFile: "server.crt"},
+				TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI("/etc/tls/server.crt")},
 			},
 			want: tlsconfig.ErrMissingKeyPair,
 			key:  "tls",
@@ -186,7 +188,7 @@ func TestConfigLoadFails(t *testing.T) {
 		},
 		{
 			name:     "tls without a key file",
-			contents: "http:\n  tls:\n    enabled: true\n    cert_file: server.crt\n",
+			contents: "http:\n  tls:\n    enabled: true\n    cert: file:///etc/tls/server.crt\n",
 			key:      "http.tls",
 			want:     tlsconfig.ErrMissingKeyPair,
 		},
@@ -339,4 +341,49 @@ func TestSquashedConfigWithItsOwnValidate(t *testing.T) {
 	assert.ElementsMatch(t, []string{"api.shutdown_timeout", "api.storage"}, keys)
 	require.ErrorIs(t, err, httpserver.ErrNegativeTimeout)
 	require.ErrorIs(t, err, errStorage)
+}
+
+func TestTLSKeysLoadFromTheEnvironment(t *testing.T) {
+	ca := newAuthority(t)
+	pair := ca.issue(t, t.TempDir())
+
+	t.Setenv("HTTPSERVERTEST_HTTP_TLS_ENABLED", "true")
+	t.Setenv("HTTPSERVERTEST_HTTP_TLS_CERT", "file://"+pair.CertFile)
+	t.Setenv("HTTPSERVERTEST_HTTP_TLS_KEY", "file://"+pair.KeyFile)
+
+	cfg, err := load(t, "http:\n  host: 127.0.0.1\n")
+	require.NoError(t, err)
+
+	s := serveTLS(t, cfg.HTTP, nil)
+
+	assert.Equal(t, pair.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
+}
+
+func TestLoadingReadsNoTLSFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "missing.crt"), filepath.Join(dir, "missing.key")
+
+	cfg, err := load(t, "http:\n  tls:\n    enabled: true\n    cert: file://"+cert+"\n    key: file://"+key+"\n")
+	require.NoError(t, err)
+
+	_, err = httpserver.NewProvider(httpserver.ProviderParams{})(cfg.HTTP, http.NotFoundHandler())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Contains(t, err.Error(), cert)
+	assert.Contains(t, err.Error(), key)
+}
+
+func TestRemovedTLSKeysAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	removed := []string{"reload_interval: 1m", "cert_file: /a.crt", "key_file: /a.key", "client_ca_file: /ca.pem"}
+
+	for _, key := range removed {
+		_, err := load(t, "http:\n  tls:\n    "+key+"\n")
+		require.ErrorIs(t, err, configloader.ErrUnknownKeys, key)
+
+		name, _, _ := strings.Cut(key, ":")
+		assert.Contains(t, err.Error(), "http.tls."+name)
+	}
 }

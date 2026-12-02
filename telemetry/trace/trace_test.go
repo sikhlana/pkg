@@ -381,7 +381,7 @@ func TestExporterBuiltOnStart(t *testing.T) {
 			fx.Supply(slog.New(slog.DiscardHandler)),
 			fx.Supply(telemetry.Config{
 				Endpoint: "https://127.0.0.1:4318",
-				TLS:      tlsconfig.ClientConfig{Enabled: true, CAFile: filepath.Join(t.TempDir(), "missing.pem")},
+				TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(filepath.Join(t.TempDir(), "missing.pem"))},
 			}),
 			fx.Populate(&tp),
 		)

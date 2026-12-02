@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/telemetry"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
@@ -67,7 +68,7 @@ func TestConfigValidate(t *testing.T) {
 			name: "invalid tls",
 			cfg: telemetry.Config{
 				Endpoint: "https://collector:4318",
-				TLS:      tlsconfig.ClientConfig{Enabled: true, CertFile: "cert.pem"},
+				TLS:      tlsconfig.ClientConfig{Enabled: true, Cert: configvalue.Literal([]byte("cert"))},
 			},
 			want: tlsconfig.ErrIncompleteKeyPair,
 			key:  "tls",

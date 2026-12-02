@@ -38,9 +38,10 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 | Spec.Handler | The handler the server serves, before its middleware. Must not be nil. |
 | NameTag | Returns the name tag a server is provided under: name:"httpserver:server:NAME". |
 | MiddlewareGroup | Returns the group tag a server collects its middleware from, group:"httpserver:middleware:NAME", for injecting it elsewhere. Add to it with ProvideMiddleware: registering into the group directly skips the unknown-name check. |
-| Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS files once to build the TLS configuration, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
+| Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
+| WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | ProviderParams | NewProvider's input: an optional Logger. |
 | ProviderParams.Logger | Receives the servers' records, and net/http's own error reports, such as failed TLS handshakes, at Debug. Nil discards them. |
 | NewProvider | Returns a Provider whose servers log through ProviderParams.Logger. |
@@ -155,15 +156,15 @@ max_upload_size = 10485760
 
 [api.tls]
 enabled = true
-cert_file = "/etc/notary/tls/tls.crt"
-key_file = "/etc/notary/tls/tls.key"
+cert = "file:///etc/notary/tls/tls.crt"
+key = "file:///etc/notary/tls/tls.key"
 
 [admin]
 host = "127.0.0.1"
 port = 9090
 ```
 
-Loaded under `notary`, the env names follow the keys: `NOTARY_API_PORT`, `NOTARY_API_MAX_UPLOAD_SIZE`, `NOTARY_API_TLS_CERT_FILE`.
+Loaded under `notary`, the env names follow the keys: `NOTARY_API_PORT`, `NOTARY_API_MAX_UPLOAD_SIZE`, `NOTARY_API_TLS_CERT` and `NOTARY_API_TLS_KEY`, which take inline PEM or a `file:` URI. Loading reads none of the TLS files: they're read when a server with TLS enabled is built. The TLS section takes no `reload_interval`; the interval is developer wiring (see `WithTLSReloadInterval`).
 
 Embedding `httpserver.Config` gives `api.Config` its `Validate` method, so configvalidator calls it for the whole `api` section and looks no deeper for other `Validate` methods; tags on every field still run. When the module's Config holds another section with its own `Validate`, give the Config a `Validate` that checks both (see configvalidator's [Embedding a Validator](../../config/configvalidator/README.md#embedding-a-validator)):
 
@@ -295,6 +296,16 @@ Every server `ProvideServer` provides is built through the Provider, so an `fx.D
 fx.Decorate(func(p httpserver.Provider, m *Metrics) httpserver.Provider {
 	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
 		return p(cfg, m.Instrument(h), opts...)
+	}
+})
+```
+
+A decoration is also how fx-built servers get per-build options, such as a shorter TLS reload interval for every server it reaches:
+
+```go
+fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
+	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
+		return p(cfg, h, append(opts, httpserver.WithTLSReloadInterval(10*time.Second))...)
 	}
 })
 ```

@@ -1,6 +1,6 @@
 # Client IP
 
-httpserver resolves a client IP for every request it serves, from the server's `trusted_proxies`, the request's remote address and its `X-Forwarded-For`. [http/httpserver/README.md](../http/httpserver/README.md#trusted_proxies) lists the keys and says how to call `clientip.FromRequest`. This page says why resolution works the way it does and what to trust. The full discussion is in the add-clientip change's design.
+httpserver resolves a client IP for every request it serves, from the server's `trusted_proxies`, the request's remote address and its `X-Forwarded-For`. [http/httpserver/README.md](../http/httpserver/README.md#trusted_proxies) lists the keys and says how to call `clientip.FromRequest`. This page says why resolution works the way it does and what to trust. The full discussion, including the alternatives rejected and the code review, is in the archived [add-clientip](../openspec/changes/archive/2026-12-02-add-clientip/design.md) change.
 
 ## Resolved on demand, from the context
 

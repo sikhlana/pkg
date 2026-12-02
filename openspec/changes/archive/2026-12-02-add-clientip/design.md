@@ -117,3 +117,21 @@ Review of the httpserver part (groups 1 to 3) at `7f482f5`:
 - `TestServerResolvesTheClientIPWhileServing` closed the response body only after a successful read, so a failed read leaked the connection. It now defers the close straight after `Do`, as `fetch` in `helpers_test.go` does.
 - An IPv6 zone on an `X-Forwarded-For` entry survives resolution: recorded in Risks / Trade-offs, noted, not acted on.
 - `FromRequest` is the package's entry point, so it stays in `clientip.go` while `New` stays with `Resolver`: recorded under Decision 3.
+
+## What happened
+
+Shipped in two pull requests, as the Migration Plan says: httpserver in #45 (`http/httpserver/v0.4.0`, review fixes above included), then httprouter, which raises its httpserver requirement from v0.2.0 straight to v0.4.0 and releases as 0.2.0. Skipping the breaking 0.3.0 needed no compile fixes in httprouter.
+
+Deviations from the design and tasks:
+
+- The change is archived in the httprouter pull request, not after it merges as the tasks' workflow note planned, so the archive and the last code land together.
+- httprouter sets the extractor through `echo.Config.IPExtractor` in its `echo.NewWithConfig` call, beside the router's other Echo settings, rather than assigning `e.IPExtractor` afterwards. The effect is the same (Decision 8).
+- httprouter's README row listing the squashed httpserver keys gains `trusted_proxies`, beyond task 4.4's `c.RealIP()` line.
+- The new httpserver server tests are named `TestServer…` so task 3.4's `-run` filter selects them, and the spec scenario that swaps in `context.Background()` carries a `nolint:usetesting` directive with its reason.
+- Tests beyond the task list: a trusted peer with no header, an IPv6 peer trusted through `additional`, the 20-entry bound counted across header lines, and loading every `trusted_proxies` key through configloader. Removing the extractor from httprouter's Provider fails both of its trusted-proxy tests, which shows they exercise the wiring.
+
+Follow-ups left open:
+
+- httpserver's README says an Echo router served by httpserver gets the client IP, but doesn't name httprouter, since saying so would have needed another httpserver release. Add it with httpserver's next change.
+- `tls/tlsconfig`'s `TestEndToEnd` failed once during the cross-module sweep with "connection reset by peer" in place of "remote error: tls: bad certificate", and passed on every rerun. It's untouched by this change; it looks like a race between the server's rejection and the client's write, worth hardening on its own.
+- Cloudflare's ranges come from realclientip-go v1.0.0, which hasn't released since 2022. If Cloudflare adds a range, switch to an owned list as a patch release (Risks / Trade-offs).

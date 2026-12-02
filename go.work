@@ -4,6 +4,7 @@ use (
 	./cli
 	./config/configloader
 	./config/configvalidator
+	./config/configvalue
 	./http/httprouter
 	./http/httpserver
 	./kernel

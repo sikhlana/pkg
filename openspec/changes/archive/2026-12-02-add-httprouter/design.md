@@ -169,13 +169,25 @@ Roll up Decision 1 (why httprouter is a layer over httpserver), Decision 2's pri
 Review of commit 9646971, approved by Saif on 2026-12-02. Each fix has a test that failed before it.
 
 1. **Malformed origins passed validation.** `CORSConfig.Validate` and `CSRFConfig.Validate` now return `ErrInvalidOrigin` under `allow_origins` or `trusted_origins` for an origin other than `*` without a scheme or host, or with a path, query or fragment, as Echo's `validateOrigin` refuses. Decision 3 amended.
+   Re-check follow-up: `checkOrigins` skipped `*` for both callers, but only Echo's CORS middleware reads it as a wildcard; Echo's CSRF middleware refuses it as missing a scheme (`middleware/csrf.go:153-154`). `CORSConfig.Validate` now drops `*` before checking, and a `*` trusted origin fails with `ErrInvalidOrigin`.
 2. **The span's status could disagree with the response.** `report` takes the status the client gets (Decision 8, amended): a committed response's status, else the error handler's own precedence, so a `ProblemErrorer` with status 404 and an error after a streamed 200 no longer set the status to error. `ProblemErrorer` isn't an error interface, so `errors.AsType` goes through a local `problemErrorer` interface that embeds `error`.
 3. **`param` token lookups were refused.** Accepted now; `cookie` stays refused, with the reason in the godoc, README and spec.
 4. **A failing tag hid the router's problems.** `body_limit` and `context_timeout` are `gte=0` tags, so they're reported with the server's host and port in one pass, and `ErrNegativeValue` is removed. The trade-off: httpserver checks its timeouts in `Validate`, which configvalidator skips once any tag fails, so a negative `body_limit` now hides a negative `shutdown_timeout` until it's fixed, where before it was the other way round. The spec's "Server and router problems together" scenario now pairs `shutdown_timeout` with missing CORS origins, both `Validate` checks, and a new "Shape problems are reported first" requirement covers the tag pass. Moving httpserver's timeouts to tags would remove the trade-off; that's an httpserver change, not made here.
-   Re-check follow-up: `checkOrigins` skipped `*` for both callers, but only Echo's CORS middleware reads it as a wildcard; Echo's CSRF middleware refuses it as missing a scheme (`middleware/csrf.go:153-154`). `CORSConfig.Validate` now drops `*` before checking, and a `*` trusted origin fails with `ErrInvalidOrigin`.
 5. **docs/http.md linked an archive that doesn't exist yet.** It links this change's design.md; a workflow follow-up repoints it on archive.
 6. **The tag form with an action and an instance name was undefined.** The constitution now says the name goes last, `<module>:<purpose>::<action>:<name>`, as httprouter's private tags already do. No existing private tag carries an instance name, so nothing else changes.
 
 ## Migration Plan
 
 New module; nothing migrates. The constitution amendments and the `docs/http.md` section land in the same pull request. Merging publishes `http/httprouter/v0.1.0`. go-modules consumers moving over replace `router.ProvideHandler` calls with handlers listed in `httprouter.ProvideServer`, the problem module with returned `*echo.HTTPError` or `*echo.ProblemError`, and request-id and access-log reliance with otelhttp and trace-correlated logs.
+
+## Archive record
+
+Archived on 2026-12-02, after PR #39 merged as 4dfb927 and published `http/httprouter/v0.1.0`.
+
+- **What shipped:** the design as written, with the three deviations and seven review fixes above. Tasks 2.2 and 3.3 still name `ErrNegativeValue`; task 7.4 superseded them, and the sentinel never shipped.
+- **Rolled into docs:** Decision 1 (the layering), Decision 2 (the private handler group, no annotations, per-handler groups and `NoGroupAutoRegister404Routes`), Decision 4 (where decorated middleware lands) and Decision 8 (the tracing split) are in `docs/http.md`, "httprouter is a layer over httpserver", now linked to this archive.
+- **Constitution:** the three amendments landed with the change: a layer over a sibling imports it, a helper whose variadic is provided constructors takes no annotations, and a private tag with an action and an instance name puts the name last.
+- **Open follow-ups:**
+  - httpserver's timeout checks move to `gte=0` tags, closing review fix 4's trade-off. Parked by Saif on 2026-12-02.
+  - Client IP through trusted proxies, as an httpserver middleware httprouter's `e.IPExtractor` then reads (Decision 9). Parked earlier.
+  - A request validator helper and HTTP metrics through otelhttp's labeler once `telemetry/metric` exists (Non-Goals). Not started.

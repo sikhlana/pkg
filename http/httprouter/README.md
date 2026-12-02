@@ -29,7 +29,7 @@ One Config per server, holding the server's settings beside the router's. config
 | csrf.cookie_secure | bool | Marks the cookie Secure. Required with cookie_same_site none. |
 | csrf.cookie_http_only | bool | Marks the cookie HttpOnly. |
 | csrf.cookie_same_site | string | The cookie's SameSite mode: default, lax, strict or none. Empty means default. |
-| csrf.trusted_origins | []string | Origins, each scheme://host[:port], whose cross-site requests pass without a token when they carry a Sec-Fetch-Site header. |
+| csrf.trusted_origins | []string | Origins, each scheme://host[:port] and never *, whose cross-site requests pass without a token when they carry a Sec-Fetch-Site header. |
 
 A negative body_limit or context_timeout fails its validate tag under its key, reported with the server's host and port problems. The checks below run once those pass. Enabled CORS settings with no origin fail with ErrCORSNoOrigins, ones allowing * with credentials with ErrCORSWildcardCredentials, and an origin that isn't scheme://host[:port] with ErrInvalidOrigin, all under cors.allow_origins. Enabled CSRF settings fail with ErrCSRFInvalidSameSite for an unknown cookie_same_site, ErrCSRFSameSiteNoneRequiresSecure for none without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed token_lookup, and ErrInvalidOrigin for a malformed trusted origin. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
 
@@ -60,7 +60,7 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | DefaultContextTimeout | 2.5s, used when context_timeout is zero. |
 | ErrCORSNoOrigins | Enabled CORS settings allowing no origin. |
 | ErrCORSWildcardCredentials | Enabled CORS settings allowing the * origin with credentials, which Echo refuses. |
-| ErrInvalidOrigin | An origin in enabled CORS or CSRF settings without a scheme or host, or with a path, query or fragment, which Echo refuses. Carries the origin. |
+| ErrInvalidOrigin | An origin in enabled CORS or CSRF settings without a scheme or host, or with a path, query or fragment, which Echo refuses. CORS also allows *; a CSRF trusted origin can't be *. Carries the origin. |
 | ErrCSRFInvalidSameSite | Enabled CSRF settings with a cookie_same_site other than default, lax, strict or none. Carries the value. |
 | ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
 | ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |

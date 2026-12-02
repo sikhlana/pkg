@@ -169,6 +169,8 @@ The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't cha
 - [x] 7.5 docs/http.md links this change's design.md, with a follow-up to repoint it on archive. No test: a docs link.
 - [x] 7.6 The constitution defines the tag form with an action and an instance name, `<module>:<purpose>::<action>:<name>`. No test: a constitution rule; httpserver's private tags checked first.
 
+- [x] 7.7 A `*` CSRF trusted origin fails validation with `ErrInvalidOrigin` under `csrf.trusted_origins`: only CORS reads `*` as a wildcard, so `checkOrigins` checks every entry and `CORSConfig.Validate` drops `*` before calling it. Tests: `TestConfigRejectsAWildcardTrustedOrigin`, and `TestConfigAcceptsAWildcardAllowedOrigin` (CORS `*` without credentials still passes).
+
 ## Workflow follow-up
 
 - Open the pull request as a draft, titled `feat(httprouter): add httprouter on echo v5`. Mark it ready once CI is green and Saif says so.

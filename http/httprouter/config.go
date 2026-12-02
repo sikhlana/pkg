@@ -109,7 +109,7 @@ type CSRFConfig struct {
 	// CookieSameSite is the cookie's SameSite mode: default, lax, strict or none. Empty means default.
 	CookieSameSite string `mapstructure:"cookie_same_site"`
 
-	// TrustedOrigins lists origins, each "scheme://host[:port]", whose cross-site requests pass without a token when
+	// TrustedOrigins lists origins, each "scheme://host[:port]" and never "*", whose cross-site requests pass without a token when
 	// they carry a Sec-Fetch-Site header.
 	TrustedOrigins []string `mapstructure:"trusted_origins"`
 }
@@ -155,7 +155,8 @@ func (c CORSConfig) Validate() error {
 	case c.AllowCredentials && slices.Contains(c.AllowOrigins, "*"):
 		err = ErrCORSWildcardCredentials
 	default:
-		err = checkOrigins(c.AllowOrigins)
+		// Only Echo's CORS middleware reads "*" as any origin; every other entry must be one.
+		err = checkOrigins(slices.DeleteFunc(slices.Clone(c.AllowOrigins), func(o string) bool { return o == "*" }))
 	}
 
 	if err != nil {
@@ -179,7 +180,9 @@ func (c CORSConfig) echoConfig() middleware.CORSConfig {
 
 // Validate returns every problem with the settings, joined: ErrCSRFInvalidSameSite for an unknown cookie_same_site,
 // ErrCSRFSameSiteNoneRequiresSecure for "none" without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed
-// token_lookup, and ErrInvalidOrigin for the first trusted origin that isn't "scheme://host[:port]". It checks the settings as if they were enabled; Config.Validate calls it only when they are.
+// token_lookup, and ErrInvalidOrigin for the first trusted origin that isn't "scheme://host[:port]", "*" included,
+// since only CORS reads it as a wildcard. It checks the settings as if they were enabled; Config.Validate calls it
+// only when they are.
 func (c CSRFConfig) Validate() error {
 	var errs []error
 
@@ -243,14 +246,10 @@ func sameSiteMode(s string) (http.SameSite, bool) {
 	}
 }
 
-// checkOrigins returns ErrInvalidOrigin, naming the origin, for the first of origins other than "*" that Echo would
-// refuse: one without a scheme or host, or with a path, query or fragment.
+// checkOrigins returns ErrInvalidOrigin, naming the origin, for the first of origins that Echo would refuse: one
+// without a scheme or host, such as "*", or with a path, query or fragment.
 func checkOrigins(origins []string) error {
 	for _, o := range origins {
-		if o == "*" {
-			continue
-		}
-
 		u, err := url.Parse(o)
 
 		if err != nil || u.Scheme == "" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {

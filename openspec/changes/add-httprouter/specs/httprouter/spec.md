@@ -85,7 +85,7 @@ Enabled CSRF settings SHALL be invalid, with an error matching an exported senti
 - **THEN** validating it succeeds
 
 #### Scenario: A malformed trusted origin
-- **WHEN** a config enables CSRF with the trusted origin `app.example.com` or `https://app.example.com/path`
+- **WHEN** a config enables CSRF with the trusted origin `app.example.com`, `https://app.example.com/path` or `*`
 - **THEN** validating it fails with an error matching the invalid-origin sentinel under `csrf.trusted_origins`
 
 #### Scenario: A malformed token lookup

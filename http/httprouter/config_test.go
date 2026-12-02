@@ -357,3 +357,25 @@ func TestConfigReportsTagProblemsTogether(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{"port", "body_limit"}, keys)
 }
+
+func TestConfigRejectsAWildcardTrustedOrigin(t *testing.T) {
+	t.Parallel()
+
+	cfg := plain()
+	cfg.CSRF = httprouter.CSRFConfig{Enabled: true, TrustedOrigins: []string{"*"}}
+
+	err := configvalidator.Validate(&cfg)
+	require.ErrorIs(t, err, httprouter.ErrInvalidOrigin)
+	assert.Equal(t, map[string]error{"csrf.trusted_origins": httprouter.ErrInvalidOrigin}, byKey(t, err))
+}
+
+func TestConfigAcceptsAWildcardAllowedOrigin(t *testing.T) {
+	t.Parallel()
+
+	cfg := plain()
+	cfg.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"*", "https://app.example.com"}}
+
+	require.NoError(t, configvalidator.Validate(&cfg))
+
+	router(t, cfg)
+}

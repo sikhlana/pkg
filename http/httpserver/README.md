@@ -1,6 +1,6 @@
 # http/httpserver
 
-Named HTTP servers for an fx app. An app declares its servers once, for every command, and each command opts in to the ones it runs. A server binds its port while the app starts, serves until the app stops, then drains in-flight requests. Each server has its own ordered middleware chain, and TLS comes from [tls/tlsconfig](../../tls/tlsconfig/README.md), with rotating key pairs and HTTP/2.
+Named HTTP servers for an fx app. An app declares its servers once, for every command, and each command opts in to the ones it runs. A server binds its port while the app starts, serves until the app stops, then drains in-flight requests. Each server has its own ordered middleware chain and its own trusted proxies, through which every request resolves its client IP, and TLS comes from [tls/tlsconfig](../../tls/tlsconfig/README.md), with rotating key pairs and HTTP/2.
 
 ## Configuration
 
@@ -16,6 +16,7 @@ One Config per server. configloader validates it when it loads it; the Provider 
 | idle_timeout | duration | Bounds the wait for a keep-alive connection's next request. Zero means 60s. |
 | shutdown_timeout | duration | Bounds draining in-flight requests once the server is told to stop. Zero means 10s. See the note on shutdown below. |
 | tls | tlsconfig.ServerConfig | Serves HTTPS when enabled, offering HTTP/2 and HTTP/1.1 through ALPN, and re-reads the key pair and client CAs as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
+| trusted_proxies | clientip.TrustedProxies | The proxies whose X-Forwarded-For entries the server believes when it resolves a request's client IP. Trusts nothing by default. See below. |
 
 A negative timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only; cleartext HTTP/2 (h2c) isn't served.
 
@@ -25,7 +26,23 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 
 **Shutdown.** When a server's runner is cancelled it stops accepting connections and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. Keep shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL.
 
+### trusted_proxies
+
+Every switch is off by default, so a server trusts nothing and every request resolves to its remote address.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| cloudflare | bool | Trusts Cloudflare's published edge ranges, as realclientip-go lists them. Safe only when the [preconditions](../../docs/client-ip.md#preconditions) hold. |
+| loopback | bool | Trusts 127.0.0.0/8 and ::1/128. |
+| link_local | bool | Trusts 169.254.0.0/16 and fe80::/10. |
+| private | bool | Trusts 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7. |
+| additional | list of strings | Trusts each IP address or CIDR range listed, without zones. An entry that is neither fails validation under its index, such as trusted_proxies.additional[1], alongside the config's other field problems. |
+
+The remote address is the last hop: X-Forwarded-For is read only when it's trusted, and otherwise the client IP is the remote address. **Trust the ingress that forwards to the server too**, not just the proxies in front of it: trusting Cloudflare alone, behind an ingress, resolves every request to the ingress. Trust only proxies that append to the header, and check a real request before choosing; [docs/client-ip.md](../../docs/client-ip.md#which-proxies-to-trust) says which to enable for common setups. Each server's setting applies to that server only, so a public server behind Cloudflare and an internal port reached directly can trust different proxies.
+
 ## Exported Members
+
+### httpserver
 
 | Name | Description |
 |------|-------------|
@@ -38,7 +55,7 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 | Spec.Handler | The handler the server serves, before its middleware. Must not be nil. |
 | NameTag | Returns the name tag a server is provided under: name:"httpserver:server:NAME". |
 | MiddlewareGroup | Returns the group tag a server collects its middleware from, group:"httpserver:middleware:NAME", for injecting it elsewhere. Add to it with ProvideMiddleware: registering into the group directly skips the unknown-name check. |
-| Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
+| Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, builds the server's client IP resolver from trusted_proxies, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
 | WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
@@ -47,11 +64,11 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 | NewProvider | Returns a Provider whose servers log through ProviderParams.Logger. |
 | Server | An HTTP server split into Listen, Serve and Close. Building one opens no socket. Used once; safe for concurrent use. |
 | Server.Listen | Binds the configured host and port and logs http server listening at Info with the bound address. Fails with ErrAlreadyListening once the server has bound, and with net.Listen's error, which names the address, when the bind fails. |
-| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then drains for up to shutdown_timeout. Requests' contexts carry its context's values, not its cancellation. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
+| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then drains for up to shutdown_timeout. Requests' contexts carry its context's values, not its cancellation, and the server's client IP resolver for clientip.FromRequest. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
 | Server.Close | Releases a listener Listen bound that Serve never took over. A no-op otherwise. |
 | Server.Addr | Returns the bound address, with the real port, or nil before Listen. |
 | Config | A server's operator settings. |
-| Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host and port are checked by their validate tags. |
+| Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
 | DefaultReadTimeout | 5s, used when read_timeout is zero. |
 | DefaultReadHeaderTimeout | 5s, used when read_header_timeout is zero. |
 | DefaultWriteTimeout | 10s, used when write_timeout is zero. |
@@ -71,6 +88,18 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 | ErrShutdownTimeout | Returned by Server.Serve when connections were still active once shutdown_timeout passed, and were closed. Deliberately doesn't match context.DeadlineExceeded, so kernelrun reports it as a crash however the run ended. |
 | ErrInvalidName | A ProvideServer, ProvideMiddleware or ProvideRunner name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 | ErrUnknownServer | A ProvideMiddleware or ProvideRunner naming no provided server. Carries the name. |
+
+### httpserver/clientip
+
+| Name | Description |
+|------|-------------|
+| FromRequest | Returns a request's client IP, resolved through the trusted proxies of the server that served it, from any middleware or handler. A request no server served, or whose context a handler replaced, resolves to its remote address without its port. Resolves on every call. Assignable to Echo's IPExtractor. |
+| TrustedProxies | The trust settings: Cloudflare, Loopback, LinkLocal, Private and Additional, the trusted_proxies keys above. The zero value trusts nothing. |
+| Resolver | Resolves client IPs through a set of trusted proxies. The zero value trusts nothing. Immutable and safe for concurrent use. |
+| New | Returns a Resolver for a TrustedProxies, copying Cloudflare's ranges when called. Returns ErrInvalidTrustedProxy for a bad Additional entry. The Provider calls it for every server; call it yourself only when serving without httpserver. |
+| Resolver.ClientIP | Returns a request's client IP: when its remote address is trusted, the rightmost of the last 20 X-Forwarded-For entries, across every line, outside the trusted ranges; otherwise, or when the header is missing, every entry it looks at is trusted, or the rightmost untrusted entry doesn't parse, the remote address without its port. |
+| NewContext | Returns a context carrying a Resolver, for FromRequest. The server adds its own to every request's base context. |
+| ErrInvalidTrustedProxy | An Additional entry that is neither an IP address nor a CIDR range. Carries the entry and its index. |
 
 ## Usage
 
@@ -311,6 +340,38 @@ fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
 ```
 
 The handler a decoration wraps already runs the server's middleware, so its wrap runs outside every middleware, recovery and auth included: recovery doesn't catch a panic in the wrap, and the wrap sees the requests auth answered with a 401. Middleware that has to run inside recovery or auth belongs in `ProvideMiddleware` with an order, not in a decoration.
+
+#### Client IP
+
+`clientip.FromRequest` returns a request's client IP, resolved through its server's `trusted_proxies`. The server carries its resolver on every request's context, so it works in any middleware, whatever its order, and in handlers:
+
+```go
+type rateLimit struct {
+	limiter *Limiter
+}
+
+func (rateLimit) Order() int {
+	return -500
+}
+
+func (m rateLimit) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	if !m.limiter.Allow(clientip.FromRequest(r)) {
+		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+
+		return
+	}
+
+	next.ServeHTTP(w, r)
+}
+```
+
+Its type is Echo's `IPExtractor`, so an Echo router served by httpserver gets the client IP from `c.RealIP()` (httprouter sets it for you):
+
+```go
+e.IPExtractor = clientip.FromRequest
+```
+
+A handler that replaces its request's context with one not derived from it, such as `context.Background()`, drops the resolver and gets the remote address. Serving without httpserver, build a `Resolver` with `clientip.New` and call its `ClientIP`, or put it on each request's context with `clientip.NewContext`. [docs/client-ip.md](../../docs/client-ip.md) says how resolution works and what to trust.
 
 #### Logging
 

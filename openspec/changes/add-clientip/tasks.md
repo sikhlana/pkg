@@ -4,19 +4,19 @@
 
 No mocked interface changes, so there's no go generate task. Nothing is copied from go-modules: every block is rewritten, with fresh godoc and comments.
 
-- [ ] 1.1 add-configvalue's httpserver 0.3.0 is merged and tagged. Run `git fetch`, branch `add-clientip` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-clientip`), and move this change's directory onto it. Done when `git log -1` shows `origin/main`'s head, `cat http/httpserver/VERSION` reads 0.3.0, and `git ls-remote --tags origin http/httpserver/v0.3.0` lists the tag.
-- [ ] 1.2 In `http/httpserver`, require `github.com/realclientip/realclientip-go` v1.0.0. Done when `go mod tidy` keeps it, which it does once 2.1 imports it, and `go build ./...` passes.
+- [x] 1.1 add-configvalue's httpserver 0.3.0 is merged and tagged. Run `git fetch`, branch `add-clientip` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-clientip`), and move this change's directory onto it. Done when `git log -1` shows `origin/main`'s head, `cat http/httpserver/VERSION` reads 0.3.0, and `git ls-remote --tags origin http/httpserver/v0.3.0` lists the tag.
+- [x] 1.2 In `http/httpserver`, require `github.com/realclientip/realclientip-go` v1.0.0. Done when `go mod tidy` keeps it, which it does once 2.1 imports it, and `go build ./...` passes.
 
 ## 2. The clientip package
 
-- [ ] 2.1 Create `http/httpserver/clientip/` per design Decisions 3, 5, 6, 7 and 9:
+- [x] 2.1 Create `http/httpserver/clientip/` per design Decisions 3, 5, 6, 7 and 9:
   - `clientip.go`: the package doc, `NewContext` and `FromRequest`;
   - `trusted.go`: `TrustedProxies`, with mapstructure keys and `Additional`'s `validate:"dive,ip|cidr"` tag;
   - `resolver.go`: `Resolver`, whose zero value resolves to the remote address, `New`, `(Resolver).ClientIP`, the ranges built inside `New` from literals, a copy of realclientip's `ranges.Cloudflare`, the remote-address check against the same ranges before the header is read, and the 20-entry cut of `X-Forwarded-For`;
   - `errors.go`: `ErrInvalidTrustedProxy`.
 
   Done when `go build ./...` passes and `golangci-lint run ./clientip/...` reports nothing.
-- [ ] 2.2 Table tests in `clientip/` for:
+- [x] 2.2 Table tests in `clientip/` for:
   - the spec's resolution scenarios through `Resolver.ClientIP`: a trusted chain, a forged header with nothing trusted, a forged header from an untrusted peer, Cloudflare behind a translating load balancer and an ingress, every entry trusted, no header, an unparseable entry, a header split across lines;
   - the peer check with an IPv6 remote address (`[2001:db8::1]:443`), trusted and untrusted;
   - the bound: 20 trusted after the client falls back, and 19 resolves the client;
@@ -29,28 +29,28 @@ No mocked interface changes, so there's no go generate task. Nothing is copied f
 
 ## 3. httpserver wiring
 
-- [ ] 3.1 Add `TrustedProxies clientip.TrustedProxies` with `mapstructure:"trusted_proxies"` to `Config`, and update `Config`'s godoc and `Validate`'s doc so they say the tags check `trusted_proxies`. Done when the package builds.
-- [ ] 3.2 The Provider calls `clientip.New(cfg.TrustedProxies)` after validation, wraps the error as it wraps tlsconfig's, and stores the `Resolver` on the `Server`. `Server.httpServer` builds its base context with `clientip.NewContext` (design Decision 2), and the doc on the Provider and on `Serve` says so. Done when the package builds.
-- [ ] 3.3 Tests in `config_test.go`:
+- [x] 3.1 Add `TrustedProxies clientip.TrustedProxies` with `mapstructure:"trusted_proxies"` to `Config`, and update `Config`'s godoc and `Validate`'s doc so they say the tags check `trusted_proxies`. Done when the package builds.
+- [x] 3.2 The Provider calls `clientip.New(cfg.TrustedProxies)` after validation, wraps the error as it wraps tlsconfig's, and stores the `Resolver` on the `Server`. `Server.httpServer` builds its base context with `clientip.NewContext` (design Decision 2), and the doc on the Provider and on `Serve` says so. Done when the package builds.
+- [x] 3.3 Tests in `config_test.go`:
   - spec "Nothing trusted by default";
   - "A malformed additional entry" through configloader, naming `trusted_proxies.additional[1]`;
   - "Reported with the other field problems" (the port and `trusted_proxies.additional[0]` together).
 
   Done when `go test -run 'TestConfig' -v ./...` passes.
-- [ ] 3.4 Tests in `server_test.go`. A real listener always reports `127.0.0.1`, so the spec's scenarios go through the base-context seam instead: build the `*http.Server` with `export_test.go`'s `HTTPServer(ctx, s)`, attach `srv.BaseContext(nil)` to an `httptest.NewRequest` whose `RemoteAddr` is the spec's address (`req.WithContext(...)`, a Cloudflare address such as `172.68.1.1:443`), and call `srv.Handler.ServeHTTP`. This runs the real base context and middleware chain with the exact addresses the scenarios use:
+- [x] 3.4 Tests in `server_test.go`. A real listener always reports `127.0.0.1`, so the spec's scenarios go through the base-context seam instead: build the `*http.Server` with `export_test.go`'s `HTTPServer(ctx, s)`, attach `srv.BaseContext(nil)` to an `httptest.NewRequest` whose `RemoteAddr` is the spec's address (`req.WithContext(...)`, a Cloudflare address such as `172.68.1.1:443`), and call `srv.Handler.ServeHTTP`. This runs the real base context and middleware chain with the exact addresses the scenarios use:
   - "Behind a trusted proxy chain";
   - "Resolved from the outermost middleware", with middleware at the lowest order recording `FromRequest`;
   - "A handler that replaced the context";
   - "Two servers, two trust settings": both servers are built under fx with `ProvideServer` and injected by `NameTag`, then each goes through the same seam.
 
   Add one real-listener smoke test, with `loopback` trusted: a request to the bound address with `X-Forwarded-For: 203.0.113.7` resolves `203.0.113.7`. That proves `BaseContext` is wired into serving. Done when `go test -run 'TestServer|TestModule' -v ./...` passes, the new tests run and none is skipped.
-- [ ] 3.5 httpserver `README.md`:
+- [x] 3.5 httpserver `README.md`:
   - a `trusted_proxies` section under Configuration, listing the keys and the ranges each covers, and saying the ingress that forwards to the server must be trusted too;
   - a `clientip` heading with its exported members, and usage examples for net/http middleware and Echo's `IPExtractor`;
   - a link to `docs/client-ip.md`'s preconditions.
 
   Done when each new export appears in the README.
-- [ ] 3.6 Write `docs/client-ip.md` per design's "Docs rollup":
+- [x] 3.6 Write `docs/client-ip.md` per design's "Docs rollup":
   - resolved on demand from the context;
   - the remote address as the last hop, and why it's checked (Decision 9);
   - the 20-entry bound;
@@ -59,8 +59,8 @@ No mocked interface changes, so there's no go generate task. Nothing is copied f
   - what `private` still trusts (every pod and node), and the narrower `additional` range or NetworkPolicy that tightens it.
 
   Nothing specific to Idio's deployment, its address blocks included. Add a pointer section to `docs/http.md`, and mention client IP in httpserver's row in the root `README.md`. Done when the three files are updated and every link resolves.
-- [ ] 3.7 Bump `http/httpserver/VERSION` by a minor version (new exports, new dependency), above the released 0.3.0. Done when `VERSION` reads 0.4.0.
-- [ ] 3.8 Verify httpserver with the constitution's chain, run from `http/httpserver`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a re-run without `--fix` if files changed, `go test ./...`, then `govulncheck ./...` (with CI's pinned version). Done when every step passes with no new warnings.
+- [x] 3.7 Bump `http/httpserver/VERSION` by a minor version (new exports, new dependency), above the released 0.3.0. Done when `VERSION` reads 0.4.0.
+- [x] 3.8 Verify httpserver with the constitution's chain, run from `http/httpserver`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a re-run without `--fix` if files changed, `go test ./...`, then `govulncheck ./...` (with CI's pinned version). Done when every step passes with no new warnings.
 
 ## 4. httprouter
 

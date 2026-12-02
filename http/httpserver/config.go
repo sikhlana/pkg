@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/tls/tlsconfig"
 )
 
@@ -30,7 +31,8 @@ const (
 	DefaultShutdownTimeout = 10 * time.Second
 )
 
-// Config is a server's operator settings. Zero timeouts mean their Default* constants.
+// Config is a server's operator settings. Zero timeouts mean their Default* constants, and a zero TrustedProxies
+// trusts no proxy.
 type Config struct {
 	// Host is the hostname or IP address the server listens on. Empty means every interface.
 	Host string `mapstructure:"host" validate:"omitempty,hostname_rfc1123|ip"`
@@ -57,11 +59,15 @@ type Config struct {
 
 	// TLS serves HTTPS, with HTTP/2, when enabled, re-reading the key pair and client CAs as they rotate.
 	TLS tlsconfig.ServerConfig `mapstructure:"tls"`
+
+	// TrustedProxies are the proxies whose X-Forwarded-For entries the server believes when it resolves a request's
+	// client IP. See clientip.FromRequest.
+	TrustedProxies clientip.TrustedProxies `mapstructure:"trusted_proxies"`
 }
 
 // Validate returns every problem with the Config, joined, each under its config key: ErrNegativeTimeout for each
-// negative timeout, and the TLS settings' own errors. The host and port are checked by their validate tags, which
-// configvalidator.Validate runs. It reads no files.
+// negative timeout, and the TLS settings' own errors. The host, the port and each trusted_proxies.additional entry are
+// checked by their validate tags, which configvalidator.Validate runs. It reads no files.
 func (c Config) Validate() error {
 	var errs []error
 

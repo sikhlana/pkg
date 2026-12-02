@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/sikhlana/pkg/config/configvalue"
 	"github.com/sikhlana/pkg/http/httpserver"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/kernelrun"
 )
 
@@ -212,6 +214,32 @@ func (r *recorder) find(message string) (record, bool) {
 var ok = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 })
+
+// answerClientIP is a handler that answers with the request's client IP.
+var answerClientIP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.WriteString(w, clientip.FromRequest(r))
+})
+
+// through serves a request from remoteAddr, carrying xff (one X-Forwarded-For line per element), with the base context
+// and handler of the net/http server s.Serve would run, and returns the response body. A real listener always reports
+// 127.0.0.1, so this is how a test reaches s with any remote address.
+func through(t *testing.T, s *httpserver.Server, remoteAddr string, xff ...string) string {
+	t.Helper()
+
+	srv := httpserver.HTTPServer(t.Context(), s)
+
+	req := httptest.NewRequestWithContext(srv.BaseContext(nil), http.MethodGet, "/", nil)
+	req.RemoteAddr = remoteAddr
+
+	for _, line := range xff {
+		req.Header.Add("X-Forwarded-For", line)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+
+	return rec.Body.String()
+}
 
 // build builds a server for cfg through a Provider logging to logger, with opts.
 func build(

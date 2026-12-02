@@ -109,8 +109,8 @@ type CSRFConfig struct {
 	// CookieSameSite is the cookie's SameSite mode: default, lax, strict or none. Empty means default.
 	CookieSameSite string `mapstructure:"cookie_same_site"`
 
-	// TrustedOrigins lists origins, each "scheme://host[:port]" and never "*", whose cross-site requests pass without a token when
-	// they carry a Sec-Fetch-Site header.
+	// TrustedOrigins lists origins, each "scheme://host[:port]" and never "*", whose cross-site requests pass without
+	// a token when they carry a Sec-Fetch-Site header.
 	TrustedOrigins []string `mapstructure:"trusted_origins"`
 }
 

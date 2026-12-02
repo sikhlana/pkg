@@ -11,8 +11,9 @@ var (
 	ErrCORSWildcardCredentials = errors.New(`cors can't allow the "*" origin with credentials`)
 
 	// ErrInvalidOrigin reports an origin in enabled CORS or CSRF settings that isn't "scheme://host[:port]": the
-	// scheme or host is missing, or it has a path, query or fragment. Echo refuses such an origin. CORS also allows "*";
-	// a CSRF trusted origin can't be "*". The error carries the allow_origins or trusted_origins key and the origin.
+	// scheme or host is missing, or it has a path, query or fragment. Echo refuses such an origin. CORS also allows
+	// "*"; a CSRF trusted origin can't be "*". The error carries the allow_origins or trusted_origins key and the
+	// origin.
 	ErrInvalidOrigin = errors.New("invalid origin")
 
 	// ErrCSRFInvalidSameSite reports enabled CSRF settings whose cookie_same_site isn't default, lax, strict or none.

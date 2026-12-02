@@ -1,0 +1,205 @@
+## Purpose
+
+Routes HTTP for an fx app's servers: one declaration gives a named httpserver server its routes and router settings, with a standard middleware stack, opt-in CORS and CSRF, problem-details error rendering, and the route reported to the request's trace span.
+
+## ADDED Requirements
+
+### Requirement: Config defaults and validation
+
+A router's config SHALL carry its server's config, validated as httpserver defines, beside its own settings, and validating it SHALL report the problems of both, each under its config key. A zero body limit SHALL mean 1 MiB and a zero context timeout SHALL mean 2.5s. A negative body limit or context timeout SHALL make the config invalid with an error matching an exported sentinel that names the field. A config loaded through configloader SHALL be validated at startup.
+
+#### Scenario: Zero values use the defaults
+- **WHEN** a router is built from a config that sets neither a body limit nor a context timeout
+- **THEN** it accepts request bodies up to 1 MiB and ends each request's context after 2.5s
+
+#### Scenario: Server and router problems together
+- **WHEN** a config sets a negative `shutdown_timeout` and a negative `body_limit`
+- **THEN** validating it fails with both problems, matching httpserver's negative-timeout sentinel under `shutdown_timeout` and httprouter's negative-value sentinel under `body_limit`
+
+#### Scenario: One block for a server
+- **WHEN** an app loads a section setting `port`, `body_limit` and `cors.enabled` side by side
+- **THEN** the server listens on that port and its router uses that body limit and installs CORS
+
+### Requirement: CORS only when enabled
+
+The router SHALL handle cross-origin requests only when its CORS settings are enabled. Enabled settings SHALL list at least one allowed origin, and SHALL NOT pair the `*` origin with credentials; either problem SHALL make the config invalid with an error matching an exported sentinel. Disabled settings SHALL NOT be validated, so an operator can stage them.
+
+#### Scenario: Disabled by default
+- **WHEN** a router built from a config with no CORS settings receives a preflight request from another origin
+- **THEN** the response carries no Access-Control-Allow-Origin header
+
+#### Scenario: An allowed origin
+- **WHEN** CORS is enabled for `https://app.example.com` and a preflight request comes from that origin
+- **THEN** the response allows it, with Access-Control-Allow-Origin set to `https://app.example.com`
+
+#### Scenario: Wildcard with credentials
+- **WHEN** a config enables CORS with the origin `*` and credentials allowed
+- **THEN** validating it fails with an error matching the wildcard-credentials sentinel
+
+#### Scenario: No origins
+- **WHEN** a config enables CORS without any allowed origin
+- **THEN** validating it fails with an error matching the missing-origins sentinel
+
+#### Scenario: A staged, invalid block
+- **WHEN** a config's CORS settings pair `*` with credentials but leave CORS disabled
+- **THEN** validating it succeeds and no CORS handling is installed
+
+### Requirement: CSRF only when enabled
+
+The router SHALL check CSRF tokens only when its CSRF settings are enabled. Enabled settings SHALL be invalid, with an error matching an exported sentinel, when the cookie's SameSite mode is not `default`, `lax`, `strict` or `none`, when SameSite `none` is paired with a cookie that isn't Secure, or when the token lookup isn't a comma-separated list of `header`, `query` or `form` sources with names. Disabled settings SHALL NOT be validated.
+
+#### Scenario: A state-changing request without a token
+- **WHEN** CSRF is enabled and a POST request arrives without a token or a Sec-Fetch-Site header
+- **THEN** the request is rejected with a 400 problem-details response and the handler doesn't run
+
+#### Scenario: A state-changing request with a wrong token
+- **WHEN** CSRF is enabled and a POST request carries a token that doesn't match its cookie
+- **THEN** the request is rejected with a 403 problem-details response and the handler doesn't run
+
+#### Scenario: SameSite none without Secure
+- **WHEN** a config enables CSRF with SameSite `none` and the cookie not Secure
+- **THEN** validating it fails with an error matching the SameSite-none sentinel
+
+#### Scenario: A malformed token lookup
+- **WHEN** a config enables CSRF with the token lookup `cookie:_csrf`
+- **THEN** validating it fails with an error matching the token-lookup sentinel
+
+### Requirement: A server declared with its routes
+
+Under fx, one declaration SHALL provide the httpserver server of a given name, serving a router built from that declaration's config and handlers. The server SHALL run, take middleware and be injected through httpserver under the same name, and SHALL be built only where httpserver would build it. The handlers SHALL be built for that server alone and SHALL NOT be injectable elsewhere. An invalid name SHALL fail startup with an error matching an exported sentinel.
+
+#### Scenario: Run through httpserver
+- **WHEN** an app declares a router server `api` with a handler serving `GET /ping`, and a command opts in to running `api` through httpserver
+- **THEN** a `GET /ping` to the bound address reaches the handler
+
+#### Scenario: Not built where not used
+- **WHEN** a command neither runs nor injects the server `api`
+- **THEN** neither the config constructor nor any handler constructor of `api` is called
+
+#### Scenario: httpserver middleware applies
+- **WHEN** httpserver middleware is provided for `api`
+- **THEN** every request to `api` passes through it before reaching the router
+
+#### Scenario: A name declared twice
+- **WHEN** an app declares a router server `api` and also provides an httpserver server `api`
+- **THEN** startup fails
+
+#### Scenario: An invalid name
+- **WHEN** an app declares a router server named `api:v1`
+- **THEN** startup fails with an error matching the invalid-name sentinel
+
+#### Scenario: A handler type used by two servers
+- **WHEN** the same handler constructor is listed for servers `api` and `admin`
+- **THEN** each server gets its own instance
+
+### Requirement: Handlers and route conflicts
+
+Every handler SHALL mount its routes on its server's router before the server is built. A nil handler, or a nil pointer or function behind one, SHALL be left out. A server with no handlers SHALL answer every request with a 404. A handler whose routes the router rejects, such as a second route with the same method and path, SHALL fail the build with an error matching an exported sentinel that names the server, instead of panicking.
+
+#### Scenario: A conditional handler
+- **WHEN** a handler constructor returns a nil handler
+- **THEN** the server is built without it and serves the other handlers' routes
+
+#### Scenario: A duplicate route
+- **WHEN** two handlers of `api` both register `GET /users`
+- **THEN** startup fails with an error matching the route-registration sentinel that names `api`
+
+#### Scenario: No handlers
+- **WHEN** a server is declared with no handlers and receives `GET /`
+- **THEN** it responds 404 with a problem-details body
+
+### Requirement: A handler's middleware stays on its routes
+
+Each handler SHALL register its routes in a scope of its own. Middleware a handler adds SHALL run only on routes that handler registers, and SHALL NOT run on another handler's routes. A handler SHALL NOT be able to add server-wide middleware or change the server's error rendering or client-IP source, so the standard request handling is the same whatever handlers a server lists.
+
+#### Scenario: Middleware added by one handler
+- **WHEN** handler X adds a middleware and registers `GET /x`, and handler Y registers `GET /y` on the same server
+- **THEN** a request to `/x` runs the middleware and a request to `/y` doesn't
+
+#### Scenario: An unknown path
+- **WHEN** handler X adds a middleware on its group, and a request matches no route on the server
+- **THEN** the middleware doesn't run, and the response is a 404 problem-details body
+
+#### Scenario: The standard stack is unchanged by handlers
+- **WHEN** a server lists a handler that adds middleware, and a handler of another route panics
+- **THEN** the panic still renders as a 500 problem-details body and is logged, as with no such handler
+
+### Requirement: The standard request handling
+
+Before routing, the router SHALL remove a trailing slash from the request path. A request body over the body limit SHALL be rejected with a 413. Each request's context SHALL end after the context timeout, and a handler that fails because of it SHALL produce a 503. A panicking handler SHALL produce a 500 and be logged at Error with its stack, naming the server; `http.ErrAbortHandler` SHALL keep aborting the request.
+
+#### Scenario: A trailing slash
+- **WHEN** a router has `GET /users` and receives `GET /users/`
+- **THEN** the `/users` handler runs
+
+#### Scenario: A body too large
+- **WHEN** a request's body exceeds the body limit
+- **THEN** it is rejected with a 413
+
+#### Scenario: A panic
+- **WHEN** a handler of `api` panics
+- **THEN** the response is a 500 problem-details body, and an Error record carrying the stack and `server=api` is logged
+
+#### Scenario: An aborted handler
+- **WHEN** a handler panics with `http.ErrAbortHandler`
+- **THEN** the panic reaches net/http, which aborts the response, and no 500 body is written
+
+### Requirement: Errors render as problem details
+
+Errors a handler returns, and the router's own (not found, method not allowed, body too large, timeout, CSRF rejection, panic), SHALL render as RFC 9457 problem details with content type `application/problem+json` and the error's status, or 500 for an error without one. A 500's detail SHALL NOT reveal the message of an error that carries no status of its own.
+
+#### Scenario: An error with a status
+- **WHEN** a handler returns an HTTP error with status 409 and a message
+- **THEN** the response is 409, `application/problem+json`, with that message as its detail
+
+#### Scenario: A plain error
+- **WHEN** a handler returns `errors.New("db password rejected")`
+- **THEN** the response is a 500 problem-details body whose content doesn't include that message
+
+#### Scenario: An unknown route
+- **WHEN** a request matches no route
+- **THEN** the response is a 404 problem-details body
+
+### Requirement: The route reaches the request's span
+
+When a request's context carries a recording span, the router SHALL name the span after the method and matched route template, and SHALL set the span's `http.route` attribute to the template. A handler's error SHALL be recorded on the span, and a 5xx response SHALL set the span's status to error; a 4xx SHALL NOT. A request that matches no route SHALL leave the span's name alone. The router SHALL NOT start a span itself.
+
+#### Scenario: A matched route
+- **WHEN** `GET /users/42` matches the route `/users/:id` inside a recording span
+- **THEN** the span is named `GET /users/:id` and carries `http.route=/users/:id`
+
+#### Scenario: A failing handler
+- **WHEN** a handler returns an error that renders as a 500 inside a recording span
+- **THEN** the span records the error and its status is error
+
+#### Scenario: A client error
+- **WHEN** a handler returns an HTTP error with status 404 inside a recording span
+- **THEN** the span records the error and its status isn't error
+
+#### Scenario: A method not allowed
+- **WHEN** `POST /users` arrives inside a recording span and only `GET /users` is routed, so the response is 405
+- **THEN** the span's name is left alone and it carries no `http.route`
+
+#### Scenario: No span
+- **WHEN** a request arrives whose context carries no span
+- **THEN** it's handled as usual and no span is created
+
+### Requirement: The client IP is the remote address
+
+Until a trusted-proxy source is wired, the router SHALL report a request's client IP as the host of its remote address, ignoring forwarding headers.
+
+#### Scenario: A forged forwarding header
+- **WHEN** a request from 10.0.0.5 carries `X-Forwarded-For: 203.0.113.9`
+- **THEN** the handler sees the client IP `10.0.0.5`
+
+### Requirement: Routers without fx
+
+A router SHALL be buildable without fx from a config, handlers and an optional name, through a Provider that validates the config it's handed and fails on an invalid one. A router built with a name SHALL put it on its log records as `server`; one built without SHALL add nothing.
+
+#### Scenario: Standalone
+- **WHEN** a router is built from a valid config and a handler serving `GET /ping`, and served with net/http's test server
+- **THEN** `GET /ping` reaches the handler
+
+#### Scenario: An invalid config handed to the Provider
+- **WHEN** the Provider is handed a config with a negative body limit
+- **THEN** it fails with an error matching the negative-value sentinel

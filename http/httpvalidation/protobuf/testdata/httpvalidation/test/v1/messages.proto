@@ -1,0 +1,63 @@
+// Test messages for the protobuf validator. go generate in the protobuf package compiles them into
+// messages_test.go.
+syntax = "proto3";
+
+package httpvalidation.test.v1;
+
+import "buf/validate/validate.proto";
+
+option go_package = "github.com/sikhlana/pkg/http/httpvalidation/protobuf;protobuf_test";
+
+message CreateOrderRequest {
+  option (buf.validate.message).cel = {
+    id: "order.window"
+    message: "ends_at must be after starts_at"
+    expression: "this.ends_at > this.starts_at"
+  };
+
+  string tenant_id = 1 [(buf.validate.field).string.min_len = 3];
+  repeated LineItem line_items = 2;
+  map<string, string> labels = 3 [(buf.validate.field).map.values.string.max_len = 8];
+  map<int32, LineItem> by_number = 4;
+  map<bool, string> flags = 5 [(buf.validate.field).map.values.string.min_len = 1];
+
+  oneof contact {
+    option (buf.validate.oneof).required = true;
+    string email = 6;
+    string phone = 7;
+  }
+
+  string code = 8 [(buf.validate.field).cel = {
+    id: "code.upper"
+    message: "code must be upper case"
+    expression: "this.matches('^[A-Z]*$')"
+  }];
+
+  int64 starts_at = 9;
+  int64 ends_at = 10;
+  string display = 11 [json_name = "shownAs", (buf.validate.field).string.max_len = 4];
+  string status = 12 [(buf.validate.field).string = {in: ["open", "closed"]}];
+  double ratio = 13 [(buf.validate.field).double.lte = 1.5];
+  bool accepted = 14 [(buf.validate.field).bool.const = true];
+  uint64 count = 15 [(buf.validate.field).uint64.lte = 10];
+  string owner = 16 [(buf.validate.field).required = true];
+  string contact_email = 17 [(buf.validate.field).string.email = true];
+  Priority priority = 18 [(buf.validate.field).enum.defined_only = true];
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_HIGH = 1;
+}
+
+message LineItem {
+  int32 qty = 1 [(buf.validate.field).int32.gte = 1];
+}
+
+message Broken {
+  string name = 1 [(buf.validate.field).cel = {
+    id: "broken"
+    message: "never compiles"
+    expression: "this +"
+  }];
+}

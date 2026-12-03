@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router), and request validation under [httpvalidation: explicit validation, one failure shape](#httpvalidation-explicit-validation-one-failure-shape).
 
 ## The runner owns the lifecycle
 
@@ -215,3 +215,41 @@ The body is encoded before anything is written. When an extension member can't b
 ### Echo's errors render as before
 
 The bridge resolves in the order Echo's own handler does, and httprouter's span reporting calls the same resolution, so the span's status can't drift from the response. A committed response renders nothing. Echo's `ProblemError`, or the problem a `ProblemErrorer` returns, keeps its members. An `HTTPError` renders through an adapter carrying its status, and its message as the detail when it has one, that unwraps to the error it wraps: being the outermost match, the adapter's status and detail win, and the wrapped error contributes the rest. That keeps today's rendering of an HTTP error's message, and lets an error shaping its own problem, such as a validation failure, travel inside one. Every other error goes to httpproblem as it is.
+
+## httpvalidation: explicit validation, one failure shape
+
+[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/add-httpvalidation/design.md) change.
+
+### The core owns the interface, and routers collect it
+
+httpvalidation's core defines `Validator`, imports neither Echo nor a router, and exposes the rule and validator groups. httprouter imports it, collects the groups in its Provider and sets every router's `echo.Validator`, as it does for httpnegotiation's codecs, and a plain net/http handler builds the same `Set` and calls it. go-modules had the router own the interface and validation modules import the router, which only reaches every router if the router collects the group anyway.
+
+`Validator` has one method, `Validate(ctx, v)`, because go-playground's `StructCtx` and Echo's `ValidateCtx` both pass a context. Echo's context-free `Validate` gets `context.Background()`, so a rule that reads the request's context needs `c.ValidateCtx`.
+
+### Built in: the struct validator; plugged in: everything else
+
+A `Set` runs the built-in struct validator first, then the plugged-in validators in order, and the first failure wins. Every validator passes values it doesn't own: go-playground passes anything that isn't a struct, and a struct without tags, and the protobuf validator anything that isn't a proto message. That is what makes app-wide wiring safe. go-modules wired validators per server because its binders had leaked content types between servers, which a validator that passes what it doesn't own can't do.
+
+The struct validator turns on go-playground's required structs, as configvalidator does, so `required` on a struct field fails at its zero value.
+
+### Rules reach the built-in, through one sealed group
+
+go-playground panics on a tag it doesn't know, and the built-in sees every struct first, so an app's custom tags have to reach the built-in itself; an app can't carry them in a validator of its own. `FieldRule` and `StructRule` are the only constructors of the sealed `Rule`, and one group carries both. They take go-playground's own function types: wrapping them would be a pass-through.
+
+dig shuffles groups, so two rules for one tag, or two struct rules for one type, fail the build rather than letting registration order pick one. Struct rules compare types the way go-playground registers them, a pointer as its element type, and register through a zero value of the type, so a nil pointer works where go-playground's own dereference would panic. go-playground also panics on a reserved, empty or separator-bearing tag and on a nil function; checking those first turns a crashed fx build into a failed one with `ErrInvalidRule`. Any other built-in tag may be reused, which go-playground documents as replacing it: it exposes no list of built-in tags to check against.
+
+### The failure is a 422 problem, rendered through httpproblem's interfaces
+
+`*Error` implements `StatusCode`, `Code` and `Extensions`, which httpproblem reads without the core importing it, so httprouter needs no adapter and go-modules' 400 `HTTPError` wrapper is gone. There's no detail or title of its own: go-modules' fixed "Validation failed" only repeated the status.
+
+422 rather than go-modules' 400 because RFC 9110 defines it for content the server understood but can't process, and it separates the stages: a body that can't be bound stays 400, a value that breaks a rule is 422, and clients tell them apart by status alone. A validator's own fault, such as a constraint that won't compile, is returned as it is and renders as a 500: it isn't the client's to fix.
+
+### Fields are named as the client sent them
+
+A struct field is named by the first of its `json`, `param`, `query`, `form` and `header` tags, `json` first because a field with two binding tags is almost always a body field that also accepts a query value, and `in` says which. The path is go-playground's namespace without the validated type's Go name, and without the segment for an embedded struct that has no binding tag, since encoding/json and Echo's binder both flatten it. go-modules reported leaf names, and Go names for path and query values, which a client never sent.
+
+go-playground entries carry no message. Its English translations would need a translator, a fallback for untranslated tags that leaks the Go type name, and would read differently from protovalidate's messages; `rule` and `param` are what a client localises from.
+
+### Proto fields carry their proto3 JSON names
+
+The protobuf validator walks each violation's path from the message's descriptor and names each field by its proto3 JSON name, which protojson, the mfridman go-json plugin and protobuf-es all use, so it's the name a client sees in JSON and in TypeScript; protovalidate's own path uses proto names. A oneof, which JSON has no name for, keeps its proto name. Subscripts follow go-playground's form, map keys unquoted, so struct and proto entries write paths alike. It lives in a subpackage because protovalidate brings cel-go, which apps that don't import it never build.

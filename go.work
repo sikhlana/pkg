@@ -11,6 +11,7 @@ use (
 	./http/httprestclient
 	./http/httprouter
 	./http/httpserver
+	./http/httpvalidation
 	./kernel
 	./kernelrun
 	./log

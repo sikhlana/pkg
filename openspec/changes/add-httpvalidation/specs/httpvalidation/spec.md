@@ -110,7 +110,7 @@ An entry for a rule checking the value as a whole, rather than one field, SHALL 
 
 ### Requirement: Custom rules plug in once for the whole app
 
-A custom field rule, a tag with a check, and a custom struct-level rule, a type with a check, SHALL be usable by every validation in the app once provided, without naming a server. Two rules for the same tag, or two struct-level rules for the same type, a pointer counting as its element type, SHALL fail the build. A rule with an empty or reserved tag, a tag containing `,` or `|`, or no check SHALL fail the build, not crash it.
+A custom field rule, a tag with a check, and a custom struct-level rule, a type with a check, SHALL be usable by every validation in the app once provided, without naming a server. Two rules for the same tag, or two struct-level rules for the same type, a pointer counting as its element type, SHALL fail the build. A rule with an empty or reserved tag, a tag containing a character go-playground reserves (such as `,` or `|`), or no check SHALL fail the build, not crash it.
 
 #### Scenario: A custom field rule
 - **WHEN** an app provides a rule for tag `sku`, and a struct field tagged `validate:"sku"` fails its check
@@ -132,8 +132,16 @@ A custom field rule, a tag with a check, and a custom struct-level rule, a type 
 - **WHEN** an app provides a rule for tag `required`
 - **THEN** the build fails with an error naming the tag, and nothing panics
 
+### Requirement: Nil pointer fields fail custom rules as they fail built-in ones
+
+A nil pointer field tagged with a custom rule's tag SHALL fail with that tag without running the rule, as it does with a built-in tag, unless an earlier `omitnil` or `omitempty` skips it.
+
 #### Scenario: A field rule and a nil pointer
 - **WHEN** a struct's nil pointer field is tagged with a custom rule's tag and validated
+- **THEN** the rule doesn't run, and validation fails with an entry for that field and the rule's tag
+
+#### Scenario: An optional pointer field
+- **WHEN** a struct's nil pointer field is tagged `omitnil` followed by a custom rule's tag and validated
 - **THEN** the rule doesn't run, and the field passes
 
 ### Requirement: Rules see the request's context when given one

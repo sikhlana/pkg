@@ -25,8 +25,7 @@ const (
 	DefaultContextTimeout = 2500 * time.Millisecond
 )
 
-// Config is a router's operator settings, its server's among them. The server's keys sit beside the router's, since
-// httpserver.Config is squashed into it.
+// Config is a router's operator settings, its server's among them. The server's keys sit beside the router's.
 type Config struct {
 	httpserver.Config `mapstructure:",squash"`
 
@@ -114,10 +113,8 @@ type CSRFConfig struct {
 	TrustedOrigins []string `mapstructure:"trusted_origins"`
 }
 
-// Validate returns the problems the validate tags can't express, joined, each under its config key: the server's, as
-// httpserver defines them, and the CORS and CSRF settings' own, only for those enabled. configvalidator calls it only
-// once every tag passed, a negative body_limit or context_timeout and the server's host and port among them, so those
-// are reported first and these checks after they're fixed.
+// Validate returns the server's problems and, only when enabled, the CORS and CSRF settings', joined, each under its
+// config key.
 func (c Config) Validate() error {
 	errs := []error{configvalidator.ValidateField(&c, &c.Config)}
 
@@ -133,12 +130,10 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// bodyLimit returns BodyLimit, or DefaultBodyLimit when it's zero.
 func (c Config) bodyLimit() int64 {
 	return cmp.Or(c.BodyLimit, DefaultBodyLimit)
 }
 
-// contextTimeout returns ContextTimeout, or DefaultContextTimeout when it's zero.
 func (c Config) contextTimeout() time.Duration {
 	return cmp.Or(c.ContextTimeout, DefaultContextTimeout)
 }
@@ -178,11 +173,8 @@ func (c CORSConfig) echoConfig() middleware.CORSConfig {
 	}
 }
 
-// Validate returns every problem with the settings, joined: ErrCSRFInvalidSameSite for an unknown cookie_same_site,
-// ErrCSRFSameSiteNoneRequiresSecure for "none" without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed
-// token_lookup, and ErrInvalidOrigin for the first trusted origin that isn't "scheme://host[:port]", "*" included,
-// since only CORS reads it as a wildcard. It checks the settings as if they were enabled; Config.Validate calls it
-// only when they are.
+// Validate returns every problem with the settings, joined, each under its key, as if they were enabled. Only the
+// first invalid trusted origin is reported.
 func (c CSRFConfig) Validate() error {
 	var errs []error
 
@@ -262,8 +254,7 @@ func checkOrigins(origins []string) error {
 
 // checkTokenLookup returns ErrCSRFInvalidTokenLookup, naming the entry, for the first entry of lookup that isn't
 // "<source>:<name>" with source header, query, form or param and a non-empty name. Only a header entry may add a
-// third, ":<prefix>" part. Echo also reads a cookie source, which is refused here: the token would come from the very
-// cookie it's checked against, so the double-submit check would always pass.
+// third, ":<prefix>" part.
 func checkTokenLookup(lookup string) error {
 	for entry := range strings.SplitSeq(lookup, ",") {
 		parts := strings.SplitN(entry, ":", 3)

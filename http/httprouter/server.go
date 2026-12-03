@@ -8,23 +8,14 @@ import (
 	"github.com/sikhlana/pkg/http/httpserver"
 )
 
-// ProvideServer provides the httpserver server name, serving a router built from the Config config returns and the
-// Handlers handlers return. config and each of handlers can take any parameters fx can supply; config returns a
-// Config and each handler constructor returns any type that implements Handler, each optionally followed by an error.
-// The router is built through the Provider with WithName(name), so a decoration of the Provider at the app's root
-// applies to it.
+// ProvideServer provides the httpserver server name, serving a router built through the Provider with WithName(name)
+// from the Config config returns and the Handlers handlers return. It is otherwise an httpserver server. The Config and
+// Handlers are private to it, so a handler constructor listed for two servers builds one instance for each, and a nil
+// Handler is left out.
 //
-// The server is httpserver's in every other respect: list httpserver.ProvideRunner(name) in the commands that serve
-// it, add middleware with httpserver.ProvideMiddleware(name, ...), and inject it under httpserver.NameTag(name).
-// Nothing is built until something injects the server, and the config and handler constructors are called for it
-// alone: the Config and Handlers can't be injected elsewhere, and a handler constructor listed for two servers builds
-// one instance for each. A constructor returning a nil Handler leaves it out, for a condition known only when the
-// server is built.
-//
-// A name an httpserver.ProvideServer also provides fails startup, and an invalid one with ErrInvalidName. A
-// constructor whose result doesn't implement Handler fails startup, and so does any failure to build the router,
-// such as ErrRouteRegistration, naming the server. ProvideServer takes no annotations: a constructor that needs a
-// tagged dependency takes an fx.In struct with static tags.
+// A duplicate or invalid name (ErrInvalidName), a result that doesn't implement Handler, or a router build failure
+// such as ErrRouteRegistration fails startup, naming the server. ProvideServer takes no annotations; use an fx.In
+// struct for tagged dependencies.
 func ProvideServer(name string, config any, handlers ...any) fx.Option {
 	if err := checkName(name); err != nil {
 		return fx.Error(err)

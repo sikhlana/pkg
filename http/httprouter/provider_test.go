@@ -282,8 +282,8 @@ func (usersB) Register(g *echo.Group) {
 }
 
 // broken is a Handler whose Register fails with a runtime error unrelated to routing: it writes to its nil map. A nil
-// dereference would be the obvious bug, but on darwin/arm64 with Go 1.27.4 a nil-pointer fault hangs the process
-// instead of panicking, so the test would never finish there.
+// dereference would be the obvious bug, but on darwin/arm64 a nil-pointer fault has hung the process instead of
+// panicking, so the test would never finish there.
 type broken struct {
 	registered map[string]bool
 }

@@ -57,8 +57,7 @@ func report(logger *slog.Logger) echo.MiddlewareFunc {
 	}
 }
 
-// recordError records cause on span, with panicked's stack when the error is a recovered panic, and sets the span's
-// status to error when status is a 5xx.
+// recordError records cause, with the panic stack when there is one, on span, and marks the span an error for a 5xx.
 func recordError(span trace.Span, cause error, panicked *middleware.PanicStackError, status int) {
 	if panicked != nil {
 		span.RecordError(cause, trace.WithAttributes(semconv.ExceptionStacktrace(string(panicked.Stack))))

@@ -24,8 +24,7 @@ type Handler interface {
 // Provider builds a router from a Config and the handlers that mount its routes. The Config is validated, and an
 // invalid one fails the build. A nil handler, or a nil pointer or func behind the interface, is left out, and a router
 // with no handlers answers every request with a 404. A handler that panics while registering fails the build with an
-// error matching ErrRouteRegistration. opts set per-build settings, such as WithName, and a nil Option is skipped; a
-// decoration of a Provider passes them on to keep them.
+// error matching ErrRouteRegistration. opts set per-build settings, such as WithName, and a nil Option is skipped.
 //
 // The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when
 // enabled, the body limit and the context timeout, in that order, before the route's own middleware and handler.

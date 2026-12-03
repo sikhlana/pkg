@@ -10,6 +10,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/http/httpnegotiation"
 	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
@@ -28,7 +29,10 @@ type Handler interface {
 //
 // The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when
 // enabled, the body limit and the context timeout, in that order, before the route's own middleware and handler.
-// Middleware a caller adds with e.Use runs after all of them, just before the route's. Errors render as RFC 9457
+// Middleware a caller adds with e.Use runs after all of them, just before the route's. Bodies bind through
+// ProviderParams.Codecs and httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two
+// codecs claiming one media type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType.
+// Errors render as RFC 9457
 // problem details, and c.RealIP() is clientip.FromRequest's answer: resolved through the trusted proxies of the
 // httpserver server serving the request, or the remote address's host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
@@ -39,6 +43,10 @@ type ProviderParams struct {
 
 	// Logger receives the routers' records, and Echo's own. Nil, or none in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// Codecs are the codecs every router binds and answers through, beside httpnegotiation's built-in ones: the
+	// app's httpnegotiation.CodecGroup under fx. A nil codec is left out.
+	Codecs []httpnegotiation.Codec `group:"httpnegotiation:codec"`
 }
 
 // Option sets a per-build setting of a Provider.
@@ -54,7 +62,7 @@ type middlewareConfig interface {
 	ToMiddleware() (echo.MiddlewareFunc, error)
 }
 
-// NewProvider returns a Provider whose routers log through p.Logger.
+// NewProvider returns a Provider whose routers log through p.Logger and negotiate through p.Codecs.
 func NewProvider(p ProviderParams) Provider {
 	base := p.Logger
 
@@ -81,32 +89,54 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		e := echo.NewWithConfig(echo.Config{
-			Logger:           logger,
-			HTTPErrorHandler: echo.ProblemDetailsHTTPErrorHandler(false),
-			IPExtractor:      clientip.FromRequest,
-			// echo.New allows a later route to replace an earlier one; this router rejects it instead, so which
-			// handler serves a route never depends on the order handlers register in.
-			Router:                       echo.NewRouter(echo.RouterConfig{}),
-			NoGroupAutoRegister404Routes: true,
-		})
+		negotiator, err := httpnegotiation.NewNegotiator(p.Codecs...)
+		if err != nil {
+			return nil, fmt.Errorf("building negotiator: %w", err)
+		}
 
-		if err := install(e, cfg, logger); err != nil {
+		return newRouter(cfg, logger, negotiator, handlers)
+	}
+}
+
+// newRouter builds a router for a validated cfg, as Provider describes it.
+func newRouter(
+	cfg Config,
+	logger *slog.Logger,
+	negotiator *httpnegotiation.Negotiator,
+	handlers []Handler,
+) (*echo.Echo, error) {
+	e := echo.NewWithConfig(echo.Config{
+		Logger:           logger,
+		HTTPErrorHandler: echo.ProblemDetailsHTTPErrorHandler(false),
+		IPExtractor:      clientip.FromRequest,
+		// echo.New allows a later route to replace an earlier one; this router rejects it instead, so which handler
+		// serves a route never depends on the order handlers register in.
+		Router:                       echo.NewRouter(echo.RouterConfig{}),
+		NoGroupAutoRegister404Routes: true,
+		Binder:                       binder{negotiator: negotiator},
+	})
+
+	if err := install(e, cfg, logger); err != nil {
+		return nil, err
+	}
+
+	// Without a plugged-in codec, Respond's fallback to the built-in codecs gives the same answers, so the request
+	// copy is only paid when it changes something.
+	if len(negotiator.Codecs()) > 0 {
+		e.Use(carry(negotiator))
+	}
+
+	for _, h := range handlers {
+		if isNil(h) {
+			continue
+		}
+
+		if err := register(e.Group(""), h); err != nil {
 			return nil, err
 		}
-
-		for _, h := range handlers {
-			if isNil(h) {
-				continue
-			}
-
-			if err := register(e.Group(""), h); err != nil {
-				return nil, err
-			}
-		}
-
-		return e, nil
 	}
+
+	return e, nil
 }
 
 // WithName names the router: every record it logs carries the name as the server attribute. An empty name adds

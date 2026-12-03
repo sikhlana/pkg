@@ -158,3 +158,10 @@ Review fixes at e6949d2 (task 6.3):
 12. `isNil` listed `reflect.Interface`, a kind `reflect.ValueOf` never returns for an interface's dynamic value; dropped, so the list matches the constitution's nil pointer, func, map, slice or channel.
 13. `NewNegotiator`'s godoc had a 144-column line; rewrapped at 120, wording unchanged.
 14. The per-response allocation of JSON's offer parameters is recorded under Risks, not changed.
+
+Pull request 2 (httprouter 0.4.0, httprestclient 0.2.0):
+
+15. httprestclient's round trip runs against a net/http server binding and answering through a `Negotiator` with the protobuf codec, not a router built by httprouter: requiring httprouter 0.4.0, released in the same pull request, would break the constitution's release order. httprouter's own tests cover its side end to end.
+16. Both Providers build their negotiator on every build, so a duplicate media type fails each router or client build, wrapped as `building negotiator: ...`, beside the name `ProvideServer` and `ProvideClient` add.
+17. httprouter's `NewProvider` moved the router's construction into `newRouter`, to keep gocognit under its limit once the negotiator joined it.
+18. httprestclient now sends an `Accept` on every request it didn't set one on, `application/json` when no codec supports the result. It sent none before; the spec asks for it, and resty's JSON decoding is unchanged.

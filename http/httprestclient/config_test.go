@@ -183,7 +183,7 @@ func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
 	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
 	assert.Equal(t, []string{"timeout", "base_url", "retry_count", "tls"}, keys(t, err))
 
-	_, err = httprestclient.NewProvider()(cfg, nil)
+	_, err = httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, nil)
 
 	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
 	assert.Equal(t, []string{"timeout", "base_url", "retry_count", "tls"}, keys(t, err))

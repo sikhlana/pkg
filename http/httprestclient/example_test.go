@@ -31,7 +31,7 @@ func ExampleNewProvider() {
 		panic(err)
 	}
 
-	c, err := httprestclient.NewProvider()(cfg, hc)
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, hc)
 	if err != nil {
 		panic(err)
 	}

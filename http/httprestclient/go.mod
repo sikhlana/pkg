@@ -7,13 +7,16 @@ require (
 	github.com/sikhlana/pkg/config/configvalidator v0.2.0
 	github.com/sikhlana/pkg/config/configvalue v0.1.1
 	github.com/sikhlana/pkg/http/httpclient v0.1.0
+	github.com/sikhlana/pkg/http/httpnegotiation v0.1.0
 	github.com/sikhlana/pkg/tls/tlsconfig v0.2.1
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/fx v1.24.0
+	google.golang.org/protobuf v1.36.12
 	resty.dev/v3 v3.0.0-rc.4
 )
 
 require (
+	github.com/elnormous/contenttype v1.0.4 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect

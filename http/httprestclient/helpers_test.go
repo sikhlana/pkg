@@ -137,7 +137,7 @@ func wrapped(t *testing.T, cfg httprestclient.Config) *http.Client {
 func build(t *testing.T, cfg httprestclient.Config) *resty.Client {
 	t.Helper()
 
-	c, err := httprestclient.NewProvider()(cfg, wrapped(t, cfg))
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, wrapped(t, cfg))
 	require.NoError(t, err)
 
 	return c

@@ -46,9 +46,10 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
-| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams | NewProvider's input: an optional Logger and the codecs. |
 | ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
-| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger. |
+| ProviderParams.Codecs | The codecs every router binds and answers through, beside httpnegotiation's built-in JSON codec and text binder: the app's httpnegotiation.CodecGroup under fx. A nil codec is left out; two claiming one media type fail every build with httpnegotiation.ErrDuplicateMediaType. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger and negotiate through ProviderParams.Codecs. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
 | Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
@@ -77,7 +78,45 @@ Every router handles requests the same way, whatever its handlers:
 4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
 5. The body limit, then the context timeout, then the route's own middleware and handler.
 
-Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
+Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler, an error carrying a StatusCode() int, as httpnegotiation's do, with that status: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
+
+### Binding
+
+c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body it claims, by a codec for its media type, JSON included, or by the text binder for a target with a body field, is decoded through it after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, XML and other text bodies bind exactly as Echo binds them.
+
+| Body | Result |
+|------|--------|
+| application/json, malformed | 400 problem, without the decoder's message |
+| A plugged-in codec's type, into a target it doesn't support | 415 problem |
+| text/*, into a target with a body field | The body field holds it |
+| text/xml or application/xml, without a body field | Bound into xml-tagged fields by Echo |
+| Other text/*, without a body field | 415 problem, from Echo |
+| urlencoded or multipart | Bound into form-tagged fields by Echo; files through c.FormFile |
+
+```go
+type createOrderRequest struct {
+	TenantID string `param:"tenant"`
+	Name     string `json:"name"`
+}
+
+func (h *OrdersHandler) create(c *echo.Context) error {
+	var req createOrderRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+	// ...
+}
+```
+
+### Responding
+
+httpnegotiation.Respond(c, status, v) answers in the codec best matching the request's Accept header, among the router's codecs able to encode v, and JSON for no Accept, */* or a browser's header. An Accept matching none renders as a 406 problem, and an encoding failure as a 500 problem, with nothing written first. c.JSON and the other Echo writers still write what they're told.
+
+```go
+return httpnegotiation.Respond(c, http.StatusCreated, order)
+```
+
+List [httpnegotiation/protobuf.Module](../httpnegotiation/README.md#with-fx) once and every router binds and answers protobuf. The router puts its negotiator on each request's context only when a codec is plugged in; a handler that replaces the request's context with one not derived from it answers with the built-in codecs alone.
 
 ### Standalone
 
@@ -92,7 +131,7 @@ func (pingHandler) Register(g *echo.Group) {
 	})
 }
 
-p := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger})
+p := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger, Codecs: []httpnegotiation.Codec{protobuf.Codec{}}})
 
 e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
 if err != nil {

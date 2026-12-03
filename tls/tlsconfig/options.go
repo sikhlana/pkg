@@ -10,7 +10,7 @@ type options struct {
 }
 
 // WithReloadInterval sets the least time between checks of key pair and CA files for changes. Zero means
-// configvalue.DefaultInterval, 30 seconds; a negative interval makes TLSConfig fail with ErrNegativeReloadInterval.
+// configvalue.DefaultInterval; a negative interval makes TLSConfig fail with ErrNegativeReloadInterval.
 func WithReloadInterval(d time.Duration) Option {
 	return func(o *options) {
 		o.interval = d

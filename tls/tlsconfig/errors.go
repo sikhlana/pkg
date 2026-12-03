@@ -23,7 +23,7 @@ var (
 	ErrClientCAUnused = errors.New("client_ca is only used by verify_if_given and require_and_verify")
 
 	// ErrNegativeReloadInterval reports a negative WithReloadInterval, checked when TLSConfig is called whether or not
-	// there's anything to open. It's configvalue.ErrNegativeInterval.
+	// there's anything to open.
 	ErrNegativeReloadInterval = configvalue.ErrNegativeInterval
 
 	// ErrNoCertificates reports a CA that holds no PEM certificates.

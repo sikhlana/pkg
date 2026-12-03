@@ -12,20 +12,13 @@ import (
 // TLSConfig returns the TLS configuration for a server to serve with, or nil and no error when the ServerConfig is
 // disabled. It runs Validate, then reads the key pair and, for a verifying policy, the client CAs, returning errors
 // that name the keys read and every file path, and never a file's contents or inline PEM. opts are developer wiring,
-// such as WithReloadInterval.
-//
-// The returned configuration keeps both current as their files rotate: during a handshake, once the reload interval has
-// passed since the last check, the files are re-read and changed contents that parse are swapped in. Inline PEM never
-// changes. A refresh that fails, or that brings a key pair whose leaf has expired or isn't valid yet
-// (ErrCertificateNotCurrent), keeps the last good value. Each value is logged at Info when it's loaded and when it's
-// swapped, a key pair with its leaf's subject, serial and expiry, and failures at Warn, through logger; a nil logger
-// discards them. Nothing needs starting, and copies made with Clone keep refreshing.
+// such as WithReloadInterval. The key pair and client CAs refresh as the package doc describes.
 //
 // The key pair is served through GetCertificate only, so Certificates must stay empty. For a verifying policy,
 // VerifyConnection checks client certificates against the current client CAs: wrap it rather than replace it.
 // VerifyPeerCertificate checks them too, as a backstop, so replacing VerifyConnection still rejects a certificate no
 // current client CA issued. It checks expiry against the Time of the configuration returned here, read at each
-// handshake, since a handshake doesn't say which copy it's using: set Time on this configuration, not on a copy.
+// handshake: set Time on this configuration, not on a copy.
 // ClientCAs stays nil and ConnectionState.VerifiedChains stays empty; once the handshake succeeds,
 // ConnectionState.PeerCertificates holds the verified client chain.
 func (c ServerConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Config, error) {

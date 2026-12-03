@@ -5,6 +5,7 @@ use (
 	./config/configloader
 	./config/configvalidator
 	./config/configvalue
+	./http/httpclient
 	./http/httprouter
 	./http/httpserver
 	./kernel

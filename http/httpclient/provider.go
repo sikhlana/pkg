@@ -1,0 +1,96 @@
+package httpclient
+
+import (
+	"crypto/tls"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+
+	"go.uber.org/fx"
+
+	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/tls/tlsconfig"
+)
+
+// Provider builds a client from a Config. The Config is validated; with TLS enabled its CA and key pair, and with a
+// file-backed proxy URL that file, are read once, then re-read as they rotate. Material that can't be loaded, and an
+// invalid proxy URL, fail the build. The client's transport is cloned from http.DefaultTransport, so it negotiates
+// HTTP/2 over TLS, with the Config applied over it; it never reads the environment's proxy variables, and has no
+// middleware. opts set per-build settings, such as WithName and WithReloadInterval, and a nil Option is skipped.
+type Provider func(cfg Config, opts ...Option) (*http.Client, error)
+
+// ProviderParams is NewProvider's input.
+type ProviderParams struct {
+	fx.In
+
+	// Logger receives the clients' records: tlsconfig's and the proxy URL's, when they're loaded and rotate. Nil, or
+	// none in the graph, discards them.
+	Logger *slog.Logger `optional:"true"`
+}
+
+// NewProvider returns a Provider whose clients log through p.Logger.
+func NewProvider(p ProviderParams) Provider {
+	base := p.Logger
+
+	if base == nil {
+		base = slog.New(slog.DiscardHandler)
+	}
+
+	return func(cfg Config, opts ...Option) (*http.Client, error) {
+		o := buildOptions(opts)
+		logger := base
+
+		if o.name != "" {
+			logger = logger.With(slog.String("client", o.name))
+		}
+
+		if err := configvalidator.Validate(&cfg); err != nil {
+			return nil, fmt.Errorf("validating config: %w", err)
+		}
+
+		tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(o.reloadInterval))
+		if err != nil {
+			return nil, fmt.Errorf("building tls config: %w", err)
+		}
+
+		proxy, err := openProxy(cfg.Proxy, logger, o.reloadInterval)
+		if err != nil {
+			return nil, fmt.Errorf("building proxy: %w", err)
+		}
+
+		return &http.Client{Transport: transport(cfg, tlsConfig, proxy), Timeout: cfg.timeout()}, nil
+	}
+}
+
+// transport returns a clone of http.DefaultTransport with cfg applied over it. The clone keeps ForceAttemptHTTP2,
+// without which a custom dialer or TLS configuration drops to HTTP/1.1. Proxy is always replaced, so the clone's
+// http.ProxyFromEnvironment never survives.
+func transport(cfg Config, tlsConfig *tls.Config, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // net/http documents its type
+
+	dialer := &net.Dialer{Timeout: cfg.dialTimeout(), KeepAlive: cfg.keepAlive()}
+
+	t.DialContext = dialer.DialContext
+	t.TLSHandshakeTimeout = cfg.tlsHandshakeTimeout()
+	t.ResponseHeaderTimeout = cfg.ResponseHeaderTimeout
+	t.IdleConnTimeout = cfg.idleConnTimeout()
+	t.TLSClientConfig = tlsConfig
+	t.Proxy = proxy
+
+	// Zero keeps net/http's default, which for MaxIdleConns isn't the "no limit" a zero on the field would mean.
+	if cfg.MaxIdleConns > 0 {
+		t.MaxIdleConns = cfg.MaxIdleConns
+	}
+
+	if cfg.MaxIdleConnsPerHost > 0 {
+		t.MaxIdleConnsPerHost = cfg.MaxIdleConnsPerHost
+	}
+
+	if cfg.MaxConnsPerHost > 0 {
+		t.MaxConnsPerHost = cfg.MaxConnsPerHost
+	}
+
+	return t
+}

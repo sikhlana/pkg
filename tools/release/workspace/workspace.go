@@ -1,5 +1,5 @@
-// Package workspace loads the repository's library modules from go.work and
-// checks the invariants every pull request must keep.
+// Package workspace loads the repository's library modules from go.work and checks the invariants every pull request
+// must keep.
 package workspace
 
 import (
@@ -25,25 +25,23 @@ const (
 type Workspace struct {
 	// Root is the repository root.
 	Root string
-	// RepoPath is the repository's module path prefix, such as
-	// github.com/sikhlana/pkg, taken from the release tool's go.mod.
+	// RepoPath is the repository's module path prefix, such as github.com/sikhlana/pkg, taken from the release tool's
+	// go.mod.
 	RepoPath string
 	// GoVersion is the contents of .go-version.
 	GoVersion string
 	// WorkGoVersion is go.work's go directive.
 	WorkGoVersion string
-	// Uses are go.work's use entries as slash-separated directories relative
-	// to the root.
+	// Uses are go.work's use entries as slash-separated directories relative to the root.
 	Uses []string
-	// GoModDirs are the directories outside ToolsDir that contain a go.mod,
-	// slash-separated and relative to the root.
+	// GoModDirs are the directories outside ToolsDir that contain a go.mod, slash-separated and relative to the root.
 	GoModDirs []string
 	// Modules are the library modules, sorted by directory.
 	Modules []Module
 }
 
-// Load reads the workspace rooted at root. A go.work entry without a go.mod
-// is kept in Uses but isn't a Module; Check reports it.
+// Load reads the workspace rooted at root. A go.work entry without a go.mod is kept in Uses but isn't a Module; Check
+// reports it.
 func Load(root string) (Workspace, error) {
 	goVersion, err := os.ReadFile(filepath.Join(root, GoVersionFile))
 	if err != nil {
@@ -87,8 +85,8 @@ func Load(root string) (Workspace, error) {
 	return ws, nil
 }
 
-// Owner returns the library module that owns file, a slash-separated path
-// relative to the root: the module with the deepest directory containing it.
+// Owner returns the library module that owns file, a slash-separated path relative to the root: the module with the
+// deepest directory containing it.
 func (w Workspace) Owner(file string) (Module, bool) {
 	dir, ok := OwnerDir(w.Dirs(), file)
 
@@ -112,8 +110,7 @@ func (w Workspace) Dirs() []string {
 	return dirs
 }
 
-// OwnerDir returns the deepest of dirs containing file, both slash-separated
-// and relative to the root.
+// OwnerDir returns the deepest of dirs containing file, both slash-separated and relative to the root.
 func OwnerDir(dirs []string, file string) (string, bool) {
 	owner := ""
 
@@ -126,9 +123,8 @@ func OwnerDir(dirs []string, file string) (string, bool) {
 	return owner, owner != ""
 }
 
-// ParseUses parses a go.work file and returns its use entries as library
-// module candidates: slash-separated directories relative to the root,
-// sorted, outside ToolsDir.
+// ParseUses parses a go.work file and returns its use entries as library module candidates: slash-separated directories
+// relative to the root, sorted, outside ToolsDir.
 func ParseUses(data []byte) ([]string, error) {
 	work, err := parseWork(data)
 	if err != nil {
@@ -138,8 +134,8 @@ func ParseUses(data []byte) ([]string, error) {
 	return slices.DeleteFunc(uses(work), IsTool), nil
 }
 
-// Nested returns the directories of the library modules inside m's
-// directory, whose files belong to them rather than to m.
+// Nested returns the directories of the library modules inside m's directory, whose files belong to them rather than to
+// m.
 func (w Workspace) Nested(m Module) []string {
 	var dirs []string
 
@@ -251,9 +247,8 @@ func loadModule(root, dir string) (Module, error) {
 	return m, nil
 }
 
-// findGoModDirs walks the repository the way the go command does, skipping
-// directories named testdata or starting with a dot or underscore, and
-// ToolsDir.
+// findGoModDirs walks the repository the way the go command does, skipping directories named testdata or starting with
+// a dot or underscore, and ToolsDir.
 func findGoModDirs(root string) ([]string, error) {
 	var dirs []string
 

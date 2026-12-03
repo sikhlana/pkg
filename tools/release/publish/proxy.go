@@ -14,13 +14,11 @@ import (
 // DefaultProxyURL is the public Go module proxy.
 const DefaultProxyURL = "https://proxy.golang.org"
 
-// DefaultProxyTimeout bounds one announcement, including the proxy fetching
-// the version from GitHub.
+// DefaultProxyTimeout bounds one announcement, including the proxy fetching the version from GitHub.
 const DefaultProxyTimeout = 30 * time.Second
 
-// Proxy announces new versions to a Go module proxy by requesting them, so
-// they resolve, and reach the checksum database and pkg.go.dev, straight
-// away.
+// Proxy announces new versions to a Go module proxy by requesting them, so they resolve, and reach the checksum
+// database and pkg.go.dev, straight away.
 type Proxy struct {
 	// URL is the proxy's base URL. Empty means DefaultProxyURL.
 	URL string
@@ -30,8 +28,7 @@ type Proxy struct {
 	Timeout time.Duration
 }
 
-// Announce requests version, such as v0.4.0, of the module at path, giving
-// up after the timeout.
+// Announce requests version, such as v0.4.0, of the module at path, giving up after the timeout.
 func (p Proxy) Announce(ctx context.Context, path, version string) error {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout())
 	defer cancel()

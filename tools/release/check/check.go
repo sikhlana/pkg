@@ -1,6 +1,5 @@
-// Package check verifies a pull request against the release rules: each
-// changed library module's VERSION, its tag and the minimum its API change
-// allows, plus the repository invariants.
+// Package check verifies a pull request against the release rules: each changed library module's VERSION, its tag and
+// the minimum its API change allows, plus the repository invariants.
 package check
 
 import (
@@ -33,19 +32,16 @@ type Options struct {
 	Workspace workspace.Workspace
 	// Base is the pull request's base branch, such as origin/main.
 	Base string
-	// Gorelease returns the gorelease runner. Run calls it at most once,
-	// when the first module needs an API comparison, with Run's context,
-	// and every module shares its result. Nil skips the comparison.
+	// Gorelease returns the gorelease runner. Run calls it at most once, when the first module needs an API comparison,
+	// with Run's context, and every module shares its result. Nil skips the comparison.
 	Gorelease func(context.Context) (gorelease.Runner, error)
 	// Jobs is how many modules Run checks at once. Zero means 1.
 	Jobs int
 }
 
-// Run checks the pull request whose head opts.Repo has checked out against
-// opts.Base. A broken rule is a Problem in the Report, not an error; an
-// error means the check couldn't run. Run checks every changed module, up
-// to opts.Jobs at once, even after one couldn't be checked, and returns
-// every such module's error joined.
+// Run checks the pull request whose head opts.Repo has checked out against opts.Base. A broken rule is a Problem in the
+// Report, not an error; an error means the check couldn't run. Run checks every changed module, up to opts.Jobs at
+// once, even after one couldn't be checked, and returns every such module's error joined.
 func Run(ctx context.Context, opts Options) (Report, error) {
 	change, err := plan.Diff(ctx, opts.Repo, opts.Base)
 	if err != nil {
@@ -162,9 +158,8 @@ func (c *checker) module(ctx context.Context, m workspace.Module) (Module, []rep
 	return result, problems, nil
 }
 
-// lastRelease returns m's highest released version, such as v0.3.0: the
-// highest tag under its prefix whose major matches its module path. It's
-// empty when m has none.
+// lastRelease returns m's highest released version, such as v0.3.0: the highest tag under its prefix whose major
+// matches its module path. It's empty when m has none.
 func (c *checker) lastRelease(ctx context.Context, m workspace.Module) (string, error) {
 	versions, err := c.opts.Repo.Versions(ctx, m.TagPrefix())
 	if err != nil {
@@ -180,9 +175,8 @@ func (c *checker) lastRelease(ctx context.Context, m workspace.Module) (string, 
 	return releases[len(releases)-1], nil
 }
 
-// baseVersion reads m's VERSION on the base branch. It reports whether m
-// exists there at all; the version is empty when the file is missing or
-// invalid, so the bump can't be compared.
+// baseVersion reads m's VERSION on the base branch. It reports whether m exists there at all; the version is empty when
+// the file is missing or invalid, so the bump can't be compared.
 func (c *checker) baseVersion(ctx context.Context, m workspace.Module) (string, bool, error) {
 	_, exists, err := c.opts.Repo.FileAt(ctx, c.opts.Base, m.File(workspace.GoModFile))
 
@@ -250,9 +244,8 @@ func (c *checker) versionRules(m workspace.Module, v string, result Module) []re
 	}
 }
 
-// apiMinimum runs gorelease against released, m's highest release, or
-// against nothing when it's empty, and requires v to be at least its
-// suggestion.
+// apiMinimum runs gorelease against released, m's highest release, or against nothing when it's empty, and requires v
+// to be at least its suggestion.
 func (c *checker) apiMinimum(
 	ctx context.Context,
 	m workspace.Module,
@@ -311,8 +304,7 @@ func problem(m workspace.Module, file, message string) report.Problem {
 	return report.Problem{File: m.File(file), Module: m.Dir, Message: message}
 }
 
-// majorMismatch explains a VERSION whose major the module path doesn't take,
-// and where a v2 or later belongs instead.
+// majorMismatch explains a VERSION whose major the module path doesn't take, and where a v2 or later belongs instead.
 func majorMismatch(m workspace.Module, v string) string {
 	takes := "v0 and v1"
 
@@ -330,9 +322,8 @@ func majorMismatch(m workspace.Module, v string) string {
 	return message
 }
 
-// nextMajorDir returns the directory a module moves to for the major after
-// released: logger at v1.2.0 moves to logger/v2, and logger/v2 at v2.1.0 to
-// logger/v3.
+// nextMajorDir returns the directory a module moves to for the major after released: logger at v1.2.0 moves to
+// logger/v2, and logger/v2 at v2.1.0 to logger/v3.
 func nextMajorDir(dir, released string) string {
 	major, err := strconv.Atoi(strings.TrimPrefix(semver.Major(released), "v"))
 	if err != nil {

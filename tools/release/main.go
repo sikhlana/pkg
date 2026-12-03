@@ -1,5 +1,5 @@
-// Command release runs this repository's release CI: plan and check on pull
-// requests, publish on push to main, and vulncheck every week.
+// Command release runs this repository's release CI: plan and check on pull requests, publish on push to main, and
+// vulncheck every week.
 package main
 
 import (
@@ -32,16 +32,15 @@ func main() {
 	}
 }
 
-// printPanicStack writes the stack of every panic err carries, since a
-// parallel.PanicError's message leaves it out.
+// printPanicStack writes the stack of every panic err carries, since a parallel.PanicError's message leaves it out.
 func printPanicStack(w io.Writer, err error) {
 	for _, panicErr := range panics(err) {
 		_, _ = fmt.Fprintf(w, "%s", panicErr.Stack)
 	}
 }
 
-// panics returns every *parallel.PanicError in err's tree, depth first, since
-// errors.As finds only the first and a joined error can hold several.
+// panics returns every *parallel.PanicError in err's tree, depth first, since errors.As finds only the first and a
+// joined error can hold several.
 func panics(err error) []*parallel.PanicError {
 	switch e := err.(type) { //nolint:errorlint // Walks the tree itself.
 	case nil:

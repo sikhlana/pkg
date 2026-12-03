@@ -37,8 +37,8 @@ func newCheckCommand() *cobra.Command {
 				}
 			}
 
-			// Where check builds gorelease when it isn't given one. Made up front, so the
-			// build, which runs on a check worker, writes nothing this function reads.
+			// Where check builds gorelease when it isn't given one. Made up front, so the build, which runs on a check
+			// worker, writes nothing this function reads.
 			var tmp string
 
 			if goreleasePath == "" {

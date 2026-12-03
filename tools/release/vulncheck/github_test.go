@@ -34,8 +34,7 @@ func newGitHub(t *testing.T, handler http.Handler) vulncheck.GitHub {
 	return g
 }
 
-// decode records each request body handled by the returned handler, which
-// answers status with response.
+// decode records each request body handled by the returned handler, which answers status with response.
 func decode(t *testing.T, bodies *[]map[string]any, status int, response string) http.HandlerFunc {
 	t.Helper()
 

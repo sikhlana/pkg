@@ -11,12 +11,10 @@ import (
 	"github.com/sikhlana/pkg/tools/release/workspace"
 )
 
-// rootConfig lists the root files that shape how every module is linted and
-// tested.
+// rootConfig lists the root files that shape how every module is linted and tested.
 var rootConfig = []string{workspace.GoVersionFile, ".golangci.yml", workspace.GoWorkFile}
 
-// Change is what a pull request changes between the merge base of its base
-// branch and HEAD.
+// Change is what a pull request changes between the merge base of its base branch and HEAD.
 type Change struct {
 	// Files are the files added, deleted or modified.
 	Files []string
@@ -58,15 +56,13 @@ func Diff(ctx context.Context, repo git.Repo, base string) (Change, error) {
 	return c, nil
 }
 
-// Changed returns the library modules whose contents the pull request
-// changes, sorted by directory. Version rules apply to these.
+// Changed returns the library modules whose contents the pull request changes, sorted by directory. Version rules apply
+// to these.
 //
-// A file counts for the module that owns it in each layout it exists in:
-// an added file for its owner at HEAD, a deleted one for its owner at the
-// merge base, a modified one for both. A file that didn't change but now
-// belongs to another module, because a go.mod was added or removed below a
-// module's root, counts for both owners. Only modules that exist at HEAD are
-// returned.
+// A file counts for the module that owns it in each layout it exists in: an added file for its owner at HEAD, a deleted
+// one for its owner at the merge base, a modified one for both. A file that didn't change but now belongs to another
+// module, because a go.mod was added or removed below a module's root, counts for both owners. Only modules that exist
+// at HEAD are returned.
 func Changed(ws workspace.Workspace, c Change) []workspace.Module {
 	headDirs := ws.Dirs()
 	marked := map[string]bool{}
@@ -108,9 +104,8 @@ func Changed(ws workspace.Workspace, c Change) []workspace.Module {
 	})
 }
 
-// Select returns the library modules to lint and test: every module when
-// the change includes root configuration (.go-version, .golangci.yml or
-// go.work), otherwise the Changed ones.
+// Select returns the library modules to lint and test: every module when the change includes root configuration
+// (.go-version, .golangci.yml or go.work), otherwise the Changed ones.
 func Select(ws workspace.Workspace, c Change) []workspace.Module {
 	for _, file := range c.Files {
 		if slices.Contains(rootConfig, file) {
@@ -121,8 +116,7 @@ func Select(ws workspace.Workspace, c Change) []workspace.Module {
 	return Changed(ws, c)
 }
 
-// Matrix encodes modules' directories as a JSON array for a GitHub Actions
-// matrix.
+// Matrix encodes modules' directories as a JSON array for a GitHub Actions matrix.
 func Matrix(modules []workspace.Module) (string, error) {
 	dirs := make([]string, 0, len(modules))
 
@@ -138,8 +132,8 @@ func Matrix(modules []workspace.Module) (string, error) {
 	return string(data), nil
 }
 
-// baseDirs returns the library module directories at ref: go.work's entries
-// outside the tools directory that have a go.mod in files.
+// baseDirs returns the library module directories at ref: go.work's entries outside the tools directory that have a
+// go.mod in files.
 func baseDirs(ctx context.Context, repo git.Repo, ref string, files map[string]bool) ([]string, error) {
 	data, found, err := repo.FileAt(ctx, ref, workspace.GoWorkFile)
 

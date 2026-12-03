@@ -131,8 +131,7 @@ func TestScanOverlaps(t *testing.T) {
 
 	wg.Add(len(dirs))
 
-	// Every scan waits for all of them to start, so they can only finish
-	// by running at once.
+	// Every scan waits for all of them to start, so they can only finish by running at once.
 	results, err := vulncheck.Scan(
 		t.Context(),
 		t.TempDir(),

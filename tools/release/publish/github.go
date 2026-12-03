@@ -17,9 +17,8 @@ type GitHub struct {
 	repo   string
 }
 
-// NewGitHub returns a GitHub for the repository name, given as owner/name, as in
-// GITHUB_REPOSITORY, failing with repository.ErrInvalid otherwise. It makes no
-// API calls.
+// NewGitHub returns a GitHub for the repository name, given as owner/name, as in GITHUB_REPOSITORY, failing with
+// repository.ErrInvalid otherwise. It makes no API calls.
 func NewGitHub(client *github.Client, name string) (GitHub, error) {
 	owner, repo, err := repository.Parse(name)
 	if err != nil {
@@ -43,8 +42,7 @@ func (g GitHub) Exists(ctx context.Context, tag string) (bool, error) {
 	}
 }
 
-// Create creates release, titled with its tag and never marked as the
-// repository's latest release.
+// Create creates release, titled with its tag and never marked as the repository's latest release.
 func (g GitHub) Create(ctx context.Context, release Release) error {
 	req := github.CreateReleaseRequest{
 		TagName:    release.Tag,

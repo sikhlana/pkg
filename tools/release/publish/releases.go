@@ -16,8 +16,8 @@ type Releases interface {
 type Release struct {
 	// Tag is the release's tag, such as logger/v0.4.0.
 	Tag string
-	// Target is the commit to create the tag on. It's empty when the tag
-	// already exists, which leaves the tag where it is.
+	// Target is the commit to create the tag on. It's empty when the tag already exists, which leaves the tag where it
+	// is.
 	Target string
 	// Notes is the release body.
 	Notes string

@@ -9,21 +9,18 @@ import (
 
 // Module is the outcome for one changed library module.
 type Module struct {
-	// Dir is the module's directory.
 	Dir string
-	// New reports that the module doesn't exist on the base branch and has
-	// never been released.
+	// New reports that the module doesn't exist on the base branch and has never been released.
 	New bool
-	// Restored reports that the module doesn't exist on the base branch but
-	// was released before it was removed; BaseVersion is its last release.
+	// Restored reports that the module doesn't exist on the base branch but was released before it was removed;
+	// BaseVersion is its last release.
 	Restored bool
-	// BaseVersion is the VERSION on the base branch, or the last release
-	// for a restored module. It's empty when new or missing.
+	// BaseVersion is the VERSION on the base branch, or the last release for a restored module. It's empty when new or
+	// missing.
 	BaseVersion string
 	// Version is the VERSION at the pull request head, empty when missing.
 	Version string
-	// APIBase is the version gorelease compared against, or
-	// gorelease.BaseNone. It's empty when gorelease didn't run.
+	// APIBase is the version gorelease compared against, or gorelease.BaseNone. It's empty when gorelease didn't run.
 	APIBase string
 	// APIReport is gorelease's output.
 	APIReport string
@@ -31,7 +28,6 @@ type Module struct {
 
 // Report is the outcome of a check.
 type Report struct {
-	// Base is the base branch checked against.
 	Base string
 	// Modules are the changed library modules, sorted by directory.
 	Modules []Module
@@ -44,9 +40,8 @@ func (r Report) Failed() bool {
 	return len(r.Problems) > 0
 }
 
-// Markdown renders the report for the job summary: a row per changed module
-// with its base version, new version and outcome, the problems not tied to
-// a changed module, and each module's gorelease report.
+// Markdown renders the report for the job summary: a row per changed module with its base version, new version and
+// outcome, the problems not tied to a changed module, and each module's gorelease report.
 func (r Report) Markdown() string {
 	var b strings.Builder
 

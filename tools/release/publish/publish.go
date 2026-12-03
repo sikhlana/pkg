@@ -1,6 +1,5 @@
-// Package publish creates the GitHub release, and with it the tag, for every
-// library module version that has none yet, and announces each new version
-// to the Go module proxy.
+// Package publish creates the GitHub release, and with it the tag, for every library module version that has none yet,
+// and announces each new version to the Go module proxy.
 package publish
 
 import (
@@ -30,24 +29,19 @@ type Options struct {
 	Releases Releases
 	// Proxy announces new versions.
 	Proxy Proxy
-	// Jobs is how many modules Run prepares, and how many versions it
-	// announces, at once. Zero means 1. Releases are created one at a time
-	// whatever it is.
+	// Jobs is how many modules Run prepares, and how many versions it announces, at once. Zero means 1. Releases are
+	// created one at a time whatever it is.
 	Jobs int
 }
 
-// Run creates a release, tagged as workspace.Module.Tag names it, for every
-// library module whose VERSION has no release yet, and leaves the others
-// untouched, so it's safe to re-run. A new tag points at opts.SHA; an
-// existing tag without a release keeps its commit. One module failing
-// doesn't stop the others; the returned error joins every failure.
+// Run creates a release, tagged as workspace.Module.Tag names it, for every library module whose VERSION has no release
+// yet, and leaves the others untouched, so it's safe to re-run. A new tag points at opts.SHA; an existing tag without a
+// release keeps its commit. One module failing doesn't stop the others; the returned error joins every failure.
 //
-// Every GitHub request runs one at a time, in module order, as GitHub asks:
-// first the lookups for an existing release, then the creates. Only the work
-// that doesn't touch GitHub runs up to opts.Jobs at once: the pending
-// versions' release notes, read from git, and, once every release is
-// created, the module proxy announcements. An announcement that failed, or
-// never ran because ctx ended, is only a warning in its Outcome.ProxyErr.
+// Every GitHub request runs one at a time, in module order, as GitHub asks: first the lookups for an existing release,
+// then the creates. Only the work that doesn't touch GitHub runs up to opts.Jobs at once: the pending versions' release
+// notes, read from git, and, once every release is created, the module proxy announcements. An announcement that
+// failed, or never ran because ctx ended, is only a warning in its Outcome.ProxyErr.
 func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 	jobs := opts.Jobs
 	modules := opts.Workspace.Modules
@@ -88,8 +82,6 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 		created = append(created, i)
 	}
 
-	// The value marks an error Announce returned itself, which already names
-	// the version; Map's own, for one that never ran or panicked, doesn't.
 	announced := parallel.Map(ctx, jobs, created, func(ctx context.Context, i int) (struct{}, error) {
 		return struct{}{}, opts.Proxy.Announce(ctx, modules[i].Path, versions[i])
 	})
@@ -111,8 +103,7 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 		}
 	}
 
-	// An interrupted run fails, even where the interruption only left
-	// announcements, which are warnings, undone.
+	// An interrupted run fails, even where the interruption only left announcements, which are warnings, undone.
 	if ctx.Err() != nil {
 		errs = append(errs, fmt.Errorf("publishing interrupted: %w", context.Cause(ctx)))
 	}
@@ -120,24 +111,21 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 	return outcomes, errors.Join(errs...)
 }
 
-// fromMap reports whether err is one parallel.Map made for an item, because
-// its function never ran, panicked or never returned, rather than the
-// function's own.
+// fromMap reports whether err is one parallel.Map made for an item, because its function never ran, panicked or never
+// returned, rather than the function's own.
 func fromMap(err error) bool {
 	return errors.Is(err, parallel.ErrNotRun) || errors.Is(err, parallel.ErrPanic) ||
 		errors.Is(err, parallel.ErrNoResult)
 }
 
-// prepared is a pending version's release, and the versions skipped since
-// the module's previous release.
+// prepared is a pending version's release, and the versions skipped since the module's previous release.
 type prepared struct {
 	release Release
 	skipped []string
 }
 
-// lookUp reads m's version and asks GitHub whether it has a release. It
-// returns m's outcome so far, failed or released, the version, and whether
-// it still needs a release.
+// lookUp reads m's version and asks GitHub whether it has a release. It returns m's outcome so far, failed or released,
+// the version, and whether it still needs a release.
 func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, string, bool) {
 	outcome := Outcome{Dir: m.Dir, Status: StatusFailed}
 
@@ -170,8 +158,7 @@ func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, str
 	return outcome, v, true
 }
 
-// newRelease builds m's release for v, and lists the versions skipped since
-// m's previous release.
+// newRelease builds m's release for v, and lists the versions skipped since m's previous release.
 func newRelease(ctx context.Context, opts Options, m workspace.Module, v string) (Release, []string, error) {
 	tag := m.Tag(v)
 
@@ -210,9 +197,8 @@ func newRelease(ctx context.Context, opts Options, m workspace.Module, v string)
 	return release, skipped, nil
 }
 
-// skippedVersions returns, in ascending order, the versions m's VERSION held
-// in commits from from to end that sit between previous (exclusive) and v
-// and have no tag.
+// skippedVersions returns, in ascending order, the versions m's VERSION held in commits from from to end that sit
+// between previous (exclusive) and v and have no tag.
 func skippedVersions(
 	ctx context.Context,
 	opts Options,
@@ -257,8 +243,7 @@ func skippedVersions(
 	return skipped, nil
 }
 
-// heldVersion returns the version file held at commit, or "" when it was
-// missing or invalid there.
+// heldVersion returns the version file held at commit, or "" when it was missing or invalid there.
 func heldVersion(ctx context.Context, repo git.Repo, commit, file string) (string, error) {
 	data, found, err := repo.FileAt(ctx, commit, file)
 
@@ -274,9 +259,8 @@ func heldVersion(ctx context.Context, repo git.Repo, commit, file string) (strin
 	return held, nil
 }
 
-// notes lists the subjects of the commits from from to end that touch m's
-// files, excluding nested modules; every such commit when from is empty, for
-// a first release.
+// notes lists the subjects of the commits from from to end that touch m's files, excluding nested modules; every such
+// commit when from is empty, for a first release.
 func notes(ctx context.Context, opts Options, m workspace.Module, from, end string) (string, error) {
 	pathspecs := []string{m.Dir}
 

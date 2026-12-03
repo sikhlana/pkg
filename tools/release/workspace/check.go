@@ -10,11 +10,9 @@ import (
 	"github.com/sikhlana/pkg/tools/release/report"
 )
 
-// Check reports every broken repository invariant: go.work must list
-// exactly the go.mod directories outside ToolsDir; every library module needs
-// a README.md, a VERSION and the module path RepoPath/Dir; and go.work's and
-// every module's go directive must be the Go language version in
-// .go-version, at any patch release.
+// Check reports every broken repository invariant: go.work must list exactly the go.mod directories outside ToolsDir;
+// every library module needs a README.md, a VERSION and the module path RepoPath/Dir; and go.work's and every module's
+// go directive must be the Go language version in .go-version, at any patch release.
 func (w Workspace) Check() []report.Problem {
 	var problems []report.Problem
 
@@ -105,9 +103,8 @@ func (w Workspace) checkModule(m Module) []report.Problem {
 	return problems
 }
 
-// checkPath reports a module path the go command wouldn't find this
-// module's tags under: anything other than RepoPath/Dir, which also puts a
-// new major version in its own directory, logger/v2.
+// checkPath reports a module path the go command wouldn't find this module's tags under: anything other than
+// RepoPath/Dir, which also puts a new major version in its own directory, logger/v2.
 func (w Workspace) checkPath(m Module) (report.Problem, bool) {
 	p := report.Problem{File: m.File(GoModFile), Module: m.Dir}
 
@@ -124,8 +121,7 @@ func (w Workspace) checkPath(m Module) (report.Problem, bool) {
 	return report.Problem{}, true
 }
 
-// sameLanguage reports whether go directives a and b name the same Go
-// language version, so go 1.27.1 matches 1.27.
+// sameLanguage reports whether go directives a and b name the same Go language version, so go 1.27.1 matches 1.27.
 func sameLanguage(a, b string) bool {
 	lang := goversion.Lang("go" + a)
 

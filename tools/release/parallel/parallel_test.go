@@ -85,8 +85,7 @@ func TestMapRunsAtMostJobsAtOnce(t *testing.T) {
 			}
 		}
 
-		// The first tasks hold their workers until the pool is full, so it
-		// fills before any of them ends.
+		// The first tasks hold their workers until the pool is full, so it fills before any of them ends.
 		if now == jobs {
 			once.Do(func() { close(full) })
 		}

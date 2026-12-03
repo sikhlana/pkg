@@ -24,11 +24,9 @@ const (
 // New returns a handler that renders records with a charm logger writing to w, with timestamps, the level in opts and
 // the source location when opts.AddSource is set. It ignores opts.ReplaceAttr. It's a log.TextHandlerProvider.
 //
-// Unlike charm's own slog support, which turns groups into a prefix on the message, attributes inside groups are
-// written under dot-qualified keys, as slog's text handler writes them: http.status=200. A level between the standard
-// ones is labelled as slog names it, such as DEBUG-4, INFO+2 or ERROR+4, in the colour of the standard level below it,
-// from Debug-8 to Error+8; further out, it takes the nearest standard level's label. Charm decides on colour itself,
-// and honours NO_COLOR.
+// Attributes in groups are written under dot-qualified keys (http.status=200). Levels between the standard ones are
+// labelled as slog names them, from Debug-8 to Error+8; further out, they take the nearest standard level's label.
+// Charm decides on colour itself and honours NO_COLOR.
 func New(w io.Writer, opts *slog.HandlerOptions) slog.Handler {
 	var o slog.HandlerOptions
 

@@ -51,8 +51,7 @@ func (e *ExitError) exitCode() int {
 }
 
 // Execute runs cmd's root command with ctx and returns the process exit code for the result: 0 on success, the Code
-// of the first *ExitError in the error chain, and 1 for any other error. A Code outside 1 to 255 is returned as 1, so
-// a failed command never exits 0.
+// of the first *ExitError in the error chain, and 1 for any other error.
 //
 // Every command in the tree gets ctx before the run, so a tree that's executed more than once, as in tests, never
 // hands a command an earlier run's context.

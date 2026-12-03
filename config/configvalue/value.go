@@ -43,7 +43,7 @@ type Int = Value[int]
 // Float is a Value holding a float64.
 type Float = Value[float64]
 
-// Literal returns a Value holding v, for Options.Defaults and code that builds configs.
+// Literal returns a Value holding v, for defaults and code that builds configs.
 func Literal[T any](v T) Value[T] {
 	return Value[T]{set: true, literal: v}
 }
@@ -115,8 +115,7 @@ type File[T any] struct {
 	path string
 }
 
-// FromPath returns a File backed by path, for Options.Defaults and code that builds configs. Like File, it's for
-// exceptional cases; a new setting should be a Value.
+// FromPath returns a File backed by path, for defaults and code that builds configs.
 func FromPath[T any](path string) File[T] {
 	return File[T]{path: path}
 }

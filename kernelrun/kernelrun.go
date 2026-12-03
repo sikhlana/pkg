@@ -1,6 +1,5 @@
 // Package kernelrun runs an fx app's named runners between its start and stop: the first runner to return stops the
 // rest, every ending stops the app through its OnStop hooks, and those hooks learn from runerr whether the run crashed.
-// Loop modules import it to register their runners without pulling in cobra, viper or log.
 package kernelrun
 
 import (
@@ -42,28 +41,19 @@ type runParams struct {
 	Logger  *slog.Logger `optional:"true"`
 }
 
-// Run builds an fx app from opts, starts it, runs its runners until the first one returns, and stops it.
+// Run builds an fx app from opts, starts it, runs its runners until the first returns or ctx ends, cancels the rest,
+// waits for them and stops the app. A runner that ignores its context keeps Run waiting.
 //
-// Before starting the app, Run checks its runners: none fails with ErrNoRunners, a repeated name with
-// ErrDuplicateRunner, and an empty name or a nil Func with ErrInvalidRunner. A failure to build the app or to start it
-// is returned as its root cause, without fx's and dig's wrapping, prefixed "building the app" or "starting the app"; a
-// panicking constructor or invoke is a build failure. A start that fails because ctx ended, cancelled or past its
-// deadline, is a clean exit and Run returns nil; any other start failure is returned, even if ctx has ended since.
-// OnStop hooks that fx runs to roll back a failed start read runerr.ErrNotStarted from runerr.From.
+// Runners are checked before the start (ErrNoRunners, ErrDuplicateRunner, ErrInvalidRunner). Build and start failures,
+// a panicking constructor or invoke included, are returned as their root cause, prefixed "building the app" or
+// "starting the app"; a start ended by ctx is a clean exit. Runners end as Func describes; a recovered panic or a
+// runtime.Goexit is a crash too, and each crash is wrapped with the runner's name.
 //
-// Each runner runs in its own goroutine on a context that carries ctx's values. When the first one returns, for any
-// reason, or ctx ends, the others' context is cancelled, and Run waits for all of them. A runner that ignores its
-// context keeps Run waiting. A runner returning nil is clean, and so is one returning its context's error once that
-// context is done, whether the first return, a cancelled ctx or ctx's deadline ended it. Any other error, a recovered
-// panic, or an exit through runtime.Goexit is a crash, wrapped with the runner's name.
+// OnStop hooks run on a context with ctx's values but not its cancellation, bounded by the stop timeout, carrying the
+// outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil.
 //
-// The OnStop hooks then run on a context that keeps ctx's values without its cancellation, bounded by the stop
-// timeout, and carrying the joined crash errors, or nil, for runerr.From. Run returns the crash errors joined with any
-// stop failure, or nil.
-//
-// Run never subscribes to operating-system signals and never hears fx.Shutdowner; ctx is the only way to stop the app
-// from outside its runners. When the graph holds a *slog.Logger, Run logs crashes and stop failures through it at
-// Error and the lifecycle at Debug. Startup failures are left to fx's event logger and the caller.
+// Run never subscribes to signals or hears fx.Shutdowner; ctx is the only outside stop. With a *slog.Logger in the
+// graph, crashes and stop failures log at Error and the lifecycle at Debug.
 func Run(ctx context.Context, o Options, opts ...fx.Option) error {
 	var p runParams
 
@@ -227,8 +217,7 @@ func clean(runCtx context.Context, err error) bool {
 	return err == nil || endedBy(runCtx, err)
 }
 
-// endedBy reports whether ctx is done and err is its error, so that ctx ending, cancelled or past its deadline, is
-// what err reports rather than a failure of its own.
+// endedBy reports whether ctx is done and err is its error.
 func endedBy(ctx context.Context, err error) bool {
 	return ctx.Err() != nil && errors.Is(err, ctx.Err())
 }

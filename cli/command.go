@@ -7,11 +7,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// NewRootCommand returns a root command with the given name and short description. It adds no flags of its own:
-// beyond cobra's --help (-h) and --version (-v, which cobra drops when another flag takes v), every flag name and
-// letter stays free for the program. A failing command prints its error but never the usage text, flag errors
-// included; --help still prints help.
-// --version prints the root's display name and its Version, which starts as the ReadBuildInfo line.
+// NewRootCommand returns a root command with the given name and short description. It adds no flags beyond cobra's
+// --help and --version. A failing command prints its error but never the usage text, flag errors included; --help
+// still prints help. --version prints the root's display name and its Version, which starts as the ReadBuildInfo line.
 func NewRootCommand(name, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          name,

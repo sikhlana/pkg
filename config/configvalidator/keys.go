@@ -21,8 +21,7 @@ var (
 // key; that holds for an unexported embedded struct too, whose exported fields mapstructure still decodes. Other tag
 // options, such as omitempty, change nothing.
 //
-// These are the rules every key in an *Error follows, and config/configloader uses them for env names, defaults and
-// its unknown-key check, so the two can't disagree.
+// These are the rules every key in an *Error follows.
 func KeySegment(f reflect.StructField) (string, bool) {
 	name, options, _ := strings.Cut(f.Tag.Get("mapstructure"), ",")
 
@@ -46,7 +45,7 @@ func KeySegment(f reflect.StructField) (string, bool) {
 
 // DecodesText reports whether t, or a pointer to t, implements encoding.TextUnmarshaler. Such a type is a single
 // config value however it's built: time.Time, netip.Prefix and slog.Level are, and so is a pointer to one.
-// Validation doesn't search inside it, and config/configloader decodes it from its text form.
+// Validation doesn't search inside it.
 func DecodesText(t reflect.Type) bool {
 	return t.Implements(textUnmarshaler) || reflect.PointerTo(t).Implements(textUnmarshaler)
 }

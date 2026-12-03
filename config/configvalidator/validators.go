@@ -9,9 +9,8 @@ var validatorType = reflect.TypeFor[Validator]()
 // which then owns that branch: nothing beneath it is searched for Validate methods.
 //
 // To check a field, return configvalidator.ValidateField(c, &c.Field), or combine several such results with errors.Join,
-// which drops the nil ones.
-// Each violation is then reported under the field's full key. A Validate method must not pass its own receiver to
-// Validate, which would call the method again.
+// which drops the nil ones. Each violation is then reported under the field's full key. A Validate method must not pass
+// its own receiver to Validate, which would call the method again.
 type Validator interface {
 	Validate() error
 }

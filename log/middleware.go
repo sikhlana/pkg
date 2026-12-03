@@ -17,9 +17,6 @@ import (
 //
 // The record shares its attribute storage with the caller's copy. A middleware that keeps it, or passes it to next
 // more than once, clones it first with slog.Record.Clone.
-//
-// The method's signature uses only standard-library types, so a package can implement Middleware without importing
-// log. It clashes with slog.Handler's Handle, so no type is both a handler and a middleware.
 type Middleware interface {
 	Handle(ctx context.Context, r slog.Record, next func(context.Context, slog.Record) error) error
 }
@@ -96,8 +93,7 @@ func sortMiddleware(middleware []Middleware) []Middleware {
 	return sorted
 }
 
-// absent reports whether m stands for no middleware: nil, a nil pointer, func, map, slice or channel behind the
-// interface, or one of those wrapped by Ordered.
+// absent reports whether m stands for no middleware, unwrapping Ordered.
 func absent(m Middleware) bool {
 	if o, ok := m.(ordered); ok {
 		return absent(o.Middleware)
@@ -131,7 +127,7 @@ func WithMiddleware(m Middleware) fx.Option {
 
 // ProvideMiddleware adds the middleware constructor builds from the graph to the chain, at the order it declares.
 // constructor can take any parameters fx can supply, and returns any type that implements Middleware, optionally
-// followed by an error. A constructor that returns a nil Middleware, as New describes it, leaves its middleware out,
+// followed by an error. A constructor that returns a nil Middleware, as Params.Middleware describes it, leaves its middleware out,
 // for a condition known only when it runs.
 func ProvideMiddleware(constructor any) fx.Option {
 	return fx.Provide(fx.Annotate(constructor, fx.As(new(Middleware)), fx.ResultTags(MiddlewareGroup)))

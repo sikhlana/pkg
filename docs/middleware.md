@@ -1,6 +1,6 @@
 # Ordered middleware
 
-[log/README.md](../log/README.md) and [http/httpserver/README.md](../http/httpserver/README.md) say how to register middleware. This page says why both order it the same way: the order lives on the middleware, the app can override it, ties are allowed and nil means off. The constitution in [openspec/config.yaml](../openspec/config.yaml) makes the same shape the rule for any group whose members run in order. What's specific to each chain is in [log.md](log.md) and [http.md](http.md).
+[log/README.md](../log/README.md), [http/httpserver/README.md](../http/httpserver/README.md) and [http/httpclient/README.md](../http/httpclient/README.md) say how to register middleware. This page says why all three order it the same way: the order lives on the middleware, the app can override it, ties are allowed and nil means off. The constitution in [openspec/config.yaml](../openspec/config.yaml) makes the same shape the rule for any group whose members run in order. What's specific to each chain is in [log.md](log.md) and [http.md](http.md).
 
 ## Registration order means nothing
 
@@ -24,4 +24,4 @@ A nil middleware, a nil pointer, func, map, slice or channel behind one, or eith
 
 ## One rule, not one module
 
-A shared middleware module was considered first, since both chains sort by order and fold into a chain. It doesn't pay. Go generics can't abstract over the two call shapes, `(ctx, r, next)` and `(w, r, next)`, so each module would still write its own link, and what's left to share is a stable sort and a fold. In exchange, both modules would depend on a third and release after it, and log's middleware would lose its standard-library-only signature. So the shape is a rule in the constitution, and each module keeps its few lines, the reflection nil check included. The full discussion is in the archived [align-middleware-ordering](../openspec/changes/archive/2026-10-20-align-middleware-ordering/design.md) change.
+A shared middleware module was considered first, since both chains sort by order and fold into a chain. It doesn't pay. Go generics can't abstract over the two call shapes, `(ctx, r, next)` and `(w, r, next)`, so each module would still write its own link, and what's left to share is a stable sort and a fold. In exchange, both modules would depend on a third and release after it, and log's middleware would lose its standard-library-only signature. So the shape is a rule in the constitution, and each module keeps its few lines, the reflection nil check included. httpclient, which came later with a third call shape, `(r, next)`, copies them the same way. The full discussion is in the archived [align-middleware-ordering](../openspec/changes/archive/2026-10-20-align-middleware-ordering/design.md) change.

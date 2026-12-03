@@ -14,11 +14,9 @@ import (
 
 // Provider builds a Server from a Config and the handler it serves. The Config is validated, and with TLS enabled its
 // key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they rotate;
-// a pair that can't be loaded fails the build. The Config's TrustedProxies build the server's clientip.Resolver, which
-// every request it serves carries on its context for clientip.FromRequest. It returns ErrNilHandler for a nil
-// handler, or a nil pointer or func behind the interface. The Server it returns is inert until Listen is called. opts
-// set per-build settings, such as WithName and WithTLSReloadInterval, and a nil Option is skipped; a decoration of a
-// Provider passes them on to keep them.
+// a pair that can't be loaded fails the build. It returns ErrNilHandler for a nil handler, or a nil pointer or func
+// behind the interface. The Server it returns is inert until Listen is called. opts set per-build settings, such as
+// WithName and WithTLSReloadInterval, and a nil Option is skipped.
 type Provider func(cfg Config, handler http.Handler, opts ...Option) (*Server, error)
 
 // ProviderParams is NewProvider's input.

@@ -154,8 +154,7 @@ func (s *Server) Addr() net.Addr {
 	return s.listener.Addr()
 }
 
-// httpServer returns the net/http server Serve runs, with the Config's timeouts, net/http's error reports logged at
-// Debug, and requests' contexts carrying ctx's values without its cancellation, plus the client IP resolver.
+// httpServer returns the net/http server Serve runs.
 func (s *Server) httpServer(ctx context.Context) *http.Server {
 	base := clientip.NewContext(context.WithoutCancel(ctx), s.resolver)
 
@@ -224,20 +223,12 @@ func NameTag(name string) string {
 // builtSpec names a ProvideServer constructor's result inside the private module that builds the server from it.
 const builtSpec = `name:"httpserver:spec::built"`
 
-// ProvideServer provides the server name, injectable under NameTag(name), built from the Spec constructor returns.
-// constructor can take any parameters fx can supply, and returns a Spec, optionally followed by an error. ProvideServer
-// wraps the Spec's handler in the middleware in MiddlewareGroup(name), ordered as Chain orders them, then builds the
-// server by calling the Provider with WithName(name), so the name is on every record the server logs. fx scopes a
-// decoration to the module that declares it and the modules inside that one, so a decoration of the Provider at the
-// app's root, or in a module enclosing ProvideServer, applies to the server, and a handler it wraps already runs the
-// middleware; one in a sibling module doesn't. A Spec whose handler is nil, or a nil pointer or func, fails startup
-// with an error matching ErrNilHandler, and every failure to build names the server.
-//
-// Providing a server doesn't run it, and nothing is built until something injects it: list ProvideRunner(name) in
-// the commands that serve it. A name provided twice fails startup, and an invalid one with ErrInvalidName.
-//
-// anns are applied to constructor after ProvideServer's own result tag, for its inputs and hooks: fx.ParamTags to
-// take a tagged dependency, fx.From, fx.OnStart, fx.OnStop. One that tags or converts the result fails startup.
+// ProvideServer provides the server name under NameTag(name), built through the Provider with WithName(name) from the
+// Spec constructor returns, its handler wrapped in MiddlewareGroup(name) as Chain orders them. Nothing is built until
+// something injects it; list ProvideRunner(name) to serve it. A Spec whose handler is nil, or a nil pointer or func,
+// fails startup with ErrNilHandler, and every failure to build names the server. A name provided twice fails startup,
+// and an invalid one with ErrInvalidName. anns are applied after its own; one that tags or converts the result fails
+// startup.
 func ProvideServer(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	if err := checkName(name); err != nil {
 		return fx.Error(err)

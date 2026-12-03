@@ -32,7 +32,6 @@ func New(ctx context.Context, cfg telemetry.Config, logger *slog.Logger) (sdktra
 		opts = append(opts, otlptracegrpc.WithHeaders(cfg.Headers))
 	}
 
-	// Credentials win over the plaintext an http endpoint asks for, so they're passed only for an https one.
 	switch {
 	case cfg.UseTLS():
 		tlsCfg, err := cfg.TLS.TLSConfig(logger)

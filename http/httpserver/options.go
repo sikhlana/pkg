@@ -20,9 +20,8 @@ func WithName(name string) Option {
 }
 
 // WithTLSReloadInterval sets the least time between checks of the server's TLS key pair and client CA files for
-// changes, passed to tlsconfig as it is. Zero means tlsconfig's default, 30 seconds; a negative interval fails the
-// build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Under fx, decorate the Provider to add
-// it to every server the decoration reaches.
+// changes. Zero means tlsconfig's default; a negative interval fails a TLS server's build with
+// tlsconfig.ErrNegativeReloadInterval.
 func WithTLSReloadInterval(d time.Duration) Option {
 	return func(o *options) {
 		o.tlsReloadInterval = d

@@ -39,10 +39,10 @@ type install struct {
 
 // InstallErrorSink sends OpenTelemetry's own errors and log messages to logger: errors reported through its error
 // handler (failed exports, among others) and its warnings at Warn, an error carrying the error, errors its internal
-// logger reports at Error, and its informational and debug messages below slog.LevelInfo. The SDK's exporters and
-// processors report failures through nothing else. OpenTelemetry's handler and logger are process-wide, so they
-// forward to the most recently installed logger that hasn't been uninstalled, and while there's none, send errors
-// and warnings to standard error, as OpenTelemetry's defaults do. A nil logger discards.
+// logger reports at Error, and its informational and debug messages below slog.LevelInfo. OpenTelemetry's handler and
+// logger are process-wide, so they forward to the most recently installed logger that hasn't been uninstalled, and
+// while there's none, send errors and warnings to standard error, as OpenTelemetry's defaults do. A nil logger
+// discards.
 //
 // The returned uninstall function removes logger, so records go back to the logger installed before it if that one
 // is still installed. Calling it again does nothing.

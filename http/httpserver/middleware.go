@@ -62,9 +62,9 @@ func Ordered(order int, m Middleware) OrderedMiddleware {
 }
 
 // Chain returns h wrapped in mws, lowest order outermost, with h innermost. Middleware with equal orders keep their
-// relative order in mws. Each middleware's next is built here, once. A nil Middleware, a nil pointer, func, map,
-// slice or channel behind one, or either wrapped by Ordered, is left out, so a constructor can return nil to leave
-// its middleware out. Chain with no middleware left returns h itself.
+// relative order in mws. A nil Middleware, a nil pointer, func, map, slice or channel behind one, or either wrapped by
+// Ordered, is left out, so a constructor can return nil to leave its middleware out. Chain with no middleware left
+// returns h itself.
 func Chain(h http.Handler, mws ...Middleware) http.Handler {
 	sorted := slices.DeleteFunc(slices.Clone(mws), absent)
 
@@ -137,9 +137,8 @@ func MiddlewareGroup(name string) string {
 // parameters fx can supply, and returns any type that implements Middleware, optionally followed by an error. It's
 // called only when the server is built. Naming a server no ProvideServer provides fails startup with
 // ErrUnknownServer, and an invalid name with ErrInvalidName. A constructor that returns a nil Middleware, as Chain
-// describes it, leaves its middleware out, for a condition known only when the server is built. anns are applied to
-// constructor after ProvideMiddleware's own, for its inputs and hooks: fx.ParamTags to take a tagged dependency,
-// fx.From, fx.OnStart, fx.OnStop. One that tags or converts the result fails startup.
+// describes it, leaves its middleware out, for a condition known only when the server is built. anns are applied after
+// its own; one that tags or converts the result fails startup.
 func ProvideMiddleware(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	if err := checkName(name); err != nil {
 		return fx.Error(err)

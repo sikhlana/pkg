@@ -16,9 +16,7 @@ const (
 	// DefaultReadTimeout bounds reading a whole request, body included, when ReadTimeout is zero.
 	DefaultReadTimeout = 5 * time.Second
 
-	// DefaultReadHeaderTimeout bounds reading a request's headers when ReadHeaderTimeout is zero. It matches
-	// DefaultReadTimeout, so TLS handshakes, which net/http bounds by the shortest of the two and WriteTimeout, get
-	// 5s by default.
+	// DefaultReadHeaderTimeout bounds reading a request's headers when ReadHeaderTimeout is zero.
 	DefaultReadHeaderTimeout = 5 * time.Second
 
 	// DefaultWriteTimeout bounds writing a response when WriteTimeout is zero.
@@ -31,8 +29,7 @@ const (
 	DefaultShutdownTimeout = 10 * time.Second
 )
 
-// Config is a server's operator settings. Zero timeouts mean their Default* constants, and a zero TrustedProxies
-// trusts no proxy.
+// Config is a server's operator settings. A zero TrustedProxies trusts no proxy.
 type Config struct {
 	// Host is the hostname or IP address the server listens on. Empty means every interface.
 	Host string `mapstructure:"host" validate:"omitempty,hostname_rfc1123|ip"`
@@ -67,7 +64,7 @@ type Config struct {
 
 // Validate returns every problem with the Config, joined, each under its config key: ErrNegativeTimeout for each
 // negative timeout, and the TLS settings' own errors. The host, the port and each trusted_proxies.additional entry are
-// checked by their validate tags, which configvalidator.Validate runs. It reads no files.
+// checked by their validate tags. It reads no files.
 func (c Config) Validate() error {
 	var errs []error
 
@@ -93,7 +90,6 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// address returns Host and Port as net.Listen takes them.
 func (c Config) address() string {
 	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }

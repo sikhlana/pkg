@@ -15,8 +15,7 @@ const (
 )
 
 // Module provides the Provider, over the app's *slog.Logger when it has one, and checks at startup that every name
-// given to ProvideMiddleware matches a ProvideServer. The check reads names only, so it builds no server or
-// middleware: a server is built only when something injects it, such as ProvideRunner.
+// given to ProvideMiddleware matches a ProvideServer.
 var Module = fx.Module("httpserver",
 	fx.Provide(NewProvider),
 	fx.Invoke(checkNames),

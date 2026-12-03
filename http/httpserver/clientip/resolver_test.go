@@ -282,7 +282,7 @@ func TestNewRejectsABadAdditionalEntry(t *testing.T) {
 }
 
 // TestNewCopiesCloudflaresRanges replaces realclientip's exported list after New. It doesn't run in parallel, so no
-// other test sees the replaced list: Go resumes parallel tests only once every sequential one has finished.
+// other test sees the replaced list.
 func TestNewCopiesCloudflaresRanges(t *testing.T) {
 	r := resolver(t, clientip.TrustedProxies{Cloudflare: true})
 

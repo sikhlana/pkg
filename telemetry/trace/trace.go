@@ -31,10 +31,8 @@ type Params struct {
 	// ErrorSink orders New's stop hook before the sink is uninstalled, so errors from the final flush are logged.
 	ErrorSink telemetry.ErrorSink
 
-	// Telemetry is the operator's shared export settings.
 	Telemetry telemetry.Config `optional:"true"`
 
-	// Config is the operator's trace settings.
 	Config Config `optional:"true"`
 
 	// Exporter builds the span exporter. Without one, spans go over OTLP HTTP.
@@ -45,13 +43,12 @@ type Params struct {
 }
 
 // New returns the app's tracer provider. With Supplied, it returns that, logging a warning when the endpoint or the
-// sampler is configured for traces too. Otherwise, when Telemetry doesn't enable traces, it returns a noop provider that carries an
-// incoming span context forward and exports nothing. Otherwise it returns an SDK provider with Resource and the
-// sampler Config names, and prepares it in the lifecycle: on start it builds the span exporter and attaches it
-// through a batch span processor, and on stop it shuts the provider down, flushing buffered spans within the stop
-// hook's deadline. Spans ended before start are dropped. Nothing that runs in the background exists until start, so
-// an app that fails to start leaks nothing. A failed export or shutdown is logged at Warn, never returned: an
-// unreachable collector neither fails startup nor stopping.
+// sampler is configured for traces too. Otherwise, when Telemetry doesn't enable traces, it returns a noop provider
+// that carries an incoming span context forward and exports nothing. Otherwise it returns an SDK provider with
+// Resource and the sampler Config names: on start it builds the span exporter and attaches it through a batch span
+// processor, and on stop it shuts the provider down, flushing buffered spans within the stop hook's deadline. Spans
+// ended before start are dropped, and nothing runs in the background before start. A failed export or shutdown is
+// logged at Warn, never returned.
 //
 // New fails with telemetry.Config.Enabled's errors for a bad OTEL_TRACES_EXPORTER or endpoint variable, with
 // ErrUnsupportedProtocol when the environment's protocol isn't one Exporter speaks, and with Config's validation

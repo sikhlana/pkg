@@ -13,8 +13,8 @@ import (
 // so it checks both.
 func negotiate(codecs []httpnegotiation.Codec) resty.RequestMiddleware {
 	return func(c *resty.Client, r *resty.Request) error {
-		if !headerSet(c, r, "Accept") {
-			r.Header.Set("Accept", accept(codecs, r.Result))
+		if a, ok := accept(codecs, r.Result); ok && !headerSet(c, r, "Accept") {
+			r.Header.Set("Accept", a)
 		}
 
 		if r.Body != nil && !headerSet(c, r, "Content-Type") {
@@ -36,10 +36,11 @@ func headerSet(c *resty.Client, r *resty.Request, key string) bool {
 	return r.Header.Get(key) != "" || c.Header().Get(key) != ""
 }
 
-// accept returns the Accept header for a request with result.
-func accept(codecs []httpnegotiation.Codec, result any) string {
+// accept returns the Accept header for a request with result, reporting false when no codec supports it: resty sends
+// no Accept by default, and a request no codec changes is sent as it would be without them.
+func accept(codecs []httpnegotiation.Codec, result any) (string, bool) {
 	if result == nil {
-		return "application/json"
+		return "", false
 	}
 
 	var b strings.Builder
@@ -52,10 +53,10 @@ func accept(codecs []httpnegotiation.Codec, result any) string {
 	}
 
 	if b.Len() == 0 {
-		return "application/json"
+		return "", false
 	}
 
 	b.WriteString("application/json;q=0.9")
 
-	return b.String()
+	return b.String(), true
 }

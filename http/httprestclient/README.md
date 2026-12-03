@@ -82,10 +82,10 @@ Unless the request or the client sets one, each request carries:
 
 | Header | Value |
 |--------|-------|
-| Accept | The written media types of the codecs supporting the result, then application/json;q=0.9; application/json alone when none does or there's no result |
+| Accept | The written media types of the codecs supporting the result, then application/json;q=0.9; none when no codec supports the result or there's no result, as without codecs |
 | Content-Type | The written media type of the first codec, by that media type, supporting the body; otherwise resty detects it, application/json for a struct |
 
-With protobuf.Module, a request with a protobuf message result asks for application/x-protobuf, application/json;q=0.9, and a plain-struct result asks for application/json alone, so every response stays decodable. A protobuf message body goes out as application/x-protobuf, to every server, a third-party JSON-only API included; set Content-Type: application/json on the request to send it through the message's JSON marshalling instead.
+With protobuf.Module, a request with a protobuf message result asks for application/x-protobuf, application/json;q=0.9, so the response stays decodable. A plain-struct result, a file download or a request without a result carries no Accept, as resty sends none by default; set one on the request when a server needs it. A protobuf message body goes out as application/x-protobuf, to every server, a third-party JSON-only API included; set Content-Type: application/json on the request to send it through the message's JSON marshalling instead.
 
 resty looks a decoder up by the response's whole Content-Type, parameters included, so a server answering application/x-protobuf; charset=binary finds no decoder and the body isn't decoded. httprouter writes the bare media type; for other servers, call SetResponseForceContentType on the request.
 

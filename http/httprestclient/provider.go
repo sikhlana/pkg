@@ -41,8 +41,8 @@ type ProviderParams struct {
 // NewProvider returns a Provider whose clients register each of p.Codecs as resty's encoder and decoder for its
 // media types. Unless the request or the client sets one, a request is sent with:
 //
-//   - Accept: the written media types of the codecs supporting its result, followed by application/json;q=0.9, or
-//     application/json alone when none does or it has no result;
+//   - Accept: the written media types of the codecs supporting its result, followed by application/json;q=0.9. A
+//     request with no result, or one no codec supports, carries no Accept, as without codecs;
 //   - Content-Type: the written media type of the first codec, by that media type, supporting its body. Otherwise
 //     resty detects it, as without codecs.
 func NewProvider(p ProviderParams) Provider {

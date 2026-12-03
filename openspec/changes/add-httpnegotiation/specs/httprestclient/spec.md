@@ -16,7 +16,7 @@ A REST client SHALL encode a request body sent with a plugged-in codec's media t
 
 ### Requirement: Accept follows the request's result
 
-A REST client SHALL send, unless the request or client sets an Accept header, the media types of the plugged-in codecs supporting the request's result followed by `application/json;q=0.9`, or `application/json` alone when none does or the request has no result.
+When at least one plugged-in codec supports the request's result, a REST client SHALL send, unless the request or client sets an Accept header, the written media types of those codecs followed by `application/json;q=0.9`. A request without a result, or whose result no plugged-in codec supports, SHALL carry no Accept header unless the request or client sets one.
 
 #### Scenario: A protobuf result
 - **WHEN** the app lists the protobuf module, and a request is sent with a protobuf message as its result
@@ -24,11 +24,15 @@ A REST client SHALL send, unless the request or client sets an Accept header, th
 
 #### Scenario: A plain-struct result
 - **WHEN** the app lists the protobuf module, and a request is sent with a plain struct as its result
-- **THEN** it carries `Accept: application/json`
+- **THEN** it carries no Accept header
+
+#### Scenario: No result
+- **WHEN** the app lists the protobuf module, and a request is sent without a result
+- **THEN** it carries no Accept header
 
 #### Scenario: Without protobuf
 - **WHEN** the app doesn't list the protobuf module, and a request is sent with a protobuf message as its result
-- **THEN** it carries `Accept: application/json`, and a JSON response is decoded through the message's JSON unmarshalling
+- **THEN** it carries no Accept header, and a JSON response is decoded through the message's JSON unmarshalling
 
 #### Scenario: An Accept set by the caller
 - **WHEN** a request sets `Accept: text/csv`

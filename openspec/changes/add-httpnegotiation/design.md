@@ -94,7 +94,7 @@ Every REST client registers each plugged-in codec as resty's encoder and decoder
 
 A request middleware, added with `AddRequestMiddleware` so it runs before resty merges the client's headers and encodes the body, then sets:
 
-- `Accept`, unless the request or the client sets one: the media types of the plugged-in codecs that support the request's result, sorted, followed by `application/json;q=0.9`; `application/json` alone when none does or no result is set.
+- `Accept`, unless the request or the client sets one, and only when a plugged-in codec supports the request's result: the media types of those codecs, sorted, followed by `application/json;q=0.9`. Otherwise none: resty sends no `Accept` by default, and the Goals promise no change without a codec, so a download or an XML call isn't asked for JSON.
 - `Content-Type`, unless the request or the client sets one: the first media type of the first plugged-in codec, by media type, that supports the request's body. Otherwise resty detects it as before.
 
 A fixed protobuf `Accept` for every request was considered and rejected: a server able to answer in protobuf would do so for a handler returning a protobuf message, and resty couldn't decode that into a plain-struct result. Deciding from the result's type keeps every response decodable.
@@ -164,4 +164,10 @@ Pull request 2 (httprouter 0.4.0, httprestclient 0.2.0):
 15. httprestclient's round trip runs against a net/http server binding and answering through a `Negotiator` with the protobuf codec, not a router built by httprouter: requiring httprouter 0.4.0, released in the same pull request, would break the constitution's release order. httprouter's own tests cover its side end to end.
 16. Both Providers build their negotiator on every build, so a duplicate media type fails each router or client build, wrapped as `building negotiator: ...`, beside the name `ProvideServer` and `ProvideClient` add.
 17. httprouter's `NewProvider` moved the router's construction into `newRouter`, to keep gocognit under its limit once the negotiator joined it.
-18. httprestclient now sends an `Accept` on every request it didn't set one on, `application/json` when no codec supports the result. It sent none before; the spec asks for it, and resty's JSON decoding is unchanged.
+18. ~~httprestclient now sends an `Accept` on every request it didn't set one on, `application/json` when no codec supports the result.~~ Superseded by review fix 19.
+
+Review fixes at 295d3e4 (task 9.4):
+
+19. httprestclient sent `Accept: application/json` on every request with no codec-supported result, where resty sends none, so a download or an XML call to a strictly negotiating server could get a 406. It now sets `Accept` only when a plugged-in codec supports the result, and none otherwise. The httprestclient spec's "Accept follows the request's result" changed with it (Saif confirmed), gaining a "No result" scenario; `TestNegotiationAccept` asserts no header for a plain result, no result, a download and no codecs.
+20. httprouter's Provider godoc broke its last paragraph mid-sentence; rewrapped at 120 columns, wording unchanged.
+21. A claimed JSON body decodes through httpnegotiation's built-in codec, not `e.JSONSerializer`, so a decoration swapping the serializer changes `c.JSON` but not binding. Noted in httprouter's README Binding section; no code change.

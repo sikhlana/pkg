@@ -31,10 +31,10 @@ type Handler interface {
 // enabled, the body limit and the context timeout, in that order, before the route's own middleware and handler.
 // Middleware a caller adds with e.Use runs after all of them, just before the route's. Bodies bind through
 // ProviderParams.Codecs and httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two
-// codecs claiming one media type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType.
-// Errors render as RFC 9457
-// problem details, and c.RealIP() is clientip.FromRequest's answer: resolved through the trusted proxies of the
-// httpserver server serving the request, or the remote address's host for a router served any other way.
+// codecs claiming one media type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors
+// render as RFC 9457 problem details, and c.RealIP() is clientip.FromRequest's answer: resolved through the trusted
+// proxies of the httpserver server serving the request, or the remote address's host for a router served any other
+// way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.

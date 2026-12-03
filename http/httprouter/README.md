@@ -82,7 +82,7 @@ Errors render as RFC 9457 problem details, application/problem+json, through Ech
 
 ### Binding
 
-c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body it claims, by a codec for its media type, JSON included, or by the text binder for a target with a body field, is decoded through it after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, XML and other text bodies bind exactly as Echo binds them.
+c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body it claims, by a codec for its media type, JSON included, or by the text binder for a target with a body field, is decoded through it after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, XML and other text bodies bind exactly as Echo binds them. A JSON body decodes through httpnegotiation's built-in codec, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding.
 
 | Body | Result |
 |------|--------|

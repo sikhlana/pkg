@@ -175,16 +175,18 @@ func TestNegotiationProblemResponse(t *testing.T) {
 
 func TestNegotiationAccept(t *testing.T) {
 	for name, tt := range map[string]struct {
-		opts   []fx.Option
-		result any
-		accept string
-		want   string
+		opts     []fx.Option
+		result   any
+		accept   string
+		download bool
+		want     []string
 	}{
-		"protobuf result":   {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, want: "application/x-protobuf, application/json;q=0.9"},
-		"plain result":      {opts: []fx.Option{protobuf.Module}, result: &plainName{}, want: "application/json"},
-		"no result":         {opts: []fx.Option{protobuf.Module}, want: "application/json"},
-		"without protobuf":  {result: &wrapperspb.StringValue{}, want: "application/json"},
-		"set by the caller": {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, accept: "text/csv", want: "text/csv"},
+		"protobuf result":   {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, want: []string{"application/x-protobuf, application/json;q=0.9"}},
+		"plain result":      {opts: []fx.Option{protobuf.Module}, result: &plainName{}},
+		"no result":         {opts: []fx.Option{protobuf.Module}},
+		"download":          {opts: []fx.Option{protobuf.Module}, download: true},
+		"without protobuf":  {result: &wrapperspb.StringValue{}},
+		"set by the caller": {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, accept: "text/csv", want: []string{"text/csv"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
@@ -199,11 +201,19 @@ func TestNegotiationAccept(t *testing.T) {
 				r.SetHeader("Accept", tt.accept)
 			}
 
-			_, err := r.Get("/")
+			if tt.download {
+				r.SetResponseDoNotParse(true)
+			}
+
+			res, err := r.Get("/")
 			require.NoError(t, err)
 
+			if tt.download {
+				require.NoError(t, res.Body.Close())
+			}
+
 			header, _ := s.last()
-			assert.Equal(t, tt.want, header.Get("Accept"))
+			assert.Equal(t, tt.want, header.Values("Accept"))
 		})
 	}
 }

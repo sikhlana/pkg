@@ -66,6 +66,7 @@ Waits for `http/httpnegotiation/v0.1.0` to publish.
 - [x] 9.1 In `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
 - [x] 9.2 The same chain in `http/httprestclient`. Done when every step passes with no new warnings.
 - [x] 9.3 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 9.1 to 9.3 until it passes. Done when every module passes.
+- [x] 9.4 Review fixes: httprestclient sets `Accept` only when a plugged-in codec supports the result (spec, proposal, design, godoc and README updated, `TestNegotiationAccept` asserting no header otherwise); rewrap httprouter's Provider godoc; note in httprouter's README that claimed JSON bypasses `e.JSONSerializer`. Done when 9.1 to 9.3 pass again and TestNegotiationAccept's new cases pass with -v.
 
 ## Workflow follow-up
 

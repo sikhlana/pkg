@@ -84,7 +84,7 @@ go-modules' errors implemented http/problem's methods structurally for the same 
 
 ### 7. The negotiator travels on the request context, only when needed
 
-httprouter's Provider builds a negotiator from its codecs and, only when at least one codec was plugged in, installs a middleware that puts it on the request's context through `httpnegotiation.WithNegotiator`. Without plugged-in codecs, `Respond`'s fallback to the built-in codecs gives the same answers, so the middleware would only cost a request copy and a context value per request. With it, that's two allocations per request, on par with the context-timeout middleware already in the stack. httpserver's client IP reaches httprouter the same way (`clientip.FromRequest`).
+httprouter's Provider builds a negotiator from its codecs and, only when at least one codec was plugged in, installs a middleware that puts it on the request's context through `httpnegotiation.NewContext`. Without plugged-in codecs, `Respond`'s fallback to the built-in codecs gives the same answers, so the middleware would only cost a request copy and a context value per request. With it, that's two allocations per request, on par with the context-timeout middleware already in the stack. httpserver's client IP reaches httprouter the same way (`clientip.FromRequest`).
 
 A Binder doesn't need the context: the router builds it with the negotiator directly.
 
@@ -135,3 +135,19 @@ Before implementation, a review of these artifacts against echo v5.4.7, resty v3
 3. httprouter's Binder delegates unclaimed requests whole to Echo's `DefaultBinder`, and repeats Echo's path-and-query rule only for claimed bodies (Decision 4).
 
 A fourth finding, protobuf bodies reaching JSON-only third-party APIs, went into Risks with no behaviour change.
+
+## Implementation notes
+
+Pull request 1 (`http/httpnegotiation`), recorded as it was built; groups 7 to 9 add theirs.
+
+1. The context setter is `NewContext(ctx, n)`, not `WithNegotiator`: the sibling `clientip.NewContext` uses that name, and the constitution keeps `WithX` for helpers that wrap `fx.Supply`.
+2. `Negotiator.Codecs()` is exported, returning the plugged-in codecs sorted by the media type each writes, so httprestclient (Decision 8) can register them with resty and build `Accept` without repeating the nil filtering. It has to ship in 0.1.0 for pull request 2 to use it.
+3. The zero `Negotiator` has the built-in codecs alone, so `Respond`'s fallback needs no package-level negotiator.
+4. JSON is offered to contenttype as `application/json; charset=utf-8`. contenttype follows RFC 9110, so an `Accept: application/json; charset=utf-8` matched no bare offer and was a 406; `encoding/json` always writes UTF-8. The response still carries the bare `application/json`.
+5. An `Accept` contenttype can't parse is a 406 wrapping its error, the client's fault, rather than the 500 go-modules returned.
+6. A read or decode failure that already carries a status (Echo's body limit returns a 413 from the body's reader) keeps it instead of becoming `ErrMalformedBody`, as Echo's own `wrapBindBodyError` does.
+7. The text binder counts a `body` field only when it's exported and a `string`, `[]byte` or `io.ReadCloser`; any other is "without such a field", so the body is left unclaimed rather than failing with a new sentinel.
+8. `protobuf.ErrNotMessage`, in `protobuf/errors.go`, is returned when `Codec.Decode` or `Encode` gets a value that isn't a `proto.Message`. A Negotiator never passes one, since it checks `Supports`; resty can, when a protobuf response meets a plain-struct result.
+9. A codec claiming no media type is left out like a nil one.
+10. `+json` types such as `application/problem+json` aren't claimed by JSON, matching Echo, which matches media types exactly. Tests cover the standard content types on both sides: binding (JSON with and without charset or case, `text/*`, XML, urlencoded, multipart, octet-stream, `+json`, protobuf and an image type) and `Accept`.
+11. `docs/http.md`'s negotiation section links to this change in `openspec/changes/`; fix the link to the archive path when archiving.

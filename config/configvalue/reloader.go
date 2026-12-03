@@ -102,7 +102,7 @@ type Options[T any] struct {
 	Interval time.Duration
 
 	// Check rejects a refreshed value that parses but mustn't replace the current one. It applies to refreshes only,
-	// never to opening: failing a start on it would help nobody. Nil accepts any value that parses.
+	// never to opening. Nil accepts any value that parses.
 	Check func(v T) error
 
 	// Describe returns attributes naming a value in records. Never anything secret. Nil adds none.

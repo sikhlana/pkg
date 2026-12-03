@@ -92,14 +92,12 @@ func runContext(ctx context.Context, o kernelrun.Options, opts ...fx.Option) err
 	return kernelrun.Run(ctx, o, append([]fx.Option{fx.NopLogger}, opts...)...)
 }
 
-// waitDone is a runner that waits for its context and returns its error.
 func waitDone(ctx context.Context) error {
 	<-ctx.Done()
 
 	return ctx.Err()
 }
 
-// returnNil is a runner that returns at once.
 func returnNil(context.Context) error {
 	return nil
 }

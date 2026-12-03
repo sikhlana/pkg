@@ -78,8 +78,7 @@ func (b BuildInfo) String() string {
 	return b.Version + " (" + strings.Join(details, ", ") + ")"
 }
 
-// resolveBuildInfo fills each of linked's Version, Revision and Time that's empty from stamped, which may be nil, and
-// takes Modified from stamped alone.
+// resolveBuildInfo merges linked and stamped, which may be nil, as ReadBuildInfo describes.
 func resolveBuildInfo(linked BuildInfo, stamped *debug.BuildInfo) BuildInfo {
 	if stamped == nil {
 		stamped = &debug.BuildInfo{}

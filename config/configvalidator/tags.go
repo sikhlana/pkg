@@ -15,10 +15,9 @@ import (
 var rules = validator.New(validator.WithRequiredStructEnabled())
 
 // checkTags evaluates the validate tags on v and everything reachable from it, and returns an *Error with a *RuleError
-// cause for each failure, in the order of their keys. A struct is evaluated whole. A slice, array or map has no fields
-// of its own, so each element is checked the same way under its index or entry, which is how ValidateField checks a
-// slice or map field. Nothing is returned for a nil value, a type that decodes itself from text, or any other kind:
-// there are no fields to evaluate.
+// cause for each failure, in the order of their keys. A struct is evaluated whole; each element of a slice, array or
+// map is checked the same way under its index or entry. Nothing is returned for a nil value, a type that decodes itself
+// from text, or any other kind.
 func checkTags(v reflect.Value) []*Error {
 	var c tagChecker
 

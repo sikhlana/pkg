@@ -14,7 +14,7 @@ var joinType = reflect.TypeOf(errors.Join(ErrNilConfig))
 
 // Errors is every violation Validate found, each an *Error, in the order it found them: failed tags first, in the
 // order of their keys, then what Validators returned. Validate returns one only when it holds at least one violation.
-// errors.AsType gets it back through any wrapping, and errors.Is and errors.AsType look inside each violation.
+// errors.Is and errors.AsType look inside each violation.
 type Errors []error
 
 // Error returns each violation's message on its own line, skipping nil entries.

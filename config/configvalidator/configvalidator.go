@@ -8,21 +8,12 @@ import (
 	"reflect"
 )
 
-// Validate checks cfg and returns every violation it finds as an Errors, or nil when there are none. Each violation
-// is an *Error naming the config key it's about.
-//
-// It runs in two passes. First the validate tags on every field reachable through struct fields and non-nil pointers
-// are evaluated, except beneath a field tagged validate:"-"; when cfg is a slice, array or map, each element is
-// checked that way, under its index or entry. Then cfg is walked through exported and embedded struct fields,
-// pointers, slice and array elements, map values and interface values, again skipping validate:"-" fields, and
-// Validate is called on each outermost Validator found, through its value or its address. A Validator isn't called
-// when a tag failed on it or beneath it, since its checks may rely on what its tags guarantee, nor when its Validate
-// method may be promoted from an embedded pointer that's nil: that section is missing, and the walk carries on into
-// the struct's fields instead.
-//
-// A type that decodes itself from text (see DecodesText) is a single value: its own Validate method is called, and
-// nothing inside it is searched. A map entry is keyed by its key's text form or underlying value. Tag violations name
-// the rule and its parameter, never the value. What a Validator returns is kept as it is, under its key.
+// Validate checks cfg's validate tags, then calls the outermost Validator in each branch, skipping fields tagged
+// validate:"-", and returns every violation as an Errors of *Error keyed by config key, or nil. A Validator isn't
+// called when a tag failed on or beneath it, or when its method may be promoted from a nil embedded pointer. A type
+// that decodes itself from text (see DecodesText) is a single value, never searched inside. A map entry is keyed by its
+// key's text form or underlying value. Violations never contain values; what a Validator returns is kept as it is,
+// under its key.
 //
 // Validate returns ErrNilConfig when cfg is nil. It's safe for concurrent use.
 func Validate[T any](cfg *T) error {
@@ -36,11 +27,8 @@ func Validate[T any](cfg *T) error {
 // ValidateField validates field, which must point to a value beneath the one parent points to, and reports each
 // violation under field's key within parent. It's how a Validate method checks one of its fields: for a messaging
 // config whose amqp field fails on url, ValidateField(m, &m.AMQP) reports "amqp.url", and the walk adds the method's
-// own key to make "messaging.amqp.url". With Validate(&m.AMQP) instead, the "amqp" segment would be lost.
-//
-// field is found by its address, through exported and embedded struct fields, non-nil pointers and interfaces, slice
-// and array elements, and map values, including beneath fields tagged validate:"-". Parent and field come from the
-// same receiver, so this works with value and pointer receivers alike.
+// own key to make "messaging.amqp.url". field may sit beneath fields tagged validate:"-", and value and pointer
+// receivers both work.
 //
 // A nil field returns ErrNilConfig, under the field's key when parent holds exactly one nil pointer of field's type,
 // as it does when an optional section is missing. ValidateField panics when parent is nil or field isn't beneath it,

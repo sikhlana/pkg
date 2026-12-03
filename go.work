@@ -6,6 +6,7 @@ use (
 	./config/configvalidator
 	./config/configvalue
 	./http/httpclient
+	./http/httpnegotiation
 	./http/httprestclient
 	./http/httprouter
 	./http/httpserver

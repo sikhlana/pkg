@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), and content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app).
 
 ## The runner owns the lifecycle
 
@@ -140,3 +140,32 @@ Two limits come from resty and are documented, not worked around. `Retry-After` 
 
 resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each attempt, not the request. resty's own `SetTimeout` is per attempt too, so it stays unset rather than become a second key that could disagree. The request's context is what bounds the whole call, retries and waits included.
 
+## httpnegotiation: one codec set for the whole app
+
+[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/add-httpnegotiation/design.md) change.
+
+### The consumers import the core package
+
+httprouter and httprestclient import httpnegotiation's core package and collect its codec group, `group:"httpnegotiation:codec"`, through their Providers. go-modules ran the other way: its negotiation module imported the router, which owned the binder and responder interfaces, and the app wired binders per server. Here a codec reaches every router and client without naming one, which only works if the consumers collect the group. The core package imports neither Echo nor resty, only the standard library and contenttype, so importing it costs the two layers nothing. The constitution's rule that a module doesn't import a sibling just to integrate with it isn't at stake: httpnegotiation is a primitive both layers are built on, not a peer they integrate with. A protobuf codec, which pulls in google.golang.org/protobuf, lives in its own subpackage, so an app that doesn't list it doesn't build it.
+
+### Codecs speak io, and say what they support
+
+A codec decodes from an `io.Reader` and encodes to an `io.Writer`, the seam both Echo and resty already use, so one implementation serves a router's requests and responses and a REST client's. go-modules' encoders took an `echo.Context` and wrote the response themselves, which tied them to Echo and left resty without one.
+
+`Supports` is what makes wiring a codec globally safe. In go-modules, a protobuf body bound into a non-protobuf target was a 500: wiring the binder for a server meant its developer had declared that server took protobuf. Plugged in for the whole app, nobody declared that, so the mismatch is the client's, a 415. The same check decides which codecs a response can be encoded in, and which `Accept` and `Content-Type` a client sends.
+
+### Built in, claimed exactly, never twice
+
+JSON and a text binder are always present; everything else joins through the group. JSON is `encoding/json`, which calls the `MarshalJSON` and `UnmarshalJSON` that a JSON plugin generates on protobuf messages, so protojson isn't needed. `encoding/json/v2` still needs `GOEXPERIMENT=jsonv2`, which every consuming app would have to set. The protobuf codec decodes with `Merge: true`, since `proto.Unmarshal` resets the message first and JSON merges; the two codecs then treat a pre-filled target alike.
+
+Codecs claim media types exactly, and two claiming the same one, a built-in one included, fail the build with `ErrDuplicateMediaType`. Dig shuffles groups, so letting either win would make the winner depend on registration order.
+
+The text binder claims a `text/*` body only for a target with a `body`-tagged field. Claiming every `text/*` body would have turned Echo's `text/xml` binding into 415s; claiming none would leave CSV and plain-text uploads with no way in. A target opts in with its field, and every other target sees Echo's behaviour unchanged.
+
+### Respond offers only what can encode the value, JSON first
+
+`Respond` asks contenttype for the best match to `Accept` among the media types of the codecs whose `Supports` holds for the value. JSON is offered first, so an absent `Accept`, or one matching every type equally, as `*/*` and browsers' headers do, gets JSON whatever order the group arrived in. go-modules picked the encoder first and failed with a 500 when it couldn't encode the value; offering only encoders that can means a client accepting `application/x-protobuf, application/json;q=0.9` gets JSON for a plain struct. JSON is offered with `charset=utf-8`, which `encoding/json` always writes, because contenttype follows RFC 9110 and an `Accept` naming a parameter matches only an offer carrying it.
+
+contenttype implements RFC 9110's matching (q-values, `type/*` and `*/*`, parameter precedence), a solved and fiddly problem; it has no dependencies, and go-modules has run it in production. An `Accept` it can't parse is a 406, the client's fault, not a 500. The value is encoded into a buffer before anything is written, so an encoding failure renders as a 500 problem instead of a truncated 200.
+
+`Respond` takes an `Exchange`, a request and a response writer, which `*echo.Context` satisfies as it is, so the core package needn't import Echo and a plain net/http handler can call it. It finds the Negotiator on the request's context and falls back to the built-in codecs without one, which gives the same answers as a router with no codec plugged in.

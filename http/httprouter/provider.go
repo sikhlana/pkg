@@ -11,6 +11,7 @@ import (
 
 	"github.com/sikhlana/pkg/config/configvalidator"
 	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"github.com/sikhlana/pkg/http/httpproblem"
 	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
@@ -27,14 +28,14 @@ type Handler interface {
 // with no handlers answers every request with a 404. A handler that panics while registering fails the build with an
 // error matching ErrRouteRegistration. opts set per-build settings, such as WithName, and a nil Option is skipped.
 //
-// The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when
-// enabled, the body limit and the context timeout, in that order, before the route's own middleware and handler.
-// Middleware a caller adds with e.Use runs after all of them, just before the route's. Bodies bind through
-// ProviderParams.Codecs and httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two
-// codecs claiming one media type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors
-// render as RFC 9457 problem details, and c.RealIP() is clientip.FromRequest's answer: resolved through the trusted
-// proxies of the httpserver server serving the request, or the remote address's host for a router served any other
-// way.
+// The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when enabled,
+// the body limit and the context timeout, in that order, before the route's own middleware and handler. Middleware a
+// caller adds with e.Use runs after all of them, just before the route's. Bodies bind through ProviderParams.Codecs and
+// httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two codecs claiming one media
+// type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors render as RFC 9457 problem
+// details through httpproblem, with ProviderParams.Extractors' members, and c.RealIP() is clientip.FromRequest's
+// answer: resolved through the trusted proxies of the httpserver server serving the request, or the remote address's
+// host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.
@@ -47,6 +48,10 @@ type ProviderParams struct {
 	// Codecs are the codecs every router binds and answers through, beside httpnegotiation's built-in ones: the
 	// app's httpnegotiation.CodecGroup under fx. A nil codec is left out.
 	Codecs []httpnegotiation.Codec `group:"httpnegotiation:codec"`
+
+	// Extractors add their members to every problem every router renders: the app's httpproblem.ExtractorGroup
+	// under fx. A nil extractor is left out.
+	Extractors []httpproblem.Extractor `group:"httpproblem:extractor"`
 }
 
 // Option sets a per-build setting of a Provider.
@@ -62,9 +67,11 @@ type middlewareConfig interface {
 	ToMiddleware() (echo.MiddlewareFunc, error)
 }
 
-// NewProvider returns a Provider whose routers log through p.Logger and negotiate through p.Codecs.
+// NewProvider returns a Provider whose routers log through p.Logger, negotiate through p.Codecs and render problems
+// with p.Extractors' members.
 func NewProvider(p ProviderParams) Provider {
 	base := p.Logger
+	problems := httpproblem.NewWriter(p.Extractors...)
 
 	if base == nil {
 		base = slog.New(slog.DiscardHandler)
@@ -94,7 +101,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building negotiator: %w", err)
 		}
 
-		return newRouter(cfg, logger, negotiator, handlers)
+		return newRouter(cfg, logger, negotiator, problems, handlers)
 	}
 }
 
@@ -103,11 +110,12 @@ func newRouter(
 	cfg Config,
 	logger *slog.Logger,
 	negotiator *httpnegotiation.Negotiator,
+	problems *httpproblem.Writer,
 	handlers []Handler,
 ) (*echo.Echo, error) {
 	e := echo.NewWithConfig(echo.Config{
 		Logger:           logger,
-		HTTPErrorHandler: echo.ProblemDetailsHTTPErrorHandler(false),
+		HTTPErrorHandler: errorHandler(problems),
 		IPExtractor:      clientip.FromRequest,
 		// echo.New allows a later route to replace an earlier one; this router rejects it instead, so which handler
 		// serves a route never depends on the order handlers register in.

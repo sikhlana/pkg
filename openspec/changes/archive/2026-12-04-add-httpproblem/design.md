@@ -93,6 +93,11 @@ None new: the standard library and fx. RFC 9457 has nothing a library needs to s
 4. `details.go` spells the defined member names once, in `definedMembers`, which also drives the reserved-name check; `definedCount` is gone. Encoding is unchanged.
 5. Noted, not acted on: a status outside 100 to 999 other than 0 still panics in `WriteHeader`; no realistic error carries one.
 
+### Review fixes (code review, 2026-12-04, at f17867d)
+
+1. httprouter's Provider godoc had a 177-column line; rewrapped at 120, wording unchanged.
+2. The change was archived on pull request 2's branch, with this record, the `docs/http.md` link re-pointed at the archive and the remaining rationale rolled into its httpproblem section.
+
 ### For docs/http.md at archive
 
 Decisions 1, 2, 3 and 5 are durable rationale: a new section, "httpproblem: one problem shape inside and outside the router", beside the httpnegotiation one, including why problem rendering lives in httprouter rather than a plug.
@@ -107,3 +112,28 @@ Decisions 1, 2, 3 and 5 are durable rationale: a new section, "httpproblem: one 
 ## Migration Plan
 
 Two release tiers: httpproblem merges and publishes 0.1.0 first; httprouter then requires the published version in its own PR. Handlers need no change. Apps that matched on response bodies see the two new members.
+
+## Implementation notes
+
+Pull request 1 (`http/httpproblem` 0.1.0, #58):
+
+1. The status interface is named `StatusCoder`; the others keep go-modules' names (`Titler`, `Detailer`, `Typer`, `Coder`, `Instancer`, `Extender`).
+2. Extension members are an exported `Details.Extensions` map, not go-modules' `SetExtension` and `Extension` methods: those mixed pointer and value receivers on one type, which the constitution forbids. `From` copies the error's map, so the writer's merge never changes the error's.
+3. The signatures are `From(r, err)` and `Writer.WriteError(rw, r, err)`. `WriteError` returns nothing: the only error left at that point is the response write, which a handler can't act on.
+4. The writer's response write carries a line-level `//nolint:gosec` for G705: the body is JSON written as `application/problem+json`, never HTML.
+5. The module's go.mod raises the indirect `golang.org/x/sys`, `go.uber.org/zap` and `go.uber.org/multierr` to httpnegotiation's versions, clearing a module-level govulncheck finding, under `GOWORK=off`, against the 2022 `x/sys` that minimal version selection had picked.
+
+Pull request 2 (httprouter 0.5.0):
+
+6. Echo's problem errors render through `echoProblemError`, which carries a copy of the problem with Echo's defaults applied (500, `about:blank`, the status's text), so a shared sentinel stays untouched. It implements `Instancer` only through `instancedEchoProblemError`, for a problem with an instance of its own: an empty instance would otherwise replace httpproblem's request-path default with nothing.
+7. Echo's HTTP errors render through `httpError`, and through `detailedHTTPError` only when the message is non-empty, for the same reason: an empty detail from the outermost match would hide the wrapped error's.
+8. `NewProvider` builds one writer from the extractors and shares it across the routers it builds, rather than one per router; the writer holds no state, so they behave the same.
+9. Echo's own sentinels (`ErrNotFound`, `ErrMethodNotAllowed`, the body limit's 413, the timeout's 503) are unexported `httpError` values carrying only a status, so they reach httpproblem as they are.
+10. HEAD responses still carry a problem body, which net/http discards; Echo's handler sent none (noted at planning, not acted on).
+
+## Follow-ups left open
+
+- Decoding problems in httprestclient into typed errors (parked; Non-Goals).
+- A trace-id extractor: the extractor group is the seam, and it can follow without touching the core.
+- `add-httpvalidation`, starting from `origin/main` after pull request 2 merges, reporting field violations through httpproblem's `Extender` inside an `*echo.HTTPError`.
+- The archived rationale lives in `docs/http.md`'s httpproblem section, which links here.

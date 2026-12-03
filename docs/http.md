@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), and content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router).
 
 ## The runner owns the lifecycle
 
@@ -181,3 +181,27 @@ JSON is claimed by the built-in codec, so a malformed JSON body renders the shar
 Every REST client registers each plugged-in codec as resty's encoder and decoder for its media types, keeping resty's own JSON. A request middleware, run before resty merges the client's headers, sets `Accept` only when a plugged-in codec supports the request's result: those codecs' written types, then `application/json;q=0.9`. Otherwise it sets none, since resty sends none by default and an app listing no codec should behave as before; a first version sent `application/json` on every request, which would have asked a strictly negotiating server for JSON on a CSV download. A fixed protobuf `Accept` for every request was rejected: a server would answer protobuf for a handler returning a message, and resty couldn't decode that into a plain-struct result.
 
 `Content-Type` follows the body the same way: the first codec, by written media type, supporting it. A caller- or client-set header wins over both.
+
+## httpproblem: one problem shape inside and outside the router
+
+[http/httpproblem/README.md](../http/httpproblem/README.md) says how an error shapes its problem and how to plug in an extractor. The full discussion is in the [add-httpproblem](../openspec/changes/add-httpproblem/design.md) change.
+
+### A module of its own, usable from plain net/http
+
+httpproblem doesn't import Echo. Its writer takes an `http.ResponseWriter` and an `*http.Request`, so middleware wrapped around a router through httpserver, which runs outside Echo, writes the same problems a handler does. Rendering inside httprouter alone would have left an auth middleware rejecting a request before the router answering in plain text, while the handlers behind it answer in problems, in the same API.
+
+### Rendering lives in httprouter, not in a plug
+
+Every router always renders through httpproblem, the way it always binds through httpnegotiation, so httprouter owns the Echo bridge in its own `problem.go` and imports the core. An `httpproblem/echoproblem` sub-package plugged into an optional error handler, or an `fx.Decorate` of the Provider swapping the handler, were both rejected. Problem rendering isn't optional, and a switch would give httprouter two rendering behaviours to specify. A decoration reaches only its own scope and below, and two of them would fight over the handler.
+
+### Status is Echo's `StatusCode() int`
+
+go-modules read the status from `HTTPStatus() int`. Reading Echo's `StatusCode()` instead means Echo's `HTTPError` and `ProblemError`, httpnegotiation's errors and httpproblem all agree on one method: an error written for Echo's handler renders the same here, and the status Echo resolves for a response is the one its problem carries. The other interfaces keep go-modules' names, and each is found with `errors.AsType`, the outermost match in the chain winning.
+
+### Each error owns its `type`
+
+go-modules turned a slug into `urn:{service}:{slug}`, which needed a service name in the graph and panicked on a malformed one. Here `Typer` returns the full URI reference, written as given, and an error without one is `about:blank`. Nothing needs a graph value, and an error carries its whole identity wherever it's rendered. The cost is that `code` can no longer default to the type's slug: it's the error's own `Coder` value, or the status's text in snake_case.
+
+### Echo's errors render as before
+
+The bridge resolves in the order Echo's own handler does, and httprouter's span reporting calls the same resolution, so the span's status can't drift from the response. A committed response renders nothing. Echo's `ProblemError`, or the problem a `ProblemErrorer` returns, keeps its members. An `HTTPError` renders through an adapter carrying its status, and its message as the detail when it has one, that unwraps to the error it wraps: being the outermost match, the adapter's status and detail win, and the wrapped error contributes the rest. That keeps today's rendering of an HTTP error's message, and lets an error shaping its own problem, such as a validation failure, travel inside one. Every other error goes to httpproblem as it is.

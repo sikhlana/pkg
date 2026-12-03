@@ -127,8 +127,8 @@ func WithMiddleware(m Middleware) fx.Option {
 
 // ProvideMiddleware adds the middleware constructor builds from the graph to the chain, at the order it declares.
 // constructor can take any parameters fx can supply, and returns any type that implements Middleware, optionally
-// followed by an error. A constructor that returns a nil Middleware, as Params.Middleware describes it, leaves its middleware out,
-// for a condition known only when it runs.
+// followed by an error. A constructor that returns a nil Middleware, as Params.Middleware describes it, leaves its
+// middleware out, for a condition known only when it runs.
 func ProvideMiddleware(constructor any) fx.Option {
 	return fx.Provide(fx.Annotate(constructor, fx.As(new(Middleware)), fx.ResultTags(MiddlewareGroup)))
 }

@@ -46,8 +46,9 @@ type runParams struct {
 //
 // Runners are checked before the start (ErrNoRunners, ErrDuplicateRunner, ErrInvalidRunner). Build and start failures,
 // a panicking constructor or invoke included, are returned as their root cause, prefixed "building the app" or
-// "starting the app"; a start ended by ctx is a clean exit. Runners end as Func describes; a recovered panic or a
-// runtime.Goexit is a crash too, and each crash is wrapped with the runner's name.
+// "starting the app"; a start ended by ctx is a clean exit, and any other start failure is returned even if ctx has
+// ended since. Runners end as Func describes; a recovered panic or a runtime.Goexit is a crash too, and each crash is
+// wrapped with the runner's name.
 //
 // OnStop hooks run on a context with ctx's values but not its cancellation, bounded by the stop timeout, carrying the
 // outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil.

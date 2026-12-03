@@ -11,8 +11,9 @@ import (
 // Validate checks cfg's validate tags, then calls the outermost Validator in each branch, skipping fields tagged
 // validate:"-", and returns every violation as an Errors of *Error keyed by config key, or nil. A Validator isn't
 // called when a tag failed on or beneath it, or when its method may be promoted from a nil embedded pointer. A type
-// that decodes itself from text (see DecodesText) is a single value, never searched inside. Violations never contain
-// values; what a Validator returns is kept as it is, under its key.
+// that decodes itself from text (see DecodesText) is a single value, never searched inside. A map entry is keyed by its
+// key's text form or underlying value. Violations never contain values; what a Validator returns is kept as it is,
+// under its key.
 //
 // Validate returns ErrNilConfig when cfg is nil. It's safe for concurrent use.
 func Validate[T any](cfg *T) error {

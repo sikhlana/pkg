@@ -6,7 +6,7 @@ Calls REST APIs for an fx app: named resty clients declared in one call over an 
 
 ### Requirement: Config validation
 
-A REST client's config SHALL require a base URL that is an absolute URL, and SHALL take the embedded httpclient config's keys beside its own. A negative retry count or retry wait SHALL make the config invalid, naming the field, as SHALL a non-zero maximum wait below a non-zero wait. Every problem, the embedded config's and its TLS section's included, SHALL be reported together.
+A REST client's config SHALL require an absolute http or https base URL without a query or fragment, and SHALL take the embedded httpclient config's keys beside its own. A negative retry count or wait SHALL make it invalid, as SHALL a non-zero maximum wait below a non-zero wait. Every problem, the embedded config's and its TLS section's included, SHALL be reported together, however the config reached the app.
 
 #### Scenario: No base URL
 - **WHEN** an app loads a REST client config without `base_url`
@@ -16,6 +16,10 @@ A REST client's config SHALL require a base URL that is an absolute URL, and SHA
 - **WHEN** a config sets `base_url` to `/api`
 - **THEN** validating it fails, naming `base_url`
 
+#### Scenario: A base URL that isn't an http URL
+- **WHEN** a config sets `base_url` to `localhost:8080`, to `ftp://x`, or to `https://a.test/v1?k=1`
+- **THEN** validating each fails, naming `base_url`
+
 #### Scenario: Maximum below the wait
 - **WHEN** a config sets `retry_wait_time` to `1s` and `retry_max_wait_time` to `500ms`
 - **THEN** validating it fails, naming `retry_max_wait_time`
@@ -23,6 +27,10 @@ A REST client's config SHALL require a base URL that is an absolute URL, and SHA
 #### Scenario: Every problem at once
 - **WHEN** a config has no `base_url`, sets `retry_count` to `-1` and `timeout` to `-1s`, and enables TLS with a cert but no key
 - **THEN** validating it fails naming `base_url`, `retry_count`, `timeout` and `tls` together
+
+#### Scenario: Every problem at once under fx
+- **WHEN** an app supplies REST client `billing` a config with `timeout` `-1s` and no `base_url`, without configloader, and injects either layer
+- **THEN** startup fails naming `billing`, `timeout` and `base_url` together
 
 #### Scenario: One block for both layers
 - **WHEN** an app loads a block with `base_url`, `retry_count` and `timeout` side by side
@@ -42,7 +50,7 @@ A request with a relative URL SHALL go to the base URL with the request's path a
 
 ### Requirement: Retry is off unless configured
 
-With a zero retry count, a client SHALL send each request once, whatever the response or error. A zero retry wait SHALL mean 100ms, and a zero maximum wait SHALL mean 2s or the retry wait, whichever is larger.
+With a zero retry count, a client SHALL send each request once, whatever the response or error. A zero retry wait SHALL mean 100ms or the maximum wait when one is set, whichever is smaller, and a zero maximum wait SHALL mean 2s or the retry wait, whichever is larger, so neither resolves to a wait above the maximum.
 
 #### Scenario: No retry by default
 - **WHEN** a client with no `retry_count` requests a server that answers 503
@@ -52,9 +60,13 @@ With a zero retry count, a client SHALL send each request once, whatever the res
 - **WHEN** a client has `retry_count` 2, `retry_wait_time` `3s` and no `retry_max_wait_time`
 - **THEN** its config passes validation, and every retry waits at least 3s and at most the resolved maximum of 3s
 
+#### Scenario: A maximum below the default wait
+- **WHEN** a client has `retry_count` 3, `retry_max_wait_time` `50ms` and no `retry_wait_time`
+- **THEN** its config passes validation, and its wait and maximum wait both resolve to 50ms
+
 ### Requirement: What a retry retries
 
-With a retry count above zero, a request SHALL be retried, up to that many times, on a 429, on a 5xx other than 501, and on a temporary network error such as a timeout. It SHALL NOT be retried on another status, a 501, or a TLS certificate verification failure. Waits SHALL back off between the retry wait and the maximum wait.
+With a retry count above zero, a request SHALL be retried, up to that many times, on a 429, on a 5xx other than 501, on a refused or reset connection, and on a temporary network error such as a timeout before the response headers arrive. It SHALL NOT be retried on another status, a 501, or a TLS certificate verification failure. Waits SHALL back off between the retry wait and the maximum wait.
 
 #### Scenario: A transient 503
 - **WHEN** a client with `retry_count` 2 requests a server that answers 503 once and then 200
@@ -63,6 +75,14 @@ With a retry count above zero, a request SHALL be retried, up to that many times
 #### Scenario: Retries run out
 - **WHEN** a client with `retry_count` 2 requests a server that always answers 500
 - **THEN** the caller gets the 500 and the server received three requests
+
+#### Scenario: A refused connection
+- **WHEN** a client with `retry_count` 1 requests an address nothing listens on, and a server starts listening there before the retry
+- **THEN** the caller gets the server's response, which received one request
+
+#### Scenario: A reset connection
+- **WHEN** a client with `retry_count` 1 requests a server that resets the first connection after reading its request and answers 200 on the next
+- **THEN** the caller gets the 200 and the server accepted two connections
 
 #### Scenario: Not retried
 - **WHEN** a client with `retry_count` 2 requests a server that answers 404, and another that answers 501

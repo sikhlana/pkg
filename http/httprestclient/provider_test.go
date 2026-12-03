@@ -251,7 +251,7 @@ func TestProviderKeepsTheWrappedClient(t *testing.T) {
 	hc := wrapped(t, cfg)
 	transport := hc.Transport
 
-	c, err := httprestclient.NewProvider()(cfg, hc)
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, hc)
 	require.NoError(t, err)
 
 	assert.Same(t, hc, c.Client())
@@ -264,7 +264,12 @@ func TestProviderKeepsTheWrappedClient(t *testing.T) {
 func TestProviderFailsForANilClient(t *testing.T) {
 	t.Parallel()
 
-	_, err := httprestclient.NewProvider()(httprestclient.Config{BaseURL: "https://api.test"}, nil)
+	_, err := httprestclient.NewProvider(
+		httprestclient.ProviderParams{},
+	)(
+		httprestclient.Config{BaseURL: "https://api.test"},
+		nil,
+	)
 
 	require.ErrorIs(t, err, httprestclient.ErrNilClient)
 }

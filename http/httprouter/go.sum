@@ -1,5 +1,7 @@
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
+github.com/elnormous/contenttype v1.0.4 h1:FjmVNkvQOGqSX70yvocph7keC8DtmJaLzTTq6ZOQCI8=
+github.com/elnormous/contenttype v1.0.4/go.mod h1:5KTOW8m1kdX1dLMiUJeN9szzR2xkngiv2K+RVZwWBbI=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
@@ -49,6 +51,8 @@ github.com/sikhlana/pkg/config/configvalidator v0.2.0 h1:IR/O8ao729kG4TvYaHdZcSI
 github.com/sikhlana/pkg/config/configvalidator v0.2.0/go.mod h1:iCZjIMwziYajmk/Uqks+q1vzdARmWv576JJV3I5c+4k=
 github.com/sikhlana/pkg/config/configvalue v0.1.1 h1:rRs249WjLYD7agmEg8S2C+cGU/9VzX2LARSbJHvf5G0=
 github.com/sikhlana/pkg/config/configvalue v0.1.1/go.mod h1:vQQYYT64V+6MNMdNujxF0cO7k9NqZSZPYqMhNhulLVA=
+github.com/sikhlana/pkg/http/httpnegotiation v0.1.0 h1:q7MAHb19YVUD6e1y59yLX/LQpE5f3cOYbbDiQU5GbZk=
+github.com/sikhlana/pkg/http/httpnegotiation v0.1.0/go.mod h1:9EyeKRNLu3T/C1BLxYmbXL6VHZtO7Q/e7aqp9rTX3cc=
 github.com/sikhlana/pkg/http/httpserver v0.5.0 h1:UDvCrHZVbouBQz2/EYwwyiO5IL5WmwXpmetVf9Q508Q=
 github.com/sikhlana/pkg/http/httpserver v0.5.0/go.mod h1:ayqpj4Tjc213FMA9EFb/stNJv7KvoWzzu729GT3viIE=
 github.com/sikhlana/pkg/kernelrun v0.4.0 h1:JKljwWHIPyJC96xFONlHfdTfa+GEzz7OqfHJsrmOxuw=
@@ -105,3 +109,5 @@ golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
 golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=
 golang.org/x/time v0.16.0 h1:vMb6ptszcQMkcwiRTAuNNU50gom6++Q/6gY2hDM6VDE=
 golang.org/x/time v0.16.0/go.mod h1:rVKOqvZeKvrDKTQiAHJ7wmwP0RzleSphoEA9RcdLA0s=
+google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
+google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=

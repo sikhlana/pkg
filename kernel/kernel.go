@@ -93,20 +93,17 @@ func (a App) Command(use, short string, opts ...fx.Option) *cobra.Command {
 	}
 }
 
-// Run runs cmd's app with kernelrun.Run on cmd's context. The app gets, in order: fx's events through
-// log.NewEventLogger, a module of its own whose invoke makes the app's logger slog's default before any other module's
-// invoke runs, log.Module with the level and format from the root's flags and Options.TextHandler (tint.New when
-// nil), Options.Config's option given --config's path when Options.Config is set and returns one, Options.Shared,
-// then opts.
+// Run runs cmd's app with kernelrun.Run on cmd's context, with fx's events through log.NewEventLogger, log.Module set
+// from the root's flags and Options.TextHandler (tint.New when nil), and Options.Config's option for --config's path.
+// The app's logger becomes slog's default before any other module's invoke runs, and Options.Shared precedes opts.
 //
 // While the app runs, the log package writes into the app's logger at Warn, so --quiet keeps what libraries report
 // through it. slog's default logger, the log package's output and flags, and that level are restored when Run returns.
 // A flag the root lacks fails with ErrMissingFlag before any app is built; --config is looked for only when
 // Options.Config is set.
 //
-// Once kernelrun.Run returns an error, Run sets cmd.SilenceErrors, since the failure has been logged: by fx's event
-// logger for a build or start failure, by kernelrun for a crash or stop failure, and by Run itself, at Error, for
-// kernelrun's runner checks. The error is still returned, so its exit code reaches cli.Execute.
+// When the run fails, Run sets cmd.SilenceErrors, since the failure has already been logged, and still returns the
+// error so its exit code reaches cli.Execute.
 func (a App) Run(cmd *cobra.Command, opts ...fx.Option) error {
 	flags, err := readFlags(cmd.Flags(), a.o.Config != nil)
 	if err != nil {

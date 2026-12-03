@@ -121,7 +121,6 @@ func execute(t *testing.T, root *cobra.Command, args ...string) (int, string) {
 	return cli.Execute(t.Context(), root), stderr.String()
 }
 
-// flagRunner returns a runner that sets *ran and returns.
 func flagRunner(ran *bool) fx.Option {
 	return kernelrun.WithRunner("app", func(context.Context) error {
 		*ran = true

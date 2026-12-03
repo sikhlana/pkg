@@ -10,17 +10,17 @@ import (
 )
 
 const (
-	// DebugFlag is the name of the persistent flag RootCommand adds to log from Debug up, --debug.
+	// DebugFlag is the name of the persistent flag RootCommand adds to log from Debug up.
 	DebugFlag = "debug"
 
-	// QuietFlag is the name of the persistent flag RootCommand adds to log from Warn up, --quiet or -q.
+	// QuietFlag is the name of the persistent flag RootCommand adds to log from Warn up, with shorthand -q.
 	QuietFlag = "quiet"
 
-	// FormatFlag is the name of the persistent flag RootCommand adds to pick the log format, --format.
+	// FormatFlag is the name of the persistent flag RootCommand adds to pick the log format.
 	FormatFlag = "format"
 
 	// ConfigFlag is the name of the persistent flag RootCommand adds, when Options.Config is set, to pass the config
-	// file, --config.
+	// file.
 	ConfigFlag = "config"
 )
 

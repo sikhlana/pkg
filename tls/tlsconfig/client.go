@@ -11,26 +11,17 @@ import (
 
 // TLSConfig returns the TLS configuration for a client to dial with, or nil and no error when the ClientConfig is
 // disabled. It runs Validate, then reads the CA and the key pair, returning errors that name the keys read and every
-// file path, and never a file's contents or inline PEM. opts are developer wiring, such as WithReloadInterval.
+// file path, and never a file's contents or inline PEM. opts are developer wiring, such as WithReloadInterval. The
+// key pair and CA refresh as the package doc describes; the key pair is checked only in handshakes where the server
+// asks for one.
 //
-// The returned configuration keeps both current as their files rotate: during a handshake, once the reload interval has
-// passed since the last check, the files are re-read and changed contents that parse are swapped in. Inline PEM never
-// changes. The key pair is checked during handshakes in which the server asks for a certificate. A refresh that fails,
-// or that brings a key pair whose leaf has expired or isn't valid yet (ErrCertificateNotCurrent), keeps the last good
-// value. Each value is logged at Info when it's loaded and when it's swapped, a key pair with its leaf's subject,
-// serial and expiry, and failures at Warn, through logger; a nil logger discards them. Nothing needs starting, and
-// copies made with Clone keep refreshing.
-//
-// The key pair is presented through GetClientCertificate only, so Certificates must stay empty. As with Certificates,
-// it isn't sent when the server's request doesn't accept it, by signature scheme or by the CAs the server lists. With a
-// CA, the server's certificate is verified in VerifyConnection, against the current CAs and the connection's server
-// name, because crypto/tls can't swap RootCAs per handshake. The connection's server name is empty for an IP address,
-// so ServerName is used then: unlike native verification, a client dialling an IP address must set ServerName to it, or
-// every handshake fails with ErrNoServerName. InsecureSkipVerify is set to turn native verification off, and RootCAs
-// holds the CAs first read. Wrap VerifyConnection rather than replace it. VerifyPeerCertificate checks the chain too,
-// as a backstop, but not the server name. Both check expiry against the Time of the configuration returned here, read
-// at each handshake: set Time on this configuration, not on a copy. ConnectionState.VerifiedChains stays empty; once
-// the handshake succeeds, ConnectionState.PeerCertificates holds the verified server chain.
+// The key pair is presented through GetClientCertificate only, so Certificates must stay empty. With a CA, the server's
+// certificate is verified in VerifyConnection against the current CAs and the connection's server name: wrap
+// VerifyConnection rather than replace it, since the VerifyPeerCertificate backstop doesn't check the server name. A
+// client dialling an IP address must set ServerName to it, or every handshake fails with ErrNoServerName. Expiry is
+// checked against the Time of the configuration returned here, read at each handshake: set Time on this
+// configuration, not on a copy. ConnectionState.VerifiedChains stays empty; once the handshake succeeds,
+// ConnectionState.PeerCertificates holds the verified server chain.
 func (c ClientConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Config, error) {
 	if !c.Enabled {
 		return nil, nil //nolint:nilnil // nil is the "no TLS settings" every consumer understands

@@ -440,19 +440,16 @@ func failingConstructor() fx.Option {
 	)
 }
 
-// returnNil is a runner that returns at once.
 func returnNil(context.Context) error {
 	return nil
 }
 
-// waitDone is a hook that waits for its context and returns its error.
 func waitDone(ctx context.Context) error {
 	<-ctx.Done()
 
 	return ctx.Err()
 }
 
-// lifecycle registers hook on the app's lifecycle.
 func lifecycle(hook fx.Hook) fx.Option {
 	return fx.Invoke(func(lc fx.Lifecycle) {
 		lc.Append(hook)

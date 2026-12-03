@@ -111,7 +111,7 @@ type Params struct {
 	// back to it.
 	Filename string `name:"configloader:filename" optional:"true"`
 
-	// Logger is the app's logger, such as the one log.Module provides. It wins over Options.Logger.
+	// Logger is the app's logger. It wins over Options.Logger.
 	Logger *slog.Logger `optional:"true"`
 }
 

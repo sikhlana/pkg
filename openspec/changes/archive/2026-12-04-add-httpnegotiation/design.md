@@ -171,3 +171,8 @@ Review fixes at 295d3e4 (task 9.4):
 19. httprestclient sent `Accept: application/json` on every request with no codec-supported result, where resty sends none, so a download or an XML call to a strictly negotiating server could get a 406. It now sets `Accept` only when a plugged-in codec supports the result, and none otherwise. The httprestclient spec's "Accept follows the request's result" changed with it (Saif confirmed), gaining a "No result" scenario; `TestNegotiationAccept` asserts no header for a plain result, no result, a download and no codecs.
 20. httprouter's Provider godoc broke its last paragraph mid-sentence; rewrapped at 120 columns, wording unchanged.
 21. A claimed JSON body decodes through httpnegotiation's built-in codec, not `e.JSONSerializer`, so a decoration swapping the serializer changes `c.JSON` but not binding. Noted in httprouter's README Binding section; no code change.
+
+## Follow-ups left open
+
+- httprestclient's tests can round-trip against a router built by httprouter once httprouter 0.4.0 is published; the current round trip uses a plain net/http server with a `Negotiator` (note 15).
+- The archived rationale lives in `docs/http.md`'s httpnegotiation section, which links here.

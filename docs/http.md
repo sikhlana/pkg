@@ -142,7 +142,7 @@ resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each atte
 
 ## httpnegotiation: one codec set for the whole app
 
-[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/add-httpnegotiation/design.md) change.
+[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/archive/2026-12-04-add-httpnegotiation/design.md) change.
 
 ### The consumers import the core package
 
@@ -169,3 +169,15 @@ The text binder claims a `text/*` body only for a target with a `body`-tagged fi
 contenttype implements RFC 9110's matching (q-values, `type/*` and `*/*`, parameter precedence), a solved and fiddly problem; it has no dependencies, and go-modules has run it in production. An `Accept` it can't parse is a 406, the client's fault, not a 500. The value is encoded into a buffer before anything is written, so an encoding failure renders as a 500 problem instead of a truncated 200.
 
 `Respond` takes an `Exchange`, a request and a response writer, which `*echo.Context` satisfies as it is, so the core package needn't import Echo and a plain net/http handler can call it. It finds the Negotiator on the request's context and falls back to the built-in codecs without one, which gives the same answers as a router with no codec plugged in.
+
+### httprouter hands unclaimed requests to Echo whole
+
+Every router's Binder asks the negotiator first whether a codec, or the text binder for a target with a `body` field, claims the body. An unclaimed request goes to `(&echo.DefaultBinder{}).Bind` untouched, so urlencoded and multipart forms, XML, map targets and Echo's query-method rule behave byte for byte as before. Only a claimed body repeats Echo's path-and-query step, through its exported `BindPathValues` and `BindQueryParams`, binding query values for GET, DELETE, HEAD and QUERY alone, as Echo's unexported `bindPathAndQuery` does; a test pins that rule. Copying Echo's logic for every request would have duplicated unexported behaviour on the path that should stay untouched, and drifted as Echo changes.
+
+JSON is claimed by the built-in codec, so a malformed JSON body renders the shared 400 rather than Echo's message, and decoding goes through `encoding/json` rather than `e.JSONSerializer`. The router puts its negotiator on the request's context only when a codec is plugged in: without one, `Respond`'s fallback gives the same answers, and the request copy would be wasted.
+
+### httprestclient decides Accept per request
+
+Every REST client registers each plugged-in codec as resty's encoder and decoder for its media types, keeping resty's own JSON. A request middleware, run before resty merges the client's headers, sets `Accept` only when a plugged-in codec supports the request's result: those codecs' written types, then `application/json;q=0.9`. Otherwise it sets none, since resty sends none by default and an app listing no codec should behave as before; a first version sent `application/json` on every request, which would have asked a strictly negotiating server for JSON on a CSV download. A fixed protobuf `Accept` for every request was rejected: a server would answer protobuf for a handler returning a message, and resty couldn't decode that into a plain-struct result.
+
+`Content-Type` follows the body the same way: the first codec, by written media type, supporting it. A caller- or client-set header wins over both.

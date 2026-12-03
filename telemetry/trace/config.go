@@ -9,8 +9,7 @@ import (
 	"github.com/sikhlana/pkg/config/configvalidator"
 )
 
-// Sampler names one of OpenTelemetry's samplers, as OTEL_TRACES_SAMPLER does. A named string, so it decodes from
-// config with no hook.
+// Sampler names one of OpenTelemetry's samplers, as OTEL_TRACES_SAMPLER does.
 type Sampler string
 
 const (

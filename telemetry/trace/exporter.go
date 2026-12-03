@@ -112,7 +112,6 @@ func AsExporter(v any) any {
 }
 
 // WithExporter supplies the exporter New builds spans' exporter with, in place of OTLP over HTTP.
-// otlpgrpc.ProvideExporter calls it.
 func WithExporter(exporter Exporter) fx.Option {
 	return fx.Supply(AsExporter(exporter))
 }

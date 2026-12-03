@@ -18,9 +18,8 @@ var Module = fx.Module("telemetry",
 
 // InstallGlobals sets OpenTelemetry's global propagator to the app's and, when the app has one, its global tracer
 // provider, for third-party libraries that can only read the globals. It sets them when the app is built, so code
-// that reads them in an invoke sees them, and never puts back what it replaced: OpenTelemetry's default global
-// provider is a proxy that delegates to the first provider set, for good, so there's nothing to restore. The globals
-// are process-wide; list InstallGlobals in an app, not in tests that build several apps in one process.
+// that reads them in an invoke sees them. It never restores what it replaced. The globals are process-wide: list
+// InstallGlobals in an app, not in tests that build several apps.
 var InstallGlobals = fx.Invoke(func(p globalsParams) {
 	otel.SetTextMapPropagator(p.Propagator) //nolint:forbidigo // the one place that sets the globals
 

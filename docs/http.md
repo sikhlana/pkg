@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient).
 
 ## The runner owns the lifecycle
 
@@ -117,4 +117,26 @@ net/http has no base URL, and rewriting relative URLs in the transport breaks `h
 ### Every config problem at once
 
 configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` that checks timeouts and delegates to TLS is hidden by any failing tag. httpclient's Config has no `Validate`: its timeouts and limits are `gte=0` tags, and tlsconfig's own `Validate` runs on its branch whatever its siblings' tags say. A layer that embeds the Config keeps that only if it stays tag-only too, or calls `configvalidator.ValidateField` for the embedded Config from its own `Validate`.
+
+## httprestclient is a layer over httpclient
+
+[http/httprestclient/README.md](../http/httprestclient/README.md) says how to declare a REST client. The full discussion is in the archived [add-httprestclient](../openspec/changes/archive/2026-12-03-add-httprestclient/design.md) change.
+
+`httprestclient.ProvideClient(name, config)` registers `httpclient.ProvideClient(name, ...)` from the Config's embedded httpclient Config, then wraps the client that builds in a `*resty.Client` under its own name tag. It's the same relationship httprouter has with httpserver, for the same reason: one declaration, one name, and the base module's machinery (transport, TLS, proxy, RoundTripper middleware, name checks) applies unchanged. `resty.NewWithClient` keeps the `*http.Client` as it is, and httprestclient calls none of resty's setters that would change it, so the client injected through httpclient is exactly the one the REST client sends through.
+
+### One block, tag-only validation
+
+The Config embeds httpclient's, squashed, so an operator writes `base_url`, `retry_count` and `timeout` side by side. It has no `Validate` of its own, as httpclient's doesn't: configvalidator calls only the outermost Validator in a branch and skips one when a tag beneath it fails, so a `Validate` here would hide tlsconfig's and be hidden by any failing tag. Under fx the httpclient client is built first and checks only its own keys, so the adapter that hands it the embedded Config validates the whole REST Config first, and every problem fails on one start whichever client a command injects.
+
+The two retry waits resolve against each other, because resty's backoff raises any delay below the wait to the wait: a zero maximum resolves to 2s or the wait, whichever is larger, and a zero wait to 100ms or the maximum, whichever is smaller. Either default alone would let a configured value turn the jittered backoff into a fixed wait.
+
+### What a retry retries
+
+resty's default condition retries only errors that report themselves temporary, mostly timeouts, so a retry count alone does almost nothing against a backend answering 503. With retry on, httprestclient adds resty's 429 and 5xx conditions (5xx skips 501) and its own for refused and reset connections, the shape of a backend restarting. Idempotency gates all of them; `retry_allow_non_idempotent` is the operator's switch for POST and PATCH.
+
+Two limits come from resty and are documented, not worked around. `Retry-After` on a 429 or 503 is honoured before the backoff, so the maximum wait doesn't cap it and only the request's context bounds it. And a timeout while the body is read isn't retried, since resty reads the body after its retry decision; without `SetResult` it reads lazily and drops the read error altogether.
+
+### Timeouts stay per attempt
+
+resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each attempt, not the request. resty's own `SetTimeout` is per attempt too, so it stays unset rather than become a second key that could disagree. The request's context is what bounds the whole call, retries and waits included.
 

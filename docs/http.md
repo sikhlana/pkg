@@ -1,6 +1,6 @@
-# HTTP servers
+# HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes.
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients).
 
 ## The runner owns the lifecycle
 
@@ -89,3 +89,32 @@ A decoration of the Provider at the app's root reaches every router, as it reach
 otelhttp runs as httpserver middleware, so its span covers every request, including those httpserver middleware turns away before Echo sees them. The router starts no span and needs no tracer provider: its first middleware after routing enriches whatever span the request's context carries, naming it `<METHOD> <route template>`, setting `http.route`, recording the error the rest of the chain returns, and setting the status to error for a 5xx only, as OpenTelemetry's server-span rules ask. Only Echo knows the route template, and only after routing, which is why that middleware is the first `Use`, not a `Pre`.
 
 Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so a span is never named after a route that didn't serve the request. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
+
+## httpclient: outbound clients
+
+[http/httpclient/README.md](../http/httpclient/README.md) says how to declare a client and wrap its transport. The full discussion is in the archived [add-httpclient](../openspec/changes/archive/2026-12-03-add-httpclient/design.md) change.
+
+A client is httpserver turned around: a named `*http.Client` built through a Provider, only in commands that inject it, with an ordered middleware chain per name and the same startup checks on names. It has no runner, since it owns no loop, and no lifecycle hooks: closing idle connections on stop buys nothing when the process is exiting.
+
+### The chain mirrors the server's, and binds decorators once
+
+`Middleware` is `RoundTrip(r, next)`, ordered and filtered as httpserver's is, and copied rather than shared, for the reasons in [middleware.md](middleware.md). Passing `next` keeps the same property as on the server: a type can't be both an `http.RoundTripper` and a `Middleware`, so a transport can't be registered as middleware by mistake.
+
+The difference is `Decorator`. Client-side middleware in the ecosystem is a constructor that wraps a round tripper, `otelhttp.NewTransport(next, opts...)` among them, and most do real setup when called. Adapted through `MiddlewareFunc`, that setup would run on every request. A `Decorator` is a `func(next http.RoundTripper) http.RoundTripper`, and `Chain` calls it once, with its position's next, when it builds the chain. Constructors rarely match the shape exactly, so wiring one takes a one-line closure. The server side has no equivalent because otelhttp's server middleware does its setup up front.
+
+### Proxies come from config alone
+
+net/http's default proxy func reads `HTTP_PROXY` on the module's behalf, and the constitution lets only telemetry read the environment. So the cloned transport's `Proxy` is always replaced, from the `proxy` block: `url`, a configvalue because proxy URLs carry credentials, and `no_proxy`. The matching is `golang.org/x/net/http/httpproxy`, the code net/http itself uses, fed from a struct. It brings one rule along: a loopback target always goes direct, which is also why tests of proxying use a non-loopback name.
+
+A file-backed URL rotates through `configvalue.Open`: the parse function trims the trailing newline a Kubernetes Secret file carries, requires a host and a supported scheme, and builds the proxy func, and `Transport.Proxy` calls `Get` per request. A rotation that doesn't parse keeps the last good proxy. New credentials apply to the next request, because net/http keys idle connections by proxy URL, user information included. Parse errors are a bare sentinel, since url's errors quote the text and so any password in it.
+
+An https proxy is dialled with the client's TLS settings: a configured CA replaces the system roots for the proxy too, and a configured `server_name` names the proxy as well as the backend. Neither is checked at build, because a file-backed URL can rotate to https afterwards.
+
+### No base URL in the base client
+
+net/http has no base URL, and rewriting relative URLs in the transport breaks `http.Client`, which reads `req.URL` before the transport runs: redirects compare hosts to decide whether to strip `Authorization` and `Cookie`, the cookie jar matches by host, and a relative `Location` resolves against the request's URL. Resolving before the request exists means a client type of the module's own, with its own join rules. resty already resolves before building the request, so the base URL lives in httprestclient, the resty layer over httpclient.
+
+### Every config problem at once
+
+configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` that checks timeouts and delegates to TLS is hidden by any failing tag. httpclient's Config has no `Validate`: its timeouts and limits are `gte=0` tags, and tlsconfig's own `Validate` runs on its branch whatever its siblings' tags say. A layer that embeds the Config keeps that only if it stays tag-only too, or calls `configvalidator.ValidateField` for the embedded Config from its own `Validate`.
+

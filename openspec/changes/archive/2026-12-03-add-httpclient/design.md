@@ -118,3 +118,17 @@ From the review of c16fd85 against origin/main:
 One pull request adds the module and its docs; merging publishes `http/httpclient/v0.1.0`. Its in-repo requirements (`tls/tlsconfig`, `config/configvalue`, `config/configvalidator`) are already published, so no tier waits. Nothing consumes it yet; httprestclient follows in its own change.
 
 At archive, roll Decisions 2, 5 and 6 into a clients section of docs/http.md.
+
+## What actually happened
+
+- **Shipped as designed** in #53 (e0bc387), published as `http/httpclient/v0.1.0`. The exported API matches Decisions 1 to 9, apart from the review fixes above: `Config` has no `Validate` and there's no `ErrNegativeTimeout`.
+- **Test-only requirements in go.mod.** The otelhttp `Example` (task 5.3) and the configloader scenario put `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp`, `go.opentelemetry.io/otel/trace` and `config/configloader` in httpclient's go.mod. Go doesn't separate test requirements, so consumers' module graphs list them, though graph pruning keeps them out of their builds. Accepted for the compile check on the README's example.
+- **Proxy tests** follow the plan review: proxying is checked against `example.test` with a test proxy answering for it, and bypass, loopback and environment-ignored through the transport's `Proxy` func, since a loopback target is always direct and `http.ProxyFromEnvironment` caches the environment.
+- **Rationale rolled up** into docs/http.md's "httpclient: outbound clients" section (Decisions 1, 2, 5, 6 and 7).
+
+Follow-ups left open:
+
+- httpserver still validates its timeouts in `Validate`, so a failing tag hides them and its tls section; parked as its own change.
+- httpserver's `isNil` keeps the dead `reflect.Interface` case removed here.
+- httprestclient embeds this Config. If its own Config grows a `Validate`, that becomes the outermost Validator and hides tlsconfig's; it must stay tag-only or call `configvalidator.ValidateField` for the embedded Config.
+- Request logging for the base client comes later, as middleware.

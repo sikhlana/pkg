@@ -81,7 +81,7 @@ A violation's field path is a list of elements carrying field numbers and subscr
 
 The proto3 JSON name is what protojson, the mfridman go-json plugin and protobuf-es all use, so it's what a client sees in JSON and in TypeScript. protovalidate's own path uses proto names (`tenant_id` rather than `tenantId`).
 
-`rule` is the violation's rule id, `message` its message, which protovalidate sets on every violation (built-in checks, standard rules' CEL and custom expressions alike). `param` is `RuleValue` formatted when it's a bool, integer, float or string, and left out otherwise (no value for custom expressions, lists such as `in`, messages).
+`rule` is the violation's rule id, `message` its message, which protovalidate sets on every violation (built-in checks, standard rules' CEL and custom expressions alike). `param` is `RuleValue` formatted when it's an integer, float or string, and left out otherwise (no value for custom expressions, lists such as `in`, messages). A bool is left out too, since protovalidate sets `true` for flag constraints (`required`, `enum.defined_only`, `string.email = true`), where it only switches the rule on, and a struct entry for `required` carries no param either; the exception is `bool.const` (rule descriptor `buf.validate.BoolRules.const`), whose bool is the expected value and stays.
 
 ### 7. httprouter: two groups, one set per build
 
@@ -112,6 +112,10 @@ The proto3 JSON name is what protojson, the mfridman go-json plugin and protobuf
 1. A nil pointer field tagged with a custom rule fails with the tag rather than passing: go-playground doesn't call the rule, but reports the field, as for any built-in tag. The spec scenario "A field rule and a nil pointer" assumed it passed. Kept go-playground's behaviour, Saif's call; `omitnil` or `omitempty` makes a field optional (Decision 3; spec: new requirement "Nil pointer fields fail custom rules as they fail built-in ones", holding scenario "A field rule and a nil pointer", moved and corrected, and new scenario "An optional pointer field"; tasks 3.2, 3.3; `TestRuleNilPointerField`).
 2. go-playground panics on any character of its `restrictedTagChars` in a tag, not only `,` and `|`, so `ErrInvalidRule` checks the whole set, or `.` and `=` would still crash an fx build (Decision 3; spec requirement text; `TestRuleInvalid`).
 3. The protobuf tests compile a test `.proto` (`protobuf/testdata`) with buf and a local protoc-gen-go into `protobuf/messages_test.go`, through a `go:generate` directive in `helpers_test.go`, since protovalidate's generated test messages are internal to its module (task 4.2).
+
+### Review fixes (code review, 2026-12-04, at e68d489)
+
+1. A flag constraint rendered `param: "true"`, so a missing required proto field read `{"rule":"required","param":"true"}` where a struct field reads `{"rule":"required"}`. `param` now leaves bools out except `bool.const` (Decision 6; spec "Proto entries carry the constraint's message and value", requirement text and scenario "A flag constraint"; task 6.3; `TestProtobufParams` cases "required flag", "email flag", "defined_only flag").
 
 ### For docs/http.md at archive
 

@@ -72,7 +72,7 @@ A struct field is named by the first of its json, param, query, form and header 
 
 go-playground entries carry rule and param, which are what a client localises from, and no message. A struct rule's ReportError names its own field, used as given; a report without a field name is an entry without field.
 
-A proto field is named by its proto3 JSON name, as protojson, the mfridman/go-json plugin and protobuf-es write it (tenantId for tenant_id, or its json_name), and a oneof by its proto name. Its entry carries protovalidate's message, and param when the constraint's value is a single bool, number or string.
+A proto field is named by its proto3 JSON name, as protojson, the mfridman/go-json plugin and protobuf-es write it (tenantId for tenant_id, or its json_name), and a oneof by its proto name. Its entry carries protovalidate's message, and param when the constraint's value is a single number or string, or the expected bool of bool.const. A flag constraint, whose true only switches the rule on (required, string.email, enum.defined_only), carries no param, as a struct entry for required carries none.
 
 ### Custom rules
 

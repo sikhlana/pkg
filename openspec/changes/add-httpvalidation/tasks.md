@@ -44,6 +44,7 @@ Two tiers (design Migration Plan). Groups 1 to 6 are pull request 1, `http/httpv
 
 - [x] 6.1 In `http/httpvalidation`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`, with and without `GOWORK=off`. Done when every step passes with no new warnings.
 - [x] 6.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 6.1 and 6.2 until it passes. Done when every module passes.
+- [x] 6.3 Review fix (code review at e68d489, design "Review fixes (code review, 2026-12-04, at e68d489)"): in `protobuf/protobuf.go`, leave `param` out for a bool constraint value unless the rule is `bool.const`; add `required`, `string.email` and `enum.defined_only` fields to the test proto, regenerate, and add their cases to `TestProtobufParams`, failing before the fix; update the spec, design Decision 6, the README and the Validate godoc; then repeat 6.1 and 6.2. Done when the new cases pass, bool.const keeps param `true`, and 6.1 and 6.2 pass.
 
 ## 7. httprouter
 

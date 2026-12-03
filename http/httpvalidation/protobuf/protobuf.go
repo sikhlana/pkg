@@ -39,8 +39,9 @@ func NewValidator() (*Validator, error) {
 // nil. Each entry names its field by its full path, each field by its proto3 JSON name and each oneof by its proto
 // name, with an index as [1] and a map key unquoted as [env], and leaves the field out for a rule on the message as a
 // whole. Its in is body, its rule the constraint's id, its message the constraint's message, and its param the
-// constraint's value when that's a single bool, number or string. A constraint that can't be compiled or evaluated is
-// returned as protovalidate reported it, so it renders as a 500. ctx isn't used: protovalidate takes none.
+// constraint's value when that's a single number or string, or bool.const's bool; a flag constraint such as required
+// carries none. A constraint that can't be compiled or evaluated is returned as protovalidate reported it, so it
+// renders as a 500. ctx isn't used: protovalidate takes none.
 func (v *Validator) Validate(_ context.Context, value any) error {
 	m, ok := value.(proto.Message)
 
@@ -64,7 +65,7 @@ func (v *Validator) Validate(_ context.Context, value any) error {
 			Field:   fieldPath(md, violation.Proto.GetField().GetElements()),
 			In:      "body",
 			Rule:    violation.Proto.GetRuleId(),
-			Param:   param(violation.RuleValue),
+			Param:   param(violation.RuleValue, violation.RuleDescriptor),
 			Message: violation.Proto.GetMessage(),
 		})
 	}
@@ -142,14 +143,23 @@ func next(fd protoreflect.FieldDescriptor, subscripted bool) protoreflect.Messag
 	return fd.Message()
 }
 
-// param formats a constraint's value when it's a single bool, number or string, and returns empty otherwise.
-func param(v protoreflect.Value) string {
+// boolConst is the one constraint whose bool value is a parameter, the value a field must hold. Every other bool
+// constraint, such as required or string.email, is a flag whose true only switches the rule on.
+const boolConst protoreflect.FullName = "buf.validate.BoolRules.const"
+
+// param formats a constraint's value when it's a single number or string, or bool.const's bool, and returns empty
+// otherwise. rule is the constraint's descriptor, nil for one without a value.
+func param(v protoreflect.Value, rule protoreflect.FieldDescriptor) string {
 	if !v.IsValid() {
 		return ""
 	}
 
 	switch x := v.Interface().(type) {
 	case bool:
+		if rule == nil || rule.FullName() != boolConst {
+			return ""
+		}
+
 		return strconv.FormatBool(x)
 	case int32:
 		return strconv.FormatInt(int64(x), 10)

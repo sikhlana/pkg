@@ -25,6 +25,52 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type Priority int32
+
+const (
+	Priority_PRIORITY_UNSPECIFIED Priority = 0
+	Priority_PRIORITY_HIGH        Priority = 1
+)
+
+// Enum value maps for Priority.
+var (
+	Priority_name = map[int32]string{
+		0: "PRIORITY_UNSPECIFIED",
+		1: "PRIORITY_HIGH",
+	}
+	Priority_value = map[string]int32{
+		"PRIORITY_UNSPECIFIED": 0,
+		"PRIORITY_HIGH":        1,
+	}
+)
+
+func (x Priority) Enum() *Priority {
+	p := new(Priority)
+	*p = x
+	return p
+}
+
+func (x Priority) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Priority) Descriptor() protoreflect.EnumDescriptor {
+	return file_httpvalidation_test_v1_messages_proto_enumTypes[0].Descriptor()
+}
+
+func (Priority) Type() protoreflect.EnumType {
+	return &file_httpvalidation_test_v1_messages_proto_enumTypes[0]
+}
+
+func (x Priority) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Priority.Descriptor instead.
+func (Priority) EnumDescriptor() ([]byte, []int) {
+	return file_httpvalidation_test_v1_messages_proto_rawDescGZIP(), []int{0}
+}
+
 type CreateOrderRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	TenantId  string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -45,6 +91,9 @@ type CreateOrderRequest struct {
 	Ratio         float64                      `protobuf:"fixed64,13,opt,name=ratio,proto3" json:"ratio,omitempty"`
 	Accepted      bool                         `protobuf:"varint,14,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	Count         uint64                       `protobuf:"varint,15,opt,name=count,proto3" json:"count,omitempty"`
+	Owner         string                       `protobuf:"bytes,16,opt,name=owner,proto3" json:"owner,omitempty"`
+	ContactEmail  string                       `protobuf:"bytes,17,opt,name=contact_email,json=contactEmail,proto3" json:"contact_email,omitempty"`
+	Priority      Priority                     `protobuf:"varint,18,opt,name=priority,proto3,enum=httpvalidation.test.v1.Priority" json:"priority,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -195,6 +244,27 @@ func (x *CreateOrderRequest) GetCount() uint64 {
 	return 0
 }
 
+func (x *CreateOrderRequest) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *CreateOrderRequest) GetContactEmail() string {
+	if x != nil {
+		return x.ContactEmail
+	}
+	return ""
+}
+
+func (x *CreateOrderRequest) GetPriority() Priority {
+	if x != nil {
+		return x.Priority
+	}
+	return Priority_PRIORITY_UNSPECIFIED
+}
+
 type isCreateOrderRequest_Contact interface {
 	isCreateOrderRequest_Contact()
 }
@@ -303,7 +373,7 @@ var File_httpvalidation_test_v1_messages_proto protoreflect.FileDescriptor
 
 const file_httpvalidation_test_v1_messages_proto_rawDesc = "" +
 	"\n" +
-	"%httpvalidation/test/v1/messages.proto\x12\x16httpvalidation.test.v1\x1a\x1bbuf/validate/validate.proto\"\xc1\b\n" +
+	"%httpvalidation/test/v1/messages.proto\x12\x16httpvalidation.test.v1\x1a\x1bbuf/validate/validate.proto\"\xd5\t\n" +
 	"\x12CreateOrderRequest\x12$\n" +
 	"\ttenant_id\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x03R\btenantId\x12?\n" +
 	"\n" +
@@ -324,7 +394,10 @@ const file_httpvalidation_test_v1_messages_proto_rawDesc = "" +
 	"\x05ratio\x18\r \x01(\x01B\x0e\xbaH\v\x12\t\x19\x00\x00\x00\x00\x00\x00\xf8?R\x05ratio\x12#\n" +
 	"\baccepted\x18\x0e \x01(\bB\a\xbaH\x04j\x02\b\x01R\baccepted\x12\x1d\n" +
 	"\x05count\x18\x0f \x01(\x04B\a\xbaH\x042\x02\x18\n" +
-	"R\x05count\x1a9\n" +
+	"R\x05count\x12\x1c\n" +
+	"\x05owner\x18\x10 \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\x05owner\x12,\n" +
+	"\rcontact_email\x18\x11 \x01(\tB\a\xbaH\x04r\x02`\x01R\fcontactEmail\x12F\n" +
+	"\bpriority\x18\x12 \x01(\x0e2 .httpvalidation.test.v1.PriorityB\b\xbaH\x05\x82\x01\x02\x10\x01R\bpriority\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a]\n" +
@@ -341,7 +414,10 @@ const file_httpvalidation_test_v1_messages_proto_rawDesc = "" +
 	"\x03qty\x18\x01 \x01(\x05B\a\xbaH\x04\x1a\x02(\x01R\x03qty\"D\n" +
 	"\x06Broken\x12:\n" +
 	"\x04name\x18\x01 \x01(\tB&\xbaH#\xba\x01 \n" +
-	"\x06broken\x12\x0enever compiles\x1a\x06this +R\x04nameBDZBgithub.com/sikhlana/pkg/http/httpvalidation/protobuf;protobuf_testb\x06proto3"
+	"\x06broken\x12\x0enever compiles\x1a\x06this +R\x04name*7\n" +
+	"\bPriority\x12\x18\n" +
+	"\x14PRIORITY_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rPRIORITY_HIGH\x10\x01BDZBgithub.com/sikhlana/pkg/http/httpvalidation/protobuf;protobuf_testb\x06proto3"
 
 var (
 	file_httpvalidation_test_v1_messages_proto_rawDescOnce sync.Once
@@ -355,26 +431,29 @@ func file_httpvalidation_test_v1_messages_proto_rawDescGZIP() []byte {
 	return file_httpvalidation_test_v1_messages_proto_rawDescData
 }
 
+var file_httpvalidation_test_v1_messages_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_httpvalidation_test_v1_messages_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_httpvalidation_test_v1_messages_proto_goTypes = []any{
-	(*CreateOrderRequest)(nil), // 0: httpvalidation.test.v1.CreateOrderRequest
-	(*LineItem)(nil),           // 1: httpvalidation.test.v1.LineItem
-	(*Broken)(nil),             // 2: httpvalidation.test.v1.Broken
-	nil,                        // 3: httpvalidation.test.v1.CreateOrderRequest.LabelsEntry
-	nil,                        // 4: httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry
-	nil,                        // 5: httpvalidation.test.v1.CreateOrderRequest.FlagsEntry
+	(Priority)(0),              // 0: httpvalidation.test.v1.Priority
+	(*CreateOrderRequest)(nil), // 1: httpvalidation.test.v1.CreateOrderRequest
+	(*LineItem)(nil),           // 2: httpvalidation.test.v1.LineItem
+	(*Broken)(nil),             // 3: httpvalidation.test.v1.Broken
+	nil,                        // 4: httpvalidation.test.v1.CreateOrderRequest.LabelsEntry
+	nil,                        // 5: httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry
+	nil,                        // 6: httpvalidation.test.v1.CreateOrderRequest.FlagsEntry
 }
 var file_httpvalidation_test_v1_messages_proto_depIdxs = []int32{
-	1, // 0: httpvalidation.test.v1.CreateOrderRequest.line_items:type_name -> httpvalidation.test.v1.LineItem
-	3, // 1: httpvalidation.test.v1.CreateOrderRequest.labels:type_name -> httpvalidation.test.v1.CreateOrderRequest.LabelsEntry
-	4, // 2: httpvalidation.test.v1.CreateOrderRequest.by_number:type_name -> httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry
-	5, // 3: httpvalidation.test.v1.CreateOrderRequest.flags:type_name -> httpvalidation.test.v1.CreateOrderRequest.FlagsEntry
-	1, // 4: httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry.value:type_name -> httpvalidation.test.v1.LineItem
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	2, // 0: httpvalidation.test.v1.CreateOrderRequest.line_items:type_name -> httpvalidation.test.v1.LineItem
+	4, // 1: httpvalidation.test.v1.CreateOrderRequest.labels:type_name -> httpvalidation.test.v1.CreateOrderRequest.LabelsEntry
+	5, // 2: httpvalidation.test.v1.CreateOrderRequest.by_number:type_name -> httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry
+	6, // 3: httpvalidation.test.v1.CreateOrderRequest.flags:type_name -> httpvalidation.test.v1.CreateOrderRequest.FlagsEntry
+	0, // 4: httpvalidation.test.v1.CreateOrderRequest.priority:type_name -> httpvalidation.test.v1.Priority
+	2, // 5: httpvalidation.test.v1.CreateOrderRequest.ByNumberEntry.value:type_name -> httpvalidation.test.v1.LineItem
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_httpvalidation_test_v1_messages_proto_init() }
@@ -391,13 +470,14 @@ func file_httpvalidation_test_v1_messages_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_httpvalidation_test_v1_messages_proto_rawDesc), len(file_httpvalidation_test_v1_messages_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_httpvalidation_test_v1_messages_proto_goTypes,
 		DependencyIndexes: file_httpvalidation_test_v1_messages_proto_depIdxs,
+		EnumInfos:         file_httpvalidation_test_v1_messages_proto_enumTypes,
 		MessageInfos:      file_httpvalidation_test_v1_messages_proto_msgTypes,
 	}.Build()
 	File_httpvalidation_test_v1_messages_proto = out.File

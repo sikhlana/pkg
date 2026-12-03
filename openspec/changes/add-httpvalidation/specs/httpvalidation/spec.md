@@ -190,7 +190,7 @@ A proto field's entry SHALL name it by its full path, each field segment named b
 
 ### Requirement: Proto entries carry the constraint's message and value
 
-A proto field's entry SHALL carry `rule`, the constraint's rule id, and `message`, the constraint's message. It SHALL carry `param`, the constraint's value, when that value is a single scalar, and SHALL leave it out otherwise.
+A proto field's entry SHALL carry `rule`, the constraint's rule id, and `message`, the constraint's message. It SHALL carry `param`, the constraint's value, when that value is a single scalar, and SHALL leave it out otherwise. A flag constraint, whose `true` only switches the rule on, SHALL carry no `param`; `bool.const`'s bool is its parameter.
 
 #### Scenario: A standard constraint
 - **WHEN** a field with `string.min_len = 3` holds "ab"
@@ -199,3 +199,7 @@ A proto field's entry SHALL carry `rule`, the constraint's rule id, and `message
 #### Scenario: A custom expression
 - **WHEN** a field's custom expression constraint fails
 - **THEN** its entry has the expression's id as rule, its message, and no param
+
+#### Scenario: A flag constraint
+- **WHEN** a field with `required = true` is unset
+- **THEN** its entry has rule `required` and no param

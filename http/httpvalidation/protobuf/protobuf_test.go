@@ -116,10 +116,13 @@ func TestProtobufParams(t *testing.T) {
 		rule   string
 		param  string
 	}{
-		"list value":  {func(m *CreateOrderRequest) { m.Status = "lost" }, "string.in", ""},
-		"float value": {func(m *CreateOrderRequest) { m.Ratio = 2 }, "double.lte", "1.5"},
-		"bool value":  {func(m *CreateOrderRequest) { m.Accepted = false }, "bool.const", "true"},
-		"uint value":  {func(m *CreateOrderRequest) { m.Count = 11 }, "uint64.lte", "10"},
+		"list value":        {func(m *CreateOrderRequest) { m.Status = "lost" }, "string.in", ""},
+		"float value":       {func(m *CreateOrderRequest) { m.Ratio = 2 }, "double.lte", "1.5"},
+		"bool value":        {func(m *CreateOrderRequest) { m.Accepted = false }, "bool.const", "true"},
+		"uint value":        {func(m *CreateOrderRequest) { m.Count = 11 }, "uint64.lte", "10"},
+		"required flag":     {func(m *CreateOrderRequest) { m.Owner = "" }, "required", ""},
+		"email flag":        {func(m *CreateOrderRequest) { m.ContactEmail = "ops" }, "string.email", ""},
+		"defined_only flag": {func(m *CreateOrderRequest) { m.Priority = 7 }, "enum.defined_only", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := valid()

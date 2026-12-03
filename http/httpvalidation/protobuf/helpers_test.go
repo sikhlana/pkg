@@ -15,12 +15,14 @@ import (
 // valid returns a CreateOrderRequest passing every constraint.
 func valid() *CreateOrderRequest {
 	return &CreateOrderRequest{
-		TenantId: "acme",
-		Contact:  &CreateOrderRequest_Email{Email: "a@example.com"},
-		StartsAt: 1,
-		EndsAt:   2,
-		Status:   "open",
-		Accepted: true,
+		TenantId:     "acme",
+		Contact:      &CreateOrderRequest_Email{Email: "a@example.com"},
+		StartsAt:     1,
+		EndsAt:       2,
+		Status:       "open",
+		Accepted:     true,
+		Owner:        "ops",
+		ContactEmail: "ops@example.com",
 	}
 }
 

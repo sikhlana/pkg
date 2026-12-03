@@ -28,10 +28,9 @@ func clean() []vulncheck.Result {
 	return []vulncheck.Result{{Dir: "cli"}, {Dir: "kernel"}}
 }
 
-// recorded is govulncheck v1.9.0's -format json output for a module that calls
-// golang.org/x/net/html.Parse at v0.22.0 (GO-2026-4441, reachable) and
-// requires golang.org/x/crypto v0.30.0 without importing its vulnerable
-// package (GO-2024-3321, unreachable), trimmed to those two advisories.
+// recorded is govulncheck v1.9.0's -format json output for a module that calls golang.org/x/net/html.Parse at v0.22.0
+// (GO-2026-4441, reachable) and requires golang.org/x/crypto v0.30.0 without importing its vulnerable package
+// (GO-2024-3321, unreachable), trimmed to those two advisories.
 func recorded(t *testing.T) []byte {
 	t.Helper()
 
@@ -52,8 +51,8 @@ var reachable = vulncheck.Advisory{
 
 var errScan = errors.New("vulnerability database unreachable")
 
-// runs returns a RunFunc answering from outputs, keyed by the directory's
-// base name, and failing with errScan for a directory it lacks.
+// runs returns a RunFunc answering from outputs, keyed by the directory's base name, and failing with errScan for a
+// directory it lacks.
 func runs(outputs map[string][]byte) vulncheck.RunFunc {
 	return func(_ context.Context, dir string) ([]byte, error) {
 		out, ok := outputs[filepath.Base(dir)]

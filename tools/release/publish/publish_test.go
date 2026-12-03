@@ -23,8 +23,7 @@ import (
 
 var errGitHub = errors.New("github unavailable")
 
-// proxy records the paths requested from a fake module proxy, failing them
-// all when fail is set.
+// proxy records the paths requested from a fake module proxy, failing them all when fail is set.
 type proxy struct {
 	mu    sync.Mutex
 	paths []string
@@ -49,8 +48,7 @@ func (p *proxy) serve(t *testing.T) publish.Proxy {
 	return publish.Proxy{URL: srv.URL, Client: srv.Client()}
 }
 
-// setup returns a repository with logger released at 0.3.0 and metrics at
-// 0.1.0 on main.
+// setup returns a repository with logger released at 0.3.0 and metrics at 0.1.0 on main.
 func setup(t *testing.T) fixture.Repo {
 	t.Helper()
 
@@ -481,8 +479,7 @@ func TestAnnouncementsFollowEveryCreate(t *testing.T) {
 			return nil
 		}).Times(2)
 
-	// An announcement arriving before metrics' release exists, the last to be
-	// created, fails.
+	// An announcement arriving before metrics' release exists, the last to be created, fails.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {
 		case <-metricsCreated:
@@ -570,7 +567,6 @@ func TestCancelledAnnouncementIsOnlyAWarning(t *testing.T) {
 	require.ErrorContains(t, err, "publishing interrupted")
 	require.Len(t, outcomes, 2)
 
-	// ctx ended before announcing began, so no announcement ran.
 	assert.Equal(t, publish.StatusCreated, outcomes[0].Status)
 	require.ErrorIs(t, outcomes[0].ProxyErr, parallel.ErrNotRun)
 	require.ErrorContains(t, outcomes[0].ProxyErr, "announcing "+fixture.ModulePrefix+"/logger@v0.3.1: not run")
@@ -579,16 +575,14 @@ func TestCancelledAnnouncementIsOnlyAWarning(t *testing.T) {
 	require.ErrorContains(t, outcomes[1].ProxyErr, "announcing "+fixture.ModulePrefix+"/metrics@v0.1.1: not run")
 }
 
-// serialGuard records whether two calls overlap. A call holds the guard for a
-// moment, so a call made concurrently finds it taken rather than slipping
-// through between two quick calls.
+// serialGuard records whether two calls overlap. A call holds the guard for a moment, so a call made concurrently finds
+// it taken rather than slipping through between two quick calls.
 type serialGuard struct {
 	held       atomic.Bool
 	overlapped atomic.Bool
 }
 
-// enter takes the guard, noting an overlap when it's already held, and
-// returns the function that releases it.
+// enter takes the guard, noting an overlap when it's already held, and returns the function that releases it.
 func (g *serialGuard) enter() func() {
 	if !g.held.CompareAndSwap(false, true) {
 		g.overlapped.Store(true)
@@ -596,8 +590,7 @@ func (g *serialGuard) enter() func() {
 		return func() {}
 	}
 
-	// Long enough for a concurrent call to arrive; serial calls only pay it
-	// once each.
+	// Long enough for a concurrent call to arrive; serial calls only pay it once each.
 	time.Sleep(20 * time.Millisecond)
 
 	return func() { g.held.Store(false) }

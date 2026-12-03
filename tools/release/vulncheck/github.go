@@ -22,9 +22,8 @@ type GitHub struct {
 	repo   string
 }
 
-// NewGitHub returns a GitHub for the repository name, given as owner/name, as in
-// GITHUB_REPOSITORY, failing with repository.ErrInvalid otherwise. It makes no
-// API calls.
+// NewGitHub returns a GitHub for the repository name, given as owner/name, as in GITHUB_REPOSITORY, failing with
+// repository.ErrInvalid otherwise. It makes no API calls.
 func NewGitHub(client *github.Client, name string) (GitHub, error) {
 	owner, repo, err := repository.Parse(name)
 	if err != nil {
@@ -34,9 +33,7 @@ func NewGitHub(client *github.Client, name string) (GitHub, error) {
 	return GitHub{client: client, owner: owner, repo: repo}, nil
 }
 
-// Find returns the oldest open issue carrying label, skipping pull requests,
-// which the issues API also lists, and reading page after page until it finds
-// one.
+// Find returns the oldest open issue carrying label, skipping pull requests, which the issues API also lists.
 func (g GitHub) Find(ctx context.Context, label string) (Issue, bool, error) {
 	opts := &github.IssueListByRepoOptions{
 		State:       "open",
@@ -66,8 +63,7 @@ func (g GitHub) Find(ctx context.Context, label string) (Issue, bool, error) {
 	}
 }
 
-// EnsureLabel creates label, in red and described as the scan's, when the
-// repository doesn't have it.
+// EnsureLabel creates label, in red and described as the scan's, when the repository doesn't have it.
 func (g GitHub) EnsureLabel(ctx context.Context, label string) error {
 	_, resp, err := g.client.Issues.GetLabel(ctx, g.owner, g.repo, label)
 

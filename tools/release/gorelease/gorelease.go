@@ -1,5 +1,5 @@
-// Package gorelease builds and runs gorelease, which compares a module's
-// exported API with a released version and suggests the next version.
+// Package gorelease builds and runs gorelease, which compares a module's exported API with a released version and
+// suggests the next version.
 package gorelease
 
 import (
@@ -20,8 +20,8 @@ const Package = "golang.org/x/exp/cmd/gorelease"
 // BaseNone compares against nothing, for a module with no release yet.
 const BaseNone = "none"
 
-// DefaultTimeout bounds one gorelease run, including fetching the base
-// version, so a stalled download can't hold CI for hours.
+// DefaultTimeout bounds one gorelease run, including fetching the base version, so a stalled download can't hold CI for
+// hours.
 const DefaultTimeout = 10 * time.Minute
 
 // ErrTimeout reports a gorelease run that didn't finish within its timeout.
@@ -41,18 +41,16 @@ type Runner struct {
 type Result struct {
 	// Output is gorelease's combined standard output and error.
 	Output string
-	// Suggested is the lowest version gorelease allows, such as v0.4.0, or
-	// empty when it suggests none.
+	// Suggested is the lowest version gorelease allows, such as v0.4.0, or empty when it suggests none.
 	Suggested string
 	// Failed reports a non-zero exit status.
 	Failed bool
-	// Incompatible reports that gorelease found incompatible API changes it
-	// can't suggest a version for, as for a module past v1.
+	// Incompatible reports that gorelease found incompatible API changes it can't suggest a version for, as for a
+	// module past v1.
 	Incompatible bool
 }
 
-// Build compiles the gorelease version pinned by toolDir's go.mod into
-// outDir, with GOWORK=off.
+// Build compiles the gorelease version pinned by toolDir's go.mod into outDir, with GOWORK=off.
 func Build(ctx context.Context, toolDir, outDir string) (Runner, error) {
 	bin := filepath.Join(outDir, "gorelease")
 
@@ -72,11 +70,9 @@ func Build(ctx context.Context, toolDir, outDir string) (Runner, error) {
 	return Runner{Path: bin}, nil
 }
 
-// Run compares the module in dir against base, a version such as v0.3.0 or
-// BaseNone, with GOWORK=off so sibling modules resolve as a consumer sees
-// them. gorelease exiting non-zero sets Result.Failed rather than returning
-// an error; an error means gorelease couldn't run at all or timed out, which
-// wraps ErrTimeout.
+// Run compares the module in dir against base, a version such as v0.3.0 or BaseNone, with GOWORK=off so sibling modules
+// resolve as a consumer sees them. gorelease exiting non-zero sets Result.Failed rather than returning an error; an
+// error means gorelease couldn't run at all or timed out, which wraps ErrTimeout.
 func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 	timeout := r.Timeout
 
@@ -89,15 +85,13 @@ func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 
 	var output bytes.Buffer
 
-	// Path is the binary Build produced or the one --gorelease named.
 	cmd := exec.CommandContext(ctx, r.Path, "-base="+base) //nolint:gosec // The tool's own gorelease, not user input.
 	cmd.Dir = dir
 
 	cmd.Env = append(cmd.Environ(), "GOWORK=off")
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	// gorelease starts go commands of its own; don't wait on their pipes
-	// after it's killed.
+	// gorelease starts go commands of its own; don't wait on their pipes after it's killed.
 	cmd.WaitDelay = 10 * time.Second
 
 	err := cmd.Run()

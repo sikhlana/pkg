@@ -23,8 +23,7 @@ import (
 
 var errBuild = errors.New("building gorelease failed")
 
-// setup returns a repository with logger at 0.3.0 committed on main and
-// checked out on a feature branch.
+// setup returns a repository with logger at 0.3.0 committed on main and checked out on a feature branch.
 func setup(t *testing.T) fixture.Repo {
 	t.Helper()
 
@@ -36,8 +35,7 @@ func setup(t *testing.T) fixture.Repo {
 	return f
 }
 
-// run commits the working tree and checks the branch against main, without
-// the API comparison.
+// run commits the working tree and checks the branch against main, without the API comparison.
 func run(t *testing.T, f fixture.Repo) check.Report {
 	t.Helper()
 
@@ -253,8 +251,8 @@ func TestNewMajorVersionDirectoryAtTheWrongMajor(t *testing.T) {
 	}, messages(r))
 }
 
-// restored returns a repository where metrics was released at 0.5.0, then
-// removed from main, checked out on a feature branch that restores it at v.
+// restored returns a repository where metrics was released at 0.5.0, then removed from main, checked out on a feature
+// branch that restores it at v.
 func restored(t *testing.T, v string) fixture.Repo {
 	t.Helper()
 
@@ -329,9 +327,8 @@ func TestEveryModuleThatCantBeCheckedIsReported(t *testing.T) {
 	assert.Equal(t, int64(1), builds.Load(), "gorelease is built once, whichever module needs it first")
 }
 
-// released returns a repository whose go command fetches fixture modules
-// locally, with logger released at v on main, checked out on a feature
-// branch.
+// released returns a repository whose go command fetches fixture modules locally, with logger released at v on main,
+// checked out on a feature branch.
 func released(t *testing.T, v string) fixture.Repo {
 	t.Helper()
 
@@ -345,8 +342,7 @@ func released(t *testing.T, v string) fixture.Repo {
 	return f
 }
 
-// runAPI commits the working tree and checks the branch against main with
-// the API comparison.
+// runAPI commits the working tree and checks the branch against main with the API comparison.
 func runAPI(t *testing.T, f fixture.Repo, runner gorelease.Runner) check.Report {
 	t.Helper()
 

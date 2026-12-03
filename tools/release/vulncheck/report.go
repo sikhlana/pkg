@@ -17,8 +17,8 @@ const markerPrefix = "<!-- govulncheck-findings:"
 // leaves room to spare.
 const MaxBody = 60000
 
-// maxMarkerList is the longest list of findings the marker holds, in bytes. A longer one is replaced by its digest,
-// so the marker always leaves room in MaxBody for the report.
+// maxMarkerList is the longest list of findings the marker holds, in bytes. A longer one is replaced by its digest, so
+// the marker always leaves room in MaxBody for the report.
 const maxMarkerList = 20000
 
 // digestPrefix starts a marker entry that stands for a list of findings too long to hold.
@@ -26,9 +26,9 @@ const digestPrefix = "sha256:"
 
 var marker = regexp.MustCompile(`<!-- govulncheck-findings:([^>]*)-->`)
 
-// Markdown renders results as the report the job summary and the issue body
-// show: the modules scanned, a table of advisories per affected module, and
-// a hidden marker holding the findings, as Findings returns them, which ParseMarker reads back.
+// Markdown renders results as the report the job summary and the issue body show: the modules scanned, a table of
+// advisories per affected module, and a hidden marker holding the findings, as Findings returns them, which ParseMarker
+// reads back.
 func Markdown(results []Result) string {
 	var b strings.Builder
 
@@ -123,7 +123,7 @@ func Body(results []Result, runURL string) string {
 	fmt.Fprintf(&b, "## Vulnerabilities\n\n%d reachable %s. The full report is too long for an issue; see the step "+
 		"summary %s.\n\n", len(ids), plural(len(ids), "vulnerability", "vulnerabilities"), inRun(runURL))
 
-	// Room for the marker and the line that says the list was cut short.
+	// cut ends a list that didn't fit.
 	const cut = "- …\n"
 
 	for _, r := range results {
@@ -159,10 +159,9 @@ func markerLine(entries []string) string {
 	return markerPrefix + " " + strings.Join(entries, ",") + " -->\n"
 }
 
-// ParseMarker returns the sorted entries in the marker Markdown wrote into
-// body, as MarkerEntries returns them, and false when body has no marker. The marker is the body's last
-// line, so ParseMarker reads the last one, ignoring any older report or note
-// pasted above it.
+// ParseMarker returns the sorted entries in the marker Markdown wrote into body, as MarkerEntries returns them, and
+// false when body has no marker. The marker is the body's last line, so ParseMarker reads the last one, ignoring any
+// older report or note pasted above it.
 func ParseMarker(body string) ([]string, bool) {
 	matches := marker.FindAllStringSubmatch(body, -1)
 

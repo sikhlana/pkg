@@ -1,5 +1,4 @@
-// Package fixture builds temporary git repositories laid out like this one,
-// for the release tool's tests.
+// Package fixture builds temporary git repositories laid out like this one, for the release tool's tests.
 package fixture
 
 import (
@@ -22,9 +21,8 @@ const ModulePrefix = "github.com/release-fixture/pkg"
 // GoVersion is the fixture's .go-version.
 const GoVersion = "1.27"
 
-// Repo is a temporary git repository with a .go-version, a go.work and the
-// release tool's go.mod (which names the repository's module path), on
-// branch main.
+// Repo is a temporary git repository with a .go-version, a go.work and the release tool's go.mod (which names the
+// repository's module path), on branch main.
 type Repo struct {
 	// Root is the repository's directory, with symlinks resolved.
 	Root string
@@ -34,9 +32,8 @@ type Repo struct {
 	gitconfig string
 }
 
-// New creates a Repo with one commit. It points git at a fresh global config
-// for the rest of the test, so the user's settings (signing, hooks, default
-// branch) can't leak in; tests using it can't run in parallel.
+// New creates a Repo with one commit. It points git at a fresh global config for the rest of the test, so the user's
+// settings (signing, hooks, default branch) can't leak in; tests using it can't run in parallel.
 func New(t testing.TB) Repo {
 	t.Helper()
 
@@ -97,9 +94,8 @@ func (r Repo) Remove(name string) {
 	require.NoError(r.t, r.dir.RemoveAll(filepath.FromSlash(name)))
 }
 
-// AddModule creates a library module in dir with a go.mod for
-// ModulePrefix/dir, a README.md, a Go file exporting Hello, and a VERSION
-// holding version unless version is empty, and registers it in go.work.
+// AddModule creates a library module in dir with a go.mod for ModulePrefix/dir, a README.md, a Go file exporting Hello,
+// and a VERSION holding version unless version is empty, and registers it in go.work.
 func (r Repo) AddModule(dir, version string) {
 	r.t.Helper()
 
@@ -164,9 +160,8 @@ func (r Repo) Tag(name string) {
 	r.Git("tag", name)
 }
 
-// ServeModules lets the go command fetch fixture modules straight from this
-// repository's tags, isolated from the user's go env, proxy and module
-// cache, for the rest of the test.
+// ServeModules lets the go command fetch fixture modules straight from this repository's tags, isolated from the user's
+// go env, proxy and module cache, for the rest of the test.
 func (r Repo) ServeModules() {
 	r.t.Helper()
 

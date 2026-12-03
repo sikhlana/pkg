@@ -82,8 +82,8 @@ func newVulncheckCommand() *cobra.Command {
 	return cmd
 }
 
-// newTracker returns the GitHub tracker, failing without a token, so a run
-// missing one stops before scanning rather than after.
+// newTracker returns the GitHub tracker, failing without a token, so a run missing one stops before scanning rather
+// than after.
 func newTracker() (vulncheck.Tracker, error) {
 	token := os.Getenv("GITHUB_TOKEN")
 

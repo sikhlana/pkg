@@ -14,11 +14,9 @@ const (
 	ReadmeFile  = "README.md"
 )
 
-// Module is a library module: a go.work entry outside ToolsDir with a
-// go.mod.
+// Module is a library module: a go.work entry outside ToolsDir with a go.mod.
 type Module struct {
-	// Dir is the module's slash-separated directory relative to the
-	// repository root, such as http/server.
+	// Dir is the module's slash-separated directory relative to the repository root, such as http/server.
 	Dir string
 	// Path is the module path declared in go.mod.
 	Path string
@@ -32,9 +30,8 @@ type Module struct {
 	HasReadme bool
 }
 
-// Tag returns the module's tag for v, such as http/server/v0.2.0. v may
-// carry a v prefix or not. A module in a major version directory drops it,
-// as the go command expects: logger/v2 at 2.1.0 is tagged logger/v2.1.0.
+// Tag returns the module's tag for v, such as http/server/v0.2.0. v may carry a v prefix or not. A module in a major
+// version directory drops it, as the go command expects: logger/v2 at 2.1.0 is tagged logger/v2.1.0.
 func (m Module) Tag(v string) string {
 	v = "v" + strings.TrimPrefix(v, "v")
 
@@ -45,8 +42,8 @@ func (m Module) Tag(v string) string {
 	return v
 }
 
-// TagPrefix returns the directory the module's tags start with: Dir, minus
-// a trailing major version directory matching the module path's /vN.
+// TagPrefix returns the directory the module's tags start with: Dir, minus a trailing major version directory matching
+// the module path's /vN.
 func (m Module) TagPrefix() string {
 	major := m.PathMajor()
 
@@ -64,8 +61,8 @@ func (m Module) TagPrefix() string {
 	return m.Dir
 }
 
-// PathMajor returns the module path's major version suffix, such as /v2,
-// or "" for a v0 or v1 module path or an invalid one.
+// PathMajor returns the module path's major version suffix, such as /v2, or "" for a v0 or v1 module path or an invalid
+// one.
 func (m Module) PathMajor() string {
 	_, major, ok := module.SplitPathVersion(m.Path)
 
@@ -76,9 +73,8 @@ func (m Module) PathMajor() string {
 	return major
 }
 
-// Owns reports whether v, such as v2.1.0, is a version of this module: its
-// major must match the module path, so logger owns v0 and v1 and logger/v2
-// owns v2, though both share the tag prefix logger.
+// Owns reports whether v, such as v2.1.0, is a version of this module: its major must match the module path, so logger
+// owns v0 and v1 and logger/v2 owns v2, though both share the tag prefix logger.
 func (m Module) Owns(v string) bool {
 	return module.CheckPathMajor(v, m.PathMajor()) == nil
 }
@@ -96,8 +92,7 @@ func (m Module) Releases(versions []string) []string {
 	return owned
 }
 
-// FirstVersion returns the version a new module starts at: v0.1.0, or
-// vN.0.0 for a module path ending in /vN.
+// FirstVersion returns the version a new module starts at: v0.1.0, or vN.0.0 for a module path ending in /vN.
 func (m Module) FirstVersion() string {
 	if major := module.PathMajorPrefix(m.PathMajor()); major != "" {
 		return major + ".0.0"
@@ -106,8 +101,7 @@ func (m Module) FirstVersion() string {
 	return "v0.1.0"
 }
 
-// File returns the slash-separated path, relative to the repository root, of
-// the named file in the module.
+// File returns the slash-separated path, relative to the repository root, of the named file in the module.
 func (m Module) File(name string) string {
 	return path.Join(m.Dir, name)
 }

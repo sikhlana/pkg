@@ -16,29 +16,22 @@ const (
 	StatusReleased Status = "already released"
 	// StatusCreated means Run created the release.
 	StatusCreated Status = "created"
-	// StatusFailed means Run couldn't create the release; Outcome.Err says
-	// why.
+	// StatusFailed means Run couldn't create the release; Outcome.Err says why.
 	StatusFailed Status = "failed"
 )
 
 // Outcome is what Run did for one library module.
 type Outcome struct {
-	// Dir is the module's directory.
 	Dir string
-	// Tag is the tag for the module's VERSION, empty when VERSION is
-	// invalid.
-	Tag string
-	// Status is what happened.
+	// Tag is the tag for the module's VERSION, empty when VERSION is invalid.
+	Tag    string
 	Status Status
 	// Err is why the release failed, for StatusFailed.
 	Err error
-	// Skipped lists versions, such as v0.4.0, that VERSION held after the
-	// previous release but that were never released, because a publish
-	// failed and a later merge bumped VERSION again, for StatusCreated.
-	// The new release includes their changes.
+	// Skipped lists versions VERSION held since the previous release that were never tagged, for StatusCreated. The new
+	// release includes their changes.
 	Skipped []string
-	// ProxyErr is why the module proxy announcement failed, for
-	// StatusCreated. It doesn't fail the release.
+	// ProxyErr is why the module proxy announcement failed, for StatusCreated. It doesn't fail the release.
 	ProxyErr error
 }
 
@@ -77,8 +70,7 @@ func Markdown(outcomes []Outcome) string {
 	return b.String()
 }
 
-// SkippedWarning explains o's skipped versions, or returns "" when there are
-// none.
+// SkippedWarning explains o's skipped versions, or returns "" when there are none.
 func (o Outcome) SkippedWarning() string {
 	if len(o.Skipped) == 0 {
 		return ""

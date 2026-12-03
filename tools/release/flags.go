@@ -8,9 +8,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// jobsFlag adds --jobs to cmd, defaulting to GOMAXPROCS, and returns where
-// its value lands. A value below 1 fails as the flag is parsed, before cmd
-// does any work.
+// jobsFlag adds --jobs to cmd, defaulting to GOMAXPROCS, and returns where its value lands. A value below 1 fails as
+// the flag is parsed, before cmd does any work.
 func jobsFlag(cmd *cobra.Command, usage string) *int {
 	n := runtime.GOMAXPROCS(0)
 	cmd.Flags().Var(jobsValue{n: &n}, "jobs", usage)

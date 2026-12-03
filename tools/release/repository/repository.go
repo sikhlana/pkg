@@ -10,8 +10,8 @@ import (
 // ErrInvalid reports a repository name that isn't owner/name.
 var ErrInvalid = errors.New("invalid repository")
 
-// Parse splits a repository name given as owner/name, as in GITHUB_REPOSITORY, failing with ErrInvalid when either
-// part is empty or the name has another slash.
+// Parse splits a repository name given as owner/name, as in GITHUB_REPOSITORY, failing with ErrInvalid when either part
+// is empty or the name has another slash.
 func Parse(s string) (string, string, error) {
 	owner, name, ok := strings.Cut(s, "/")
 

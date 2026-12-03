@@ -18,29 +18,24 @@ type Advisory struct {
 	Summary string
 	// URL is the advisory's page on pkg.go.dev.
 	URL string
-	// Dependency is the vulnerable module's path, or stdlib for the standard
-	// library.
+	// Dependency is the vulnerable module's path, or stdlib for the standard library.
 	Dependency string
 	// Version is the version of Dependency the module builds with.
 	Version string
-	// Fixed is the lowest version of Dependency with the fix, or empty when
-	// there's none yet.
+	// Fixed is the lowest version of Dependency with the fix, or empty when there's none yet.
 	Fixed string
 }
 
 // Result is one module's scan.
 type Result struct {
-	// Dir is the module's slash-separated directory relative to the
-	// repository root.
+	// Dir is the module's slash-separated directory relative to the repository root.
 	Dir string
-	// Advisories are the reachable vulnerabilities, sorted by ID and then
-	// dependency.
+	// Advisories are the reachable vulnerabilities, sorted by ID and then dependency.
 	Advisories []Advisory
 }
 
-// The fields of govulncheck's -format json messages that Parse reads. The
-// stream holds other messages (config, progress, SBOM), which decode as
-// empty.
+// The fields of govulncheck's -format json messages that Parse reads. The stream holds other messages (config,
+// progress, SBOM), which decode as empty.
 type (
 	message struct {
 		OSV     *osv     `json:"osv"`
@@ -68,11 +63,9 @@ type (
 	}
 )
 
-// Parse reads govulncheck's -format json stream and returns the advisories
-// reachable from the scanned module's code: those with a finding whose trace
-// starts at a vulnerable function, which is what govulncheck's text output
-// reports as affecting the code. Findings that stop at a required module or
-// an imported package are dropped.
+// Parse reads govulncheck's -format json stream and returns the advisories reachable from the scanned module's code:
+// those with a finding whose trace starts at a vulnerable function, which is what govulncheck's text output reports as
+// affecting the code. Findings that stop at a required module or an imported package are dropped.
 func Parse(r io.Reader) ([]Advisory, error) {
 	osvs := map[string]osv{}
 
@@ -133,8 +126,8 @@ func Parse(r io.Reader) ([]Advisory, error) {
 const fixSuffix = "+fix"
 
 // Findings returns every module's advisories in results as dir:ID pairs, such as kernel:GO-2026-1234, sorted, each
-// once, with +fix appended when the advisory has a fixed version (kernel:GO-2026-1234+fix), so a fix landing counts
-// as a change. An advisory reachable from two modules is two findings.
+// once, with +fix appended when the advisory has a fixed version (kernel:GO-2026-1234+fix), so a fix landing counts as
+// a change. An advisory reachable from two modules is two findings.
 func Findings(results []Result) []string {
 	fixed := make(map[string]bool)
 

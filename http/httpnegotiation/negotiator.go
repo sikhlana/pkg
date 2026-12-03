@@ -29,8 +29,8 @@ type offer struct {
 }
 
 // NewNegotiator returns a Negotiator with the built-in codecs and the given ones, leaving out a nil codec, a nil
-// pointer behind one, or one claiming no media type. It fails with ErrDuplicateMediaType, naming the media type, when two codecs claim the same
-// one, application/json included.
+// pointer behind one, or one claiming no media type. It fails with ErrDuplicateMediaType, naming the media type, when
+// two codecs claim the same one, application/json included.
 func NewNegotiator(codecs ...Codec) (*Negotiator, error) {
 	n := &Negotiator{byType: map[string]Codec{}}
 

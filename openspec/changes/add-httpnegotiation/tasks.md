@@ -41,6 +41,7 @@ Two tiers (design Decision 9). Groups 1 to 6 are pull request 1, `http/httpnegot
 
 - [x] 6.1 In `http/httpnegotiation`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
 - [x] 6.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 6.1 and 6.2 until it passes. Done when every module passes.
+- [x] 6.3 Review fixes: drop the unreachable `reflect.Interface` case from `isNil` in `codec.go`, and rewrap `NewNegotiator`'s godoc at 120 columns. Done when 6.1 and 6.2 pass again.
 
 ## 7. httprouter
 

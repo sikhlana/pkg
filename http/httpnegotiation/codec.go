@@ -33,7 +33,7 @@ func isNil(c Codec) bool {
 	rv := reflect.ValueOf(c)
 
 	switch rv.Kind() { //nolint:exhaustive // Only kinds that can be nil are checked; the rest never are.
-	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan, reflect.Interface:
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
 		return rv.IsNil()
 	default:
 		return false

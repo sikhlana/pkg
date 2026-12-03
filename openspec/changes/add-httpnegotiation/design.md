@@ -113,6 +113,7 @@ httpnegotiation publishes first, on its own pull request. httprouter (0.3.0 to 0
 - [The text binder turns some 415s into successful binds] → only for targets that opted in with a `body` field; every other `text/*` body, `text/xml` included, binds through Echo as before.
 - [The claimed branch doesn't copy Echo's leniency for a map target whose path or query values its map can't hold, which Echo skips for non-form bodies] → a map target with an unsupported value type on a route with path values is not a realistic handler; noted, not acted on.
 - [Once an app lists `protobuf.Module`, a protobuf message body sent without a `Content-Type` goes out as protobuf to every server, a third-party JSON-only API included] → unlikely, since such APIs don't take generated messages; the README says so, and a caller-set `Content-Type` wins. No behaviour change.
+- [Each negotiated response allocates] → the `charset=utf-8` parameters map on JSON's offer escapes to the heap, beside the response buffer and the per-range maps contenttype allocates parsing `Accept`. Hoisting it would need a package-level map or dropping the zero-Negotiator fallback; noted, not acted on.
 - [Response encoding buffers the whole body] → one buffer per negotiated response. Streaming handlers keep writing to `c.Response()` directly, as today.
 
 ## Migration Plan
@@ -151,3 +152,9 @@ Pull request 1 (`http/httpnegotiation`), recorded as it was built; groups 7 to 9
 9. A codec claiming no media type is left out like a nil one.
 10. `+json` types such as `application/problem+json` aren't claimed by JSON, matching Echo, which matches media types exactly. Tests cover the standard content types on both sides: binding (JSON with and without charset or case, `text/*`, XML, urlencoded, multipart, octet-stream, `+json`, protobuf and an image type) and `Accept`.
 11. `docs/http.md`'s negotiation section links to this change in `openspec/changes/`; fix the link to the archive path when archiving.
+
+Review fixes at e6949d2 (task 6.3):
+
+12. `isNil` listed `reflect.Interface`, a kind `reflect.ValueOf` never returns for an interface's dynamic value; dropped, so the list matches the constitution's nil pointer, func, map, slice or channel.
+13. `NewNegotiator`'s godoc had a 144-column line; rewrapped at 120, wording unchanged.
+14. The per-response allocation of JSON's offer parameters is recorded under Risks, not changed.

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -349,4 +350,67 @@ func TestDecoratorRoundTripWorksOutsideChain(t *testing.T) {
 	assert.Equal(t, int32(3), calls.Load(), "wraps on every call")
 	assert.Equal(t, int32(3), requests.Load())
 	assert.Equal(t, []string{"transport", "transport", "transport"}, tr.all())
+}
+
+// passThrough is a round tripper a Decorator returns, passing requests and CloseIdleConnections on to next, as
+// ecosystem wrappers such as otelhttp's do.
+type passThrough struct {
+	next http.RoundTripper
+}
+
+func (p passThrough) RoundTrip(r *http.Request) (*http.Response, error) {
+	return p.next.RoundTrip(r)
+}
+
+func (p passThrough) CloseIdleConnections() {
+	if c, ok := p.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
+// reusesConnection sends a request to rawURL with c and reports whether it reused a connection.
+func reusesConnection(t *testing.T, c *http.Client, rawURL string) bool {
+	t.Helper()
+
+	var reused atomic.Bool
+
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) }}
+	require.NoError(t, fetch(httptrace.WithClientTrace(t.Context(), trace), c, rawURL))
+
+	return reused.Load()
+}
+
+func TestChainPassesCloseIdleConnectionsOn(t *testing.T) {
+	t.Parallel()
+
+	srv := server(t, ok)
+	c := build(t, httpclient.Config{}, nil)
+	c.Transport = httpclient.Chain(c.Transport,
+		httpclient.MiddlewareFunc(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+			return next.RoundTrip(r)
+		}),
+		httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper { return passThrough{next: next} }),
+	)
+
+	_, implements := c.Transport.(interface{ CloseIdleConnections() })
+	require.True(t, implements)
+
+	assert.False(t, reusesConnection(t, c, srv.URL), "the first request dials")
+	assert.True(t, reusesConnection(t, c, srv.URL), "an idle connection is reused")
+
+	c.CloseIdleConnections()
+
+	assert.False(t, reusesConnection(t, c, srv.URL), "closed idle connections aren't reused")
+}
+
+func TestChainCloseIdleConnectionsWithoutACloser(t *testing.T) {
+	t.Parallel()
+
+	tr := &trail{}
+	c := &http.Client{Transport: httpclient.Chain(tr.transport(), step{tr, "step"})}
+
+	c.CloseIdleConnections()
+
+	send(t, c.Transport)
+	assert.Equal(t, []string{"step", "transport"}, tr.all())
 }

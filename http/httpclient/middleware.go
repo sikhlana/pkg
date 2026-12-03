@@ -105,6 +105,14 @@ func (l *link) RoundTrip(r *http.Request) (*http.Response, error) {
 	return l.middleware.RoundTrip(r, l.next)
 }
 
+// CloseIdleConnections closes the idle connections of the rest of the chain, when it can, so http.Client's
+// CloseIdleConnections still reaches the transport through middleware.
+func (l *link) CloseIdleConnections() {
+	if c, ok := l.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
 // unwrap returns the Middleware Ordered was given, or m itself.
 func unwrap(m Middleware) Middleware {
 	if o, ok := m.(ordered); ok {
@@ -130,7 +138,7 @@ func isNil(v any) bool {
 	rv := reflect.ValueOf(v)
 
 	switch rv.Kind() { //nolint:exhaustive // Only kinds that can be nil are checked; the rest never are.
-	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan, reflect.Interface:
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
 		return rv.IsNil()
 	default:
 		return false

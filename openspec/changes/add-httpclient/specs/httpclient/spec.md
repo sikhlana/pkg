@@ -6,7 +6,7 @@ Calls HTTP for an fx app: named net/http clients declared once, built only where
 
 ### Requirement: Timeout defaults and validation
 
-A client's config SHALL take an overall timeout and dial, keep-alive, TLS handshake, response header and idle connection timeouts. The overall, dial, keep-alive, TLS handshake and idle connection timeouts SHALL fall back to 30s, 30s, 30s, 10s and 90s when zero; a zero response header timeout SHALL leave that phase bounded only by the overall timeout. A negative timeout SHALL make the config invalid with an error matching an exported sentinel that names the field.
+A client's config SHALL take an overall timeout and dial, keep-alive, TLS handshake, response header and idle connection timeouts. The overall, dial, keep-alive, TLS handshake and idle connection timeouts SHALL fall back to 30s, 30s, 30s, 10s and 90s when zero; a zero response header timeout SHALL leave that phase bounded only by the overall timeout. A negative timeout SHALL make the config invalid, naming the field. Every problem with a config SHALL be reported together: a negative timeout or limit SHALL NOT hide another, or the TLS section's.
 
 #### Scenario: Zero timeouts use the defaults
 - **WHEN** a client is built from an empty config
@@ -14,7 +14,11 @@ A client's config SHALL take an overall timeout and dial, keep-alive, TLS handsh
 
 #### Scenario: A negative timeout
 - **WHEN** a config sets `dial_timeout` to `-1s`
-- **THEN** validating it fails with an error matching the negative-timeout sentinel, naming `dial_timeout`
+- **THEN** validating it fails, naming `dial_timeout`
+
+#### Scenario: Every problem at once
+- **WHEN** a config sets `timeout` to `-1s`, `max_idle_conns` to `-1`, and enables TLS with a cert but no key
+- **THEN** validating it fails naming `timeout`, `max_idle_conns` and `tls` together
 
 #### Scenario: Loaded through configloader
 - **WHEN** an app loads a client config whose `timeout` is `-5s`

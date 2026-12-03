@@ -20,7 +20,7 @@ One Config per client. configloader validates it when it loads it; the Provider 
 | tls | tlsconfig.ClientConfig | Sets the client's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
 | proxy | ProxyConfig | Chooses the proxy requests go through. See below. |
 
-A negative timeout fails validation with ErrNegativeTimeout under its key, and a negative limit fails under its own.
+A negative timeout or limit fails validation under its own key. Every problem is reported at once: a failing timeout or limit never hides the tls section's.
 
 **The timeout can't be turned off.** Zero means 30s, so every exchange is bounded. A caller that streams a long download sets a larger timeout, or a deadline on the request's context, which bounds the exchange too.
 
@@ -41,7 +41,7 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 
 **Credentials stay out of errors and records.** Neither ever contains the URL; records name the file's path.
 
-**TLS to an https proxy.** With the tls section enabled and a CA set, an https proxy's certificate is verified against that CA too, not the system roots, so a public-certificate proxy in front of a private-CA backend fails its handshake.
+**TLS to an https proxy.** An https proxy is dialled with the tls section's settings. With a CA set, the proxy's certificate is verified against that CA too, not the system roots, so a public-certificate proxy in front of a private-CA backend fails its handshake. With server_name set, the proxy is verified under that name rather than its own host, and is offered the client key pair, since net/http names the proxy only when server_name is empty. Neither is checked at build: a file-backed url can rotate to https afterwards.
 
 ## Exported Members
 
@@ -59,8 +59,7 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | ProviderParams | NewProvider's input: an optional Logger. |
 | ProviderParams.Logger | Receives the clients' records: tlsconfig's and the proxy URL's, as they load and rotate. Nil discards them. |
 | NewProvider | Returns a Provider whose clients log through ProviderParams.Logger. |
-| Config | A client's operator settings. |
-| Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. The pool limits are checked by their validate tags. |
+| Config | A client's operator settings. Its timeouts and limits are checked by validate tags and its tls section by its own Validate, so every problem is reported together. |
 | ProxyConfig | The proxy section: URL and NoProxy, the url and no_proxy keys above. |
 | DefaultTimeout | 30s, used when timeout is zero. |
 | DefaultDialTimeout | 30s, used when dial_timeout is zero. |
@@ -74,8 +73,7 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | Decorator | Adapts a func(http.RoundTripper) http.RoundTripper, the ecosystem's usual shape, to a Middleware. Chain calls it once, with the rest of the chain after it, so its setup runs when the chain is built rather than per request. |
 | Decorator.RoundTrip | Wraps next and sends the request through the result, calling the function on every request. Correct but slow; Chain never calls it. |
 | Ordered | Returns a Middleware at a given order, replacing any order it declares. |
-| Chain | Wraps a round tripper in middleware, lowest order outermost, keeping the given order for ties, and calls each Decorator once. For clients built without fx. Leaves out a nil Middleware, a nil pointer, func, map, slice or channel behind one, and either wrapped by Ordered. |
-| ErrNegativeTimeout | A negative timeout. Carried under the timeout's key. |
+| Chain | Wraps a round tripper in middleware, lowest order outermost, keeping the given order for ties, and calls each Decorator once. Passes CloseIdleConnections on to the transport, through any Decorator result that passes it on too. For clients built without fx. Leaves out a nil Middleware, a nil pointer, func, map, slice or channel behind one, and either wrapped by Ordered. |
 | ErrInvalidProxyURL | A proxy URL that doesn't parse, has a scheme other than http, https or socks5, or has no host. Never carries the URL. |
 | ErrInvalidName | A ProvideClient or ProvideMiddleware name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 | ErrUnknownClient | A ProvideMiddleware naming no provided client. Carries the name. |

@@ -535,3 +535,31 @@ func TestProviderSkipsANilOption(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, c)
 }
+
+func TestProviderBuildsWhenDefaultTransportIsReplaced(t *testing.T) {
+	original := http.DefaultTransport
+
+	t.Cleanup(func() { http.DefaultTransport = original }) //nolint:reassign // restores the swap below
+
+	//nolint:reassign // stands in for a mocking library replacing it
+	http.DefaultTransport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("mocked")
+	})
+
+	srv := server(t, ok)
+	c := build(t, httpclient.Config{}, nil)
+
+	transport, isTransport := c.Transport.(*http.Transport)
+	require.True(t, isTransport)
+
+	assert.True(t, transport.ForceAttemptHTTP2)
+	assert.Equal(t, 100, transport.MaxIdleConns)
+	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)
+	assert.Equal(t, 10*time.Second, transport.TLSHandshakeTimeout)
+	assert.Equal(t, time.Second, transport.ExpectContinueTimeout)
+
+	status, body := get(t, c, srv.URL)
+
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "ok", body)
+}

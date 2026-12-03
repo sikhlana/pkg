@@ -74,6 +74,15 @@ The module is new, so it starts at 0.1.0 with no bump task. No sibling module ch
 - [x] 6.1 In `http/httpclient`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
 - [x] 6.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 6.1 and 6.2 until it passes. Done when every module passes.
 
+## 7. Review fixes
+
+- [x] 7.1 Move the negative-timeout checks to `gte=0` tags and drop `Config.Validate` and `ErrNegativeTimeout`, so a failing tag never hides another problem or the TLS section's; update Decision 7, the spec and the README. Done when `TestConfigReportsEveryProblemAtOnce` passes, comparing the joined keys exactly.
+- [x] 7.2 Pass `CloseIdleConnections` on from a chain's links. Done when `TestChainPassesCloseIdleConnectionsOn` passes.
+- [x] 7.3 Fall back to a transport with net/http's default settings when `http.DefaultTransport` isn't an `*http.Transport`; note it in Decision 4. Done when `TestProviderBuildsWhenDefaultTransportIsReplaced` passes.
+- [x] 7.4 Document that `tls.server_name` names an https proxy too, in `ProxyConfig.URL`'s godoc, the README and Decision 5.
+- [x] 7.5 Drop the dead `reflect.Interface` case from `isNil`.
+- [x] 7.6 Re-run 6.1 and 6.2, and record the fixes in design.md's Review fixes section.
+
 ## Workflow follow-up
 
 - At archive, record in design.md what actually happened, and roll Decisions 2, 5 and 6 into a clients section of `docs/http.md`.

@@ -81,37 +81,31 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "negative timeout",
 			cfg:  httpclient.Config{Timeout: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "timeout",
 		},
 		{
 			name: "negative dial_timeout",
 			cfg:  httpclient.Config{DialTimeout: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "dial_timeout",
 		},
 		{
 			name: "negative keep_alive",
 			cfg:  httpclient.Config{KeepAlive: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "keep_alive",
 		},
 		{
 			name: "negative tls_handshake_timeout",
 			cfg:  httpclient.Config{TLSHandshakeTimeout: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "tls_handshake_timeout",
 		},
 		{
 			name: "negative response_header_timeout",
 			cfg:  httpclient.Config{ResponseHeaderTimeout: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "response_header_timeout",
 		},
 		{
 			name: "negative idle_conn_timeout",
 			cfg:  httpclient.Config{IdleConnTimeout: -time.Second},
-			want: httpclient.ErrNegativeTimeout,
 			key:  "idle_conn_timeout",
 		},
 		{name: "negative max_idle_conns", cfg: httpclient.Config{MaxIdleConns: -1}, key: "max_idle_conns"},
@@ -156,14 +150,44 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-func TestConfigValidateReportsEveryNegativeTimeout(t *testing.T) {
+// keys returns the config key of every *configvalidator.Error joined in err.
+func keys(t *testing.T, err error) []string {
+	t.Helper()
+
+	errs, found := errors.AsType[configvalidator.Errors](err)
+	require.True(t, found)
+
+	var got []string
+
+	for _, e := range errs {
+		violation, isViolation := errors.AsType[*configvalidator.Error](e)
+		require.True(t, isViolation)
+
+		got = append(got, violation.Key)
+	}
+
+	return got
+}
+
+func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
-	err := httpclient.Config{Timeout: -time.Second, IdleConnTimeout: -time.Second}.Validate()
+	cfg := httpclient.Config{
+		Timeout:         -time.Second,
+		IdleConnTimeout: -time.Second,
+		MaxIdleConns:    -1,
+		TLS:             tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")},
+	}
 
-	require.ErrorIs(t, err, httpclient.ErrNegativeTimeout)
-	assert.Contains(t, err.Error(), "timeout")
-	assert.Contains(t, err.Error(), "idle_conn_timeout")
+	err := configvalidator.Validate(&cfg)
+
+	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
+	assert.ElementsMatch(t, []string{"timeout", "idle_conn_timeout", "max_idle_conns", "tls"}, keys(t, err))
+
+	_, err = httpclient.NewProvider(httpclient.ProviderParams{})(cfg)
+
+	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
+	assert.ElementsMatch(t, []string{"timeout", "idle_conn_timeout", "max_idle_conns", "tls"}, keys(t, err))
 }
 
 func TestConfigInvalidFailsTheBuild(t *testing.T) {
@@ -225,7 +249,6 @@ func TestConfigLoadFails(t *testing.T) {
 			name:     "negative timeout",
 			contents: "client:\n  timeout: -5s\n",
 			key:      "client.timeout",
-			want:     httpclient.ErrNegativeTimeout,
 		},
 		{name: "negative max_idle_conns", contents: "client:\n  max_idle_conns: -1\n", key: "client.max_idle_conns"},
 		{

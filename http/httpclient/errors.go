@@ -3,9 +3,6 @@ package httpclient
 import "errors"
 
 var (
-	// ErrNegativeTimeout reports a negative timeout. The error carries the timeout's key.
-	ErrNegativeTimeout = errors.New("timeout must not be negative")
-
 	// ErrInvalidProxyURL fails a client's build, and is logged for a rotated file, when the proxy URL doesn't parse,
 	// has a scheme other than http, https or socks5, or has no host. The error never contains the URL, since it may
 	// carry credentials.

@@ -50,6 +50,8 @@ Alternative: a Spec struct for room to grow. Rejected as speculative; the module
 
 `http.DefaultTransport.(*http.Transport).Clone()` keeps `ForceAttemptHTTP2`, which net/http needs to offer HTTP/2 on a Transport with a custom `TLSClientConfig` or dialer; a Transport built from scratch silently drops to HTTP/1.1. Config is applied over the clone: a `net.Dialer` with the dial and keep-alive timeouts, the handshake, response header and idle timeouts, the pool limits where non-zero, `TLSClientConfig` from tlsconfig when enabled, and `Proxy` always replaced (Decision 5), so the clone's `ProxyFromEnvironment` never survives.
 
+The assertion is comma-ok: when something has replaced `http.DefaultTransport` with another round tripper, as httpmock and similar libraries do, the Provider builds a `*http.Transport` carrying net/http's default settings instead (`ForceAttemptHTTP2`, `MaxIdleConns` 100, the idle and handshake timeouts, a 1s `ExpectContinueTimeout`) rather than panicking.
+
 Checked: net/http clones `TLSClientConfig` for each dial and fills in `ServerName` from the host. tlsconfig's warning to set `Time` on its configuration rather than a copy doesn't bite here, because its verification and certificate hooks are closures over shared state, which every clone carries.
 
 ### 5. The proxy comes from config, through httpproxy and configvalue
@@ -60,7 +62,7 @@ New dependency, `golang.org/x/net/http/httpproxy`: its `Config{HTTPProxy, HTTPSP
 
 Rotation: the Provider opens `proxy.url` with `configvalue.Open`. Its parse function strips trailing `\r` and `\n` first, because the package-level `Open` hands parse the raw contents (the trimming `Value[string].Open` does lives in its unexported decoder) and a Kubernetes Secret file usually ends in a newline. It then parses the URL, requires scheme http, https or socks5 (the ones Transport supports) and a non-empty host, since `url.Parse` accepts `http://` and `not a url` without error, and returns the built proxy func; `no_proxy` is captured, joined with commas. `Transport.Proxy` calls `reloader.Get(r.Context())` per request, so a rotated file is picked up within one reload interval at no per-request cost, and a rotation that fails parse keeps the last good func, with configvalue's own once-only warning. An unset `proxy.url` sets `Proxy` to nil: direct.
 
-TLS to an https proxy: net/http dials an `https://` proxy with a clone of `TLSClientConfig`, `ServerName` set to the proxy's host. With the client's TLS section enabled and a CA set, that CA replaces the system roots for the proxy too, so a public-certificate proxy in front of a private-CA backend fails its handshake. Noted, not worked around: `ProxyConfig.URL`'s godoc says so.
+TLS to an https proxy: net/http dials an `https://` proxy with a clone of `TLSClientConfig`, `ServerName` set to the proxy's host. With the client's TLS section enabled and a CA set, that CA replaces the system roots for the proxy too, so a public-certificate proxy in front of a private-CA backend fails its handshake. Likewise, net/http's `addTLS` sets `ServerName` to the proxy's host only when it's empty, so with `tls.server_name` set the proxy is verified under the backend's name and is offered the client key pair. Both are noted, not worked around or rejected: a file-backed `proxy.url` can rotate to https after the build, so a build-time check couldn't be complete. `ProxyConfig.URL`'s godoc and the README say so.
 
 Credentials: `url.Parse` quotes its input in its errors, and that input may carry a password, so parse returns `ErrInvalidProxyURL` alone, never wrapping url's error or naming the text. configvalue's records name the file path, never contents, and the reloader isn't given a describer.
 
@@ -83,7 +85,7 @@ The overall `timeout` is `http.Client.Timeout`, 30s when zero, and can't be turn
 
 The pool limits keep net/http's meaning of zero: the clone's 100 idle in total, net/http's 2 idle per host, and no limit per host. 2 per host is low for a client that talks to one backend; Saif chose to keep net/http's default and make it operator-configurable rather than pick our own.
 
-Negative timeouts fail `Validate` with `ErrNegativeTimeout` under their key, as httpserver's do; negative limits fail their `gte=0` validate tags, as httpserver's port does. The TLS section's problems are reported under `tls` through `configvalidator.ValidateField`.
+Negative timeouts and limits fail `gte=0` validate tags under their key. Config has no `Validate` of its own: configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` checking timeouts and delegating to TLS would have hidden both behind a negative limit. Without one, the walk calls `tlsconfig.ClientConfig.Validate` on its own branch, under `tls`, whatever its siblings' tags say. This departs from httpserver, whose Config still has the hiding problem; there is no `ErrNegativeTimeout`.
 
 ### 8. One reload interval for every rotating file
 
@@ -99,6 +101,17 @@ A client owns no loop, so there's no runner, and the Provider takes no Lifecycle
 - [A stale proxy credential lingers on idle connections] → Those connections were authenticated already; they close after `idle_conn_timeout`, and the connection key stops new requests reusing them (Decision 5), pinned by a test.
 - [The overall timeout can't be turned off, so a long download needs a big timeout] → Deliberate, matching httpserver; a context deadline per request gives finer control.
 - [Cloning DefaultTransport inherits whatever net/http changes there] → That's the point: new protocol defaults (HTTP/2 tuning) arrive with Go releases. Every field Config names is set explicitly, so operator settings don't drift.
+
+## Review fixes
+
+From the review of c16fd85 against origin/main:
+
+1. **Every config problem reported at once.** configvalidator skips a Validator when a tag beneath it fails, so `Config.Validate` (negative timeouts, then TLS) was hidden by a negative pool limit. Timeouts now carry `gte=0` tags, `Config.Validate` and `ErrNegativeTimeout` are gone, and TLS is reported by `tlsconfig.ClientConfig.Validate` on its own branch (Decision 7). The spec's "Timeout defaults and validation" names the field rather than a sentinel and gains an "Every problem at once" scenario. Tested by `TestConfigReportsEveryProblemAtOnce`, which compares the joined keys exactly, through `configvalidator.Validate` and the Provider; it also replaces `TestConfigValidateReportsEveryNegativeTimeout`, whose substring check matched the sentinel text and couldn't fail.
+2. **CloseIdleConnections through middleware.** `http.Client.CloseIdleConnections` needs its transport to implement it, and a chain's `link` didn't, so it was a no-op once any middleware was present. `link` now passes it on to the rest of the chain when that implements it. Tested by `TestChainPassesCloseIdleConnectionsOn`, with a MiddlewareFunc and a Decorator in the chain.
+3. **A replaced http.DefaultTransport.** The forced type assertion panicked when a mocking library had replaced it; it's now comma-ok with a fallback (Decision 4). Tested by `TestProviderBuildsWhenDefaultTransportIsReplaced`, a non-parallel test that swaps the global and restores it.
+4. **server_name and https proxies.** Documented beside the CA caveat (Decision 5, `ProxyConfig.URL`, the README), not rejected.
+5. Folded into 1.
+6. **Dead reflect.Interface case** dropped from httpclient's `isNil`: `reflect.ValueOf` never returns that kind. httpserver's copy is pre-existing and left alone.
 
 ## Migration Plan
 

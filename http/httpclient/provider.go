@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"time"
 
 	"go.uber.org/fx"
 
@@ -64,11 +65,10 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// transport returns a clone of http.DefaultTransport with cfg applied over it. The clone keeps ForceAttemptHTTP2,
-// without which a custom dialer or TLS configuration drops to HTTP/1.1. Proxy is always replaced, so the clone's
+// transport returns baseTransport with cfg applied over it. Proxy is always replaced, so the clone's
 // http.ProxyFromEnvironment never survives.
 func transport(cfg Config, tlsConfig *tls.Config, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // net/http documents its type
+	t := baseTransport()
 
 	dialer := &net.Dialer{Timeout: cfg.dialTimeout(), KeepAlive: cfg.keepAlive()}
 
@@ -93,4 +93,21 @@ func transport(cfg Config, tlsConfig *tls.Config, proxy func(*http.Request) (*ur
 	}
 
 	return t
+}
+
+// baseTransport returns a clone of http.DefaultTransport, which keeps ForceAttemptHTTP2, without which a custom dialer
+// or TLS configuration drops to HTTP/1.1. When something has replaced http.DefaultTransport with another round tripper,
+// as HTTP mocking libraries do, it returns a transport with net/http's default settings instead.
+func baseTransport() *http.Transport {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t.Clone()
+	}
+
+	return &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       DefaultIdleConnTimeout,
+		TLSHandshakeTimeout:   DefaultTLSHandshakeTimeout,
+		ExpectContinueTimeout: time.Second,
+	}
 }

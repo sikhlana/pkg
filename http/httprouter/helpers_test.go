@@ -141,6 +141,13 @@ func mark(value string) echo.MiddlewareFunc {
 	}
 }
 
+// realIP is a route at /ip that answers with c.RealIP().
+func realIP() route {
+	return route{method: http.MethodGet, path: "/ip", h: func(c *echo.Context) error {
+		return c.String(http.StatusOK, c.RealIP())
+	}}
+}
+
 // plain returns a Config for a plaintext server on 127.0.0.1:0.
 func plain() httprouter.Config {
 	return httprouter.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}

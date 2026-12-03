@@ -10,6 +10,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/sikhlana/pkg/config/configvalidator"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
 // Handler mounts its routes on a router. Register gets a group of its own, with no prefix, so middleware it adds with
@@ -29,7 +30,8 @@ type Handler interface {
 // The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when
 // enabled, the body limit and the context timeout, in that order, before the route's own middleware and handler.
 // Middleware a caller adds with e.Use runs after all of them, just before the route's. Errors render as RFC 9457
-// problem details, and c.RealIP() is the remote address's host, trusting no forwarding header.
+// problem details, and c.RealIP() is clientip.FromRequest's answer: resolved through the trusted proxies of the
+// httpserver server serving the request, or the remote address's host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.
@@ -83,6 +85,7 @@ func NewProvider(p ProviderParams) Provider {
 		e := echo.NewWithConfig(echo.Config{
 			Logger:           logger,
 			HTTPErrorHandler: echo.ProblemDetailsHTTPErrorHandler(false),
+			IPExtractor:      clientip.FromRequest,
 			// echo.New allows a later route to replace an earlier one; this router rejects it instead, so which
 			// handler serves a route never depends on the order handlers register in.
 			Router:                       echo.NewRouter(echo.RouterConfig{}),

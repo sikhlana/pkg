@@ -64,22 +64,22 @@ No mocked interface changes, so there's no go generate task. Nothing is copied f
 
 ## 4. httprouter
 
-- [ ] 4.1 Wait until the httpserver release from group 3 is published. Then, on a branch off `origin/main` that includes it, raise `http/httprouter`'s go.mod requirement on `http/httpserver` to it. Done when `GOWORK=off go build ./...` passes in `http/httprouter`.
-- [ ] 4.2 In `provider.go`, set `e.IPExtractor = clientip.FromRequest` (design Decision 8), and update the Provider doc's `c.RealIP()` sentence. Done when the package builds.
-- [ ] 4.3 Tests in `provider_test.go` and `server_test.go`. httpserver's `HTTPServer` helper lives in its `export_test.go`, so httprouter's tests can't see it. Instead they hand the router the context httpserver's base context would carry, built from httpserver's exported API: `clientip.New(clientip.TrustedProxies{Cloudflare: true})`, then `clientip.NewContext` on the request, then the router's `ServeHTTP`. httpserver's own tests (3.4) prove a served request gets that context, so the two together cover the scenario.
+- [x] 4.1 Wait until the httpserver release from group 3 is published. Then, on a branch off `origin/main` that includes it, raise `http/httprouter`'s go.mod requirement on `http/httpserver` to it. Done when `GOWORK=off go build ./...` passes in `http/httprouter`.
+- [x] 4.2 In `provider.go`, set `e.IPExtractor = clientip.FromRequest` (design Decision 8), and update the Provider doc's `c.RealIP()` sentence. Done when the package builds.
+- [x] 4.3 Tests in `provider_test.go` and `server_test.go`. httpserver's `HTTPServer` helper lives in its `export_test.go`, so httprouter's tests can't see it. Instead they hand the router the context httpserver's base context would carry, built from httpserver's exported API: `clientip.New(clientip.TrustedProxies{Cloudflare: true})`, then `clientip.NewContext` on the request, then the router's `ServeHTTP`. httpserver's own tests (3.4) prove a served request gets that context, so the two together cover the scenario.
   - spec "A forged forwarding header" (kept), with a resolver that trusts nothing, attached through `clientip.NewContext`;
   - "A router served outside httpserver" (the existing net/http test server case, with no resolver on the context);
   - "Behind a trusted proxy", through the `clientip.NewContext` seam, with `RemoteAddr` `172.68.1.1:443` and `X-Forwarded-For: 6.6.6.6, 203.0.113.7`, expecting `c.RealIP()` to be `203.0.113.7`;
   - one fx smoke test through `ProvideServer` and `httpserver.ProvideRunner` on a real listener, with `loopback` trusted: `X-Forwarded-For: 203.0.113.7` reaches the handler as `c.RealIP()`. That proves the extractor is wired end to end.
 
   Done when `go test -run 'RealIP|ClientIP' -v ./...` passes and the new tests run.
-- [ ] 4.4 httprouter `README.md`: the `c.RealIP()` line says it follows the server's `trusted_proxies`, with a link to httpserver's section. Done when the README is updated.
-- [ ] 4.5 Bump `http/httprouter/VERSION` by a minor version (go.mod raises a sibling's minor). Done when `VERSION` reads 0.2.0.
-- [ ] 4.6 Verify httprouter with the constitution's chain, run from `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a re-run without `--fix` if files changed, `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
+- [x] 4.4 httprouter `README.md`: the `c.RealIP()` line says it follows the server's `trusted_proxies`, with a link to httpserver's section. Done when the README is updated.
+- [x] 4.5 Bump `http/httprouter/VERSION` by a minor version (go.mod raises a sibling's minor). Done when `VERSION` reads 0.2.0.
+- [x] 4.6 Verify httprouter with the constitution's chain, run from `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a re-run without `--fix` if files changed, `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
 
 ## 5. Across modules
 
-- [ ] 5.1 Run `go test -short ./...` in every module in `go.work` (`go list -m -f '{{.Dir}}' | while IFS= read -r mod; do (cd "$mod" && go test -short ./...); done`). If any module fails, fix it and re-run 3.8 and 4.6 until it passes. Done when every module passes.
+- [x] 5.1 Run `go test -short ./...` in every module in `go.work` (`go list -m -f '{{.Dir}}' | while IFS= read -r mod; do (cd "$mod" && go test -short ./...); done`). If any module fails, fix it and re-run 3.8 and 4.6 until it passes. Done when every module passes.
 
 ## Workflow follow-up
 

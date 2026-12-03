@@ -20,6 +20,7 @@ import (
 
 	"github.com/sikhlana/pkg/http/httprouter"
 	"github.com/sikhlana/pkg/http/httpserver"
+	"github.com/sikhlana/pkg/http/httpserver/clientip"
 	"github.com/sikhlana/pkg/kernelrun"
 )
 
@@ -50,6 +51,24 @@ func TestProvideServerServesThroughHTTPServer(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, resp.Status)
 	assert.Equal(t, "pong", resp.Body)
+}
+
+func TestProvideServerRealIPFollowsTrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	trusting := func() httprouter.Config {
+		cfg := plain()
+		cfg.TrustedProxies = clientip.TrustedProxies{Loopback: true}
+
+		return cfg
+	}
+
+	resp := call(t, http.MethodGet, "/ip", "", http.Header{echo.HeaderXForwardedFor: {"203.0.113.7"}},
+		httprouter.ProvideServer("api", trusting, realIP),
+	)
+
+	assert.Equal(t, http.StatusOK, resp.Status)
+	assert.Equal(t, "203.0.113.7", resp.Body)
 }
 
 func TestProvideServerBuildsNothingWhenUnused(t *testing.T) {

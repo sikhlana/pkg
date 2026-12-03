@@ -28,6 +28,12 @@ func TestFromStatus(t *testing.T) {
 			http.StatusBadRequest,
 		},
 		{"a plain error", errBase, http.StatusInternalServerError},
+		{"a zero status", withStatus(0, errBase), http.StatusInternalServerError},
+		{
+			"a zero status hides a wrapped one",
+			withStatus(0, withStatus(http.StatusNotFound, errBase)),
+			http.StatusInternalServerError,
+		},
 	}
 
 	for _, tt := range tests {

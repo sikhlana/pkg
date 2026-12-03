@@ -2,7 +2,7 @@ package httpproblem
 
 // StatusCoder is an error carrying the HTTP status its problem renders with. It's Echo's HTTPStatusCoder, so Echo's
 // errors, and any error written for Echo's handler, carry their status here too. Without one in the chain, the
-// status is 500.
+// status is 500. As in Echo, a status of 0 means none: the status is 500, and the chain isn't searched further.
 type StatusCoder interface {
 	error
 	StatusCode() int

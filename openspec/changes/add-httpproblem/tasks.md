@@ -42,6 +42,7 @@ Two tiers (design Migration Plan). Groups 1 to 5 are pull request 1, `http/httpp
 
 - [x] 5.1 In `http/httpproblem`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
 - [x] 5.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 5.1 and 5.2 until it passes. Done when every module passes.
+- [x] 5.3 Review fixes (code review at 2e33fcf, design Review fixes): a zero status renders as 500 (spec scenario "A zero status", tests in `from_test.go` and `writer_test.go`, StatusCoder godoc and README row); README rows for the interface methods and Details fields; one list of defined member names in `details.go`, `definedCount` dropped; the archive link follow-up below. Done when 5.1 and 5.2 pass again and `openspec validate add-httpproblem --strict` passes.
 
 ## 6. httprouter
 
@@ -65,5 +66,6 @@ Waits for `http/httpproblem/v0.1.0` to publish (design Migration Plan).
 
 ## Workflow follow-up
 
+- When archiving, re-point the `docs/http.md` link to `openspec/changes/add-httpproblem/design.md` at `openspec/changes/archive/<date>-add-httpproblem/design.md`, as the httpnegotiation section links its archive.
 - Archive the change on pull request 2's branch once every task is ticked, recording deviations and review fixes in design.md, so code, synced specs and archive merge together.
 - Start `add-httpvalidation` from `origin/main` after pull request 2 merges.

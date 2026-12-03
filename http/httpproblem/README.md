@@ -10,14 +10,28 @@ httpproblem has no Config. What a problem carries is the error's to say, and whi
 
 | Name | Description |
 |------|-------------|
-| StatusCoder | An error carrying its problem's status, StatusCode() int. It's Echo's HTTPStatusCoder, so Echo's errors and httpnegotiation's carry it too. Without one, the status is 500. |
+| StatusCoder | An error carrying its problem's status, StatusCode() int. It's Echo's HTTPStatusCoder, so Echo's errors and httpnegotiation's carry it too. Without one, the status is 500, and a status of 0 means none, as in Echo: the status is 500 and the chain isn't searched further. |
+| StatusCoder.StatusCode | The HTTP status the problem renders with, or 0 for none. |
 | Titler | An error carrying its problem's title. Without one, the title is the status's text. |
+| Titler.Title | The problem's title. |
 | Detailer | An error carrying its problem's detail. Only an error opting in here has text of its own reach the client; an error's message never does. |
+| Detailer.Detail | The problem's detail, the text a client sees. |
 | Typer | An error carrying its problem's type, a full URI reference written as given. Without one, the type is about:blank. |
+| Typer.Type | The problem's type, a URI reference written as given. |
 | Coder | An error carrying its problem's code, the stable identifier clients switch on. Without one, the code is the status's text in snake_case, left out for a status without text. |
+| Coder.Code | The problem's code. |
 | Instancer | An error carrying its problem's instance. Without one, the instance is the request's escaped path. |
+| Instancer.Instance | The problem's instance, a URI reference identifying the occurrence. |
 | Extender | An error carrying extension members. They win over an extractor's of the same name, and never replace a defined member. |
+| Extender.Extensions | The extension members to add to the problem. A member named after a defined one is dropped. |
 | Details | A problem: Type, Code, Title, Status, Detail, Instance and Extensions. |
+| Details.Type | A URI reference identifying the kind of problem. Left out of the encoding when empty. |
+| Details.Code | The stable identifier clients switch on. Left out of the encoding when empty. |
+| Details.Title | A short summary of the kind of problem. |
+| Details.Status | The HTTP status the problem is written with. |
+| Details.Detail | The human-readable explanation of this occurrence. Left out of the encoding when empty. |
+| Details.Instance | A URI reference identifying this occurrence. Left out of the encoding when empty. |
+| Details.Extensions | Further members, encoded at the top level after the defined ones and sorted by name. One named after a defined member is dropped. |
 | Details.MarshalJSON | Encodes type, code, title, status, detail and instance in that order, leaving out the empty optional ones, then the extension members sorted by name, dropping any named after a defined member. Fails when an extension member can't be encoded. |
 | ContentType | The media type problems are written with: application/problem+json. |
 | From | Builds the problem answering a request for an error. Each member comes from the outermost error in the chain implementing its interface, and defaults as each interface says. Extensions are a copy of the error's own. |

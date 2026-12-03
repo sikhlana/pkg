@@ -85,6 +85,14 @@ None new: the standard library and fx. RFC 9457 has nothing a library needs to s
 4. `ProvideExtractor` uses `fx.ResultTags` alone, and its constructor must return `httpproblem.Extractor`; collectors use the literal group tag on a `[]httpproblem.Extractor` field (Decision 6).
 5. Noted, not acted on: HEAD responses keep a body (net/http discards it), and an outer error wrapping an `*echo.HTTPError` loses its own interfaces to the adapter (no realistic caller). `problemtest` is listed as dropped (Decision 7).
 
+### Review fixes (code review, 2026-12-04, at 2e33fcf)
+
+1. An error whose `StatusCode()` returns 0 made the writer call `WriteHeader(0)`, which panics and drops the connection. `From` now treats 0 as no status and uses 500, without looking further down the chain, as Echo's `StatusCode` and `ResolveResponseStatus` do. New spec scenario "A zero status", with tests in `from_test.go` and `writer_test.go`; the StatusCoder godoc and README row say so.
+2. The README's Exported Members gained rows for the interface methods and the Details fields, as the constitution requires.
+3. The `docs/http.md` link to this design moves at archive; tasks.md's Workflow follow-up says to re-point it.
+4. `details.go` spells the defined member names once, in `definedMembers`, which also drives the reserved-name check; `definedCount` is gone. Encoding is unchanged.
+5. Noted, not acted on: a status outside 100 to 999 other than 0 still panics in `WriteHeader`; no realistic error carries one.
+
 ### For docs/http.md at archive
 
 Decisions 1, 2, 3 and 5 are durable rationale: a new section, "httpproblem: one problem shape inside and outside the router", beside the httpnegotiation one, including why problem rendering lives in httprouter rather than a plug.

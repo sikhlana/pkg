@@ -42,6 +42,17 @@ func TestWriterPlainError(t *testing.T) {
 	assert.NotContains(t, decode(t, rec.Body.Bytes()), "detail")
 }
 
+func TestWriterZeroStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+
+	assert.NotPanics(t, func() {
+		httpproblem.NewWriter().WriteError(rec, request(t, "/"), withStatus(0, errBase))
+	})
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, "internal_server_error", decode(t, rec.Body.Bytes())["code"])
+}
+
 func TestWriterExtensions(t *testing.T) {
 	t.Run("an error's members", func(t *testing.T) {
 		rec := httptest.NewRecorder()

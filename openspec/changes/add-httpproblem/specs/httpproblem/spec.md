@@ -6,7 +6,7 @@ Renders Go errors as RFC 9457 problem details for an fx app's routers and plain 
 
 ### Requirement: Errors render as problem details
 
-An error SHALL render as a problem with content type `application/problem+json`, the members `type`, `title` and `status`, and `code`, `detail` and `instance` when they're set. The status SHALL be the one the error's chain carries, the outermost match winning (the first found unwrapping from the error itself), and 500 for an error carrying none. The title SHALL default to the status's text.
+An error SHALL render as a problem with content type `application/problem+json`, the members `type`, `title` and `status`, and `code`, `detail` and `instance` when they're set. The status SHALL be the one the error's chain carries, the outermost match winning (the first found unwrapping from the error itself), and 500 for an error carrying none or carrying 0, which means none, as in Echo. The title SHALL default to the status's text.
 
 #### Scenario: An error with a status
 - **WHEN** an error carrying status 404 and nothing else is written
@@ -19,6 +19,10 @@ An error SHALL render as a problem with content type `application/problem+json`,
 #### Scenario: The outer status wins
 - **WHEN** an error carrying status 400 wraps an error carrying status 404, and is written
 - **THEN** the response is 400
+
+#### Scenario: A zero status
+- **WHEN** an error whose status is 0 is written
+- **THEN** the response is 500, with title `Internal Server Error`
 
 #### Scenario: An error with a title
 - **WHEN** an error carrying status 400 and the title `Invalid order` is written

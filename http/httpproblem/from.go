@@ -12,10 +12,10 @@ const aboutBlank = "about:blank"
 
 // From builds the problem answering r for err. Each member comes from the error in err's chain implementing its
 // interface, the outermost match winning (the first found unwrapping from err itself). Without one, the status is
-// 500, the title the status's text, the type about:blank, the code the status's text in snake_case (none for a status
-// without text), and the instance r's escaped path. The detail comes only from a Detailer: err's message never
-// appears in the problem. Extensions are a copy of the Extender's members, so changing them leaves the error's
-// untouched.
+// 500, as it is when the outermost StatusCoder returns 0; the title is the status's text, the type about:blank, the
+// code the status's text in snake_case (none for a status without text), and the instance r's escaped path. The
+// detail comes only from a Detailer: err's message never appears in the problem. Extensions are a copy of the
+// Extender's members, so changing them leaves the error's untouched.
 func From(r *http.Request, err error) Details {
 	d := Details{
 		Status:   http.StatusInternalServerError,
@@ -23,7 +23,7 @@ func From(r *http.Request, err error) Details {
 		Instance: r.URL.EscapedPath(),
 	}
 
-	if e, ok := errors.AsType[StatusCoder](err); ok {
+	if e, ok := errors.AsType[StatusCoder](err); ok && e.StatusCode() != 0 {
 		d.Status = e.StatusCode()
 	}
 

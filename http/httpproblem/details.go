@@ -68,6 +68,10 @@ func (d Details) MarshalJSON() ([]byte, error) {
 	}
 
 	for _, m := range d.definedMembers() {
+		if m.optional && m.value == "" {
+			continue
+		}
+
 		if err := write(m.name, m.value); err != nil {
 			return nil, err
 		}
@@ -88,46 +92,26 @@ func (d Details) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// member is a named value in a problem's encoding.
+// member is a defined member in a problem's encoding. An optional one is left out when empty.
 type member struct {
-	name  string
-	value any
+	name     string
+	value    any
+	optional bool
 }
 
-// definedMembers returns the defined members to encode, in order, leaving out the empty optional ones.
+// definedMembers returns every defined member, in encoding order. It's the one list of the defined members' names.
 func (d Details) definedMembers() []member {
-	members := make([]member, 0, definedCount)
-
-	if d.Type != "" {
-		members = append(members, member{"type", d.Type})
+	return []member{
+		{name: "type", value: d.Type, optional: true},
+		{name: "code", value: d.Code, optional: true},
+		{name: "title", value: d.Title},
+		{name: "status", value: d.Status},
+		{name: "detail", value: d.Detail, optional: true},
+		{name: "instance", value: d.Instance, optional: true},
 	}
-
-	if d.Code != "" {
-		members = append(members, member{"code", d.Code})
-	}
-
-	members = append(members, member{"title", d.Title}, member{"status", d.Status})
-
-	if d.Detail != "" {
-		members = append(members, member{"detail", d.Detail})
-	}
-
-	if d.Instance != "" {
-		members = append(members, member{"instance", d.Instance})
-	}
-
-	return members
 }
-
-// definedCount is the number of defined members.
-const definedCount = 6
 
 // isReserved reports whether name is a defined member's, which an extension member can't take.
 func isReserved(name string) bool {
-	switch name {
-	case "type", "code", "title", "status", "detail", "instance":
-		return true
-	default:
-		return false
-	}
+	return slices.ContainsFunc(Details{}.definedMembers(), func(m member) bool { return m.name == name })
 }

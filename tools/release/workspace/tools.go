@@ -10,16 +10,13 @@ import (
 	"strings"
 )
 
-// ToolsDir holds repository tooling. Nothing under it is a library module,
-// even with a go.mod.
+// ToolsDir holds repository tooling. Nothing under it is a library module, even with a go.mod.
 const ToolsDir = "tools"
 
-// ToolModuleDir is the release tool's own module. Its module path, minus
-// this directory, is the repository's path.
+// ToolModuleDir is the release tool's own module. Its module path, minus this directory, is the repository's path.
 const ToolModuleDir = ToolsDir + "/release"
 
-// IsTool reports whether dir, slash-separated and relative to the root, is
-// under ToolsDir.
+// IsTool reports whether dir, slash-separated and relative to the root, is under ToolsDir.
 func IsTool(dir string) bool {
 	return dir == ToolsDir || strings.HasPrefix(dir, ToolsDir+"/")
 }

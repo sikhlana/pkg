@@ -13,7 +13,7 @@ concurrency:
 env:
   GOTOOLCHAIN: local
   # The version developers run locally.
-  GOLANGCI_LINT_VERSION: v2.14.0
+  GOLANGCI_LINT_VERSION: v2.15.0
 
 jobs:
   plan:

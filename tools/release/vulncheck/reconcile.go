@@ -20,23 +20,18 @@ type Action string
 // Actions Reconcile reports.
 const (
 	// ActionNone means there were no findings and no open issue.
-	ActionNone Action = "none"
-	// ActionOpened means Reconcile opened an issue.
+	ActionNone   Action = "none"
 	ActionOpened Action = "opened"
-	// ActionUpdated means Reconcile replaced the open issue's body, and the
-	// advisories were the ones it already listed.
+	// ActionUpdated means Reconcile replaced the open issue's body, and the advisories were the ones it already listed.
 	ActionUpdated Action = "updated"
-	// ActionChanged means Reconcile replaced the open issue's body and
-	// commented, because the advisories changed.
+	// ActionChanged means Reconcile replaced the open issue's body and commented, because the advisories changed.
 	ActionChanged Action = "changed"
-	// ActionClosed means there were no findings and Reconcile closed the
-	// open issue.
+	// ActionClosed means there were no findings and Reconcile closed the open issue.
 	ActionClosed Action = "closed"
 )
 
 // Outcome is what Reconcile did.
 type Outcome struct {
-	// Action is what happened to the issue.
 	Action Action
 	// Issue is the issue's number, or zero for ActionNone.
 	Issue int
@@ -57,11 +52,10 @@ type Outcome struct {
 //     when it isn't empty;
 //   - no findings and no open issue: nothing.
 //
-// Each case does the step whose loss would go unnoticed first, so a run that
-// fails halfway repeats a step next time rather than skipping one: a comment
-// before the body that records the IDs it announced, a close before the
-// comment that a still-open issue would repeat every week. The body is the
-// report from Body, cut down to fit an issue when it's too long.
+// Each case does the step whose loss would go unnoticed first, so a run that fails halfway repeats a step next time
+// rather than skipping one: a comment before the body that records the IDs it announced, a close before the comment
+// that a still-open issue would repeat every week. The body is the report from Body, cut down to fit an issue when it's
+// too long.
 func Reconcile(ctx context.Context, tracker Tracker, results []Result, runURL string) (Outcome, error) {
 	findings := Findings(results)
 	entries := MarkerEntries(results)
@@ -97,8 +91,7 @@ func Reconcile(ctx context.Context, tracker Tracker, results []Result, runURL st
 	return Outcome{Action: action, Issue: issue.Number}, nil
 }
 
-// RunURL returns the URL of the GitHub Actions run, read through getenv, or
-// empty outside GitHub Actions.
+// RunURL returns the URL of the GitHub Actions run, read through getenv, or empty outside GitHub Actions.
 func RunURL(getenv func(string) string) string {
 	server, repo, id := getenv("GITHUB_SERVER_URL"), getenv("GITHUB_REPOSITORY"), getenv("GITHUB_RUN_ID")
 

@@ -1,5 +1,5 @@
-// Package vulncheck scans every library module and tool with govulncheck and
-// keeps one GitHub issue in step with the reachable vulnerabilities it finds.
+// Package vulncheck scans every library module and tool with govulncheck and keeps one GitHub issue in step with the
+// reachable vulnerabilities it finds.
 package vulncheck
 
 import (
@@ -22,11 +22,9 @@ type Options struct {
 	Jobs int
 }
 
-// Run scans every directory and, unless opts.Tracker is nil, reconciles the
-// issue with the results. When any scan fails it returns the completed
-// scans' results with the error, for the caller to report as incomplete, and
-// never touches the tracker. When reconciling fails it still returns the
-// results, so the caller can report them.
+// Run scans every directory and, unless opts.Tracker is nil, reconciles the issue with the results. When any scan fails
+// it returns the completed scans' results with the error, for the caller to report as incomplete, and never touches the
+// tracker. When reconciling fails it still returns the results, so the caller can report them.
 func Run(ctx context.Context, opts Options) ([]Result, Outcome, error) {
 	dirs, err := Dirs(opts.Workspace)
 	if err != nil {

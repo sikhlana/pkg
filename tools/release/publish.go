@@ -24,8 +24,7 @@ func newPublishCommand() *cobra.Command {
 				return err
 			}
 
-			// VERSION files come from the working tree, and new tags go on
-			// HEAD, so the two must agree.
+			// VERSION files come from the working tree, and new tags go on HEAD, so the two must agree.
 			clean, err := repo.Clean(cmd.Context())
 			if err != nil {
 				return err

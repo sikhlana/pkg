@@ -12,8 +12,7 @@ import (
 	"github.com/sikhlana/pkg/tools/release/gorelease"
 )
 
-// fake writes a shell script standing in for gorelease and returns a Runner
-// for it.
+// fake writes a shell script standing in for gorelease and returns a Runner for it.
 func fake(t *testing.T, script string) gorelease.Runner {
 	t.Helper()
 

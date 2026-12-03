@@ -12,8 +12,7 @@ import (
 	"github.com/sikhlana/pkg/tools/release/workspace"
 )
 
-// setup returns a repository with logger, metrics and http/server committed
-// on main, checked out on a feature branch.
+// setup returns a repository with logger, metrics and http/server committed on main, checked out on a feature branch.
 func setup(t *testing.T) fixture.Repo {
 	t.Helper()
 

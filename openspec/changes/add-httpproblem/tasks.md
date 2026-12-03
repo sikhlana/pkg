@@ -48,21 +48,21 @@ Two tiers (design Migration Plan). Groups 1 to 5 are pull request 1, `http/httpp
 
 Waits for `http/httpproblem/v0.1.0` to publish (design Migration Plan).
 
-- [ ] 6.1 Bump `http/httprouter/VERSION` from 0.4.0 to 0.5.0 (minor: a new export, a new requirement and the response body change), and require the published `http/httpproblem` v0.1.0. Done when `go build ./...` passes in the module.
-- [ ] 6.2 `problem.go`, per design Decisions 2 and 5:
+- [x] 6.1 Bump `http/httprouter/VERSION` from 0.4.0 to 0.5.0 (minor: a new export, a new requirement and the response body change), and require the published `http/httpproblem` v0.1.0. Done when `go build ./...` passes in the module.
+- [x] 6.2 `problem.go`, per design Decisions 2 and 5:
   - an `Extractors []httpproblem.Extractor` field on `ProviderParams` tagged `group:"httpproblem:extractor"`, and the Provider building a writer from them for each router;
   - the error handler: nothing for a committed response; `*echo.ProblemError` and `ProblemErrorer` rendered with their members and code from their status, a nil problem as a 500; `*echo.HTTPError` through an adapter carrying its status, its message as the detail when non-empty, and unwrapping to the error it wraps; any other error passed to the writer as it is;
   - one status resolution used by the handler and by `report.responseStatus`, replacing `problemOf`;
   - `echo.ProblemDetailsHTTPErrorHandler` removed from the router's config.
 
   Done when the package builds.
-- [ ] 6.3 Tests in `problem_test.go`, end to end through `ProvideServer`, for the spec's modified "Errors render as problem details" ("Code and instance", "An error shaping its own problem"), "Echo's errors render as before" and "Routers without fx take extractors" scenarios, and an extractor reaching two servers under `fxtest.New`. Re-run the existing error, CSRF, body limit, timeout, panic and span status tests unchanged. Done when `go test -run 'TestProblem|TestError|TestReport|TestStandalone' -v ./...` passes, and the full `go test ./...` passes.
-- [ ] 6.4 Update the httprouter README: the ProviderParams.Extractors row, the error-rendering paragraph in Usage (httpproblem, the `code` and `instance` members, how Echo's errors render), and a note that response bodies gain `code` and `instance` from 0.5.0. Done when every new export has a row and the README's tables pass the constitution's table rules.
+- [x] 6.3 Tests in `problem_test.go`, end to end through `ProvideServer`, for the spec's modified "Errors render as problem details" ("Code and instance", "An error shaping its own problem"), "Echo's errors render as before" and "Routers without fx take extractors" scenarios, and an extractor reaching two servers under `fxtest.New`. Re-run the existing error, CSRF, body limit, timeout, panic and span status tests unchanged. Done when `go test -run 'TestProblem|TestError|TestReport|TestStandalone' -v ./...` passes, and the full `go test ./...` passes.
+- [x] 6.4 Update the httprouter README: the ProviderParams.Extractors row, the error-rendering paragraph in Usage (httpproblem, the `code` and `instance` members, how Echo's errors render), and a note that response bodies gain `code` and `instance` from 0.5.0. Done when every new export has a row and the README's tables pass the constitution's table rules.
 
 ## 7. Verify httprouter
 
-- [ ] 7.1 In `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
-- [ ] 7.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 7.1 and 7.2 until it passes. Done when every module passes.
+- [x] 7.1 In `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
+- [x] 7.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 7.1 and 7.2 until it passes. Done when every module passes.
 
 ## Workflow follow-up
 

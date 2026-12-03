@@ -70,49 +70,6 @@ func recordError(span trace.Span, cause error, panicked *middleware.PanicStackEr
 	}
 }
 
-// problemErrorer is an error that renders as the problem it returns, as echo.ProblemDetailsHTTPErrorHandler reads it.
-type problemErrorer interface {
-	error
-	ProblemError() *echo.ProblemError
-}
-
-// responseStatus returns the status the client gets for err. Once the response is committed, that's the status
-// already sent, whatever err says. Otherwise it's what echo.ProblemDetailsHTTPErrorHandler renders: an
-// *echo.ProblemError's status, then a ProblemErrorer's, then the error's own status code, with 500 for none.
-func responseStatus(c *echo.Context, err error) int {
-	resp, status := echo.ResolveResponseStatus(c.Response(), err)
-
-	if resp != nil && resp.Committed {
-		return status
-	}
-
-	problem, ok := problemOf(err)
-
-	if !ok {
-		return status
-	}
-
-	if problem == nil || problem.Status == 0 {
-		return http.StatusInternalServerError
-	}
-
-	return problem.Status
-}
-
-// problemOf returns the problem err renders as, as echo.ProblemDetailsHTTPErrorHandler finds it: an *echo.ProblemError
-// in its chain, else a ProblemErrorer's problem, which may be nil. It returns false when err is neither.
-func problemOf(err error) (*echo.ProblemError, bool) {
-	if pe, ok := errors.AsType[*echo.ProblemError](err); ok {
-		return pe, true
-	}
-
-	if pe, ok := errors.AsType[problemErrorer](err); ok {
-		return pe.ProblemError(), true
-	}
-
-	return nil, false
-}
-
 // matchedRoute returns the template of the route the request matched, and false when it matched none. Echo sets
 // c.Path() for a method not allowed and a not-found route too, so the route info decides.
 func matchedRoute(c *echo.Context) (string, bool) {

@@ -46,10 +46,11 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
-| ProviderParams | NewProvider's input: an optional Logger and the codecs. |
+| ProviderParams | NewProvider's input: an optional Logger, the codecs and the problem extractors. |
 | ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
 | ProviderParams.Codecs | The codecs every router binds and answers through, beside httpnegotiation's built-in JSON codec and text binder: the app's httpnegotiation.CodecGroup under fx. A nil codec is left out; two claiming one media type fail every build with httpnegotiation.ErrDuplicateMediaType. |
-| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger and negotiate through ProviderParams.Codecs. |
+| ProviderParams.Extractors | The extractors whose members every router adds to every problem it renders: the app's httpproblem.ExtractorGroup under fx. A nil extractor is left out. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs and render problems with ProviderParams.Extractors' members. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
 | Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
@@ -78,7 +79,7 @@ Every router handles requests the same way, whatever its handlers:
 4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
 5. The body limit, then the context timeout, then the route's own middleware and handler.
 
-Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler, an error carrying a StatusCode() int, as httpnegotiation's do, with that status: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
+Errors render as RFC 9457 problem details, application/problem+json, through [http/httpproblem](../httpproblem/README.md), with the members of the app's extractors. An error shapes its problem through httpproblem's interfaces: its StatusCode() int, as Echo's and httpnegotiation's errors carry, and its own title, detail, type, code, instance and extension members. Every problem carries code, the error's own or the status's text in snake_case, and instance, the error's own or the request's escaped path; response bodies gain both from 0.5.0. Echo's errors render as before: an *echo.ProblemError, or the problem a ProblemErrorer returns, keeps its members, with a nil problem rendering as a 500; an *echo.HTTPError renders with its status and its message as the detail, while the error it wraps contributes the rest, its detail too when the message is empty. Any other error without a status is a 500 whose detail doesn't reveal its message. The span's status follows the status rendered. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
 
 ### Binding
 
@@ -131,7 +132,11 @@ func (pingHandler) Register(g *echo.Group) {
 	})
 }
 
-p := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger, Codecs: []httpnegotiation.Codec{protobuf.Codec{}}})
+p := httprouter.NewProvider(httprouter.ProviderParams{
+	Logger:     logger,
+	Codecs:     []httpnegotiation.Codec{protobuf.Codec{}},
+	Extractors: []httpproblem.Extractor{traceID},
+})
 
 e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
 if err != nil {

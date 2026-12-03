@@ -98,4 +98,18 @@ Review of the implementation at 3b1d552 plus the uncommitted module found seven 
 6. The README said an `fx.Decorate` on the name tag reaches every consumer; it reaches only the declaring module's subtree, so it goes at the app's root (Decision 7, README "Adding resty middleware").
 7. `ProvideClient` passes no name option to the Provider, against the constitution's rule for helpers that build named instances. Kept, and recorded as an exception in Decision 3.
 
-Also seen in review and left alone, since it's resty's behaviour: without `SetResult`, resty reads a response body lazily in `Response.String()`, which drops a read error and returns an empty string.
+Also seen in review, and documented rather than worked around since it's resty's behaviour: without `SetResult` or `SetResultError`, resty reads a response body lazily in `Response.String()` and `Bytes()` and discards a read error (`response.go`, `readIfRequired`), so a body cut off by the timeout or a reset comes back empty or truncated with no error. The README's "Read bodies in a way that reports errors" says to decode through `SetResult` or read `res.Body` and check the error.
+
+## What actually happened
+
+- **Shipped as designed, plus the review fixes above**, on branch `add-httprestclient`: the proposal (3b1d552) and the module (4e19ec6), archived on the same branch before the PR opened. Merging publishes `http/httprestclient/v0.1.0`.
+- **Deviations from the original design:** both retry waits now resolve against each other (a zero wait is capped by a set maximum, a zero maximum is raised to the wait); `base_url` is restricted to http and https without a query or fragment; the fx adapter validates the whole Config; refused and reset connections retry; and the timeout that retries is narrowed to one before the response headers arrive.
+- **Test-only requirement:** `config/configloader` is in go.mod for the one-block loading scenario, as in httpclient.
+- **Rationale rolled up** into docs/http.md's "httprestclient is a layer over httpclient" section (Decisions 1, 2, 4 and 5).
+
+Follow-ups left open:
+
+- `WithName` on the Provider arrives with request logging (Decision 3's exception).
+- Ordered resty and Echo middleware stay parked as one later change covering httprestclient and httprouter.
+- `Retry-After` stays uncapped while resty offers no hook to clamp it.
+- The connection condition matches Unix errno values; on Windows, Go's `syscall.ECONNREFUSED` isn't Winsock's, so a refused connection there isn't retried.

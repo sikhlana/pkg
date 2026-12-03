@@ -184,7 +184,7 @@ Every REST client registers each plugged-in codec as resty's encoder and decoder
 
 ## httpproblem: one problem shape inside and outside the router
 
-[http/httpproblem/README.md](../http/httpproblem/README.md) says how an error shapes its problem and how to plug in an extractor. The full discussion is in the [add-httpproblem](../openspec/changes/add-httpproblem/design.md) change.
+[http/httpproblem/README.md](../http/httpproblem/README.md) says how an error shapes its problem and how to plug in an extractor. The full discussion is in the [add-httpproblem](../openspec/changes/archive/2026-12-04-add-httpproblem/design.md) change.
 
 ### A module of its own, usable from plain net/http
 
@@ -201,6 +201,16 @@ go-modules read the status from `HTTPStatus() int`. Reading Echo's `StatusCode()
 ### Each error owns its `type`
 
 go-modules turned a slug into `urn:{service}:{slug}`, which needed a service name in the graph and panicked on a malformed one. Here `Typer` returns the full URI reference, written as given, and an error without one is `about:blank`. Nothing needs a graph value, and an error carries its whole identity wherever it's rendered. The cost is that `code` can no longer default to the type's slug: it's the error's own `Coder` value, or the status's text in snake_case.
+
+### No Module: extractors plug in through a group
+
+go-modules' `Module` provided a singleton writer needing a Config, a logger and a service name. With `Debug`, logging and the service name gone, nothing is left for a Module to own, so httpproblem is shaped like httpnegotiation's codecs: a writer built from extractors, whose zero value has none, and the group `group:"httpproblem:extractor"` that httprouter's Provider collects. An extractor provided once reaches every router without naming a server. `ProvideExtractor` tags its constructor's result with `fx.ResultTags` alone: `fx.As` takes interfaces, and `Extractor` is a func type, so the constructor must return `httpproblem.Extractor` itself, or its result lands under an unnamed func type and never reaches the group. Request-id, Cloudflare-ray and Datadog extractors weren't ported: telemetry replaced request ids, Datadog is out of scope, and any of them can join the group later.
+
+### Only what the error says, always answered
+
+A problem's detail and title come only from errors that opt in, and there's no debug mode surfacing the error chain: a message never reaches a client in any environment, and httprouter's span reporting records the error instead. A status of 0 means none, as it does in Echo, so an error that forgot its status renders as a 500 rather than reaching `WriteHeader(0)`, which panics and drops the connection.
+
+The body is encoded before anything is written. When an extension member can't be encoded, the problem is encoded again without its extension members, so an error never leaves the response unwritten, which net/http would send as an empty 200. Before writing, the writer removes `Content-Encoding`, `Content-Length` and `Content-Disposition`, as Echo's handler does: they described the body the handler meant to send, and a failed download would otherwise save the problem as a file or fail on the length. It's in the core writer, so routers and plain net/http middleware both get it.
 
 ### Echo's errors render as before
 

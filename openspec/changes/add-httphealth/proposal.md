@@ -15,6 +15,12 @@ An app built on these modules has no liveness or readiness probes: every service
   - Its own server, built from its own Config (an embedded httpserver Config) through httpserver's Provider constructed directly, not the app's Provider: app-wide decorations don't reach it and it's never in the group it watches.
   - A runner that keeps the health server answering after its context ends, until every watched server is done, then drains it: probes see 503 through the whole drain, not a refused connection.
   - Component name and version, and opt-in tracing of the checks through an injected tracer provider, as developer wiring.
+  - The dedicated server is opt-in: listing the Module builds nothing and needs no Config until a command lists `ProvideRunner`.
+  - Probes on the app's own servers: the handler answers relative to where it's mounted, and exports liveness and readiness as plain handlers for exact paths. Mounting needs no health server, and every place the probes are served shares one checker.
+- `http/httprouter`:
+  - `Mount(prefix, handler)`: a handler that serves a net/http handler under a prefix, stripping it, listed with a server's other handlers. The prefix is required and well formed, so a mount can't take over the router's unknown-path handling; anything else fails the build with `ErrInvalidPrefix`.
+  - `RegisterFunc`: a function registering routes, usable as a handler.
+  - Routes stay private to each server's declaration: httphealth exports no way to add routes to a router from outside it.
 - Left out of the port: go-modules' `<module>/health` subpackages (`WithHealthCheck`), since a module doesn't import a sibling to integrate with it and the app wires `ProvideCheck` itself; and Datadog tracing, which an injected OpenTelemetry tracer provider replaces.
 
 ## Capabilities
@@ -26,12 +32,13 @@ An app built on these modules has no liveness or readiness probes: every service
 ### Modified Capabilities
 
 - `httpserver`: a per-server drain delay before shutdown, a readiness and a done signal on each server, and a group of the servers a command runs.
+- `httprouter`: a net/http handler mounted under a required prefix, and a function usable as a handler.
 
 ## Impact
 
 - **`http/httpserver`:** exported API grows: `WithDrainDelay`, `Server.Ready`, `Server.Done`, sentinels for not serving and draining, and the running-servers group constant and its member type. Internals: a draining state between serving and shutdown, and `ProvideRunner` contributes to the group. Existing behaviour is unchanged with no drain delay. Minor bump.
-- **`http/httphealth` (new module):** all of its exported API is new. Exposure shape: singleton, a `Module` providing the health checker and the health server, with a `Config` (the server's listen settings) and a runner opted in to through `ProvideRunner` under `DefaultRunnerName`, and a check group with its `ProvideCheck` helper. It's a layer over httpserver and imports it.
-- **`http/httprouter`:** untouched. Its servers run through `httpserver.ProvideRunner`, so they join the group with no change.
+- **`http/httphealth` (new module):** all of its exported API is new. Exposure shape: singleton, a `Module` providing the health checker and the health server, with a `Config` (the server's listen settings) and a runner opted in to through `ProvideRunner` under `DefaultRunnerName`, and a check group with its `ProvideCheck` helper. It's a layer over httpserver and imports it, and imports neither httprouter nor Echo; its handler also exports liveness and readiness as plain handlers.
+- **`http/httprouter`:** exported API grows: `Mount`, `RegisterFunc` and `ErrInvalidPrefix`. Internals unchanged; its servers already join the running group through `httpserver.ProvideRunner`. Minor bump. It doesn't need httpserver v0.6.0.
 - **New dependency:** `github.com/hellofresh/health-go/v5`, in httphealth alone.
 - **Docs and repo files:** `docs/http.md` (health probes and drain), `README.md` (a Modules row), `go.work` (`use ./http/httphealth`).
-- **Release:** two tiers. httpserver publishes first; httphealth then requires its published version.
+- **Release:** two tiers. httpserver publishes first (done, #64); httphealth then requires its published version, and httprouter's additions ship in the same pull request, since neither module requires the other.

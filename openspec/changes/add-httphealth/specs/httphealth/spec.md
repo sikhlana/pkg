@@ -80,6 +80,10 @@ Every httpserver server the command runs SHALL add a check named `httpserver:<na
 - **WHEN** an app provides server `admin` but the command runs only the health server and `api`
 - **THEN** `/readyz` lists no check for `admin`
 
+#### Scenario: Probes on a server the command runs
+- **WHEN** the probes are mounted on server `internal`, which the command runs with a drain delay, and its context ends
+- **THEN** `/readyz` on `internal` answers 503 naming `httpserver:internal` until `internal` stops accepting
+
 ### Requirement: The health server is the module's own
 
 The health server SHALL take its listen settings from the module's config, validated as httpserver validates a server's config and reported under that config's key, and SHALL be built without the app's httpserver Provider, so a decoration of that Provider SHALL NOT apply to it. Its records SHALL carry the server name `httphealth`.
@@ -103,6 +107,10 @@ The health server SHALL be built, bound and served only in a command that opts i
 #### Scenario: A command that doesn't opt in
 - **WHEN** a command lists the module but doesn't opt in to running the health server
 - **THEN** no health server binds and no check runs
+
+#### Scenario: No config without the health server
+- **WHEN** a command lists the module, supplies no config for it, and doesn't opt in to running the health server
+- **THEN** the app starts
 
 #### Scenario: A bind failure
 - **WHEN** the health server's port is already in use and the app starts
@@ -159,3 +167,24 @@ The health checker and its handler SHALL be buildable without fx from checks giv
 #### Scenario: Standalone
 - **WHEN** a checker is built without fx with one passing check and its handler serves `/readyz`
 - **THEN** the response is 200
+
+### Requirement: The probes mount on the app's own servers
+
+The module's handler SHALL serve `/healthz` and `/readyz` relative to wherever it's mounted, so mounted under a prefix it answers `<prefix>/healthz` and `<prefix>/readyz`. Liveness and readiness SHALL each be servable on their own, so an app MAY register them at exact paths. Mounting SHALL NOT need the health server, and the same checker SHALL answer every place the probes are served.
+
+#### Scenario: Under a prefix
+- **WHEN** an app mounts the handler under `/health` on its server `internal` and requests `GET /health/readyz`
+- **THEN** the response is readiness's, from the same checks as every other place the probes are served
+
+#### Scenario: At exact paths
+- **WHEN** an app registers liveness at `/healthz` and readiness at `/readyz` on its router
+- **THEN** each answers as the module's handler does at those paths
+
+#### Scenario: Without the health server
+- **WHEN** an app mounts the probes on its server and doesn't opt in to running the health server
+- **THEN** the probes answer and no health server binds
+
+#### Scenario: Alongside the health server
+- **WHEN** an app runs the health server and also mounts the probes on server `internal`
+- **THEN** both answer `/readyz` with the same status for the same checks
+

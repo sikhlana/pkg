@@ -442,3 +442,11 @@ func TestRemovedTLSKeysAreUnknown(t *testing.T) {
 		assert.Contains(t, err.Error(), "http.tls."+name)
 	}
 }
+
+func TestDrainDelayIsNotAConfigKey(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(t, "http:\n  drain_delay: 5s\n")
+	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+	assert.Contains(t, err.Error(), "http.drain_delay")
+}

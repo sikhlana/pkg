@@ -176,7 +176,7 @@ Before routing, the router SHALL remove a trailing slash from the request path. 
 
 ### Requirement: Errors render as problem details
 
-Errors a handler returns, and the router's own (not found, method not allowed, body too large, timeout, CSRF rejection, panic), SHALL render as RFC 9457 problem details with content type `application/problem+json` and the error's status, or 500 for an error without one. A 500's detail SHALL NOT reveal the message of an error that carries no status of its own.
+Errors a handler returns, and the router's own (not found, method not allowed, body too large, timeout, CSRF rejection, panic), SHALL render as RFC 9457 problem details with content type `application/problem+json` and the error's status, or 500 for an error without one, as httpproblem specifies, with the app's extractors' members. A 500's detail SHALL NOT reveal the message of an error that carries no status of its own.
 
 #### Scenario: An error with a status
 - **WHEN** a handler returns an HTTP error with status 409 and a message
@@ -189,6 +189,14 @@ Errors a handler returns, and the router's own (not found, method not allowed, b
 #### Scenario: An unknown route
 - **WHEN** a request matches no route
 - **THEN** the response is a 404 problem-details body
+
+#### Scenario: Code and instance
+- **WHEN** a request to `/orders/123` matches no route
+- **THEN** the problem's code is `not_found` and its instance is `/orders/123`
+
+#### Scenario: An error shaping its own problem
+- **WHEN** a handler returns an error carrying status 400, the code `validation_failed` and the extension member `errors`
+- **THEN** the response is 400 with that code and `errors` at the problem's top level
 
 ### Requirement: The route reaches the request's span
 
@@ -253,3 +261,215 @@ A router SHALL be buildable without fx from a config, handlers and an optional n
 #### Scenario: An invalid config handed to the Provider
 - **WHEN** the Provider is handed a config with a negative body limit
 - **THEN** it fails with a rule violation under `body_limit`
+
+### Requirement: Request bodies bind through the app's codecs
+
+A body claimed by the app's codecs SHALL be decoded as httpnegotiation specifies, failures rendering as problem details with their status and code. Path values SHALL bind as before, and query values only for GET, DELETE, HEAD and QUERY, as for any other body. A body no codec claims SHALL bind exactly as without negotiation.
+
+#### Scenario: A protobuf body
+- **WHEN** the app lists httpnegotiation's core and protobuf modules, and a handler binds a `POST` with `Content-Type: application/x-protobuf` into a proto message
+- **THEN** the message holds the decoded body
+
+#### Scenario: Path values beside a claimed body
+- **WHEN** the app lists httpnegotiation's core module, and a handler of route `/orders/:id` binds a `PUT /orders/7` with `Content-Type: application/json` into a struct with an `id` path field and a `name` JSON field
+- **THEN** the struct holds `id` `7` and the decoded `name`
+
+#### Scenario: Query values on a claimed POST
+- **WHEN** the app lists httpnegotiation's core module, and a handler binds a `POST /orders?lang=en` with `Content-Type: application/json` and body `{}` into a struct with a `lang` query field
+- **THEN** the field stays empty, as it would without negotiation
+
+#### Scenario: Query values on a claimed GET
+- **WHEN** the app lists httpnegotiation's core module, and a handler binds a `GET /orders?lang=en` carrying a JSON body `{}` into a struct with a `lang` query field
+- **THEN** the field holds `en`
+
+#### Scenario: A malformed body
+- **WHEN** the app lists httpnegotiation's core module, and a handler binds a request with `Content-Type: application/json` and body `{"name":`, and returns the error
+- **THEN** the response is a 400 problem with code `malformed_body` that doesn't include the decoder's message
+
+#### Scenario: A protobuf body into a plain struct
+- **WHEN** the app lists httpnegotiation's core and protobuf modules, and a handler binds a request with `Content-Type: application/x-protobuf` into a struct that isn't a proto message, and returns the error
+- **THEN** the response is a 415 problem with code `unsupported_media_type` and a `supported` member
+
+#### Scenario: JSON without the core module
+- **WHEN** the app lists no codec, and a handler binds a request with `Content-Type: application/json` and body `{"name":"a"}` into a struct with a `name` JSON field
+- **THEN** Echo's own binder decodes it, and the field holds `a`
+
+### Requirement: Form bodies bind as before
+
+A urlencoded or multipart body SHALL bind into `form`-tagged fields, with a multipart body's files reachable through the request, exactly as without negotiation.
+
+#### Scenario: A signup form
+- **WHEN** a handler binds a request with `Content-Type: application/x-www-form-urlencoded` and body `email=a%40b.c` into a struct whose `Email` field is tagged `form:"email"`
+- **THEN** the field holds `a@b.c`
+
+#### Scenario: A multipart upload
+- **WHEN** a handler binds a multipart request with a field `name` and a file `avatar`
+- **THEN** the `form:"name"` field holds the value, and the file is readable as the `avatar` form file
+
+### Requirement: Responses negotiate through the router's codecs
+
+A handler responding through httpnegotiation SHALL negotiate among the app's codecs alone, and a failure it returns SHALL render as problem details with its status and code.
+
+#### Scenario: Protobuf on every server
+- **WHEN** the app lists httpnegotiation's core and protobuf modules and declares routers `api` and `admin`, and a handler on each responds with a proto message to `Accept: application/x-protobuf`
+- **THEN** both responses are `application/x-protobuf`
+
+#### Scenario: Nothing acceptable
+- **WHEN** the app lists httpnegotiation's core module, and a handler responds to `Accept: application/xml` and returns the error
+- **THEN** the response is a 406 problem with code `not_acceptable`
+
+#### Scenario: No codecs
+- **WHEN** the app lists no codec, and a handler responds and returns the error
+- **THEN** the response is a 500 problem
+
+### Requirement: Routers without fx take codecs
+
+A router built without fx SHALL use the codecs it's given, and none when given none. Codecs with equal order whose claims overlap SHALL fail the build with an error matching httpnegotiation's `ErrDuplicateMediaType`.
+
+#### Scenario: Standalone with protobuf
+- **WHEN** a router is built without fx with the core and protobuf codecs, and a handler responds with a proto message to `Accept: application/x-protobuf`
+- **THEN** the response is `application/x-protobuf`
+
+#### Scenario: A duplicate codec
+- **WHEN** a router is built with two codecs claiming `application/x-protobuf` at the same order
+- **THEN** the build fails with `ErrDuplicateMediaType`
+
+### Requirement: Echo's errors render as before
+
+An error that is or wraps Echo's problem error SHALL render with that problem's members, and one implementing Echo's problem-error interface with the problem it returns, or a 500 when it returns none. An Echo HTTP error SHALL render with its status, and with its message as the detail when it has one; the error it wraps SHALL contribute the problem's other members. The status the span reports SHALL be the one rendered.
+
+#### Scenario: Echo's problem error
+- **WHEN** a handler returns Echo's problem error with status 422, the type `https://example.com/problems/stale` and a detail
+- **THEN** the response is 422 with that type and detail, and code `unprocessable_entity`
+
+#### Scenario: An HTTP error wrapping a shaped error
+- **WHEN** a handler returns an Echo HTTP error with status 400 and the message `invalid request`, wrapping an error that provides the code `validation_failed` and the extension member `errors`
+- **THEN** the response is 400 with detail `invalid request`, code `validation_failed` and `errors`
+
+#### Scenario: An HTTP error without a message
+- **WHEN** a handler returns an Echo HTTP error with status 400 and no message, wrapping an error that provides the detail `name is required`
+- **THEN** the problem's detail is `name is required`
+
+#### Scenario: A problem error inside a recording span
+- **WHEN** a handler returns an error implementing Echo's problem-error interface whose problem has status 404, inside a recording span
+- **THEN** the response is 404, and the span records the error and its status isn't error
+
+### Requirement: Routers without fx take extractors
+
+A router built without fx SHALL add the members of the extractors it's given to every problem it renders, and none when given none.
+
+#### Scenario: Standalone with an extractor
+- **WHEN** a router is built without fx with an extractor returning `region`, and a request matches no route
+- **THEN** the 404 problem carries `region`
+
+#### Scenario: Standalone without extractors
+- **WHEN** a router is built without fx and without extractors, and a request matches no route
+- **THEN** the 404 problem carries no extension members
+
+### Requirement: Handlers validate through the app's validators
+
+`c.Validate` and `c.ValidateCtx` on every router SHALL validate through httpvalidation with the app's validators, the struct validator from httpvalidation's core module among them, with no per-server wiring, and a failure returned from a handler SHALL render as httpvalidation's 422 problem. `c.ValidateCtx` SHALL hand the request's context to custom rules. Binding SHALL NOT validate.
+
+#### Scenario: An invalid body
+- **WHEN** the app lists httpvalidation's core module, and a handler binds a JSON body into a struct whose `name` field is tagged `validate:"required"`, calls `c.Validate` and returns its error, and the body has no `name`
+- **THEN** the response is a 422 problem with code `validation_failed` and an entry for `name`
+
+#### Scenario: Binding alone
+- **WHEN** a handler binds that same body and doesn't call `c.Validate`
+- **THEN** the handler runs with `name` empty and no validation failure
+
+#### Scenario: A custom rule on two servers
+- **WHEN** the app lists httpvalidation's core module, provides a rule for tag `sku`, declares routers `api` and `admin`, and handlers on both validate a struct whose field fails `sku`
+- **THEN** both respond with a 422 problem with an entry with rule `sku`
+
+#### Scenario: The request's context
+- **WHEN** the app lists httpvalidation's core module, and a handler calls `c.ValidateCtx` on a struct with a custom rule that reads a value the request's context carries
+- **THEN** the rule sees that value
+
+#### Scenario: A duplicate rule
+- **WHEN** the app lists httpvalidation's core module, provides two rules for tag `sku` and declares a router
+- **THEN** startup fails with an error naming the tag
+
+#### Scenario: Validation without the core module
+- **WHEN** the app lists no validator, and a handler validates a struct with a field failing `validate:"required"`
+- **THEN** validation passes
+
+### Requirement: Routers without fx take validators and rules
+
+A router built without fx SHALL validate with the validators it's given, a struct validator built from custom rules among them, and with none when given none.
+
+#### Scenario: Standalone with a rule
+- **WHEN** a router is built without fx with a struct validator built with a rule for tag `sku`, and a handler validates a struct whose field fails it
+- **THEN** the response is a 422 problem with an entry with rule `sku`
+
+#### Scenario: Standalone without rules or validators
+- **WHEN** a router is built without fx with no validators, and a handler validates a struct with a field failing `validate:"required"`
+- **THEN** validation passes
+
+### Requirement: Text bodies without a body field are unsupported
+
+When httpnegotiation's core module is listed, a `text/*` body bound into a target without a `body`-tagged field SHALL fail as unsupported, rendering as a 415 problem, `text/xml` included. A body whose media type no codec claims, `application/xml` included, SHALL bind exactly as without negotiation.
+
+#### Scenario: Plain text without a body field
+- **WHEN** a handler binds a request with `Content-Type: text/plain` into a struct without a `body`-tagged field, and returns the error
+- **THEN** the response is a 415 problem with code `unsupported_media_type`
+
+#### Scenario: text/xml into an xml-tagged struct
+- **WHEN** a handler binds a request with `Content-Type: text/xml` into a struct whose `Name` field is tagged `xml:"name"`, and returns the error
+- **THEN** the response is a 415 problem
+
+#### Scenario: An application/xml body
+- **WHEN** a handler binds a request with `Content-Type: application/xml` and body `<order><name>a</name></order>` into a struct whose `Name` field is tagged `xml:"name"`
+- **THEN** the field holds `a`
+
+### Requirement: A net/http handler mounts under a prefix
+
+A handler built by mounting a net/http handler under a prefix SHALL route every request whose path is under the prefix to that handler, for every method, with the prefix stripped from the path the handler sees. Paths outside the prefix SHALL NOT reach it, and SHALL get the router's own answers, unknown paths included. It SHALL be listed with a server's other handlers, as any handler is.
+
+#### Scenario: Requests under the prefix
+- **WHEN** a handler serving `GET /healthz` is mounted under `/health` and `GET /health/healthz` is requested
+- **THEN** the mounted handler serves it, seeing the path `/healthz`
+
+#### Scenario: Paths outside the prefix
+- **WHEN** a handler is mounted under `/health` and `GET /unknown` is requested
+- **THEN** the router answers with its 404 problem, and the mounted handler isn't called
+
+#### Scenario: The bare prefix
+- **WHEN** a handler is mounted under `/health` and `GET /health` is requested
+- **THEN** the router answers with its 404 problem, and the mounted handler isn't called
+
+#### Scenario: Unknown paths under the prefix
+- **WHEN** a handler that serves only `/healthz` is mounted under `/health` and `GET /health/other` is requested
+- **THEN** the mounted handler answers it
+
+#### Scenario: Mounted on several servers
+- **WHEN** the same net/http handler is mounted under `/health` on servers `api` and `internal`
+- **THEN** both serve it under `/health`
+
+### Requirement: A mount prefix is required and well formed
+
+A mount prefix SHALL be non-empty, start with `/`, and not end with `/`. A mount with any other prefix SHALL fail the router's build with an error matching an exported invalid-prefix sentinel and the route-registration error, so a mount can never take over the router's handling of unknown paths.
+
+#### Scenario: An empty prefix
+- **WHEN** a handler is mounted under the empty prefix
+- **THEN** building the router fails with an error matching the invalid-prefix sentinel and the route-registration error
+
+#### Scenario: A prefix without a leading slash
+- **WHEN** a handler is mounted under `health`
+- **THEN** building the router fails with an error matching the invalid-prefix sentinel
+
+#### Scenario: A prefix with a trailing slash
+- **WHEN** a handler is mounted under `/health/`
+- **THEN** building the router fails with an error matching the invalid-prefix sentinel
+
+#### Scenario: Two mounts on one prefix
+- **WHEN** two handlers are mounted under `/health` on the same server
+- **THEN** building the router fails with an error matching the route-registration error
+
+### Requirement: A function registers routes as a handler
+
+A function taking a handler's route group SHALL be usable as a handler, registering the routes it adds as any handler does, with the same scope for its middleware.
+
+#### Scenario: Routes from a function
+- **WHEN** a server lists a function that registers `GET /healthz`
+- **THEN** `GET /healthz` is served by the route it registered

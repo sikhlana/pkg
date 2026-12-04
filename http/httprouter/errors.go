@@ -34,6 +34,10 @@ var (
 	// wraps what it panicked with, and ProvideServer adds the server's name.
 	ErrRouteRegistration = errors.New("route registration panicked")
 
+	// ErrInvalidPrefix reports a Mount prefix that's empty, doesn't start with "/" or ends with "/". It fails the
+	// router's build wrapped in ErrRouteRegistration. The error carries the prefix.
+	ErrInvalidPrefix = errors.New("invalid mount prefix")
+
 	// ErrInvalidName fails startup for a ProvideServer given an empty name, or one with a character other than a
 	// letter, a digit, "-", "_" or ".". The error carries the name.
 	ErrInvalidName = errors.New("invalid server name")

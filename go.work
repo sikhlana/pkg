@@ -6,8 +6,13 @@ use (
 	./config/configvalidator
 	./config/configvalue
 	./http/httpclient
+	./http/httphealth
+	./http/httpnegotiation
+	./http/httpproblem
+	./http/httprestclient
 	./http/httprouter
 	./http/httpserver
+	./http/httpvalidation
 	./kernel
 	./kernelrun
 	./log

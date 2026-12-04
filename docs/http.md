@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router), and request validation under [httpvalidation: explicit validation, one failure shape](#httpvalidation-explicit-validation-one-failure-shape). Liveness and readiness probes, and why a server drains after a delay, are under [Health probes and drain](#health-probes-and-drain).
 
 ## The runner owns the lifecycle
 
@@ -90,6 +90,38 @@ otelhttp runs as httpserver middleware, so its span covers every request, includ
 
 Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so a span is never named after a route that didn't serve the request. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
 
+## Health probes and drain
+
+[http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived [add-httphealth](../openspec/changes/archive/2026-12-04-add-httphealth/design.md) change.
+
+### Drain is httpserver's
+
+A server stopped accepting connections the moment its runner's context ended, so a load balancer still routing to a terminating instance got refused connections until the endpoint change reached it. `WithDrainDelay` closes the gap inside the server: once its context ends it moves to a draining state, keeps accepting for the delay, then drains as before, with the shutdown timeout starting after the delay. A listener failure during the delay ends it, so a broken server doesn't sit it out.
+
+Two other places were rejected. A grace period in kernelrun, firing a stopping signal and cancelling runners only later, would touch every runner, and a queue consumer has no reason to wait for HTTP endpoints to propagate. Flipping readiness in an OnStop hook is too late: kernelrun runs OnStop only after every runner has returned, by which time the servers have stopped accepting. A `preStop` sleep in the pod spec works on Kubernetes, but readiness can't report it and every deployment repeats it.
+
+**On Kubernetes the delay, not readiness, is what closes the gap.** Deleting a pod marks its EndpointSlice endpoint not ready straight away, whatever its probe says, so the 503 readiness answers during the drain only reaches the endpoint's `serving` condition, load balancers that poll readiness themselves, and anyone watching. The endpoint change still takes time to reach every proxy and load balancer, and the delay is what keeps the server accepting meanwhile. Don't drop the delay thinking readiness covers it.
+
+### Readiness follows the servers a command runs
+
+`httpserver.ProvideRunner(name)` adds the server to `RunningGroup`, and httphealth adds one `httpserver:<name>` check per member, backed by `Server.Ready`: nil only while serving, `ErrDraining` from the context ending until `Serve` returns. dig builds group members only when something injects the group, so a command without httphealth pays nothing, and only servers a command runs join, so a `migrate` command's readiness never waits on an API server it doesn't serve.
+
+The constitution says a new group ships a `ProvideX` helper. This one deliberately doesn't: a server added without being run would never be ready, and would hold readiness down for good. `ProvideRunner` is its only producer.
+
+The Checker doesn't take the group when it's built. An app may mount the probes on a server the command runs; that server depends on the Handler, the Handler on the Checker, and the group on that server, so a Checker that took the group would close a cycle, which dig reports by overflowing the stack. Instead the module provides a private holder that depends on nothing: an invoke takes the holder and the group and stores the group in it, and the Checker takes the holder and registers the `httpserver:<name>` checks, through `Checker.Follow`, on its first measurement. Every invoke has run before the app starts, so the group is complete by the first probe. The invoke builds only the servers the command runs, which their runners build anyway, so a command that serves no probes never builds the Checker, its check constructors or what they take, such as a database client.
+
+### The health server is outside the app's Provider
+
+The dedicated health server is built through an httpserver Provider constructed on the spot, not the app's, and not through `httpserver.ProvideServer`. A decoration of the app's Provider, such as otelhttp around every server, would otherwise span every kubelet probe, and app-wide middleware such as auth could reject one. It never joins the running group it watches, and `httpserver.ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`. It's built only in a command that lists `httphealth.ProvideRunner`, so a command that doesn't needs no config for it.
+
+### The health server stops last
+
+Once its runner's context ends, the health server keeps serving on a context of its own until every server in the running group has signalled `Done`, then drains. Probes then see readiness fail through the other servers' drain, never a refused connection while another server still accepts. It needs no drain delay of its own: by the time it drains, nothing else is serving. The wait is bounded by the other servers' drain delays plus shutdown timeouts, and stays within the runner phase, so OnStop and kernelrun's stop timeout are unaffected. Serving until the process exits was rejected: it would break the OnStart and OnStop pairing, and leak a bound listener and a goroutine across in-process `kernelrun.Run` tests.
+
+### Probes on an app's router go through Mount
+
+Routes stay private to each router's declaration ([Handlers are private to their server](#handlers-are-private-to-their-server)), so httphealth offers no way to add routes to a router from outside it: that would bring back route injection, and make httphealth import httprouter and Echo only to integrate. The app lists `httprouter.Mount("/health", h)` with the router's other handlers instead. `Mount` is generic, for any net/http handler, and its prefix is required: a net/http handler doesn't say which paths it serves, so a mount is a wildcard, and at the root it would take every unknown path from the router, with net/http's plain 404 in place of the router's problem and a span named `GET /*` for every stray request. Probes at the root use `Handler.Liveness` and `Handler.Readiness` at exact paths through `httprouter.RegisterFunc`.
+
 ## httpclient: outbound clients
 
 [http/httpclient/README.md](../http/httpclient/README.md) says how to declare a client and wrap its transport. The full discussion is in the archived [add-httpclient](../openspec/changes/archive/2026-12-03-add-httpclient/design.md) change.
@@ -118,3 +150,152 @@ net/http has no base URL, and rewriting relative URLs in the transport breaks `h
 
 configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` that checks timeouts and delegates to TLS is hidden by any failing tag. httpclient's Config has no `Validate`: its timeouts and limits are `gte=0` tags, and tlsconfig's own `Validate` runs on its branch whatever its siblings' tags say. A layer that embeds the Config keeps that only if it stays tag-only too, or calls `configvalidator.ValidateField` for the embedded Config from its own `Validate`.
 
+## httprestclient is a layer over httpclient
+
+[http/httprestclient/README.md](../http/httprestclient/README.md) says how to declare a REST client. The full discussion is in the archived [add-httprestclient](../openspec/changes/archive/2026-12-03-add-httprestclient/design.md) change.
+
+`httprestclient.ProvideClient(name, config)` registers `httpclient.ProvideClient(name, ...)` from the Config's embedded httpclient Config, then wraps the client that builds in a `*resty.Client` under its own name tag. It's the same relationship httprouter has with httpserver, for the same reason: one declaration, one name, and the base module's machinery (transport, TLS, proxy, RoundTripper middleware, name checks) applies unchanged. `resty.NewWithClient` keeps the `*http.Client` as it is, and httprestclient calls none of resty's setters that would change it, so the client injected through httpclient is exactly the one the REST client sends through.
+
+### One block, tag-only validation
+
+The Config embeds httpclient's, squashed, so an operator writes `base_url`, `retry_count` and `timeout` side by side. It has no `Validate` of its own, as httpclient's doesn't: configvalidator calls only the outermost Validator in a branch and skips one when a tag beneath it fails, so a `Validate` here would hide tlsconfig's and be hidden by any failing tag. Under fx the httpclient client is built first and checks only its own keys, so the adapter that hands it the embedded Config validates the whole REST Config first, and every problem fails on one start whichever client a command injects.
+
+The two retry waits resolve against each other, because resty's backoff raises any delay below the wait to the wait: a zero maximum resolves to 2s or the wait, whichever is larger, and a zero wait to 100ms or the maximum, whichever is smaller. Either default alone would let a configured value turn the jittered backoff into a fixed wait.
+
+### What a retry retries
+
+resty's default condition retries only errors that report themselves temporary, mostly timeouts, so a retry count alone does almost nothing against a backend answering 503. With retry on, httprestclient adds resty's 429 and 5xx conditions (5xx skips 501) and its own for refused and reset connections, the shape of a backend restarting. Idempotency gates all of them; `retry_allow_non_idempotent` is the operator's switch for POST and PATCH.
+
+Two limits come from resty and are documented, not worked around. `Retry-After` on a 429 or 503 is honoured before the backoff, so the maximum wait doesn't cap it and only the request's context bounds it. And a timeout while the body is read isn't retried, since resty reads the body after its retry decision; without `SetResult` it reads lazily and drops the read error altogether.
+
+### Timeouts stay per attempt
+
+resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each attempt, not the request. resty's own `SetTimeout` is per attempt too, so it stays unset rather than become a second key that could disagree. The request's context is what bounds the whole call, retries and waits included.
+
+## httpnegotiation: one codec set for the whole app
+
+[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/archive/2026-12-04-add-httpnegotiation/design.md) change, and the codec chain in the [rework-negotiation-chain](../openspec/changes/archive/2026-12-04-rework-negotiation-chain/design.md) change.
+
+### The consumers import the core package
+
+httprouter and httprestclient import httpnegotiation's core package and collect its codec group, `group:"httpnegotiation:codec"`, through their Providers. go-modules ran the other way: its negotiation module imported the router, which owned the binder and responder interfaces, and the app wired binders per server. Here a codec reaches every router and client without naming one, which only works if the consumers collect the group. The core package imports neither Echo nor resty, only the standard library and contenttype, so importing it costs the two layers nothing. The constitution's rule that a module doesn't import a sibling just to integrate with it isn't at stake: httpnegotiation is a primitive both layers are built on, not a peer they integrate with. A protobuf codec, which pulls in google.golang.org/protobuf, lives in its own subpackage, so an app that doesn't list it doesn't build it.
+
+### Codecs speak io, and say what they support
+
+A codec decodes from an `io.Reader` and encodes to an `io.Writer`, the seam both Echo and resty already use, so one implementation serves a router's requests and responses and a REST client's. go-modules' encoders took an `echo.Context` and wrote the response themselves, which tied them to Echo and left resty without one.
+
+A codec says, before anything is read or written, whether it can decode into a target (`CanDecode`) and whether it can encode a value (`CanEncode`). That is what makes wiring a codec globally safe. In go-modules, a protobuf body bound into a non-protobuf target was a 500: wiring the binder for a server meant its developer had declared that server took protobuf. Plugged in for the whole app, nobody declared that, so the mismatch is the client's, a 415. The same predicates decide which codecs a response can be offered in, and which `Accept` and `Content-Type` a client sends, with no trial encoding.
+
+Two shapes were rejected. A `Decode` returning `(handled bool, err)` to pass a body on would leave the next codec an empty stream once the first had read it, and gives `Respond` and a client's `Accept` nothing to ask before there are bytes to try. Separate decoder and encoder groups would need two groups and a `ProvideCodec` registering one result into both; an empty `ContentType` says "decode-only" with one interface, which is all the text codec needs.
+
+### Every codec comes through the group, in a chain by order
+
+No codec has a special status. JSON, text and protobuf are ordinary members of the codec group: the core `Module` plugs in JSON and text, and an app that doesn't list it has no JSON at all. That fails loudly, since every `Respond` returns a 500, while an unclaimed JSON body still binds through Echo. Codecs claiming one media type, exactly or through a `type/*` range, form a chain, and the first that can take a value handles it. So protojson can claim `application/json` for proto messages only and hand every other value to the standard JSON codec, which one-codec-per-type couldn't express.
+
+A codec takes its place from an optional `Order() int`, lowest first, with `Ordered` to replace it, the constitution's shape for ordered groups. Unlike middleware ([why middleware ties don't fail](middleware.md#equal-orders-dont-fail-startup)), two codecs of equal order whose claims overlap fail the build with `ErrDuplicateMediaType`, naming both. For middleware a tie only moves a link most middleware doesn't care about; for codecs a tie decides which codec decodes a body or answers `*/*`, a behaviour change from one start to the next. Equal orders on claims that don't overlap are placed by the type each writes, so offers are deterministic too. The shipped orders put binary protobuf (10) ahead of protojson (20) ahead of the standard JSON codec and text (100), and a codec that declares none at 0, ahead of them all, the useful default for a codec an app writes to take over a type.
+
+The text codec claims `text/*` and takes only a target with a `body`-tagged field, so a `text/xml` body into a target without one is a 415 rather than Echo's XML binding; `application/xml` stays unclaimed. The protobuf codecs merge into a pre-filled target, as JSON does: binary decodes with `Merge: true`, and protojson, whose `Unmarshal` resets its target, decodes into a fresh message and `proto.Merge`s it. protojson discards unknown fields, matching `encoding/json`'s leniency, so adding a field never 400s older clients, and it defers to a message's own `MarshalJSON` and `UnmarshalJSON`, so messages generated with a JSON plugin encode byte for byte as before. `encoding/json/v2` still needs `GOEXPERIMENT=jsonv2`, which every consuming app would have to set.
+
+### Without the protobuf modules, proto messages degrade silently
+
+The core packages can't recognise a proto message without importing protobuf. Without `httpnegotiation/protobuf`, a proto message's JSON is plain `encoding/json`'s field-by-field encoding: snake_case names, numeric enums, timestamps as `{"seconds":…}`, and correct proto3 JSON bodies that fail to decode or bind nothing. Without `httpvalidation/protobuf`, its constraints go unchecked. Neither fails, so both READMEs say a proto app lists both `protobuf` modules.
+
+### Respond offers in chain order, filtered by the value
+
+`Respond` asks contenttype for the best match to `Accept` among offers built once, in chain order: each codec that writes, under its `ContentType`, parameters included, and every other exact type it claims, since contenttype knows no aliases. Per request the offers are filtered by `CanEncode(v)` first, then each media type is kept once, for the first codec that remains. The order matters: deduplicating once at build time would keep only protojson for `application/json`, and every plain struct would get a 406 once the protobuf module was listed. contenttype breaks the ties a client leaves open by offer order, after q-values and the client's own listing order, so an absent `Accept` or `*/*` goes to the first codec that can encode the value: binary for a proto message, JSON for a plain struct. A client wanting JSON for proto messages sends `Accept: application/json`, and an app can reorder with `Ordered`.
+
+An offer carries its parameters, so `application/json; charset=utf-8` matches an `Accept` naming that charset, because contenttype follows RFC 9110 and an `Accept` naming a parameter matches only an offer carrying it. contenttype implements RFC 9110's matching (q-values, `type/*` and `*/*`, parameter precedence), a solved and fiddly problem; it has no dependencies, and go-modules has run it in production. The value is encoded into a buffer before anything is written, so an encoding failure renders as a 500 problem instead of a truncated 200.
+
+Negotiation failures render as conformant problems: a 400 `malformed_body`, a 415 `unsupported_media_type` with a `supported` member, and a 406 `not_acceptable` with an `available` member. The error implements httpproblem's interfaces by shape and no `Detailer`, so a decoder's message, which can name Go types, never reaches the client. Responding with no codec that writes is `ErrNoCodec`, a 500: the server's fault, so no client-facing code.
+
+`Respond` takes an `Exchange`, a request and a response writer, which `*echo.Context` satisfies as it is, so the core package needn't import Echo and a plain net/http handler can call it. It finds the Negotiator on the request's context; without one there are no codecs, and it fails with `ErrNoCodec`.
+
+### httprouter hands unclaimed requests to Echo whole
+
+Every router's Binder asks the negotiator first whether a codec claims the body. An unclaimed request goes to `(&echo.DefaultBinder{}).Bind` untouched, so urlencoded and multipart forms, `application/xml`, map targets and Echo's query-method rule behave byte for byte as before. A claimed body that every claiming codec declines is a 415, `text/xml` into a target without a `body` field included: the text codec is a chain member, so Echo's `text/xml` binding is gone, and XML clients send `application/xml`. Only a claimed body repeats Echo's path-and-query step, through its exported `BindPathValues` and `BindQueryParams`, binding query values for GET, DELETE, HEAD and QUERY alone, as Echo's unexported `bindPathAndQuery` does; a test pins that rule. Copying Echo's logic for every request would have duplicated unexported behaviour on the path that should stay untouched, and drifted as Echo changes.
+
+With the core module listed, JSON is claimed by the app's codecs, so a malformed JSON body renders the shared 400 rather than Echo's message, and decoding goes through the chain rather than `e.JSONSerializer`. Without it JSON is unclaimed, and Echo binds it. The router puts its negotiator on the request's context only when it has codecs: without any, `Respond` fails with `ErrNoCodec` either way, and the request copy would be wasted. Routers no longer build a struct validator: `httpvalidation.Module` puts it in the validator group with the app's rules, and `ProviderParams.Rules` is gone.
+
+### httprestclient walks the chain through resty's registry
+
+Every REST client registers, for each exact claimed media type, one encoder and one decoder that walk that type's chain, `CanEncode` on the body and `CanDecode` on the result. resty looks an encoder up by the full lowercased Content-Type, parameters included, then by the fallback key `json` for any type containing "json", where its own JSON lives. When a codec claims `application/json`, the client registers that chain under `json` too: otherwise `application/json; charset=utf-8`, which the routers now send, would miss the exact key and reach resty's JSON, skipping protojson. Every type resty already treated as JSON, `application/problem+json` included, then decodes through the chain, where problem bodies, plain structs, go to the standard JSON codec as before. Without such a codec, as in an app without the core module, nothing is registered under `json` and JSON stays resty's.
+
+A request middleware, run before resty merges the client's headers, sets `Accept` from the first claimed type of each writing codec that can decode the result, in chain order, with q falling by 0.1, so order is the client's preference too: a proto result asks for `application/x-protobuf, application/json;q=0.9`, derived rather than hard-coded. `Content-Type` is the written type of the first codec that can encode the body, except for `string`, `[]byte` and `io.Reader` bodies, which resty writes as they are and labels itself; the standard JSON codec takes any value, so without that exception file uploads would go out as `application/json`. A caller- or client-set header wins over both.
+
+## httpproblem: one problem shape inside and outside the router
+
+[http/httpproblem/README.md](../http/httpproblem/README.md) says how an error shapes its problem and how to plug in an extractor. The full discussion is in the [add-httpproblem](../openspec/changes/archive/2026-12-04-add-httpproblem/design.md) change.
+
+### A module of its own, usable from plain net/http
+
+httpproblem doesn't import Echo. Its writer takes an `http.ResponseWriter` and an `*http.Request`, so middleware wrapped around a router through httpserver, which runs outside Echo, writes the same problems a handler does. Rendering inside httprouter alone would have left an auth middleware rejecting a request before the router answering in plain text, while the handlers behind it answer in problems, in the same API.
+
+### Rendering lives in httprouter, not in a plug
+
+Every router always renders through httpproblem, the way it always binds through httpnegotiation, so httprouter owns the Echo bridge in its own `problem.go` and imports the core. An `httpproblem/echoproblem` sub-package plugged into an optional error handler, or an `fx.Decorate` of the Provider swapping the handler, were both rejected. Problem rendering isn't optional, and a switch would give httprouter two rendering behaviours to specify. A decoration reaches only its own scope and below, and two of them would fight over the handler.
+
+### Status is Echo's `StatusCode() int`
+
+go-modules read the status from `HTTPStatus() int`. Reading Echo's `StatusCode()` instead means Echo's `HTTPError` and `ProblemError`, httpnegotiation's errors and httpproblem all agree on one method: an error written for Echo's handler renders the same here, and the status Echo resolves for a response is the one its problem carries. The other interfaces keep go-modules' names, and each is found with `errors.AsType`, the outermost match in the chain winning.
+
+### Each error owns its `type`
+
+go-modules turned a slug into `urn:{service}:{slug}`, which needed a service name in the graph and panicked on a malformed one. Here `Typer` returns the full URI reference, written as given, and an error without one is `about:blank`. Nothing needs a graph value, and an error carries its whole identity wherever it's rendered. The cost is that `code` can no longer default to the type's slug: it's the error's own `Coder` value, or the status's text in snake_case.
+
+### No Module: extractors plug in through a group
+
+go-modules' `Module` provided a singleton writer needing a Config, a logger and a service name. With `Debug`, logging and the service name gone, nothing is left for a Module to own, so httpproblem is shaped like httpnegotiation's codecs: a writer built from extractors, whose zero value has none, and the group `group:"httpproblem:extractor"` that httprouter's Provider collects. An extractor provided once reaches every router without naming a server. `ProvideExtractor` tags its constructor's result with `fx.ResultTags` alone: `fx.As` takes interfaces, and `Extractor` is a func type, so the constructor must return `httpproblem.Extractor` itself, or its result lands under an unnamed func type and never reaches the group. Request-id, Cloudflare-ray and Datadog extractors weren't ported: telemetry replaced request ids, Datadog is out of scope, and any of them can join the group later.
+
+### Only what the error says, always answered
+
+A problem's detail and title come only from errors that opt in, and there's no debug mode surfacing the error chain: a message never reaches a client in any environment, and httprouter's span reporting records the error instead. A status of 0 means none, as it does in Echo, so an error that forgot its status renders as a 500 rather than reaching `WriteHeader(0)`, which panics and drops the connection.
+
+The body is encoded before anything is written. When an extension member can't be encoded, the problem is encoded again without its extension members, so an error never leaves the response unwritten, which net/http would send as an empty 200. Before writing, the writer removes `Content-Encoding`, `Content-Length` and `Content-Disposition`, as Echo's handler does: they described the body the handler meant to send, and a failed download would otherwise save the problem as a file or fail on the length. It's in the core writer, so routers and plain net/http middleware both get it.
+
+### Echo's errors render as before
+
+The bridge resolves in the order Echo's own handler does, and httprouter's span reporting calls the same resolution, so the span's status can't drift from the response. A committed response renders nothing. Echo's `ProblemError`, or the problem a `ProblemErrorer` returns, keeps its members. An `HTTPError` renders through an adapter carrying its status, and its message as the detail when it has one, that unwraps to the error it wraps: being the outermost match, the adapter's status and detail win, and the wrapped error contributes the rest. That keeps today's rendering of an HTTP error's message, and lets an error shaping its own problem, such as a validation failure, travel inside one. Every other error goes to httpproblem as it is.
+
+## httpvalidation: explicit validation, one failure shape
+
+[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/archive/2026-12-04-add-httpvalidation/design.md) change, and support and merging in the [rework-negotiation-chain](../openspec/changes/archive/2026-12-04-rework-negotiation-chain/design.md) change.
+
+### The core owns the interface, and routers collect it
+
+httpvalidation's core defines `Validator`, imports neither Echo nor a router, and exposes the rule and validator groups. httprouter imports it, collects the groups in its Provider and sets every router's `echo.Validator`, as it does for httpnegotiation's codecs, and a plain net/http handler builds the same `Set` and calls it. go-modules had the router own the interface and validation modules import the router, which only reaches every router if the router collects the group anyway.
+
+`Validator` has two methods. `Supports(v)` says which values it checks, and `Validate(ctx, v)` takes a context because go-playground's `StructCtx` and Echo's `ValidateCtx` both pass one. Echo's context-free `Validate` gets `context.Background()`, so a rule that reads the request's context needs `c.ValidateCtx`.
+
+### Every supporting validator runs, and failures merge
+
+A `Set` runs every validator that supports the value and merges their failures into one 422, sorted by field path, entries without a field first, then by rule. A first-failure rule would depend on order, and dig shuffles the group, so once two validators owned one value, as the struct validator and protovalidate do for a proto message with a struct rule, the failure a client saw changed from one start to the next. Validation doesn't pick one validator, so it needs no priority, unlike codecs. A validator's own fault, any error that isn't a failure, wins and renders as a 500.
+
+The struct validator joins the group through the core `Module`, built from the rule group, so an app that doesn't list it checks no `validate` tags, silently; the README lists it first. It supports a struct only when the struct, or a type it reaches through exported fields, pointers, slices, arrays or maps, carries a `validate` tag or has a struct rule, worked out once per type and cached on the validator; types come from the app's code, not from clients, so the cache is bounded. Proto messages carry `protobuf` tags, so they skip the go-playground walk unless an app registers a struct rule on their type. Over-approximating is safe, since go-playground passes what it finds nothing to check on.
+
+The struct validator turns on go-playground's required structs, as configvalidator does, so `required` on a struct field fails at its zero value.
+
+### Rules reach the struct validator, through one sealed group
+
+go-playground panics on a tag it doesn't know, and the struct validator sees every tagged struct, so an app's custom tags have to reach the struct validator itself; an app can't carry them in a validator of its own. `FieldRule` and `StructRule` are the only constructors of the sealed `Rule`, and one group carries both. They take go-playground's own function types: wrapping them would be a pass-through.
+
+dig shuffles groups, so two rules for one tag, or two struct rules for one type, fail the build rather than letting registration order pick one. Struct rules compare types the way go-playground registers them, a pointer as its element type, and register through a zero value of the type, so a nil pointer works where go-playground's own dereference would panic. go-playground also panics, rather than returning an error, on a reserved or empty tag, on a tag holding any character of its restricted set (every punctuation mark it parses tags with, not only the `,` and `|` separators), and on a nil function. Inside an fx build a panic crashes startup instead of failing it, so the rules check all of those first and fail the build with `ErrInvalidRule`, naming the tag. Any other built-in tag may be reused, which go-playground documents as replacing it: it exposes no list of built-in tags to check against.
+
+A nil pointer field tagged with a custom rule fails with the rule's tag without calling it, because that's what go-playground does for every tag, built-in ones such as `gte` included. Making custom tags pass a nil field instead would give them a nil behaviour of their own, so a field would pass or fail depending on whether its tag came from the app or the library. A field that may be absent says so the way it does for a built-in tag, with `omitnil` or `omitempty` before the rule.
+
+### The failure is a 422 problem, rendered through httpproblem's interfaces
+
+`*Error` implements `StatusCode`, `Code` and `Extensions`, which httpproblem reads without the core importing it, so httprouter needs no adapter and go-modules' 400 `HTTPError` wrapper is gone. There's no detail or title of its own: go-modules' fixed "Validation failed" only repeated the status.
+
+422 rather than go-modules' 400 because RFC 9110 defines it for content the server understood but can't process, and it separates the stages: a body that can't be bound stays 400, a value that breaks a rule is 422, and clients tell them apart by status alone. A validator's own fault, such as a constraint that won't compile, is returned as it is and renders as a 500: it isn't the client's to fix.
+
+### Fields are named as the client sent them
+
+A struct field is named by the first of its `json`, `param`, `query`, `form` and `header` tags, `json` first because a field with two binding tags is almost always a body field that also accepts a query value, and `in` says which. The path is go-playground's namespace without the validated type's Go name, and without the segment for an embedded struct that has no binding tag, since encoding/json and Echo's binder both flatten it. go-modules reported leaf names, and Go names for path and query values, which a client never sent.
+
+go-playground entries carry no message. Its English translations would need a translator, a fallback for untranslated tags that leaks the Go type name, and would read differently from protovalidate's messages; `rule` and `param` are what a client localises from.
+
+### Proto fields carry their proto3 JSON names
+
+The protobuf validator walks each violation's path from the message's descriptor and names each field by its proto3 JSON name, which protojson, the mfridman go-json plugin and protobuf-es all use, so it's the name a client sees in JSON and in TypeScript; protovalidate's own path uses proto names. A oneof, which JSON has no name for, keeps its proto name. Subscripts follow go-playground's form, map keys unquoted, so struct and proto entries write paths alike. The validator lives in a subpackage because protovalidate brings cel-go, which apps that don't import it never build.
+
+`param` leaves out a constraint's bool value, except `bool.const`'s. protovalidate gives flag constraints such as `required`, `enum.defined_only` and `string.email` the value `true`, which only switches the rule on, so passing it through made a missing required proto field read `{"rule":"required","param":"true"}` where a struct field reads `{"rule":"required"}`. `bool.const`'s bool is the value the field must hold, a real parameter, so it stays.

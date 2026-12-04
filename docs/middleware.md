@@ -16,7 +16,7 @@ An order given only at registration was the other candidate, and `log` used it f
 
 ## Equal orders don't fail startup
 
-Middleware with equal orders run in an unspecified relative order, which can change from one start to the next. Most middleware doesn't care where it sits, and failing on every tie would force an order onto all of it. A tie-break by type name would hide the shuffle without making the order mean anything. Middleware passed in one slice, outside fx, keeps its given order between equal orders, since a stable sort costs nothing there; across a group nothing can be promised.
+Middleware with equal orders run in an unspecified relative order, which can change from one start to the next. Most middleware doesn't care where it sits, and failing on every tie would force an order onto all of it. A tie-break by type name would hide the shuffle without making the order mean anything. Middleware passed in one slice, outside fx, keeps its given order between equal orders, since a stable sort costs nothing there; across a group nothing can be promised. Codecs take the same order shape but fail on a tie between overlapping claims, since there a tie picks which codec handles a body: see [http.md](http.md#every-codec-comes-through-the-group-in-a-chain-by-order).
 
 ## Nil means off
 

@@ -24,7 +24,7 @@ A negative timeout fails validation with ErrNegativeTimeout under its key. Plain
 
 **TLS handshakes share the shortest timeout.** net/http bounds each TLS handshake by the smallest of read_header_timeout, read_timeout and write_timeout, 5s with the defaults. Lowering any of them lowers the handshake's bound too: a handshake that runs out of time, from a client on a high-latency link or with client certificates to verify, fails with an i/o timeout that's logged only at Debug. Keep all three above a second or two when serving TLS to distant clients.
 
-**Shutdown.** When a server's runner is cancelled it stops accepting connections and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. Keep shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL.
+**Shutdown.** When a server's runner is cancelled it first keeps accepting connections for its drain delay (WithDrainDelay, zero by default), so a load balancer still routing to a terminating instance reaches a server rather than a refused connection. It does so however the runner's context ended, including when another runner crashed at start, so a crashloop is slowed by the delay. Then it stops accepting and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. The shutdown timeout starts once the delay has passed, so keep the drain delay plus shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL. With the delay set, a preStop sleep in the pod spec is unnecessary.
 
 ### trusted_proxies
 
@@ -48,7 +48,11 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 |------|-------------|
 | Module | Provides the Provider and checks at startup that every ProvideMiddleware names a provided server. Builds no server itself. Takes the app's *slog.Logger when there is one. |
 | ProvideServer | Provides a server under a name, built from the Spec a constructor returns, optionally with an error. Wraps the Spec's handler in that name's middleware, then builds the server through the app's Provider with WithName, so the server's, net/http's and tlsconfig's records carry the name, and a decoration of the Provider at the app's root, or in a module enclosing ProvideServer, applies to the server. Built only when something injects it. A name provided twice fails startup, a Spec whose handler is nil (or a nil pointer or func) fails it with ErrNilHandler, every build failure names the server, and an invalid name fails it with ErrInvalidName. Further fx annotations apply to the constructor after its own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency. |
-| ProvideRunner | Opts a command in to running the named server as the kernelrun runner httpserver:name: binds in OnStart, serves in the runner, releases an unserved listener in OnStop. Fails startup with ErrUnknownServer for an unknown name and ErrInvalidName for an invalid one. |
+| ProvideRunner | Opts a command in to running the named server as the kernelrun runner httpserver:name: binds in OnStart, serves in the runner, releases an unserved listener in OnStop. Adds the server to RunningGroup. Fails startup with ErrUnknownServer for an unknown name and ErrInvalidName for an invalid one. |
+| RunningGroup | The group tag, group:"httpserver:running", listing the servers the command runs, for a module that watches them, such as httphealth. Only ProvideRunner adds to it; there's no helper to add a server by hand, since one that nothing runs would never be ready. |
+| Running | A member of RunningGroup: a server the command runs. |
+| Running.Name | The name the server was provided under. |
+| Running.Server | The server. |
 | ProvideMiddleware | Adds the middleware a constructor builds to the named server's chain. The constructor returns any type implementing Middleware and runs only when the server is built. A constructor returning a nil Middleware leaves it out. Fails startup with ErrUnknownServer for an unknown name and ErrInvalidName for an invalid one. Further fx annotations apply to the constructor after its own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency. |
 | Spec | What a ProvideServer constructor says a server serves. |
 | Spec.Config | The server's Config. |
@@ -59,13 +63,16 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Option | A per-build setting of a Provider. |
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
 | WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
+| WithDrainDelay | Sets how long the server keeps accepting connections once its runner's context ends, before it drains. Zero, the default, drains at once. A negative delay fails the build with ErrNegativeDrainDelay. The shutdown timeout starts once the delay has passed. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | ProviderParams | NewProvider's input: an optional Logger. |
 | ProviderParams.Logger | Receives the servers' records, and net/http's own error reports, such as failed TLS handshakes, at Debug. Nil discards them. |
 | NewProvider | Returns a Provider whose servers log through ProviderParams.Logger. |
 | Server | An HTTP server split into Listen, Serve and Close. Building one opens no socket. Used once; safe for concurrent use. |
 | Server.Listen | Binds the configured host and port and logs http server listening at Info with the bound address. Fails with ErrAlreadyListening once the server has bound, and with net.Listen's error, which names the address, when the bind fails. |
-| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then drains for up to shutdown_timeout. Requests' contexts carry its context's values, not its cancellation, and the server's client IP resolver for clientip.FromRequest. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
+| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then keeps accepting for the drain delay, and drains for up to shutdown_timeout. A listener failure during the delay ends it. Requests' contexts carry its context's values, not its cancellation, and the server's client IP resolver for clientip.FromRequest. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
 | Server.Close | Releases a listener Listen bound that Serve never took over. A no-op otherwise. |
+| Server.Ready | Returns nil while the server serves, ErrDraining from the moment its context ends until Serve returns, and ErrNotServing before Serve takes its listener or once it has returned. Never waits on requests in flight. |
+| Server.Done | Returns a channel closed once Serve has returned, however it ended, or Close has released a listener Serve never took over. A server that never bound is never done. |
 | Server.Addr | Returns the bound address, with the real port, or nil before Listen. |
 | Config | A server's operator settings. |
 | Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
@@ -81,10 +88,13 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Ordered | Returns a Middleware at a given order, replacing any order it declares. |
 | Chain | Wraps a handler in middleware, lowest order outermost, keeping the given order for ties. For servers built without fx. Leaves out a nil Middleware, a nil pointer, func, map, slice or channel behind one, and either wrapped by Ordered. |
 | ErrNegativeTimeout | A negative timeout. Carried under the timeout's key. |
+| ErrNegativeDrainDelay | Returned by a Provider handed a negative WithDrainDelay. Carries the delay. |
 | ErrNilHandler | Returned by a Provider handed a nil handler, rather than serving http.DefaultServeMux. Fails startup for a ProvideServer whose Spec has no handler, naming the server. |
 | ErrNotListening | Server.Serve on a server that hasn't bound, or has been closed. |
 | ErrAlreadyListening | Server.Listen on a server that has bound. |
 | ErrAlreadyServing | Server.Serve on a server another call is serving. |
+| ErrNotServing | Server.Ready on a server that hasn't started serving, or whose Serve has returned. |
+| ErrDraining | Server.Ready on a server whose context has ended while Serve still runs, through the drain delay and the drain. |
 | ErrShutdownTimeout | Returned by Server.Serve when connections were still active once shutdown_timeout passed, and were closed. Deliberately doesn't match context.DeadlineExceeded, so kernelrun reports it as a crash however the run ended. |
 | ErrInvalidName | A ProvideServer, ProvideMiddleware or ProvideRunner name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 | ErrUnknownServer | A ProvideMiddleware or ProvideRunner naming no provided server. Carries the name. |
@@ -235,6 +245,8 @@ cmd.AddCommand(
 
 `serve` binds both ports before either runner starts, so a port in use fails startup naming the server and the address. If either server fails while serving, the other drains and the app's error names the failed runner, `httpserver:api` or `httpserver:admin`. Injecting a server elsewhere, under its `NameTag`, builds it without binding anything.
 
+Each `ProvideRunner` also adds its server to `RunningGroup`, so a module that watches the servers a command runs, such as httphealth's readiness check, sees `api` and `admin` under `serve` and only `admin` under `serve-admin`. Inject the group through an `fx.In` field tagged with it; only `ProvideRunner` adds to it.
+
 #### Middleware
 
 `ProvideMiddleware` adds to one server's chain. Most middleware doesn't care where it runs and declares no order, counting as 0:
@@ -329,12 +341,15 @@ fx.Decorate(func(p httpserver.Provider, m *Metrics) httpserver.Provider {
 })
 ```
 
-A decoration is also how fx-built servers get per-build options, such as a shorter TLS reload interval for every server it reaches:
+A decoration is also how fx-built servers get per-build options, such as a shorter TLS reload interval and a drain delay for every server it reaches:
 
 ```go
 fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
 	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		return p(cfg, h, append(opts, httpserver.WithTLSReloadInterval(10*time.Second))...)
+		return p(cfg, h, append(opts,
+			httpserver.WithTLSReloadInterval(10*time.Second),
+			httpserver.WithDrainDelay(5*time.Second),
+		)...)
 	}
 })
 ```
@@ -375,4 +390,4 @@ A handler that replaces its request's context with one not derived from it, such
 
 #### Logging
 
-Records go through the app's `*slog.Logger`, each carrying the server's name as `server`: `http server listening` at Info with the bound `address`, `http server draining` at Info when the runner is cancelled, and `http server stopped` at Debug after a clean drain. net/http's own error reports, such as TLS handshakes from scanners, are logged at Debug through the same logger and never reach the standard library's `log` package. tlsconfig logs key pair loads and rotations with their file paths, through the same named logger, so with several TLS servers each rotation names its server. A server built without fx carries a name when it's built with `WithName`.
+Records go through the app's `*slog.Logger`, each carrying the server's name as `server`: `http server listening` at Info with the bound `address`, `http server draining` at Info as soon as the runner's context ends, with the `drain_delay` it keeps accepting for before it stops accepting, and `http server stopped` at Debug after a clean drain. net/http's own error reports, such as TLS handshakes from scanners, are logged at Debug through the same logger and never reach the standard library's `log` package. tlsconfig logs key pair loads and rotations with their file paths, through the same named logger, so with several TLS servers each rotation names its server. A server built without fx carries a name when it's built with `WithName`.

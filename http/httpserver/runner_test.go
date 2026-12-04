@@ -179,3 +179,102 @@ func TestUnknownRunnerFailsStartup(t *testing.T) {
 	assert.Contains(t, err.Error(), `"apii"`)
 	assert.Zero(t, calls.Load())
 }
+
+// running injects the group the servers a command runs join, by its literal tag, as a watching module would.
+type running struct {
+	fx.In
+
+	Servers []httpserver.Running `group:"httpserver:running"`
+}
+
+func TestRunningGroupTag(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, `group:"httpserver:running"`, httpserver.RunningGroup)
+}
+
+func TestRunningListsOnlyTheServersACommandRuns(t *testing.T) {
+	t.Parallel()
+
+	var (
+		apiCalls, adminCalls atomic.Int32
+		got                  []httpserver.Running
+		api                  *httpserver.Server
+	)
+
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"api": plain(), "admin": plain()},
+			provide("api", &apiCalls),
+			provide("admin", &adminCalls),
+		),
+		httpserver.ProvideRunner("api"),
+		fx.Invoke(func(r running, s servers) {
+			got = r.Servers
+			api = s.API
+		}),
+		probe(func(context.Context, servers) error { return nil }),
+	)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "api", got[0].Name)
+	assert.Same(t, api, got[0].Server)
+}
+
+func TestRunningIsEmptyWhenACommandRunsNoServers(t *testing.T) {
+	t.Parallel()
+
+	var (
+		calls atomic.Int32
+		got   []httpserver.Running
+	)
+
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"api": plain()}, provide("api", &calls)),
+		fx.Invoke(func(r running) { got = r.Servers }),
+		idle,
+	)
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Zero(t, calls.Load(), "no server is built")
+}
+
+func TestRunningListsAServerProvidedInsideAnotherModule(t *testing.T) {
+	t.Parallel()
+
+	var (
+		calls atomic.Int32
+		got   []httpserver.Running
+	)
+
+	// A layer over httpserver, such as httprouter, provides its servers from inside its own module.
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"web": plain()},
+			fx.Module("httprouter", provide("web", &calls)),
+		),
+		httpserver.ProvideRunner("web"),
+		fx.Invoke(func(r running) { got = r.Servers }),
+		probe(func(context.Context, servers) error { return nil }),
+	)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "web", got[0].Name)
+	assert.NotNil(t, got[0].Server)
+}
+
+func TestRunningAnUnknownServerFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"api": plain()}, provide("api", &calls)),
+		httpserver.ProvideRunner("apii"),
+		fx.Invoke(func(running) {}),
+	)
+
+	require.ErrorIs(t, err, httpserver.ErrUnknownServer)
+	assert.Contains(t, err.Error(), `"apii"`)
+}

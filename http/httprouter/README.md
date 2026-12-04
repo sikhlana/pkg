@@ -43,12 +43,18 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ProvideServer | Provides the httpserver server under a name, serving a router built from the Config a constructor returns and the Handlers the handler constructors return. The server runs, takes middleware and is injected through httpserver under the same name, and is built only when something injects it. The Config and Handlers are built for that server alone; a handler constructor listed for two servers builds one for each, and one returning a nil Handler leaves it out. An invalid name fails startup with ErrInvalidName, a name httpserver.ProvideServer also provides fails it, and so does a constructor whose result isn't a Handler. Every failure to build the router names the server. Takes no fx annotations. |
 | Handler | Mounts its routes on a router: Register(g *echo.Group). |
 | Handler.Register | Registers the handler's routes on a group of its own, with no prefix. Middleware added with g.Use runs only on routes registered on g afterwards. |
+| Mount | Returns a Handler serving a net/http handler for every method under a prefix, with the prefix stripped from the path it sees. Paths outside the prefix, and the bare prefix itself, get the router's own answers; the handler answers every other path under it. The span is named for the route PREFIX/*. A prefix that's empty, doesn't start with / or ends with / fails the build with ErrInvalidPrefix, wrapped in ErrRouteRegistration. |
+| RegisterFunc | Adapts a function taking the handler's group to a Handler, with the same scope as any handler's routes and middleware. |
+| RegisterFunc.Register | Calls the function. |
 | Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
-| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams | NewProvider's input: an optional Logger, the codecs, the problem extractors, and the validators and rules. |
 | ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
-| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger. |
+| ProviderParams.Codecs | The codecs every router binds and answers through: the app's httpnegotiation.CodecGroup under fx, where httpnegotiation.Module plugs in JSON and text. A nil codec is left out; two of equal order with overlapping claims fail every build with httpnegotiation.ErrDuplicateMediaType. |
+| ProviderParams.Extractors | The extractors whose members every router adds to every problem it renders: the app's httpproblem.ExtractorGroup under fx. A nil extractor is left out. |
+| ProviderParams.Validators | The validators every router's c.Validate and c.ValidateCtx run, each on the values it supports: the app's httpvalidation.ValidatorGroup under fx, where httpvalidation.Module plugs in the struct validator with the app's rules. A nil validator is left out. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs, render problems with ProviderParams.Extractors' members and validate with ProviderParams.Validators. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
 | Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
@@ -65,6 +71,7 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
 | ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |
 | ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
+| ErrInvalidPrefix | A Mount prefix that's empty, doesn't start with / or ends with /. Fails the build wrapped in ErrRouteRegistration. Carries the prefix. |
 | ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 
 ## Usage
@@ -77,7 +84,64 @@ Every router handles requests the same way, whatever its handlers:
 4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
 5. The body limit, then the context timeout, then the route's own middleware and handler.
 
-Errors render as RFC 9457 problem details, application/problem+json, through Echo's own handler: an *echo.HTTPError's message becomes the detail, an *echo.ProblemError is used as it is, and any other error is a 500 whose detail doesn't reveal its message. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
+Errors render as RFC 9457 problem details, application/problem+json, through [http/httpproblem](../httpproblem/README.md), with the members of the app's extractors. An error shapes its problem through httpproblem's interfaces: its StatusCode() int, as Echo's and httpnegotiation's errors carry, and its own title, detail, type, code, instance and extension members. Every problem carries code, the error's own or the status's text in snake_case, and instance, the error's own or the request's escaped path; response bodies gain both from 0.5.0. Echo's errors render as before: an *echo.ProblemError, or the problem a ProblemErrorer returns, keeps its members, with a nil problem rendering as a 500; an *echo.HTTPError renders with its status and its message as the detail, while the error it wraps contributes the rest, its detail too when the message is empty. Any other error without a status is a 500 whose detail doesn't reveal its message. The span's status follows the status rendered. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
+
+### Binding
+
+c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body a codec claims is decoded through its media type's chain after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, application/xml and any body no codec claims bind exactly as Echo binds them. With httpnegotiation.Module listed, a JSON body decodes through the app's codecs, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding; without it, JSON is unclaimed and Echo binds it.
+
+| Body, with httpnegotiation.Module listed | Result |
+|------------------------------------------|--------|
+| application/json, malformed | 400 problem with code malformed_body, without the decoder's message |
+| A claimed type every claiming codec declines for the target | 415 problem with code unsupported_media_type and a supported member |
+| text/*, into a target with a body field | The body field holds it |
+| text/*, text/xml included, without a body field | 415 problem |
+| application/xml | Bound into xml-tagged fields by Echo |
+| urlencoded or multipart | Bound into form-tagged fields by Echo; files through c.FormFile |
+
+From 0.7.0, a text/xml body into a target without a body field is a 415 rather than Echo's XML binding; send application/xml for that. Routers have no JSON codec or struct validator of their own: list httpnegotiation.Module and httpvalidation.Module.
+
+```go
+type createOrderRequest struct {
+	TenantID string `param:"tenant"`
+	Name     string `json:"name"`
+}
+
+func (h *OrdersHandler) create(c *echo.Context) error {
+	var req createOrderRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+	// ...
+}
+```
+
+### Responding
+
+httpnegotiation.Respond(c, status, v) answers in the codec best matching the request's Accept header, among the router's codecs able to encode v, and the first such codec in chain order for no Accept, */* or a browser's header: protobuf for a proto message with protobuf.Module listed, JSON for a plain struct. An Accept matching none renders as a 406 problem with code not_acceptable, a router without codecs as a 500 problem, and an encoding failure as a 500 problem, with nothing written first. c.JSON and the other Echo writers still write what they're told.
+
+```go
+return httpnegotiation.Respond(c, http.StatusCreated, order)
+```
+
+List [httpnegotiation.Module](../httpnegotiation/README.md#with-fx) once, plus httpnegotiation/protobuf.Module for a proto app, and every router binds and answers through them. The router puts its negotiator on each request's context; a handler that replaces the request's context with one not derived from it loses it, and Respond fails with a 500.
+
+### Validation
+
+Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): every validator in the app's group that supports v, the struct validator from httpvalidation.Module with the app's rules among them, and others such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s, their failures merged in field order. Without httpvalidation.Module, validate tags go unchecked, silently. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member naming each failing field, and a validator's own fault as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
+
+```go
+var req CreateOrder
+if err := c.Bind(&req); err != nil {
+	return err
+}
+
+if err := c.ValidateCtx(&req); err != nil {
+	return err
+}
+```
+
+A tag no rule registers panics when a struct carrying it is validated, which Recover turns into a 500.
 
 ### Standalone
 
@@ -92,7 +156,12 @@ func (pingHandler) Register(g *echo.Group) {
 	})
 }
 
-p := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger})
+p := httprouter.NewProvider(httprouter.ProviderParams{
+	Logger:     logger,
+	Codecs:     []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}, protobuf.Codec{}, protobuf.JSONCodec{}},
+	Extractors: []httpproblem.Extractor{traceID},
+	Validators: []httpvalidation.Validator{structValidator}, // httpvalidation.NewStructValidator(skuRule)
+})
 
 e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
 if err != nil {
@@ -136,7 +205,11 @@ var Module = fx.Module("api",
 ```go
 app := kernel.New(kernel.Options{
 	// ...
-	Shared: fx.Options(httpserver.Module, httprouter.Module, api.Module),
+	Shared: fx.Options(
+		httpserver.Module, httprouter.Module,
+		httpnegotiation.Module, httpvalidation.Module,
+		api.Module,
+	),
 })
 
 cmd.AddCommand(app.Command("serve", "Serve the API", httpserver.ProvideRunner("api")))
@@ -202,6 +275,35 @@ func NewDebugHandler(c Config) httprouter.Handler {
 ```
 
 Two handlers registering the same method and path fail startup with `ErrRouteRegistration`, naming the server and one of the handlers, rather than letting one silently win. A handler constructor listed for two servers builds an instance for each.
+
+`Mount` lists a net/http handler with the others, under a prefix it strips, such as the standard library's profiler on an internal server:
+
+```go
+httprouter.ProvideServer("internal",
+	func(c Config) httprouter.Config { return c.Internal },
+	func() httprouter.Handler {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/pprof/trace", pprof.Trace)
+		mux.Handle("/pprof/heap", pprof.Handler("heap"))
+
+		return httprouter.Mount("/debug", mux)
+	},
+)
+```
+
+The mounted handler sees `/pprof/profile`, not `/debug/pprof/profile`, so a handler that reads its own path from the request, such as `pprof.Index`, has to expect the stripped one.
+
+The prefix is required, starts with `/` and doesn't end with one. A net/http handler doesn't say which paths it serves, so a mount takes every path under its prefix; at the root it would take every unknown path from the router, answering with net/http's plain 404 rather than the router's problem. The bare prefix, `/debug` or `/debug/` once the trailing slash is removed, isn't under it and gets the router's 404. For a handful of net/http handlers at exact paths, `RegisterFunc` registers them with `echo.WrapHandler`:
+
+```go
+func(h *httphealth.Handler) httprouter.Handler {
+	return httprouter.RegisterFunc(func(g *echo.Group) {
+		g.GET("/healthz", echo.WrapHandler(h.Liveness()))
+		g.GET("/readyz", echo.WrapHandler(h.Readiness()))
+	})
+}
+```
 
 Configure CORS in the router's `cors` block rather than with Echo's CORS middleware on a handler's group: group middleware doesn't run on unmatched paths, so a per-group CORS middleware doesn't answer preflights for paths the group doesn't route.
 

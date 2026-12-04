@@ -16,7 +16,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/sikhlana/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httprouter"
 )
 
 func TestSpanIsNamedAfterTheMatchedRoute(t *testing.T) {

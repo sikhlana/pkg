@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/http/httpvalidation"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // createItem is a bind target with a required name and an optional SKU checked by the sku rule.

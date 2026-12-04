@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/sikhlana/pkg/http/httphealth"
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // The probes, served without fx under /health on a server the app builds itself.

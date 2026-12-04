@@ -9,8 +9,8 @@ import (
 	"go.uber.org/fx"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 // Provider builds a REST client from a Config around hc, the *http.Client that sends its requests. The Config is

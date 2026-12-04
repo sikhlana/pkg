@@ -10,8 +10,8 @@ import (
 	"go.uber.org/fx"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/http/httpclient"
-	"github.com/sikhlana/pkg/http/httprestclient"
+	"go.saifmahmud.name/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
 func ExampleNewProvider() {

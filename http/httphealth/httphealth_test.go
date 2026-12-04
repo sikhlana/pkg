@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httphealth"
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 func TestRunHealthServerStopsLast(t *testing.T) {

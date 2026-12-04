@@ -13,9 +13,9 @@ import (
 	"go.uber.org/fx/fxtest"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/http/httpclient"
-	"github.com/sikhlana/pkg/http/httprestclient"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httprestclient"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // configs holds each test client's Config by name, supplied whole so constructors can pick their own.

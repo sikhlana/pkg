@@ -8,7 +8,7 @@ import (
 
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 // jsonKey is resty's fallback key for every content type containing "json", where its own JSON coders live.

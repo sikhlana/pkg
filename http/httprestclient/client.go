@@ -7,8 +7,8 @@ import (
 	"go.uber.org/fx"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
 // NameTag returns the fx name tag ProvideClient provides the REST client name under, for injecting it with

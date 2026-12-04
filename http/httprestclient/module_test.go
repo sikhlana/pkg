@@ -13,7 +13,7 @@ import (
 	"go.uber.org/fx"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/http/httprestclient"
+	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
 func TestModuleFailsOnAnInvalidName(t *testing.T) {

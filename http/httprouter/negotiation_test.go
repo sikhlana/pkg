@@ -18,11 +18,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
-	"github.com/sikhlana/pkg/http/httpnegotiation/protobuf"
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // order is a plain bind target with a path, a query, a JSON, an XML and a form field.

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httphealth"
 )
 
 func TestRunnerNotOptedInBuildsNothing(t *testing.T) {

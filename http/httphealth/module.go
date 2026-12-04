@@ -7,7 +7,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // builtServer names the health server inside the graph, for ProvideRunner.

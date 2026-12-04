@@ -17,10 +17,10 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/http/httpclient"
-	"github.com/sikhlana/pkg/http/httpnegotiation"
-	"github.com/sikhlana/pkg/http/httpnegotiation/protobuf"
-	"github.com/sikhlana/pkg/http/httprestclient"
+	"go.saifmahmud.name/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
+	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
 // named is a protobuf message whose JSON goes through its own methods, as a message generated with a JSON plugin

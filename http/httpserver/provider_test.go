@@ -24,6 +24,7 @@ func TestProviderFails(t *testing.T) {
 		name    string
 		cfg     httpserver.Config
 		handler http.Handler
+		opts    []httpserver.Option
 		want    error
 	}{
 		{
@@ -63,13 +64,20 @@ func TestProviderFails(t *testing.T) {
 			handler: ok,
 			want:    fs.ErrNotExist,
 		},
+		{
+			name:    "negative drain delay",
+			cfg:     httpserver.Config{Host: "127.0.0.1"},
+			handler: ok,
+			opts:    []httpserver.Option{httpserver.WithDrainDelay(-time.Second)},
+			want:    httpserver.ErrNegativeDrainDelay,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			s, err := httpserver.NewProvider(httpserver.ProviderParams{})(tt.cfg, tt.handler)
+			s, err := httpserver.NewProvider(httpserver.ProviderParams{})(tt.cfg, tt.handler, tt.opts...)
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, s)

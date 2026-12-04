@@ -257,16 +257,16 @@ func build(
 	return s
 }
 
-// listening builds a plaintext server for h, on 127.0.0.1 unless cfg sets a host, and binds it, closing it at the
-// end of the test.
-func listening(t *testing.T, cfg httpserver.Config, h http.Handler) *httpserver.Server {
+// listening builds a plaintext server for h with opts, on 127.0.0.1 unless cfg sets a host, and binds it, closing it
+// at the end of the test.
+func listening(t *testing.T, cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) *httpserver.Server {
 	t.Helper()
 
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
 
-	s := build(t, cfg, h, slog.New(slog.DiscardHandler))
+	s := build(t, cfg, h, slog.New(slog.DiscardHandler), opts...)
 
 	require.NoError(t, s.Listen(t.Context()))
 	t.Cleanup(func() { _ = s.Close() })
@@ -321,6 +321,18 @@ func fetch(ctx context.Context, addr net.Addr) (int, string, error) {
 	body, err := io.ReadAll(resp.Body)
 
 	return resp.StatusCode, string(body), err
+}
+
+// refused reports whether a new connection to addr is refused.
+func refused(addr net.Addr) bool {
+	conn, err := net.DialTimeout("tcp", addr.String(), 100*time.Millisecond)
+	if err != nil {
+		return true
+	}
+
+	_ = conn.Close()
+
+	return false
 }
 
 // waitFor returns what done receives, failing the test if nothing arrives within a few seconds.

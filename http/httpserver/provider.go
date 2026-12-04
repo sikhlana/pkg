@@ -16,7 +16,7 @@ import (
 // key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they rotate;
 // a pair that can't be loaded fails the build. It returns ErrNilHandler for a nil handler, or a nil pointer or func
 // behind the interface. The Server it returns is inert until Listen is called. opts set per-build settings, such as
-// WithName and WithTLSReloadInterval, and a nil Option is skipped.
+// WithName, WithTLSReloadInterval and WithDrainDelay, and a nil Option is skipped.
 type Provider func(cfg Config, handler http.Handler, opts ...Option) (*Server, error)
 
 // ProviderParams is NewProvider's input.
@@ -49,6 +49,10 @@ func NewProvider(p ProviderParams) Provider {
 			}
 		}
 
+		if o.drainDelay < 0 {
+			return nil, fmt.Errorf("%w: %s", ErrNegativeDrainDelay, o.drainDelay)
+		}
+
 		logger := base
 
 		if o.name != "" {
@@ -69,6 +73,14 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building client ip resolver: %w", err)
 		}
 
-		return &Server{cfg: cfg, handler: handler, tlsConfig: tlsConfig, resolver: resolver, logger: logger}, nil
+		return &Server{
+			cfg:        cfg,
+			handler:    handler,
+			tlsConfig:  tlsConfig,
+			resolver:   resolver,
+			logger:     logger,
+			drainDelay: o.drainDelay,
+			done:       make(chan struct{}),
+		}, nil
 	}
 }

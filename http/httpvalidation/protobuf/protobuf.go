@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // Validator checks proto messages against their protovalidate constraints, and supports nothing else. It's safe for

@@ -7,7 +7,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configloader"
 )
 
 func TestProvideLoadsFromTheSuppliedPath(t *testing.T) {

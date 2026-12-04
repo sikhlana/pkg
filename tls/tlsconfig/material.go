@@ -3,7 +3,7 @@ package tlsconfig
 import (
 	"log/slog"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 // label names a piece of TLS material in records: its key with its path, or with "inline" for inline PEM, which is

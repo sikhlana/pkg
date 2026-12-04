@@ -10,8 +10,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
-	"github.com/sikhlana/pkg/http/httpvalidation/protobuf"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation/protobuf"
 )
 
 // validatorsParams collects the validator group, as httprouter's ProviderParams does.

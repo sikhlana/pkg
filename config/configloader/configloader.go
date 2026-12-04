@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/viper"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 // Options says where Load reads a config of type T from.

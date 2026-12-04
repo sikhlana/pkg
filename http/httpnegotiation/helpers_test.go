@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 // message is the one type testCodec supports, standing in for a protobuf message. Its JSON goes through its own

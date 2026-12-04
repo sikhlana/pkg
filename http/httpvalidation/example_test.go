@@ -10,8 +10,8 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // createOrder is the body the handler below takes.

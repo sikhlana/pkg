@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 const (

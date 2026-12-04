@@ -12,10 +12,10 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/cli"
-	"github.com/sikhlana/pkg/kernelrun"
-	"github.com/sikhlana/pkg/log"
-	"github.com/sikhlana/pkg/log/tint"
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/log/tint"
 )
 
 // Options holds a program's developer settings, shared by every command it builds.

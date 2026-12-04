@@ -10,8 +10,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/typepb"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
-	"github.com/sikhlana/pkg/http/httpnegotiation/protobuf"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
 )
 
 var _ httpnegotiation.OrderedCodec = protobuf.JSONCodec{}

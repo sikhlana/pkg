@@ -6,7 +6,7 @@ package httpvalidation.test.v1;
 
 import "buf/validate/validate.proto";
 
-option go_package = "github.com/sikhlana/pkg/http/httpvalidation/protobuf;protobuf_test";
+option go_package = "go.saifmahmud.name/pkg/http/httpvalidation/protobuf;protobuf_test";
 
 message CreateOrderRequest {
   option (buf.validate.message).cel = {

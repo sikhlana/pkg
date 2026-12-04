@@ -75,6 +75,8 @@ Alternatives considered:
 
 `NewNegotiator` sorts codecs into a chain per exact claim and per `type/*` claim. A body's chain is its exact chain merged with its type's range chain by order. Overlaps at equal order are already rejected, so the merge is deterministic. It walks two short sorted slices, with no allocation.
 
+Claims are checked as the chains are built: one that doesn't parse with `mime.ParseMediaType`, has no `/` (which `mime.ParseMediaType` accepts), carries parameters, or has `*` as its type fails with `ErrInvalidMediaType`, naming the claim and the codec, since bodies match by bare type and only `type/*` ranges are looked up, so such a claim would never match.
+
 Chains aren't cached per media type seen: media types come from client headers, so such a cache would grow with whatever clients send.
 
 - **Per-request cost:** one merge walk and one `CanDecode` call per codec until one accepts.
@@ -158,7 +160,7 @@ Order is the client's preference too. With the shipped orders, a proto result as
 
 The merged result doesn't depend on dig's order. A priority isn't needed, because validation doesn't pick one validator.
 
-`StructValidator.Supports` reports whether the value's type is a struct, or a pointer to one, that reaches a `validate` tag or a struct-rule type through fields, pointers, slices, arrays or maps. It's computed once per `reflect.Type`, with a visited set for recursive types, and cached in a `sync.Map` on the validator instance. Types come from the app's code, not from clients, so the cache is bounded. Over-approximating is safe, because go-playground passes what it finds nothing to check on.
+`StructValidator.Supports` reports whether the value's type is a struct, or a pointer to one, that reaches a `validate` tag or a struct-rule type through fields, pointers, slices, arrays or maps, or has a field that is, after those, an interface, since go-playground walks an interface's dynamic value and the type can't say what it holds. A field tagged `protobuf_oneof`, protoc-gen-go's oneof marker, doesn't count, so proto messages keep skipping go-playground; the tag is checked, so the core still doesn't import protobuf. It's computed once per `reflect.Type`, with a visited set for recursive types, and cached in a `sync.Map` on the validator instance. Types come from the app's code, not from clients, so the cache is bounded. Over-approximating is safe, because go-playground passes what it finds nothing to check on.
 
 Proto messages carry `protobuf` tags, not `validate` tags, so they skip go-playground unless an app registers a struct rule on their type. In that case both validators run and their entries merge.
 
@@ -181,6 +183,12 @@ These are durable rationale for `docs/http.md` (the httpnegotiation and httpvali
 - Decision 11 (the gap).
 
 `docs/middleware.md`'s "Equal orders don't fail startup" gets a pointer to the codec exception.
+
+## Review fixes (code review, 2026-12-04, at 95bf93c)
+
+1. **Interface fields reach validate tags (httpvalidation).** `StructValidator.Supports` didn't walk interface-typed fields, so a struct whose only route to `validate` tags was an `any` field was skipped, where 0.1.0 validated it (go-playground v10.30.6 reports `Outer.Payload.Name` failing `required`, as a value and as a pointer). An interface field now counts as reaching, except one tagged `protobuf_oneof`. Tests: `TestStructInterfaceField`, `TestStructProtoOneofSkipped`. Decision 10 and the spec's "The struct validator owns tagged structs" updated.
+2. **Malformed claims fail startup (httpnegotiation).** A claim with parameters, the `*/*` range, or one that doesn't parse built without error and never matched a body, confirmed with a probe before fixing. `NewNegotiator` now fails with the new `ErrInvalidMediaType`. Test: `TestNegotiatorInvalidClaim`. Decision 3 and the new requirement "Malformed claims fail startup" added.
+3. **Claims without a subtype fail startup (httpnegotiation).** `mime.ParseMediaType` accepts a value with no `/`, so a codec claiming `json` or `application` still built and never matched a body, confirmed with a probe. `claimsOf` now also rejects a parsed claim without a `/`. Test: the `no subtype` case of `TestNegotiatorInvalidClaim`. Scenario "A claim without a subtype" added under "Malformed claims fail startup".
 
 ## Risks / Trade-offs
 

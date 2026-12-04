@@ -60,8 +60,9 @@ func NewStructValidator(rules ...Rule) (*StructValidator, error) {
 }
 
 // Supports reports whether v is a struct, or a pointer to one, that carries a validate tag or has a struct rule, or
-// reaches a type that does through its exported fields, pointers, slices, arrays or maps. So a proto message, which
-// carries protobuf tags, isn't supported unless a struct rule names its type. The answer is computed once per type.
+// reaches a type that does through its exported fields, pointers, slices, arrays or maps, or has a field of interface
+// type, whose value go-playground walks too. A field tagged protobuf_oneof, a proto oneof, doesn't count, so a proto
+// message isn't supported unless a struct rule names its type. The answer is computed once per type.
 func (s *StructValidator) Supports(v any) bool {
 	t := reflect.TypeOf(v)
 
@@ -87,11 +88,15 @@ func (s *StructValidator) Supports(v any) bool {
 }
 
 // reaches reports whether t, or a type it reaches through exported or embedded fields, pointers, slices, arrays or
-// maps, carries a validate tag or has a struct rule. visited holds the struct types already walked, so a recursive type
-// ends.
+// maps, carries a validate tag or has a struct rule, or is an interface, whose dynamic value can't be known from the
+// type. visited holds the struct types already walked, so a recursive type ends.
 func (s *StructValidator) reaches(t reflect.Type, visited map[reflect.Type]struct{}) bool {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map {
 		t = t.Elem()
+	}
+
+	if t.Kind() == reflect.Interface {
+		return true
 	}
 
 	if t.Kind() != reflect.Struct {
@@ -111,6 +116,11 @@ func (s *StructValidator) reaches(t reflect.Type, visited map[reflect.Type]struc
 	for f := range t.Fields() {
 		// go-playground skips unexported fields that aren't embedded.
 		if !f.IsExported() && !f.Anonymous {
+			continue
+		}
+
+		// protoc-gen-go marks a oneof's interface field this way; its cases are proto messages or scalars.
+		if _, ok := f.Tag.Lookup("protobuf_oneof"); ok {
 			continue
 		}
 

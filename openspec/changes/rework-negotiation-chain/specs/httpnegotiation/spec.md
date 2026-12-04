@@ -32,6 +32,26 @@ Building a negotiator from two codecs with equal order whose claims overlap, thr
 - **WHEN** an app plugs in a codec claiming `text/csv` at the text codec's order
 - **THEN** startup fails with `ErrDuplicateMediaType`, naming `text/csv` and both codecs
 
+### Requirement: Malformed claims fail startup
+
+Building a negotiator from a codec claiming a media type that doesn't parse as type/subtype, carries parameters, or has `*` as its type SHALL fail with an error matching `ErrInvalidMediaType` that names the claim and the codec, since no body could ever match it.
+
+#### Scenario: A claim with parameters
+- **WHEN** an app plugs in a codec claiming `application/json; charset=utf-8`
+- **THEN** startup fails with `ErrInvalidMediaType`, naming the claim and the codec
+
+#### Scenario: The any-type range
+- **WHEN** an app plugs in a codec claiming `*/*`
+- **THEN** startup fails with `ErrInvalidMediaType`
+
+#### Scenario: An unparsable claim
+- **WHEN** an app plugs in a codec claiming `application/`
+- **THEN** startup fails with `ErrInvalidMediaType`
+
+#### Scenario: A claim without a subtype
+- **WHEN** an app plugs in a codec claiming `json`
+- **THEN** startup fails with `ErrInvalidMediaType`
+
 ### Requirement: Codecs claim exact types or type ranges
 
 A codec SHALL claim a media type exactly, or every subtype of a type through `type/*`. A body SHALL be matched against claims by its bare media type, ignoring parameters.

@@ -412,3 +412,22 @@ func TestNegotiatorZeroValue(t *testing.T) {
 	assert.False(t, claimed)
 	assert.Empty(t, n.Codecs())
 }
+
+func TestNegotiatorInvalidClaim(t *testing.T) {
+	for name, claim := range map[string]string{
+		"unparsable":      "application/",
+		"with parameters": "application/json; charset=utf-8",
+		"any type":        "*/*",
+		"no subtype":      "json",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := httpnegotiation.NewNegotiator(
+				claimingCodec{claims: []string{claim}, contentType: "application/x-a"},
+			)
+
+			require.ErrorIs(t, err, httpnegotiation.ErrInvalidMediaType)
+			assert.Contains(t, err.Error(), `"`+claim+`"`)
+			assert.Contains(t, err.Error(), "httpnegotiation_test.claimingCodec")
+		})
+	}
+}

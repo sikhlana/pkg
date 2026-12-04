@@ -22,7 +22,7 @@ When several validators fail one value, their entries SHALL merge into one failu
 
 ### Requirement: The struct validator owns tagged structs
 
-The struct validator SHALL support a struct, or a pointer to one, when it or any type it reaches through fields, pointers, slices, arrays or maps carries a `validate` tag or has a struct-level rule, and SHALL support nothing else.
+The struct validator SHALL support a struct, or a pointer to one, when it or any type it reaches through fields, pointers, slices, arrays or maps carries a `validate` tag or has a struct-level rule, or when such a field's type is an interface, and SHALL support nothing else. A field tagged `protobuf_oneof`, a proto oneof, SHALL NOT count as reaching, so proto messages still skip the struct validator.
 
 #### Scenario: A proto message skips the struct validator
 - **WHEN** the core and protobuf modules are listed and a proto message with no struct-level rule is validated
@@ -30,6 +30,10 @@ The struct validator SHALL support a struct, or a pointer to one, when it or any
 
 #### Scenario: Tags on a nested struct
 - **WHEN** a struct without `validate` tags whose field holds a struct with a field tagged `validate:"required"`, left empty, is validated
+- **THEN** validation fails, with an entry for that nested field
+
+#### Scenario: A struct held in an interface field
+- **WHEN** a struct without `validate` tags whose interface-typed field holds a struct, or a pointer to one, with a field tagged `validate:"required"`, left empty, is validated
 - **THEN** validation fails, with an entry for that nested field
 
 ## MODIFIED Requirements

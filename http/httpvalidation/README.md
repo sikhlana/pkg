@@ -22,7 +22,7 @@ httpvalidation has no Config. Which rules and validators an app runs is develope
 | Module | Plugs a StructValidator, built from the rules in RuleGroup, into ValidatorGroup. An app that doesn't list it checks no validate tags at all. |
 | StructValidator | Checks a struct's validate tags and the struct rules for its type, on go-playground/validator with required structs enabled. Passes a value that isn't a struct or a pointer to one, and a struct without validate tags. Safe for concurrent use. |
 | NewStructValidator | Returns a StructValidator running the given rules, leaving out a nil rule. Fails with ErrInvalidRule or ErrDuplicateRule, naming the tag or type. |
-| StructValidator.Supports | Reports whether a value is a struct, or a pointer to one, that carries a validate tag or has a struct rule, or reaches a type that does through exported or embedded fields, pointers, slices, arrays or maps. Computed once per type. |
+| StructValidator.Supports | Reports whether a value is a struct, or a pointer to one, that carries a validate tag or has a struct rule, or reaches a type that does through exported or embedded fields, pointers, slices, arrays or maps, or has such a field of interface type. A field tagged protobuf_oneof doesn't count, so proto messages skip it. Computed once per type. |
 | StructValidator.Validate | Checks a value and returns an Error listing every failure, naming each field by its full path and binding tag. |
 | Rule | A custom check the struct validator runs: a field rule for a validate tag, or a struct rule for a type. Only FieldRule and StructRule make one. |
 | FieldRule | A rule running a go-playground validator.FuncCtx on every field tagged with a tag, with the validation's context. |

@@ -11,7 +11,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | Name | Description |
 |------|-------------|
 | Codec | Encodes and decodes the media types it claims, on io.Reader and io.Writer, so one codec serves routers and REST clients alike. A Codec that isn't an OrderedCodec counts as order 0. |
-| Codec.MediaTypes | The bare media types the codec decodes, each exact (application/json) or a type range (text/*). The first is the one a REST client lists in Accept. A codec claiming none is left out. |
+| Codec.MediaTypes | The bare media types the codec decodes, each exact (application/json) or a type range (text/*), without parameters. The first is the one a REST client lists in Accept. A codec claiming none is left out. |
 | Codec.ContentType | The media type the codec writes, parameters included. Empty means decode-only: never offered for a response or used for a request body. |
 | Codec.CanDecode | Reports whether the codec can decode into a target, before the body is read, so a codec that declines leaves the body whole for the next. |
 | Codec.CanEncode | Reports whether the codec can encode a value. A codec that can't isn't offered for it. |
@@ -37,7 +37,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | Text.Encode | Fails with errors.ErrUnsupported. |
 | Module | Plugs JSON and Text into CodecGroup. An app that doesn't list it has no JSON codec at all. |
 | Negotiator | Binds request bodies and encodes responses through the codecs it's built with. The zero Negotiator has none. Safe for concurrent use. |
-| NewNegotiator | Returns a Negotiator with the given codecs in chain order, leaving out a nil codec, a nil pointer behind one, either wrapped by Ordered, or one claiming no media type. Fails with ErrDuplicateMediaType when two codecs of equal order claim overlapping media types. |
+| NewNegotiator | Returns a Negotiator with the given codecs in chain order, leaving out a nil codec, a nil pointer behind one, either wrapped by Ordered, or one claiming no media type. Fails with ErrDuplicateMediaType when two codecs of equal order claim overlapping media types, and with ErrInvalidMediaType for a claim no body could match. |
 | Negotiator.Codecs | The codecs the Negotiator was built with, without a nil codec, in chain order. |
 | Negotiator.Claims | Reports whether a codec claims a request's Content-Type, so Bind would decode its body or fail it as unsupported, without reading it. |
 | Negotiator.Bind | Decodes a request's body into a target through the first codec in its media type's chain that can take the target, and reports whether a codec claimed it. An unclaimed body is left unread. |
@@ -62,6 +62,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | ErrNotAcceptable | A request whose Accept header matches no codec able to encode the response, or can't be parsed. Carries StatusCode 406. |
 | ErrNoCodec | Responding with no codec that writes, or without a Negotiator on the context. Carries no status, so it renders as a 500. |
 | ErrDuplicateMediaType | Two codecs of equal order claiming overlapping media types. Carries the media type and both codecs. |
+| ErrInvalidMediaType | A codec claiming a media type no body could match: one that doesn't parse as type/subtype, carries parameters, or has * as its type. Carries the claim and the codec. |
 | protobuf.Codec | The binary protobuf codec, at order 10. Decodes application/x-protobuf, application/protobuf and application/vnd.google.protobuf, writes application/x-protobuf, and takes proto.Message values only. |
 | protobuf.Codec.MediaTypes | Returns the three protobuf media types, application/x-protobuf first. |
 | protobuf.Codec.ContentType | Returns application/x-protobuf. |

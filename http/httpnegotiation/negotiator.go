@@ -21,6 +21,7 @@ const offerCapacity = 16
 // concurrent use.
 type Negotiator struct {
 	codecs []Codec
+	claims [][]string
 	exact  map[string][]int
 	ranges map[string][]int
 	offers []offer
@@ -46,7 +47,8 @@ type entry struct {
 // wrapped by Ordered, or one claiming no media type. Codecs are placed by their order, lowest first; codecs of equal
 // order are placed by the media type they write, or the first they claim when they write none. It fails with
 // ErrDuplicateMediaType, naming the media type and both codecs, when two codecs of equal order claim overlapping media
-// types: the same one, or a type range and a type within it.
+// types: the same one, or a type range and a type within it, and with ErrInvalidMediaType, naming the claim and the
+// codec, when a codec claims a media type that doesn't parse as type/subtype, carries parameters, or has * as its type.
 func NewNegotiator(codecs ...Codec) (*Negotiator, error) {
 	entries := make([]entry, 0, len(codecs))
 
@@ -55,7 +57,10 @@ func NewNegotiator(codecs ...Codec) (*Negotiator, error) {
 			continue
 		}
 
-		claims := claimsOf(c)
+		claims, err := claimsOf(c)
+		if err != nil {
+			return nil, err
+		}
 
 		if len(claims) == 0 {
 			continue
@@ -82,6 +87,7 @@ func NewNegotiator(codecs ...Codec) (*Negotiator, error) {
 
 	for i, e := range entries {
 		n.codecs = append(n.codecs, e.codec)
+		n.claims = append(n.claims, e.claims)
 
 		for _, claim := range e.claims {
 			if t, ok := rangeType(claim); ok {
@@ -97,19 +103,25 @@ func NewNegotiator(codecs ...Codec) (*Negotiator, error) {
 	return n, nil
 }
 
-// claimsOf returns the media types c claims, lowercased, each once.
-func claimsOf(c Codec) []string {
+// claimsOf returns the media types c claims, lowercased, each once. It fails with ErrInvalidMediaType for a claim a
+// body could never match: one that doesn't parse as type/subtype, carries parameters, or has * as its type.
+// mime.ParseMediaType accepts a value without a slash, so that's checked too.
+func claimsOf(c Codec) ([]string, error) {
 	var claims []string
 
-	for _, mt := range c.MediaTypes() {
-		mt = strings.ToLower(mt)
+	for _, claim := range c.MediaTypes() {
+		mt, params, err := mime.ParseMediaType(claim)
+
+		if err != nil || len(params) > 0 || !strings.Contains(mt, "/") || strings.HasPrefix(mt, "*/") {
+			return nil, fmt.Errorf("%w: %q claimed by %T", ErrInvalidMediaType, claim, unwrap(c))
+		}
 
 		if !slices.Contains(claims, mt) {
 			claims = append(claims, mt)
 		}
 	}
 
-	return claims
+	return claims, nil
 }
 
 // rangeType returns the type of a type range claim such as text/*, reporting false for an exact claim.
@@ -285,12 +297,12 @@ func (n *Negotiator) decoder(mediaType string, target any) (Codec, bool) {
 func (n *Negotiator) supported(target any) []string {
 	types := []string{}
 
-	for _, c := range n.codecs {
+	for i, c := range n.codecs {
 		if !c.CanDecode(target) {
 			continue
 		}
 
-		for _, claim := range claimsOf(c) {
+		for _, claim := range n.claims[i] {
 			if !slices.Contains(types, claim) {
 				types = append(types, claim)
 			}

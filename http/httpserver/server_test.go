@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -238,6 +239,7 @@ func TestServeReturnsAListenerFailure(t *testing.T) {
 
 	err := waitFor(t, done)
 	require.ErrorIs(t, err, net.ErrClosed)
+	assert.NotErrorIs(t, err, httpserver.ErrShutdownTimeout)
 }
 
 // tlsServer builds and binds a TLS server for pair on 127.0.0.1:0, serving until the end of the test.
@@ -498,6 +500,7 @@ func TestLogsTheLifecycle(t *testing.T) {
 	draining, found := rec.find("http server draining")
 	require.True(t, found)
 	assert.Equal(t, slog.LevelInfo, draining.Level)
+	assert.Equal(t, "0s", draining.Attrs["drain_delay"])
 
 	stopped, found := rec.find("http server stopped")
 	require.True(t, found)
@@ -1089,5 +1092,368 @@ func TestServerResolvesTheClientIPWhileServing(t *testing.T) {
 	assert.Equal(t, "203.0.113.7", string(body))
 
 	cancel()
+	require.NoError(t, waitFor(t, done))
+}
+
+func TestDrainDelayKeepsAccepting(t *testing.T) {
+	t.Parallel()
+
+	const delay = 2 * time.Second
+
+	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(delay))
+	addr := s.Addr()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+
+	stopped := time.Now()
+
+	cancel()
+
+	time.Sleep(delay / 2)
+
+	status, body := get(t, addr)
+	assert.Equal(t, http.StatusOK, status, "a new connection within the delay is served")
+	assert.Equal(t, "ok", body)
+
+	require.Eventually(t, func() bool { return refused(addr) }, 5*time.Second, 10*time.Millisecond)
+	assert.GreaterOrEqual(t, time.Since(stopped), delay, "connections are refused only once the delay has passed")
+	require.NoError(t, waitFor(t, done))
+}
+
+func TestNoDrainDelayStopsAcceptingAtOnce(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok)
+	addr := s.Addr()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+
+	stopped := time.Now()
+
+	cancel()
+
+	require.NoError(t, waitFor(t, done))
+	assert.Less(t, time.Since(stopped), 500*time.Millisecond)
+	assert.True(t, refused(addr))
+}
+
+func TestListenerFailureEndsTheDrainDelay(t *testing.T) {
+	t.Parallel()
+
+	const delay = 2 * time.Second
+
+	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(delay))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+
+	cancel()
+
+	stopped := time.Now()
+
+	require.Eventually(t, func() bool { return errors.Is(s.Ready(), httpserver.ErrDraining) },
+		5*time.Second, time.Millisecond)
+
+	time.Sleep(500 * time.Millisecond)
+	require.NoError(t, httpserver.BreakListener(s))
+
+	err := waitFor(t, done)
+	require.ErrorIs(t, err, net.ErrClosed)
+	assert.Less(t, time.Since(stopped), delay, "Serve didn't wait out the rest of the delay")
+}
+
+func TestShutdownTimeoutStartsAfterTheDrainDelay(t *testing.T) {
+	t.Parallel()
+
+	const (
+		delay   = 300 * time.Millisecond
+		timeout = 300 * time.Millisecond
+	)
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	t.Cleanup(func() { close(release) })
+
+	s := listening(t, httpserver.Config{ShutdownTimeout: timeout}, blocking(entered, release),
+		httpserver.WithDrainDelay(delay))
+	addr := s.Addr()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	go func() { _, _, _ = fetch(t.Context(), addr) }()
+
+	<-entered
+
+	stopped := time.Now()
+
+	cancel()
+
+	err := waitFor(t, done)
+	require.ErrorIs(t, err, httpserver.ErrShutdownTimeout)
+	assert.GreaterOrEqual(t, time.Since(stopped), delay+timeout, "the delay and the timeout add up")
+}
+
+func TestADecorationSetsTheDrainDelay(t *testing.T) {
+	t.Parallel()
+
+	const delay = 300 * time.Millisecond
+
+	var (
+		calls    atomic.Int32
+		returned time.Time
+	)
+
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"api": plain()},
+			provide("api", &calls),
+			fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
+				return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
+					return p(cfg, h, append(opts, httpserver.WithDrainDelay(delay))...)
+				}
+			}),
+		),
+		httpserver.ProvideRunner("api"),
+		probe(func(ctx context.Context, s servers) error {
+			_, _, err := fetch(ctx, s.API.Addr())
+			returned = time.Now()
+
+			return err
+		}),
+	)
+
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, time.Since(returned), delay, "api kept accepting for the delay once the app stopped")
+}
+
+func TestReadyBeforeServing(t *testing.T) {
+	t.Parallel()
+
+	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing, "built")
+
+	require.NoError(t, s.Listen(t.Context()))
+	t.Cleanup(func() { _ = s.Close() })
+
+	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing, "bound")
+}
+
+func TestReadyWhileServing(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	status, _ := get(t, s.Addr())
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, s.Ready())
+
+	cancel()
+	require.NoError(t, waitFor(t, done))
+	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing, "once drained")
+}
+
+func TestReadyThroughTheDrain(t *testing.T) {
+	t.Parallel()
+
+	const delay = 300 * time.Millisecond
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+
+	t.Cleanup(releaseOnce)
+
+	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, blocking(entered, release),
+		httpserver.WithDrainDelay(delay))
+	addr := s.Addr()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+	results := make(chan error, 2)
+
+	go func() {
+		_, _, err := fetch(t.Context(), addr)
+
+		results <- err
+	}()
+
+	waitEntered(t, entered)
+	cancel()
+
+	require.Eventually(t, func() bool { return errors.Is(s.Ready(), httpserver.ErrDraining) },
+		5*time.Second, time.Millisecond, "within the delay")
+
+	go func() {
+		_, _, err := fetch(t.Context(), addr)
+
+		results <- err
+	}()
+
+	waitEntered(t, entered)
+
+	require.Eventually(t, func() bool { return refused(addr) }, 5*time.Second, 10*time.Millisecond)
+	require.ErrorIs(t, s.Ready(), httpserver.ErrDraining, "while requests drain")
+
+	releaseOnce()
+
+	require.NoError(t, waitFor(t, results))
+	require.NoError(t, waitFor(t, results))
+	require.NoError(t, waitFor(t, done))
+	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing, "once drained")
+}
+
+func TestReadyAfterAListenerFailure(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok)
+	done := serving(t.Context(), s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+	require.NoError(t, httpserver.BreakListener(s))
+	require.Error(t, waitFor(t, done))
+	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing)
+}
+
+// isDone reports whether s has signalled it's done.
+func isDone(s *httpserver.Server) bool {
+	select {
+	case <-s.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func TestDoneAfterADrain(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	status, _ := get(t, s.Addr())
+	require.Equal(t, http.StatusOK, status)
+	require.False(t, isDone(s), "not done while serving")
+
+	watchers := make(chan struct{}, 3)
+
+	for range cap(watchers) {
+		go func() {
+			<-s.Done()
+
+			watchers <- struct{}{}
+		}()
+	}
+
+	cancel()
+	require.NoError(t, waitFor(t, done))
+	assert.True(t, isDone(s), "done once Serve has returned")
+
+	for range cap(watchers) {
+		select {
+		case <-watchers:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "a watcher wasn't signalled")
+		}
+	}
+
+	assert.True(t, isDone(s), "stays done")
+}
+
+func TestDoneAfterCloseOfAnUnservedListener(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok)
+	require.False(t, isDone(s))
+
+	require.NoError(t, s.Close())
+	assert.True(t, isDone(s))
+}
+
+func TestNotDoneWithinTheDrainDelay(t *testing.T) {
+	t.Parallel()
+
+	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(500*time.Millisecond))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+
+	cancel()
+
+	require.Eventually(t, func() bool { return errors.Is(s.Ready(), httpserver.ErrDraining) },
+		5*time.Second, time.Millisecond)
+	assert.False(t, isDone(s))
+
+	require.NoError(t, waitFor(t, done))
+	assert.True(t, isDone(s))
+}
+
+func TestNotDoneWhenNeverBound(t *testing.T) {
+	t.Parallel()
+
+	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+
+	require.NoError(t, s.Close())
+	assert.False(t, isDone(s))
+}
+
+// waitEntered waits for a blocking handler to signal a request arrived, failing the test if none does within a few
+// seconds.
+func waitEntered(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for a request to arrive")
+	}
+}
+
+func TestLogsDrainingWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	const delay = 2 * time.Second
+
+	rec := newRecorder()
+	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, slog.New(rec), httpserver.WithDrainDelay(delay))
+
+	require.NoError(t, s.Listen(t.Context()))
+	t.Cleanup(func() { _ = s.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
+
+	stopped := time.Now()
+
+	cancel()
+
+	require.Eventually(t, func() bool {
+		_, found := rec.find("http server draining")
+
+		return found
+	}, delay/2, time.Millisecond, "logged at the start of the delay, not after it")
+	assert.Less(t, time.Since(stopped), delay)
+
+	draining, _ := rec.find("http server draining")
+	assert.Equal(t, slog.LevelInfo, draining.Level)
+	assert.Equal(t, "2s", draining.Attrs["drain_delay"])
+
 	require.NoError(t, waitFor(t, done))
 }

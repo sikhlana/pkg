@@ -9,19 +9,21 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"go.uber.org/fx"
 
 	"github.com/sikhlana/pkg/http/httpserver/clientip"
 )
 
-// state is where a Server is in its life: built, listening, serving, then closed.
+// state is where a Server is in its life: built, listening, serving, draining, then closed.
 type state int
 
 const (
 	stateBuilt state = iota
 	stateListening
 	stateServing
+	stateDraining
 	stateClosed
 )
 
@@ -29,11 +31,13 @@ const (
 // context ends, and Close releases a listener that was never served. Building one opens no socket. A Server is used
 // once; after Close, or once Serve returns, build a new one. Its methods are safe for concurrent use.
 type Server struct {
-	cfg       Config
-	handler   http.Handler
-	tlsConfig *tls.Config
-	resolver  clientip.Resolver
-	logger    *slog.Logger
+	cfg        Config
+	handler    http.Handler
+	tlsConfig  *tls.Config
+	resolver   clientip.Resolver
+	logger     *slog.Logger
+	drainDelay time.Duration
+	done       chan struct{}
 
 	mu       sync.Mutex
 	state    state
@@ -72,8 +76,9 @@ func (s *Server) Listen(ctx context.Context) error {
 // the requests in flight. They also carry the server's client IP resolver, so clientip.FromRequest resolves through
 // the Config's TrustedProxies anywhere in a request, from the outermost middleware on.
 //
-// Once ctx ends, Serve stops accepting connections and waits up to the shutdown timeout for in-flight requests, then
-// returns nil. Connections still active when the timeout passes are closed, and Serve returns an error matching
+// Once ctx ends, Serve keeps accepting connections for its drain delay, then stops accepting and waits up to the
+// shutdown timeout for in-flight requests, then returns nil. A listener failure during the delay ends the delay early.
+// Connections still active when the timeout passes are closed, and Serve returns an error matching
 // ErrShutdownTimeout. Any failure of the listener while serving is returned wrapped, and closes the listener and
 // every connection.
 func (s *Server) Serve(ctx context.Context) error {
@@ -84,7 +89,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.mu.Unlock()
 
 		return ErrNotListening
-	case stateServing:
+	case stateServing, stateDraining:
 		s.mu.Unlock()
 
 		return ErrAlreadyServing
@@ -95,17 +100,27 @@ func (s *Server) Serve(ctx context.Context) error {
 	l := s.listener
 	s.mu.Unlock()
 
-	defer func() {
-		s.mu.Lock()
-		s.state = stateClosed
-		s.mu.Unlock()
-	}()
+	defer s.closed()
 
 	srv := s.httpServer(ctx)
+	served := make(chan struct{})
 	drained := make(chan error, 1)
-	stopDrain := context.AfterFunc(ctx, func() { drained <- s.drain(ctx, srv) })
+
+	stopDrain := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.state = stateDraining
+		s.mu.Unlock()
+
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "http server draining", slog.Duration("drain_delay", s.drainDelay))
+
+		s.delay(served)
+
+		drained <- s.drain(ctx, srv)
+	})
 
 	err := s.serve(srv, l)
+
+	close(served)
 
 	// Only the drain's Shutdown makes serve return ErrServerClosed, so the drain's outcome is the one that counts.
 	if errors.Is(err, http.ErrServerClosed) {
@@ -126,8 +141,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	return fmt.Errorf("serving: %w", errors.Join(err, drainErr))
 }
 
-// Close releases the listener Listen bound when Serve never took it over. It's a no-op before Listen, while Serve
-// runs, since Serve releases its listener when it returns, and after an earlier Close.
+// Close releases the listener Listen bound when Serve never took it over, which signals Done. It's a no-op before
+// Listen, while Serve runs, since Serve releases its listener when it returns, and after an earlier Close.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,8 +152,42 @@ func (s *Server) Close() error {
 	}
 
 	s.state = stateClosed
+	close(s.done)
 
 	return s.listener.Close()
+}
+
+// Ready reports whether the server is serving: nil from the moment Serve takes its listener until its context ends,
+// ErrDraining from then until Serve returns, through the drain delay and the drain, and ErrNotServing at any other
+// time. It never waits on requests in flight.
+func (s *Server) Ready() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	switch s.state {
+	case stateServing:
+		return nil
+	case stateDraining:
+		return ErrDraining
+	case stateBuilt, stateListening, stateClosed:
+	}
+
+	return ErrNotServing
+}
+
+// Done returns a channel closed once the server is done: when Serve has returned, however it ended, or when Close has
+// released a listener Serve never took over. A server that never bound is never done.
+func (s *Server) Done() <-chan struct{} {
+	return s.done
+}
+
+// closed moves a server Serve took over to its final state and signals Done.
+func (s *Server) closed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.state = stateClosed
+	close(s.done)
 }
 
 // Addr returns the address the server is bound to, with the real port when the Config asked for port 0, or nil before
@@ -180,10 +229,23 @@ func (s *Server) serve(srv *http.Server, l net.Listener) error {
 	return srv.Serve(l)
 }
 
+// delay keeps the server accepting for its drain delay, or until served is closed because the listener failed.
+func (s *Server) delay(served <-chan struct{}) {
+	if s.drainDelay == 0 {
+		return
+	}
+
+	timer := time.NewTimer(s.drainDelay)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+	case <-served:
+	}
+}
+
 // drain shuts srv down within the shutdown timeout, closing whatever connections are left when it passes.
 func (s *Server) drain(ctx context.Context, srv *http.Server) error {
-	s.logger.LogAttrs(ctx, slog.LevelInfo, "http server draining")
-
 	// ctx is already done; the drain needs its values but not its cancellation.
 	timeout := s.cfg.shutdownTimeout()
 

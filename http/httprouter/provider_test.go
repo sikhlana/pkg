@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
 )
 
 func TestProviderServesStandalone(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"resty.dev/v3"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/http/httpclient"
-	"github.com/sikhlana/pkg/http/httprestclient"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
 // reply is one scripted answer of a backend.

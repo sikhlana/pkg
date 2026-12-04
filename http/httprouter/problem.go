@@ -6,7 +6,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 // aboutBlank is the type of a problem whose error provides none.

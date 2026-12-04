@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httphealth"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // readiness is the readiness body, as a probe parses it.

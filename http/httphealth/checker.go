@@ -10,11 +10,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // instrumentation names the tracer readiness spans come from.
-const instrumentation = "github.com/sikhlana/pkg/http/httphealth"
+const instrumentation = "go.saifmahmud.name/pkg/http/httphealth"
 
 // Checker measures readiness: it runs every check, one at a time, each within its timeout. Build it with New. It's
 // safe for concurrent use; concurrent measurements wait for each other.

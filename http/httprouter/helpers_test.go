@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httprouter"
 )
 
 // record is one log record a recorder kept, with its attributes, those of the logger it came through included, as

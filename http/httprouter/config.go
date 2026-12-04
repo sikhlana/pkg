@@ -12,8 +12,8 @@ import (
 
 	"github.com/labstack/echo/v5/middleware"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 const (

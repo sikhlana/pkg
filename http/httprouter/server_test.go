@@ -18,10 +18,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // servers is what a test injects to reach the named servers, as an app would.

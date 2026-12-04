@@ -6,8 +6,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // DefaultRunnerName is the kernelrun runner ProvideRunner registers, and the server name on the health server's

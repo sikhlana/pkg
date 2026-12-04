@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // validationError is an error shaping its own problem: a status, a code and per-field errors.

@@ -15,9 +15,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httphealth"
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // database stands in for a client a check takes, counting how often it's built.

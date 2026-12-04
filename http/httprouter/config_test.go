@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configloader"
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httprouter"
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // echoBody is a Handler serving POST /echo, reading the whole request body before answering 200.

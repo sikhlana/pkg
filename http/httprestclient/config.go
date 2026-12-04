@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"time"
 
-	"github.com/sikhlana/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
 const (

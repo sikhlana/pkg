@@ -13,7 +13,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httphealth"
 )
 
 func TestCheckRunsOutOfTime(t *testing.T) {

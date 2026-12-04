@@ -3,7 +3,7 @@ package httprouter
 import (
 	"context"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // validator is the router's echo.Validator: c.Validate and c.ValidateCtx validate through the app's httpvalidation

@@ -5,7 +5,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // ProvideServer provides the httpserver server name, serving a router built through the Provider with WithName(name)

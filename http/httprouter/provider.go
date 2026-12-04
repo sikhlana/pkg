@@ -9,11 +9,11 @@ import (
 	"github.com/labstack/echo/v5/middleware"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpnegotiation"
-	"github.com/sikhlana/pkg/http/httpproblem"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // Handler mounts its routes on a router. Register gets a group of its own, with no prefix, so middleware it adds with

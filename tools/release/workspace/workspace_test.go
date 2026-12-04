@@ -47,7 +47,7 @@ func TestToolingIsNotALibraryModule(t *testing.T) {
 
 	assert.Equal(t, []string{"logger"}, dirs(ws.Modules))
 	assert.Equal(t, []string{"logger"}, ws.GoModDirs)
-	assert.Empty(t, ws.Check())
+	assert.Empty(t, ws.Check(nil))
 }
 
 func TestFindGoModDirsSkipsIgnoredDirectories(t *testing.T) {
@@ -60,7 +60,7 @@ func TestFindGoModDirsSkipsIgnoredDirectories(t *testing.T) {
 	ws := load(t, f)
 
 	assert.Equal(t, []string{"logger"}, ws.GoModDirs)
-	assert.Empty(t, ws.Check())
+	assert.Empty(t, ws.Check(nil))
 }
 
 func TestOwnerAndNested(t *testing.T) {

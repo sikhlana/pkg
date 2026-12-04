@@ -273,7 +273,9 @@ func TestRestoredModuleContinuesFromItsLastRelease(t *testing.T) {
 	r := run(t, restored(t, "0.6.0"))
 
 	assert.False(t, r.Failed(), messages(r))
-	assert.Equal(t, []check.Module{{Dir: "metrics", Restored: true, BaseVersion: "0.5.0", Version: "0.6.0"}}, r.Modules)
+	assert.Equal(t, []check.Module{
+		{Dir: "metrics", Restored: true, BaseVersion: "0.5.0", Version: "0.6.0", LastRelease: "0.5.0"},
+	}, r.Modules)
 	assert.Contains(t, r.Markdown(), "| metrics | 0.5.0 (last release) | 0.6.0 | pass |\n")
 }
 
@@ -325,6 +327,110 @@ func TestEveryModuleThatCantBeCheckedIsReported(t *testing.T) {
 	require.ErrorContains(t, err, "checking metrics: "+errBuild.Error())
 	assert.Equal(t, check.Report{}, r)
 	assert.Equal(t, int64(1), builds.Load(), "gorelease is built once, whichever module needs it first")
+}
+
+// oldPrefix is the repository path fixture modules were released under before a rename.
+const oldPrefix = "github.com/release-fixture/old"
+
+func goMod(path string) string {
+	return fmt.Sprintf("module %s\n\ngo %s\n", path, fixture.GoVersion)
+}
+
+func TestReleasedPath(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.3.0")
+	f.Write("logger/go.mod", goMod(oldPrefix+"/logger"))
+	f.AddModule("kernel", "0.1.0")
+	f.AddModule("metrics", "0.1.0")
+	f.Commit("Release")
+	f.Tag("logger/v0.3.0")
+	f.Tag("kernel/v0.1.0")
+	f.Write("logger/go.mod", goMod(fixture.ModulePrefix+"/logger"))
+	f.Commit("Rename logger")
+
+	repo, err := git.Open(t.Context(), f.Root)
+	require.NoError(t, err)
+
+	ws, err := workspace.Load(f.Root)
+	require.NoError(t, err)
+
+	type want struct{ version, path, renamedFrom string }
+
+	got := map[string]want{}
+
+	for _, m := range ws.Modules {
+		version, path, renamedFrom, lookupErr := check.Released(t.Context(), repo, m)
+		require.NoError(t, lookupErr)
+
+		got[m.Dir] = want{version, path, renamedFrom}
+	}
+
+	assert.Equal(t, map[string]want{
+		"logger":  {"v0.3.0", oldPrefix + "/logger", oldPrefix + "/logger"},
+		"kernel":  {"v0.1.0", fixture.ModulePrefix + "/kernel", ""},
+		"metrics": {"", "", ""},
+	}, got)
+}
+
+// renamed returns a repository whose go command fetches fixture modules locally, with logger released at 0.3.0 under
+// oldPrefix and kernel at 0.1.0 on main, checked out on a feature branch that moves logger to the repository's path at
+// VERSION v.
+func renamed(t *testing.T, v string) fixture.Repo {
+	t.Helper()
+
+	f := fixture.New(t)
+	f.ServeModules()
+	f.AddModule("logger", "0.3.0")
+	f.Write("logger/go.mod", goMod(oldPrefix+"/logger"))
+	f.AddModule("kernel", "0.1.0")
+	f.Commit("Release")
+	f.Tag("logger/v0.3.0")
+	f.Tag("kernel/v0.1.0")
+	f.Git("switch", "--quiet", "--create", "feature")
+	f.Write("logger/go.mod", goMod(fixture.ModulePrefix+"/logger"))
+	f.Write("logger/VERSION", v+"\n")
+
+	return f
+}
+
+func TestNotYetRenamedModulePasses(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.3.0")
+	f.Write("logger/go.mod", goMod(oldPrefix+"/logger"))
+	f.Commit("Release")
+	f.Tag("logger/v0.3.0")
+	f.Git("switch", "--quiet", "--create", "feature")
+	f.Write("logger/README.md", "# logger, reworded\n")
+	f.Write("logger/VERSION", "0.3.1\n")
+
+	r := run(t, f)
+
+	assert.False(t, r.Failed(), messages(r))
+	assert.Equal(
+		t,
+		[]check.Module{{Dir: "logger", BaseVersion: "0.3.0", Version: "0.3.1", LastRelease: "0.3.0"}},
+		r.Modules,
+	)
+}
+
+func TestRenamedWithoutABump(t *testing.T) {
+	r := run(t, renamed(t, "0.3.0"))
+
+	assert.Equal(t, []string{"logger changed without a VERSION bump: still 0.3.0, as on main"}, messages(r))
+}
+
+func TestRenamedModuleMarkdown(t *testing.T) {
+	r := run(t, renamed(t, "0.3.1"))
+
+	assert.False(t, r.Failed(), messages(r))
+	assert.Equal(t, []check.Module{{
+		Dir:         "logger",
+		BaseVersion: "0.3.0",
+		Version:     "0.3.1",
+		LastRelease: "0.3.0",
+		RenamedFrom: oldPrefix + "/logger",
+	}}, r.Modules)
+	assert.Contains(t, r.Markdown(), "| logger | 0.3.0 (renamed from "+oldPrefix+"/logger) | 0.3.1 | pass |\n")
 }
 
 // released returns a repository whose go command fetches fixture modules locally, with logger released at v on main,
@@ -502,6 +608,32 @@ func TestAPIMinimum(t *testing.T) {
 		assert.Equal(t, "the API comparison against v0.3.0 failed", r.Problems[0].Message)
 		assert.Contains(t, r.Problems[0].Detail, "undefined: undefined")
 		assert.Contains(t, r.Markdown(), "undefined: undefined")
+	})
+
+	t.Run("renamed with a patch bump", func(t *testing.T) {
+		r := runAPI(t, renamed(t, "0.3.1"), runner)
+
+		assert.Empty(t, r.Problems)
+		require.Len(t, r.Modules, 1)
+		assert.Equal(t, gorelease.BaseNone, r.Modules[0].APIBase)
+		assert.Contains(t, r.Modules[0].APIReport, "Suggested version: v0.1.0")
+	})
+
+	t.Run("renamed with an unpublished sibling", func(t *testing.T) {
+		f := renamed(t, "0.3.1")
+		f.Write("logger/go.mod", fmt.Sprintf(
+			"module %s/logger\n\ngo %s\n\nrequire %s/kernel v0.2.0\n",
+			fixture.ModulePrefix, fixture.GoVersion, fixture.ModulePrefix))
+		f.Write("logger/logger.go", fmt.Sprintf(
+			"package logger\n\nimport %q\n\n// Hello says hello.\nfunc Hello() string { return kernel.Hello() }\n",
+			fixture.ModulePrefix+"/kernel"))
+
+		r := runAPI(t, f, runner)
+
+		require.Len(t, r.Problems, 1)
+		assert.Equal(t, "logger/go.mod", r.Problems[0].File)
+		assert.Equal(t, "the API comparison against none failed", r.Problems[0].Message)
+		assert.Contains(t, r.Problems[0].Detail, "kernel@v0.2.0")
 	})
 
 	t.Run("module with no release", func(t *testing.T) {

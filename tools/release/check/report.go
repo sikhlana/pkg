@@ -20,6 +20,10 @@ type Module struct {
 	BaseVersion string
 	// Version is the VERSION at the pull request head, empty when missing.
 	Version string
+	// LastRelease is the module's highest release, such as 0.3.0, empty when it has none.
+	LastRelease string
+	// RenamedFrom is the module path at LastRelease when go.mod now declares another one, and empty otherwise.
+	RenamedFrom string
 	// APIBase is the version gorelease compared against, or gorelease.BaseNone. It's empty when gorelease didn't run.
 	APIBase string
 	// APIReport is gorelease's output.
@@ -127,6 +131,8 @@ func (m Module) base() string {
 	switch {
 	case m.New:
 		return "new"
+	case m.RenamedFrom != "":
+		return m.LastRelease + " (renamed from " + m.RenamedFrom + ")"
 	case m.Restored:
 		return m.BaseVersion + " (last release)"
 	default:

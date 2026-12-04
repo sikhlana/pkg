@@ -67,3 +67,17 @@ So the floor is the existing rule: VERSION greater than on the base branch, and 
 1. Merge this change. Nothing behaves differently until a module's path changes.
 2. The rename change follows, one pull request per tier. Tier 1 also changes `tools/release/go.mod`'s module path, which moves `RepoPath`.
 3. Rollback: revert this change. No rename tier may have merged by then, or its modules would fail the path rule.
+
+## Review fixes
+
+- Finding 4, fixed: `Run`'s doc comment (`tools/release/check/check.go`) now says a failed release lookup stops the run before any module is checked. Doc only; no behaviour change.
+- Finding 1, declined: a renamed module could pass below its last release only if the base branch's VERSION were missing or invalid, which needs CI bypassed, since every PR must carry a valid VERSION in every module before it can merge behind `CI OK`.
+- Finding 2, declined: the Base column shows LastRelease while the bump is checked against BaseVersion, but they differ only while main holds an unpublished renamed module, and `publish` runs on every push to main; the spec asks for the last release.
+- Finding 3, declined: against `none`, gorelease never reports a renamed v1+ module's breaking changes, but every module is v0 and the Non-Goals exclude majors, so a guard would defend an unreachable state.
+
+## What actually happened
+
+- Implemented as designed. One deviation: `check.Module` gained `LastRelease` beside `RenamedFrom`, so the summary row can show the last release without reusing `BaseVersion`. `check/export_test.go` exposes the lookup to the tests as `Released`.
+- Task 5.2 re-ran the spike against the built tool: `url/urlmask` renamed in a local clone passed as `0.1.1 (renamed from github.com/sikhlana/pkg/url/urlmask)` at `0.1.2`, with the API comparison against `none` (`.scratch/2026-12-04-rename-release-tool/runs/20261204T203817-release-check-renamed.txt`).
+- Review fixes are listed above. Durable rationale went to `docs/release.md`, "Renamed modules keep their old path until their tier".
+- Follow-up: the rename itself, one pull request per dependency tier, starting with tier 1 and `tools/release/go.mod`.

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 
@@ -40,8 +41,9 @@ type Options struct {
 }
 
 // Run checks the pull request whose head opts.Repo has checked out against opts.Base. A broken rule is a Problem in the
-// Report, not an error; an error means the check couldn't run. Run checks every changed module, up to opts.Jobs at
-// once, even after one couldn't be checked, and returns every such module's error joined.
+// Report, not an error; an error means the check couldn't run. Run looks up every module's last release, then checks
+// every changed module, up to opts.Jobs at once, even after one couldn't be checked, and returns every such module's
+// error joined. A failed release lookup stops the run before any module is checked.
 func Run(ctx context.Context, opts Options) (Report, error) {
 	change, err := plan.Diff(ctx, opts.Repo, opts.Base)
 	if err != nil {
@@ -56,9 +58,14 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		})
 	}
 
+	paths, err := c.lookUpReleases(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+
 	modules := plan.Changed(opts.Workspace, change)
 	results := parallel.Map(ctx, opts.Jobs, modules, c.check)
-	r := Report{Base: opts.Base, Problems: opts.Workspace.Check()}
+	r := Report{Base: opts.Base, Problems: opts.Workspace.Check(paths)}
 
 	var errs []error
 
@@ -84,6 +91,31 @@ type checker struct {
 	opts Options
 	// gorelease builds the runner once; nil skips the API comparison.
 	gorelease func() (gorelease.Runner, error)
+	// releases holds every workspace module's last release by directory, read-only once Run has looked them up.
+	releases map[string]release
+}
+
+// lookUpReleases fills c.releases and returns each released module's path at its last release, by directory.
+func (c *checker) lookUpReleases(ctx context.Context) (map[string]string, error) {
+	modules := c.opts.Workspace.Modules
+	results := parallel.Map(ctx, c.opts.Jobs, modules, c.lastRelease)
+
+	c.releases = make(map[string]release, len(modules))
+	paths := make(map[string]string, len(modules))
+
+	var errs []error
+
+	for i, res := range results {
+		if res.Err != nil {
+			errs = append(errs, fmt.Errorf("finding %s's last release: %w", modules[i].Dir, res.Err))
+			continue
+		}
+
+		c.releases[modules[i].Dir] = res.Value
+		paths[modules[i].Dir] = res.Value.path
+	}
+
+	return paths, errors.Join(errs...)
 }
 
 // checked is one module's check: its result and the rules it broke.
@@ -99,11 +131,12 @@ func (c *checker) check(ctx context.Context, m workspace.Module) (checked, error
 }
 
 func (c *checker) module(ctx context.Context, m workspace.Module) (Module, []report.Problem, error) {
-	result := Module{Dir: m.Dir, Version: strings.TrimSpace(m.Version)}
-
-	released, err := c.lastRelease(ctx, m)
-	if err != nil {
-		return Module{}, nil, err
+	rel := c.releases[m.Dir]
+	result := Module{
+		Dir:         m.Dir,
+		Version:     strings.TrimSpace(m.Version),
+		LastRelease: version.Plain(rel.version),
+		RenamedFrom: rel.renamedFrom(m),
 	}
 
 	baseVersion, exists, err := c.baseVersion(ctx, m)
@@ -114,8 +147,8 @@ func (c *checker) module(ctx context.Context, m workspace.Module) (Module, []rep
 	switch {
 	case exists:
 		result.BaseVersion = baseVersion
-	case released != "":
-		result.Restored, result.BaseVersion = true, version.Plain(released)
+	case rel.version != "":
+		result.Restored, result.BaseVersion = true, version.Plain(rel.version)
 	default:
 		result.New = true
 	}
@@ -150,7 +183,7 @@ func (c *checker) module(ctx context.Context, m workspace.Module) (Module, []rep
 		}, nil
 	}
 
-	problems, err := c.apiMinimum(ctx, m, v, released, &result)
+	problems, err := c.apiMinimum(ctx, m, v, rel, &result)
 	if err != nil {
 		return Module{}, nil, err
 	}
@@ -158,21 +191,45 @@ func (c *checker) module(ctx context.Context, m workspace.Module) (Module, []rep
 	return result, problems, nil
 }
 
-// lastRelease returns m's highest released version, such as v0.3.0: the highest tag under its prefix whose major
-// matches its module path. It's empty when m has none.
-func (c *checker) lastRelease(ctx context.Context, m workspace.Module) (string, error) {
+// release is a module's last release; both fields are empty when it has none.
+type release struct {
+	// version is the highest tag under the module's prefix whose major matches its module path, such as v0.3.0.
+	version string
+	// path is the module path go.mod declared at that tag.
+	path string
+}
+
+// renamedFrom returns the path m was released under when m's go.mod now declares another one, and "" otherwise.
+func (r release) renamedFrom(m workspace.Module) string {
+	if r.path == m.Path {
+		return ""
+	}
+
+	return r.path
+}
+
+func (c *checker) lastRelease(ctx context.Context, m workspace.Module) (release, error) {
 	versions, err := c.opts.Repo.Versions(ctx, m.TagPrefix())
 	if err != nil {
-		return "", err
+		return release{}, err
 	}
 
 	releases := m.Releases(versions)
 
 	if len(releases) == 0 {
-		return "", nil
+		return release{}, nil
 	}
 
-	return releases[len(releases)-1], nil
+	r := release{version: releases[len(releases)-1]}
+
+	data, _, err := c.opts.Repo.FileAt(ctx, m.Tag(r.version), m.File(workspace.GoModFile))
+	if err != nil {
+		return release{}, err
+	}
+
+	r.path = modfile.ModulePath(data)
+
+	return r, nil
 }
 
 // baseVersion reads m's VERSION on the base branch. It reports whether m exists there at all; the version is empty when
@@ -244,21 +301,23 @@ func (c *checker) versionRules(m workspace.Module, v string, result Module) []re
 	}
 }
 
-// apiMinimum runs gorelease against released, m's highest release, or against nothing when it's empty, and requires v
-// to be at least its suggestion.
+// apiMinimum runs gorelease against rel, m's last release, or against nothing when m has none or was renamed since,
+// since gorelease suggests no version across module paths, and requires v to be at least its suggestion.
 func (c *checker) apiMinimum(
 	ctx context.Context,
 	m workspace.Module,
-	v, released string,
+	v string,
+	rel release,
 	result *Module,
 ) ([]report.Problem, error) {
 	if c.gorelease == nil {
 		return nil, nil
 	}
 
+	released := rel.version
 	base, since := gorelease.BaseNone, ""
 
-	if released != "" {
+	if released != "" && rel.renamedFrom(m) == "" {
 		base, since = released, " since "+released
 	}
 

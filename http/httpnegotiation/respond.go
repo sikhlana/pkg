@@ -13,17 +13,18 @@ type Exchange interface {
 }
 
 // Respond encodes v in the codec best matching the request's Accept header, among the codecs able to encode v, and
-// writes it with code and the codec's media type as the Content-Type. A request without an Accept header, or one
-// matching every type equally, is answered in JSON. It negotiates through the Negotiator on the request's context,
-// or the built-in codecs alone when there's none.
+// writes it with code and the codec's written media type as the Content-Type. A request without an Accept header, or
+// one leaving several media types equally acceptable, is answered by the first codec, in chain order, able to encode
+// v. It negotiates through the Negotiator on the request's context.
 //
-// It fails with ErrNotAcceptable when the Accept header matches no codec able to encode v, and with the encoder's
-// error when encoding fails, writing nothing in either case: v is encoded in full before anything is written.
+// It fails with ErrNoCodec when there's no Negotiator on the context or it has no codec that writes, with an *Error
+// matching ErrNotAcceptable when the Accept header matches no codec able to encode v, and with the encoder's error
+// when encoding fails, writing nothing in each case: v is encoded in full before anything is written.
 func Respond(x Exchange, code int, v any) error {
 	n, ok := FromContext(x.Request().Context())
 
 	if !ok {
-		n = &Negotiator{}
+		return ErrNoCodec
 	}
 
 	return n.respond(x, code, v)

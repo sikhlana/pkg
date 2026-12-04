@@ -25,6 +25,19 @@ func TestProtobufPasses(t *testing.T) {
 	require.NoError(t, v.Validate(t.Context(), nil))
 }
 
+func TestProtobufSupports(t *testing.T) {
+	type plain struct {
+		Name string `validate:"required"`
+	}
+
+	v := newValidator(t)
+
+	assert.True(t, v.Supports(valid()))
+	assert.False(t, v.Supports(plain{}))
+	assert.False(t, v.Supports(&plain{}))
+	assert.False(t, v.Supports(nil))
+}
+
 func TestProtobufViolatedConstraint(t *testing.T) {
 	m := valid()
 	m.TenantId = "ab"
@@ -42,16 +55,14 @@ func TestProtobufNotPluggedIn(t *testing.T) {
 	m := valid()
 	m.TenantId = "ab"
 
-	s, err := httpvalidation.NewSet(nil)
+	structs, err := httpvalidation.NewStructValidator()
 
 	require.NoError(t, err)
-	require.NoError(t, s.Validate(t.Context(), m))
+	require.NoError(t, httpvalidation.NewSet(structs).Validate(t.Context(), m))
 
-	s, err = httpvalidation.NewSet(nil, newValidator(t))
-
-	require.NoError(t, err)
-
-	_, failed := errors.AsType[*httpvalidation.Error](s.Validate(t.Context(), m))
+	_, failed := errors.AsType[*httpvalidation.Error](
+		httpvalidation.NewSet(structs, newValidator(t)).Validate(t.Context(), m),
+	)
 
 	assert.True(t, failed)
 }

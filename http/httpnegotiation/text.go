@@ -1,20 +1,82 @@
 package httpnegotiation
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"reflect"
-	"strings"
 )
 
-// textBodyField returns the field the text binder fills for a mediaType body bound into target, reporting false
-// when mediaType isn't text/* or target has no body field.
-func textBodyField(mediaType string, target any) (reflect.Value, bool) {
-	if !strings.HasPrefix(mediaType, "text/") {
-		return reflect.Value{}, false
+// Text is the codec for text/* bodies, at order 100. It decodes only: it copies a body into the target's field tagged
+// body, a string, a []byte or an io.ReadCloser streaming the body, and declines a target without one. It's never
+// offered for a response. Module plugs it in.
+type Text struct{}
+
+// MediaTypes returns text/*.
+func (Text) MediaTypes() []string {
+	return []string{"text/*"}
+}
+
+// ContentType returns the empty string: Text only decodes.
+func (Text) ContentType() string {
+	return ""
+}
+
+// Order returns 100.
+func (Text) Order() int {
+	return 100
+}
+
+// CanDecode reports whether target points to a struct with a settable field tagged body that's a string, a []byte or
+// an io.ReadCloser.
+func (Text) CanDecode(target any) bool {
+	_, ok := bodyField(target)
+
+	return ok
+}
+
+// CanEncode reports false: Text only decodes.
+func (Text) CanEncode(any) bool {
+	return false
+}
+
+// Decode fills target's body field from r. An io.ReadCloser field takes r itself, unread, wrapped to close as a no-op
+// when r isn't an io.ReadCloser.
+func (Text) Decode(r io.Reader, target any) error {
+	field, ok := bodyField(target)
+
+	if !ok {
+		return ErrUnsupportedMediaType
 	}
 
-	return bodyField(target)
+	if field.Type() == reflect.TypeFor[io.ReadCloser]() {
+		rc, isCloser := r.(io.ReadCloser)
+
+		if !isCloser {
+			rc = io.NopCloser(r)
+		}
+
+		field.Set(reflect.ValueOf(rc))
+
+		return nil
+	}
+
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+
+	if field.Kind() == reflect.String {
+		field.SetString(string(b))
+	} else {
+		field.SetBytes(b)
+	}
+
+	return nil
+}
+
+// Encode fails with errors.ErrUnsupported: Text only decodes.
+func (Text) Encode(io.Writer, any) error {
+	return errors.ErrUnsupported
 }
 
 // bodyField returns the settable field of the struct target points to that's tagged body and is a string, a []byte
@@ -48,26 +110,4 @@ func textField(t reflect.Type) bool {
 	return t == reflect.TypeFor[io.ReadCloser]() ||
 		t.Kind() == reflect.String ||
 		t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
-}
-
-// bindText fills field, which bodyField returned, from body. An io.ReadCloser field takes body itself, unread.
-func bindText(body io.ReadCloser, field reflect.Value) error {
-	if field.Type() == reflect.TypeFor[io.ReadCloser]() {
-		field.Set(reflect.ValueOf(body))
-
-		return nil
-	}
-
-	b, err := io.ReadAll(body)
-	if err != nil {
-		return bodyError(fmt.Errorf("reading text body: %w", err))
-	}
-
-	if field.Kind() == reflect.String {
-		field.SetString(string(b))
-	} else {
-		field.SetBytes(b)
-	}
-
-	return nil
 }

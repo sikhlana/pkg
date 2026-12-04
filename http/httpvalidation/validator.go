@@ -7,10 +7,13 @@ import (
 	"go.uber.org/fx"
 )
 
-// Validator validates the values it owns and passes the rest, so validators plugged in for the whole app never
-// meet a value meant for another. It returns an *Error for a value the client got wrong, and any other error for a
-// fault of its own, such as a constraint that can't be evaluated, which renders as a 500.
+// Validator validates the values it supports, so validators plugged in for the whole app never meet a value meant
+// for another. It returns an *Error for a value the client got wrong, and any other error for a fault of its own,
+// such as a constraint that can't be evaluated, which renders as a 500.
 type Validator interface {
+	// Supports reports whether the validator checks v. A Set runs Validate only on values it supports.
+	Supports(v any) bool
+
 	// Validate validates v, handing ctx to the rules it runs.
 	Validate(ctx context.Context, v any) error
 }

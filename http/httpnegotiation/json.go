@@ -5,17 +5,34 @@ import (
 	"io"
 )
 
-// mediaTypeJSON is the media type the built-in JSON codec claims.
-const mediaTypeJSON = "application/json"
-
-// JSON is the built-in codec for application/json, on encoding/json. Every Negotiator has it; plugging it in again
-// fails with ErrDuplicateMediaType. It supports any value, and calls a type's json.Marshaler and json.Unmarshaler
-// methods, as generated protobuf messages have.
+// JSON is the standard codec for application/json, on encoding/json, at order 100. It writes
+// application/json; charset=utf-8, takes any value, and calls a type's json.Marshaler and json.Unmarshaler methods,
+// as messages generated with a protobuf JSON plugin have. Module plugs it in.
 type JSON struct{}
 
 // MediaTypes returns application/json.
 func (JSON) MediaTypes() []string {
-	return []string{mediaTypeJSON}
+	return []string{"application/json"}
+}
+
+// ContentType returns application/json; charset=utf-8: encoding/json always writes UTF-8.
+func (JSON) ContentType() string {
+	return "application/json; charset=utf-8"
+}
+
+// Order returns 100, after codecs that take some values only, such as protobuf's.
+func (JSON) Order() int {
+	return 100
+}
+
+// CanDecode reports true for any target.
+func (JSON) CanDecode(any) bool {
+	return true
+}
+
+// CanEncode reports true for any value.
+func (JSON) CanEncode(any) bool {
+	return true
 }
 
 // Decode decodes one JSON value from r into target, merging into what target already holds.
@@ -26,9 +43,4 @@ func (JSON) Decode(r io.Reader, target any) error {
 // Encode writes v to w as JSON, followed by a newline.
 func (JSON) Encode(w io.Writer, v any) error {
 	return json.NewEncoder(w).Encode(v)
-}
-
-// Supports reports true for any value.
-func (JSON) Supports(any) bool {
-	return true
 }

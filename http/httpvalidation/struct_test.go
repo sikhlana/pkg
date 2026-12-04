@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/sikhlana/pkg/http/httpvalidation"
 )
@@ -174,4 +176,136 @@ func TestStructNeverRevealsGoTypeNames(t *testing.T) {
 	_, p := writeProblem(t, err)
 
 	assert.Equal(t, []httpvalidation.FieldError{{Field: "name", In: "body", Rule: "required"}}, p.Errors)
+}
+
+func TestStructSupports(t *testing.T) {
+	type tagged struct {
+		Name string `validate:"required"`
+	}
+
+	type untagged struct {
+		Name string `json:"name"`
+	}
+
+	type nested struct {
+		Inner tagged `json:"inner"`
+	}
+
+	type throughPointer struct {
+		Inner *tagged
+	}
+
+	type throughSlice struct {
+		Items []tagged
+	}
+
+	type throughMap struct {
+		ByName map[string]*tagged
+	}
+
+	type throughArray struct {
+		Pair [2]tagged
+	}
+
+	type embedded struct {
+		tagged
+	}
+
+	type unexported struct {
+		inner tagged //nolint:unused // Only its type is walked.
+	}
+
+	type recursive struct {
+		Name     string
+		Children []*recursive
+	}
+
+	type ruled struct {
+		From int
+	}
+
+	v := newStructValidator(t, httpvalidation.StructRule(ruled{}, noopStructRule))
+
+	for name, tt := range map[string]struct {
+		v    any
+		want bool
+	}{
+		"tagged":                   {v: tagged{}, want: true},
+		"pointer to tagged":        {v: &tagged{}, want: true},
+		"nil pointer to tagged":    {v: (*tagged)(nil), want: true},
+		"nested tagged":            {v: nested{}, want: true},
+		"through a pointer":        {v: throughPointer{}, want: true},
+		"through a slice":          {v: throughSlice{}, want: true},
+		"through a map":            {v: throughMap{}, want: true},
+		"through an array":         {v: throughArray{}, want: true},
+		"embedded":                 {v: embedded{}, want: true},
+		"struct rule":              {v: &ruled{}, want: true},
+		"untagged":                 {v: untagged{}},
+		"unexported field":         {v: unexported{}},
+		"recursive":                {v: recursive{}},
+		"proto message":            {v: durationpb.New(0)},
+		"map":                      {v: map[string]tagged{}},
+		"slice of tagged structs":  {v: []tagged{}},
+		"nil":                      {v: nil},
+		"string":                   {v: "a"},
+		"pointer to untagged":      {v: &untagged{}},
+		"pointer to pointer to it": {v: new(*tagged), want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, v.Supports(tt.v))
+			assert.Equal(t, tt.want, v.Supports(tt.v), "the cached answer matches")
+		})
+	}
+}
+
+func TestStructSupportsProtoMessageWithRule(t *testing.T) {
+	v := newStructValidator(t, httpvalidation.StructRule(&durationpb.Duration{}, noopStructRule))
+
+	assert.True(t, v.Supports(durationpb.New(0)))
+}
+
+func TestStructNestedTagsThroughSet(t *testing.T) {
+	type inner struct {
+		Name string `json:"name" validate:"required"`
+	}
+
+	type outer struct {
+		Inner inner `json:"inner"`
+	}
+
+	assert.Equal(t,
+		[]httpvalidation.FieldError{{Field: "inner.name", In: "body", Rule: "required"}},
+		failure(t, httpvalidation.NewSet(newStructValidator(t)).Validate(t.Context(), outer{})),
+	)
+}
+
+// held is reachable only through an interface field.
+type held struct {
+	Name string `json:"name" validate:"required"`
+}
+
+// holder reaches held only through its interface field.
+type holder struct {
+	Payload any `json:"payload"`
+}
+
+func TestStructInterfaceField(t *testing.T) {
+	for name, v := range map[string]holder{
+		"value":   {Payload: held{}},
+		"pointer": {Payload: &held{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sv := newStructValidator(t)
+
+			assert.True(t, sv.Supports(v))
+			assert.Equal(t,
+				[]httpvalidation.FieldError{{Field: "payload.name", In: "body", Rule: "required"}},
+				failure(t, httpvalidation.NewSet(sv).Validate(t.Context(), v)),
+			)
+		})
+	}
+}
+
+func TestStructProtoOneofSkipped(t *testing.T) {
+	assert.False(t, newStructValidator(t).Supports(structpb.NewStringValue("a")))
 }

@@ -40,12 +40,28 @@ func (m *message) UnmarshalJSON(b []byte) error {
 // errBadTestBody is testCodec's decoding failure.
 var errBadTestBody = errors.New("bad test body")
 
-// testCodec claims application/x-test and application/vnd.test, writes application/x-test, and supports *message
-// alone, encoding it as "test:" followed by its name.
+// testCodec claims application/x-test and application/vnd.test, writes application/x-test, and takes *message alone,
+// encoding it as "test:" followed by its name. It declares no order, standing in for a codec an app writes.
 type testCodec struct{}
 
 func (testCodec) MediaTypes() []string {
 	return []string{"application/x-test", "application/vnd.test"}
+}
+
+func (testCodec) ContentType() string {
+	return "application/x-test"
+}
+
+func (testCodec) CanDecode(target any) bool {
+	_, ok := target.(*message)
+
+	return ok
+}
+
+func (testCodec) CanEncode(v any) bool {
+	_, ok := v.(*message)
+
+	return ok
 }
 
 func (testCodec) Decode(r io.Reader, target any) error {
@@ -71,29 +87,97 @@ func (testCodec) Encode(w io.Writer, v any) error {
 	return err
 }
 
-func (testCodec) Supports(v any) bool {
+// protoLike stands in for protobuf's JSONCodec: it claims application/json at order 20, writes
+// application/json; charset=utf-8, and takes *message alone, encoding it as {"proto":name}.
+type protoLike struct{}
+
+func (protoLike) MediaTypes() []string {
+	return []string{"application/json"}
+}
+
+func (protoLike) ContentType() string {
+	return "application/json; charset=utf-8"
+}
+
+func (protoLike) Order() int {
+	return 20
+}
+
+func (protoLike) CanDecode(target any) bool {
+	_, ok := target.(*message)
+
+	return ok
+}
+
+func (protoLike) CanEncode(v any) bool {
 	_, ok := v.(*message)
 
 	return ok
 }
 
-// claimingCodec claims the given media types and supports anything, encoding nothing.
-type claimingCodec []string
+func (protoLike) Decode(r io.Reader, target any) error {
+	var v map[string]string
+
+	if err := json.NewDecoder(r).Decode(&v); err != nil {
+		return err
+	}
+
+	target.(*message).Name = "proto:" + v["proto"]
+
+	return nil
+}
+
+func (protoLike) Encode(w io.Writer, v any) error {
+	return json.NewEncoder(w).Encode(map[string]string{"proto": v.(*message).Name})
+}
+
+// record is a target recording which claimingCodec decoded into it. Its JSON field lets the standard JSON codec fill
+// it too.
+type record struct {
+	By string `json:"by"`
+}
+
+// claimingCodec claims the given media types, writes contentType, and takes anything. Decoding records name in a
+// *record target without reading the body; encoding writes name.
+type claimingCodec struct {
+	name        string
+	claims      []string
+	contentType string
+}
 
 func (c claimingCodec) MediaTypes() []string {
-	return c
+	return c.claims
 }
 
-func (claimingCodec) Decode(io.Reader, any) error {
-	return nil
+func (c claimingCodec) ContentType() string {
+	return c.contentType
 }
 
-func (claimingCodec) Encode(io.Writer, any) error {
-	return nil
-}
-
-func (claimingCodec) Supports(any) bool {
+func (claimingCodec) CanDecode(any) bool {
 	return true
+}
+
+func (claimingCodec) CanEncode(any) bool {
+	return true
+}
+
+func (c claimingCodec) Decode(_ io.Reader, target any) error {
+	if r, ok := target.(*record); ok {
+		r.By = c.name
+	}
+
+	return nil
+}
+
+func (c claimingCodec) Encode(w io.Writer, _ any) error {
+	_, err := io.WriteString(w, c.name)
+
+	return err
+}
+
+// core returns the codecs httpnegotiation.Module plugs in.
+func core() []httpnegotiation.Codec {
+	return []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}}
 }
 
 // newNegotiator builds a Negotiator from codecs, failing the test on an error.

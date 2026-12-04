@@ -38,14 +38,17 @@ func fail(w http.ResponseWriter, err error) {
 	http.Error(w, http.StatusText(code), code)
 }
 
-// A plain net/http handler negotiates among the built-in codecs, and binds through a Negotiator.
+// A plain net/http handler binds through a Negotiator built from the standard codecs, and responds through it
+// once it's on the request's context.
 func Example() {
-	n, err := httpnegotiation.NewNegotiator()
+	n, err := httpnegotiation.NewNegotiator(httpnegotiation.JSON{}, httpnegotiation.Text{})
 	if err != nil {
 		panic(err)
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(httpnegotiation.NewContext(r.Context(), n))
+
 		var order struct {
 			Name string `json:"name"`
 		}
@@ -75,6 +78,6 @@ func Example() {
 	fmt.Println(rec.Code, rec.Header().Get("Content-Type"))
 	fmt.Print(rec.Body.String())
 	// Output:
-	// 201 application/json
+	// 201 application/json; charset=utf-8
 	// {"name":"a"}
 }

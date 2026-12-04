@@ -63,5 +63,16 @@ Planning review, 2026-12-04:
 3. httphealth's instrumentation scope name moves with the path: a line in proposal.md's Impact, and Decision 2 says package-naming literals move on purpose. No spec states it, so `skip_specs` stands.
 4. The final grep (task 5.5), like task 1.1's, is a plain fixed-string match on `github.com/sikhlana/pkg`, so it also catches placeholders such as `github.com/sikhlana/pkg/<dir>`. Excluding `tools/release/vulncheck/helpers_test.go` is what keeps the one repository URL (`…/actions/runs/42`) out; a regex tried in the first round of fixes matched that URL anyway and missed the placeholders. `workspace.go`'s `RepoPath` doc example moves with tier 1 (task 1.1).
 
+## What happened
+
+Applied 2026-12-04: tier 1 as #68, tier 2 as #69, tier 3 as #70, tier 4 on this branch. Every version matched Decision 3's planning-time numbers.
+1. Decision 1's premise was wrong: go.work does not cover a workspace module required at an unpublished version. Once a build loads a package from a module outside the workspace, the go command reads the go.mod of every required version, workspace modules included, so the working branch failed with `unknown revision` on the new-path versions. An unversioned `replace` of a workspace module is rejected; the working branch's go.work carried one versioned `replace <path> v<version> => ./<dir>` per module, never committed. Tier branches tidy against published versions and needed nothing.
+2. Module READMEs have no Install line. Their old-path references were the Usage examples' import blocks (cli, kernel, kernelrun, log), moved by the same quoted-prefix rewrite.
+3. httprouter required httpserver v0.5.0 at the old path; v0.7.0 is the only version at the new one, so tier 4 also takes httpserver v0.6.0's changes (drain delay, readiness, the running group). The workspace already tested httprouter against them, and tidy changed no other requirement.
+4. The proxy served tier 1's new-path tags only after more than an hour (`publish`'s announcement got `unknown revision`); tiers 2 and 3 resolved immediately.
+5. `docs/vanity-imports.md`'s `go mod download` check against `kernel@v0.5.0` succeeds with `Origin.URL` `https://github.com/sikhlana/pkg`. The go.work lesson in item 1 is kept in `docs/release.md`, under "Renamed modules keep their old path until their tier".
+
+Open follow-ups, outside this repo (Migration Plan step 3): check pkg.go.dev's source links for the new paths; move Saif's services, including their `-ldflags -X` cli flags; update the `create-go-project` skill and the hub's Go notes; unblock `publish-create-go-project`.
+
 Noted, not acted on: between tiers 1 and 4, unrenamed modules resolve tier 1 at the old path from the proxy even with `go.work` active, so local tier 1 edits don't reach their tests until they're renamed. It matters only if tier 1 code changes mid-rename.
 

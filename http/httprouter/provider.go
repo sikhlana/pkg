@@ -37,9 +37,9 @@ type Handler interface {
 // details through httpproblem, with ProviderParams.Extractors' members. c.Validate and c.ValidateCtx validate through
 // httpvalidation with ProviderParams.Rules and ProviderParams.Validators, c.ValidateCtx handing rules the request's
 // context; a duplicate or invalid rule fails the build with an error matching httpvalidation.ErrDuplicateRule or
-// httpvalidation.ErrInvalidRule, and a validation failure renders as a 422 problem. c.RealIP() is clientip.FromRequest's
-// answer: resolved through the trusted proxies of the httpserver server serving the request, or the remote address's
-// host for a router served any other way.
+// httpvalidation.ErrInvalidRule, and a validation failure renders as a 422 problem. c.RealIP() is
+// clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver server serving the request, or
+// the remote address's host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.

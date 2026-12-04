@@ -117,6 +117,11 @@ The proto3 JSON name is what protojson, the mfridman go-json plugin and protobuf
 
 1. A flag constraint rendered `param: "true"`, so a missing required proto field read `{"rule":"required","param":"true"}` where a struct field reads `{"rule":"required"}`. `param` now leaves bools out except `bool.const` (Decision 6; spec "Proto entries carry the constraint's message and value", requirement text and scenario "A flag constraint"; task 6.3; `TestProtobufParams` cases "required flag", "email flag", "defined_only flag").
 
+### Review fixes (code review, 2026-12-04, at 91c1f3c)
+
+1. A line of the Provider's godoc in `http/httprouter/provider.go` ran to 121 columns, past the repo's 120; the paragraph is rewrapped with its wording unchanged (task 7.2).
+2. Every task was ticked but the change wasn't archived; it's archived on pull request 2's branch, with these notes, the follow-ups below, the `docs/http.md` link re-pointed to the archive, and the review and implementation fixes' durable rationale rolled into its httpvalidation section.
+
 ### For docs/http.md at archive
 
 Decisions 1, 2, 3, 4, 5 and 6 are durable rationale: a new section, "httpvalidation: explicit validation, one failure shape", beside the httpnegotiation and httpproblem ones.
@@ -135,3 +140,26 @@ Decisions 1, 2, 3, 4, 5 and 6 are durable rationale: a new section, "httpvalidat
 ## Migration Plan
 
 Two release tiers: httpvalidation (core and protobuf subpackage, one module) merges and publishes 0.1.0 first; httprouter then requires the published version in its own pull request. Handlers that never call `c.Validate` see no change.
+
+## Implementation notes
+
+Pull request 1 (`http/httpvalidation` 0.1.0, #60):
+
+1. The deviations are under "Implementation fixes (apply, 2026-12-04)": a nil pointer field fails a custom rule with its tag, as go-playground does for built-in tags, with `omitnil` or `omitempty` for an optional field; `ErrInvalidRule` checks every character of go-playground's `restrictedTagChars`, not only `,` and `|`; and the protobuf tests compile their own `.proto` with buf into `protobuf/messages_test.go`.
+2. "Review fixes (code review, 2026-12-04, at e68d489)" took bools out of proto entries' `param`, except `bool.const`, so a flag constraint such as `required` reads as a struct entry does.
+3. The module's go.mod raises the indirect `golang.org/x/crypto` to v0.59.0 and `golang.org/x/text` to v0.44.0, configvalidator's versions, clearing a module-level govulncheck finding (GO-2026-5932) under `GOWORK=off` that the code never reached.
+4. The struct validator splits go-playground's namespace at the dots outside subscripts, so a map key holding `.` stays one segment (`labels[a.b]`); a key holding `]` is still the ambiguity noted under Risks.
+
+Pull request 2 (httprouter 0.6.0):
+
+5. The adapter is an unexported `validator` in `validation.go`, set through `echo.Config.Validator`, implementing `Validate` with `context.Background()` and `ValidateCtx` with the context Echo hands it.
+6. httprouter's go.mod requires go-playground/validator directly, since its tests build rules from go-playground's function types.
+7. "Review fixes (code review, 2026-12-04, at 91c1f3c)" rewrapped the Provider's godoc and archived the change.
+
+## Follow-ups left open
+
+- A switch to name proto fields by their proto names, for messages encoded by plain encoding/json without a JSON plugin, as developer wiring (Risks).
+- A field rule constructor that runs on nil pointer fields, if a real caller needs one (Decision 3).
+- Localised messages, chosen from Accept-Language (Non-Goals).
+- Validating outbound bodies in httprestclient (Non-Goals).
+- The archived rationale lives in `docs/http.md`'s httpvalidation section, which links here.

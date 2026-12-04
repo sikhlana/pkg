@@ -218,7 +218,7 @@ The bridge resolves in the order Echo's own handler does, and httprouter's span 
 
 ## httpvalidation: explicit validation, one failure shape
 
-[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/add-httpvalidation/design.md) change.
+[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/archive/2026-12-04-add-httpvalidation/design.md) change.
 
 ### The core owns the interface, and routers collect it
 
@@ -236,7 +236,9 @@ The struct validator turns on go-playground's required structs, as configvalidat
 
 go-playground panics on a tag it doesn't know, and the built-in sees every struct first, so an app's custom tags have to reach the built-in itself; an app can't carry them in a validator of its own. `FieldRule` and `StructRule` are the only constructors of the sealed `Rule`, and one group carries both. They take go-playground's own function types: wrapping them would be a pass-through.
 
-dig shuffles groups, so two rules for one tag, or two struct rules for one type, fail the build rather than letting registration order pick one. Struct rules compare types the way go-playground registers them, a pointer as its element type, and register through a zero value of the type, so a nil pointer works where go-playground's own dereference would panic. go-playground also panics on a reserved, empty or separator-bearing tag and on a nil function; checking those first turns a crashed fx build into a failed one with `ErrInvalidRule`. Any other built-in tag may be reused, which go-playground documents as replacing it: it exposes no list of built-in tags to check against.
+dig shuffles groups, so two rules for one tag, or two struct rules for one type, fail the build rather than letting registration order pick one. Struct rules compare types the way go-playground registers them, a pointer as its element type, and register through a zero value of the type, so a nil pointer works where go-playground's own dereference would panic. go-playground also panics, rather than returning an error, on a reserved or empty tag, on a tag holding any character of its restricted set (every punctuation mark it parses tags with, not only the `,` and `|` separators), and on a nil function. Inside an fx build a panic crashes startup instead of failing it, so the rules check all of those first and fail the build with `ErrInvalidRule`, naming the tag. Any other built-in tag may be reused, which go-playground documents as replacing it: it exposes no list of built-in tags to check against.
+
+A nil pointer field tagged with a custom rule fails with the rule's tag without calling it, because that's what go-playground does for every tag, built-in ones such as `gte` included. Making custom tags pass a nil field instead would give them a nil behaviour of their own, so a field would pass or fail depending on whether its tag came from the app or the library. A field that may be absent says so the way it does for a built-in tag, with `omitnil` or `omitempty` before the rule.
 
 ### The failure is a 422 problem, rendered through httpproblem's interfaces
 
@@ -252,4 +254,6 @@ go-playground entries carry no message. Its English translations would need a tr
 
 ### Proto fields carry their proto3 JSON names
 
-The protobuf validator walks each violation's path from the message's descriptor and names each field by its proto3 JSON name, which protojson, the mfridman go-json plugin and protobuf-es all use, so it's the name a client sees in JSON and in TypeScript; protovalidate's own path uses proto names. A oneof, which JSON has no name for, keeps its proto name. Subscripts follow go-playground's form, map keys unquoted, so struct and proto entries write paths alike. It lives in a subpackage because protovalidate brings cel-go, which apps that don't import it never build.
+The protobuf validator walks each violation's path from the message's descriptor and names each field by its proto3 JSON name, which protojson, the mfridman go-json plugin and protobuf-es all use, so it's the name a client sees in JSON and in TypeScript; protovalidate's own path uses proto names. A oneof, which JSON has no name for, keeps its proto name. Subscripts follow go-playground's form, map keys unquoted, so struct and proto entries write paths alike. The validator lives in a subpackage because protovalidate brings cel-go, which apps that don't import it never build.
+
+`param` leaves out a constraint's bool value, except `bool.const`'s. protovalidate gives flag constraints such as `required`, `enum.defined_only` and `string.email` the value `true`, which only switches the rule on, so passing it through made a missing required proto field read `{"rule":"required","param":"true"}` where a struct field reads `{"rule":"required"}`. `bool.const`'s bool is the value the field must hold, a real parameter, so it stays.

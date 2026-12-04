@@ -11,13 +11,13 @@ Each tier's group is done on its own pull request, branched from `origin/main` (
 ## 2. Tier 1: cli, config/configvalidator, config/configvalue, http/httpproblem, kernelrun, log, url/urlmask, tools/release
 
 - [x] 2.1 Branch from `origin/main`, cherry-pick the tier 1 commit, then run `GOWORK=off go mod tidy` in each tier 1 module and `tools/release`; verify a second tidy leaves no go.mod or go.sum diff
-- [ ] 2.2 Bump `cli/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.3 Bump `config/configvalidator/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.4 Bump `config/configvalue/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.5 Bump `http/httpproblem/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.6 Bump `kernelrun/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.7 Bump `log/VERSION` by a minor, to the next minor above `origin/main`'s (0.4.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 2.8 Bump `url/urlmask/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.2 Bump `cli/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.3 Bump `config/configvalidator/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.4 Bump `config/configvalue/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.5 Bump `http/httpproblem/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.6 Bump `kernelrun/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.7 Bump `log/VERSION` by a minor, to the next minor above `origin/main`'s (0.4.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 2.8 Bump `url/urlmask/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
 - [x] 2.9 Update `openspec/config.yaml`'s repo line, `README.md` (import paths, `go get`, the module-path rule, adding a module) and `.golangci.yml` (header, and `local-prefixes` listing both prefixes); verify `git grep -n 'github.com/sikhlana/pkg' -- README.md openspec/config.yaml .golangci.yml` shows only the old prefix in `local-prefixes`
 - [x] 2.10 Run the constitution's chain in `cli` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 2.11 Run the constitution's chain in `config/configvalidator` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
@@ -27,7 +27,7 @@ Each tier's group is done on its own pull request, branched from `origin/main` (
 - [x] 2.15 Run the constitution's chain in `log` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 2.16 Run the constitution's chain in `url/urlmask` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 2.17 Run the chain in `tools/release` with `GOWORK=off` (`modernize -fix`, `golangci-lint run --fix` and again without `--fix` if it changed files, `go test ./...`, `go tool govulncheck ./... tool`); verify each passes
-- [ ] 2.18 Run `go test -short ./...` across every module in `go.work`, then `release check --base origin/main` from `tools/release`; if either fails, fix and repeat this tier's verification tasks until both pass
+- [x] 2.18 Run `go test -short ./...` across every module in `go.work`, then `release check --base origin/main` from `tools/release`; if either fails, fix and repeat this tier's verification tasks until both pass
 
 ## 3. Tier 2: config/configloader, http/httpnegotiation, http/httpvalidation, kernel, tls/tlsconfig (after tier 1's releases resolve)
 

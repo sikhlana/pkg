@@ -103,3 +103,9 @@ Operator steps after merge, outside the branch:
    - `GOPROXY=direct GONOSUMDB=go.saifmahmud.name go mod download -json go.saifmahmud.name/pkg/kernel@v0.4.0` fails with "module declares its path as github.com/sikhlana/pkg/kernel". That error proves the go command followed the tag to `github.com/sikhlana/pkg` until the rename lands. `GONOSUMDB` keeps sum.golang.org out of it, so its lookup can't report a different error first.
 4. After any config change, and after turning on "Always Use HTTPS", purge Cloudflare's cache for the hostname, or old answers keep being served for up to a day.
 5. Rollback: delete or disable the proxy host. Nothing depends on it until the rename.
+
+## Implementation Notes
+
+- No deviations from the plan. `docs/vanity-imports.md` carries the Decision 2 config byte-identical to this file's.
+- The local check (Decision 6) passed all 15 non-TLS spec cases on `nginx:1` on 2026-12-04, with no request reaching `location /`. A negative control with the 404 guard removed failed 4 cases with 418, so the harness catches a broken config. Evidence: `.scratch/2026-12-03-vanity/findings/06-doc-config-passes-locally.md`.
+- Open follow-ups: the Migration Plan's operator steps after merge, then a separate change renaming the modules to `go.saifmahmud.name/pkg/...`, then the pkg.go.dev source-link check from Decision 4.

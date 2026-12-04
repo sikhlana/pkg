@@ -3,12 +3,14 @@ module github.com/sikhlana/pkg/http/httprouter
 go 1.27
 
 require (
+	github.com/go-playground/validator/v10 v10.30.6
 	github.com/labstack/echo/v5 v5.4.7
 	github.com/sikhlana/pkg/config/configloader v0.3.0
 	github.com/sikhlana/pkg/config/configvalidator v0.2.0
 	github.com/sikhlana/pkg/http/httpnegotiation v0.1.0
 	github.com/sikhlana/pkg/http/httpproblem v0.1.0
 	github.com/sikhlana/pkg/http/httpserver v0.5.0
+	github.com/sikhlana/pkg/http/httpvalidation v0.1.0
 	github.com/sikhlana/pkg/kernelrun v0.4.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
@@ -29,7 +31,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
-	github.com/go-playground/validator/v10 v10.30.6 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect

@@ -57,6 +57,8 @@ github.com/sikhlana/pkg/http/httpproblem v0.1.0 h1:LDb1QcKCbE+/aefQgUNeJ0/IqcEkh
 github.com/sikhlana/pkg/http/httpproblem v0.1.0/go.mod h1:7Z32TYc3xVWHxwLK7vrCx4qHKX8QHYI7on269uWRaeY=
 github.com/sikhlana/pkg/http/httpserver v0.5.0 h1:UDvCrHZVbouBQz2/EYwwyiO5IL5WmwXpmetVf9Q508Q=
 github.com/sikhlana/pkg/http/httpserver v0.5.0/go.mod h1:ayqpj4Tjc213FMA9EFb/stNJv7KvoWzzu729GT3viIE=
+github.com/sikhlana/pkg/http/httpvalidation v0.1.0 h1:xS2dKsXXQKdqJoEvUjRFMM62ESqV+GyFhXq/1E9OnGU=
+github.com/sikhlana/pkg/http/httpvalidation v0.1.0/go.mod h1:iO7kAwRCst4z4pRNXHFywmKgRzry6ter+EoHHFmluhs=
 github.com/sikhlana/pkg/kernelrun v0.4.0 h1:JKljwWHIPyJC96xFONlHfdTfa+GEzz7OqfHJsrmOxuw=
 github.com/sikhlana/pkg/kernelrun v0.4.0/go.mod h1:cA8uBWz55h6M6ZKlo6hCO+C/FSX6l9ghyn6+fzK2AZs=
 github.com/sikhlana/pkg/tls/tlsconfig v0.2.1 h1:XrdH3642l04UGh2QO0ForBGGYAjTVYXOnE0mKm+4i3I=

@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 var _ httpvalidation.Validator = (*httpvalidation.StructValidator)(nil)

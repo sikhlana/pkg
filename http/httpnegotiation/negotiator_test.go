@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 func TestNegotiatorChain(t *testing.T) {

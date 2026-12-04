@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // setup is a server's CA, its key pair and an enabled Config serving it. Build it inside a synctest bubble, so the

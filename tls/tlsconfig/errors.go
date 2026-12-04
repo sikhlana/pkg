@@ -3,7 +3,7 @@ package tlsconfig
 import (
 	"errors"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 var (

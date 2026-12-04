@@ -3,7 +3,7 @@ package tlsconfig
 import (
 	"errors"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 // ClientAuth is a server's policy for client certificates.

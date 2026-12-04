@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 // openPool opens ca, set under key, as a pool of CAs, named name in records.

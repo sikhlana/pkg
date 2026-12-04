@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernel"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernel"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // saveDefault returns slog's default logger and the log package's output and flags, and restores them, with slog's

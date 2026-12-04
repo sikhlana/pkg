@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
-	"github.com/sikhlana/pkg/http/httpvalidation/protobuf"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation/protobuf"
 )
 
 var _ httpvalidation.Validator = (*protobuf.Validator)(nil)

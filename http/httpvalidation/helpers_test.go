@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // newStructValidator builds a StructValidator from rules, failing the test on an error.

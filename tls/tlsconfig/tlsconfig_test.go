@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // e2eInterval is the reload interval of the end-to-end test. It runs over real sockets, which synctest can't drive,

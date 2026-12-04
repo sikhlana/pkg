@@ -7,8 +7,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
-	"github.com/sikhlana/pkg/http/httpnegotiation/protobuf"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
 )
 
 func TestModule(t *testing.T) {

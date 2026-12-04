@@ -8,7 +8,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
 // setFrom runs an app of opts and returns a Set of its validator group.

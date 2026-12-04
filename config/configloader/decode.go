@@ -9,7 +9,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 // decode decodes every layer into cfg, rejecting keys that match no field unless allowUnknown is set.

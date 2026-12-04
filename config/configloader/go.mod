@@ -1,14 +1,14 @@
-module github.com/sikhlana/pkg/config/configloader
+module go.saifmahmud.name/pkg/config/configloader
 
 go 1.27
 
 require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/sikhlana/pkg/config/configvalidator v0.2.0
-	github.com/sikhlana/pkg/config/configvalue v0.1.1
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
+	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configvalue v0.2.0
 	go.uber.org/fx v1.24.0
 )
 

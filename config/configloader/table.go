@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 var textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()

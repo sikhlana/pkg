@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/cli"
-	"github.com/sikhlana/pkg/kernel"
-	"github.com/sikhlana/pkg/kernelrun"
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/kernel"
+	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/log"
 )
 
 // lockedBuffer is a log destination safe for the concurrent writes of an app's runners.

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configloader"
 )
 
 func TestDefaultOnly(t *testing.T) {

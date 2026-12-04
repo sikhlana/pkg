@@ -47,12 +47,12 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/cli"
-	"github.com/sikhlana/pkg/config/configloader"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/kernel"
-	"github.com/sikhlana/pkg/kernelrun"
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernel"
+	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/log"
 )
 
 func main() {

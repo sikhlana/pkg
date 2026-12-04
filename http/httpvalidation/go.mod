@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/http/httpvalidation
+module go.saifmahmud.name/pkg/http/httpvalidation
 
 go 1.27
 
@@ -6,8 +6,8 @@ require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 	buf.build/go/protovalidate v1.4.1
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/sikhlana/pkg/http/httpproblem v0.1.0
 	github.com/stretchr/testify v1.12.1
+	go.saifmahmud.name/pkg/http/httpproblem v0.2.0
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.12
 )

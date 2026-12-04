@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 // handlerExchange adapts a net/http handler's arguments to an Exchange.

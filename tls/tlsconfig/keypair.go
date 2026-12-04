@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 // openKeyPair opens cert and key as a key pair, named name in records. A refreshed pair is rejected outside its leaf's

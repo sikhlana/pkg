@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
 var _ httpnegotiation.OrderedCodec = httpnegotiation.JSON{}

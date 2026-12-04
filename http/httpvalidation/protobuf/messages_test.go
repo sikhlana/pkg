@@ -417,7 +417,7 @@ const file_httpvalidation_test_v1_messages_proto_rawDesc = "" +
 	"\x06broken\x12\x0enever compiles\x1a\x06this +R\x04name*7\n" +
 	"\bPriority\x12\x18\n" +
 	"\x14PRIORITY_UNSPECIFIED\x10\x00\x12\x11\n" +
-	"\rPRIORITY_HIGH\x10\x01BDZBgithub.com/sikhlana/pkg/http/httpvalidation/protobuf;protobuf_testb\x06proto3"
+	"\rPRIORITY_HIGH\x10\x01BCZAgo.saifmahmud.name/pkg/http/httpvalidation/protobuf;protobuf_testb\x06proto3"
 
 var (
 	file_httpvalidation_test_v1_messages_proto_rawDescOnce sync.Once

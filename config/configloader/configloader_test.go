@@ -11,9 +11,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/config/configloader"
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 func TestNameIsChecked(t *testing.T) {

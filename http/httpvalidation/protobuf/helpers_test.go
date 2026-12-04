@@ -6,8 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpvalidation"
-	"github.com/sikhlana/pkg/http/httpvalidation/protobuf"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/http/httpvalidation/protobuf"
 )
 
 //go:generate sh -c "cd testdata && buf generate && mv gen/httpvalidation/test/v1/messages.pb.go ../messages_test.go && rm -r gen"

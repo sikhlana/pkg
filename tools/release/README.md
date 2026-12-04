@@ -18,9 +18,10 @@ Fails a pull request when any of these breaks:
 - A module that's absent on `--base` and has never been released starts at its first version: `0.1.0`, or `N.0.0` in a `<dir>/vN` directory. A module absent on `--base` that was released before it was removed continues above its last release. Any other changed module's `VERSION` is greater than on `--base`.
 - The module's tag for `VERSION` doesn't exist yet. Tags are `<dir>/v<VERSION>`, except that a module in a major version directory drops it, as the go command expects: `logger/v2` at 2.1.0 is tagged `logger/v2.1.0`.
 - `VERSION` is at least the version gorelease suggests from the exported-API diff, and from a go.mod that raises a requirement's minor or the go directive, against the module's highest release (or against nothing, for a module with no release). A breaking change past v1 fails at any version: it needs a new major module path.
+- A renamed module, one whose `go.mod` at its last release declares a different module path, is validated by gorelease against nothing, since gorelease suggests no version across module paths. A failed validation still fails it, and its `VERSION` only has to be greater than on `--base`. Its report row names its last release and the path it was renamed from.
 - Whatever changed:
   - `go.work` lists exactly the directories outside `tools/` with a `go.mod`;
-  - every library module has a `README.md`, a `VERSION`, and the module path `<repository path>/<dir>`, the repository path coming from this tool's own `go.mod`;
+  - every library module has a `README.md`, a `VERSION`, and the module path `<repository path>/<dir>`, the repository path coming from this tool's own `go.mod`, or the path its `go.mod` declared at its last release, so modules can move to a new repository path one pull request at a time. A module with no release needs `<repository path>/<dir>`;
   - `go.work`'s and every module's go directive names the Go language version in `.go-version`, at any patch release.
 
 Once a module fails a `VERSION` rule, its tag check and gorelease are skipped: they'd only repeat the same mistake.

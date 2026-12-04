@@ -71,6 +71,13 @@ What a module's `VERSION` must exceed depends on two facts: whether it exists on
 
 "Has it been tagged?" was the wrong test. A module that merged at 0.1.0 but whose publish failed would be stuck: the next PR would need a version both above 0.1.0 and equal to it.
 
+## Renamed modules keep their old path until their tier
+
+A module path can change, as when the modules moved from `github.com/sikhlana/pkg` to `go.saifmahmud.name/pkg`. A module is renamed when its `go.mod` at its last release tag declares a different path from its `go.mod` now. Two rules make a rename land one dependency tier at a time:
+
+- **A module may keep the path it was last released under.** The path rule accepts `<repository path>/<dir>` or that released path, so renamed and not-yet-renamed modules pass side by side. A module can't move to any third path, and a never-released one needs `<repository path>/<dir>`. A temporary second accepted prefix was rejected: it's a switch someone has to remember to remove, and it would let a new module take the old prefix.
+- **A renamed module is validated against no base.** gorelease compares packages across differing paths but prints no suggestion, so `check` runs it with `-base=none`, which still catches unpublished siblings. The floor is then the existing-module rule, above `VERSION` on the base branch: semver can't carry meaning across two paths, so a patch bump is enough. Versions can't restart at `0.1.0`, because tags are per directory and the old ones already exist.
+
 ## Which modules a pull request changes
 
 CI lints, tests and scans for vulnerabilities only the modules a PR changes, and that's enough because it builds with `GOWORK=off`. Each module sees its siblings' published versions, so a PR can't break an unchanged module in CI. The local `go.work` sweep remains the early warning for siblings that will upgrade later. A change to root config (`.go-version`, `.golangci.yml`, `go.work`) selects every module for lint, test and scan, without requiring bumps. A `.go-version` bump can fix or introduce standard-library advisories, so scanning everything then is the point.

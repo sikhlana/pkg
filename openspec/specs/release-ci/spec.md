@@ -140,7 +140,7 @@ The module's tag for its VERSION SHALL NOT already exist. Once a module has fail
 
 ### Requirement: VERSION meets the minimum set by the exported-API change
 
-For a changed module that has at least one release, CI SHALL compare the module's exported API and requirements against its highest released version. VERSION SHALL be at least the lowest version that comparison allows. The comparison's report SHALL appear in the pull request's check summary.
+For a changed module that has at least one release and hasn't been renamed since it, CI SHALL compare the module's exported API and requirements against its highest released version. VERSION SHALL be at least the lowest version that comparison allows. The comparison's report SHALL appear in the pull request's check summary.
 
 #### Scenario: No API change
 - **WHEN** `logger`'s last release is `0.3.0`, its exported API is unchanged, and VERSION is `0.3.1`
@@ -171,7 +171,7 @@ For a changed module that has at least one release, CI SHALL compare the module'
 On every pull request, whatever it changes, CI SHALL verify all of the following:
 - go.work lists every directory outside `tools/` that contains a go.mod, and only those;
 - every library module has a README.md and a VERSION file;
-- every library module's module path is the repository's path followed by its directory;
+- every library module's module path is the repository's path followed by its directory, or the path it was last released under;
 - every library module's go directive, and go.work's, names the Go language version in `.go-version`, at any patch release.
 
 #### Scenario: Module missing from go.work
@@ -197,6 +197,22 @@ On every pull request, whatever it changes, CI SHALL verify all of the following
 #### Scenario: Missing README
 - **WHEN** a library module has no README.md
 - **THEN** the check fails, naming the module
+
+#### Scenario: Not yet renamed
+- **WHEN** the repository's path is `go.saifmahmud.name/pkg`, and `kernel` still declares `github.com/sikhlana/pkg/kernel`, the path of its last release
+- **THEN** the path check passes for `kernel`
+
+#### Scenario: Renamed to its directory
+- **WHEN** the repository's path is `go.saifmahmud.name/pkg` and `log`, last released as `github.com/sikhlana/pkg/log`, declares `go.saifmahmud.name/pkg/log`
+- **THEN** the path check passes for `log`
+
+#### Scenario: Renamed to anything else
+- **WHEN** `log`, last released as `github.com/sikhlana/pkg/log`, declares `example.com/log`
+- **THEN** the check fails, naming `log/go.mod` and the path it should declare
+
+#### Scenario: New module under an old path
+- **WHEN** the repository's path is `go.saifmahmud.name/pkg` and a never-released module `cache` declares `github.com/sikhlana/pkg/cache`
+- **THEN** the check fails, naming `cache/go.mod` and `go.saifmahmud.name/pkg/cache`
 
 ### Requirement: Pull request titles are Conventional Commits
 
@@ -372,3 +388,19 @@ Publish runs SHALL execute one at a time, and a waiting run SHALL NOT be cancell
 #### Scenario: Two quick merges
 - **WHEN** two merges to main land seconds apart
 - **THEN** their publish runs execute in sequence, and each new version is released exactly once
+
+### Requirement: Renamed modules are validated without a base
+
+A changed module is renamed when its go.mod at its last release declares a different module path from its go.mod at the pull request head. CI SHALL NOT compare a renamed module's API against its last release; it SHALL validate the module as it would a module with no release, and SHALL fail it when that validation fails. VERSION SHALL still be greater than on the base branch. The summary SHALL name the module's last release and the path it was renamed from.
+
+#### Scenario: Renamed with a patch bump
+- **WHEN** `logger` was last released at `0.3.0` as `github.com/sikhlana/pkg/logger`, its go.mod now declares `go.saifmahmud.name/pkg/logger`, and VERSION is `0.3.1`
+- **THEN** the check passes for `logger`, and the summary shows `0.3.0` and the old path
+
+#### Scenario: Renamed without a bump
+- **WHEN** `logger` is renamed and VERSION is still `0.3.0`, as on the base branch
+- **THEN** the check fails, saying VERSION must be newer than `0.3.0`
+
+#### Scenario: Renamed with an unpublished sibling
+- **WHEN** `logger` is renamed and its go.mod requires `go.saifmahmud.name/pkg/kernel` at a version that has no release
+- **THEN** the check fails for `logger`, naming the missing version

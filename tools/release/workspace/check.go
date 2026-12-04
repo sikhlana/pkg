@@ -11,9 +11,10 @@ import (
 )
 
 // Check reports every broken repository invariant: go.work must list exactly the go.mod directories outside ToolsDir;
-// every library module needs a README.md, a VERSION and the module path RepoPath/Dir; and go.work's and every module's
-// go directive must be the Go language version in .go-version, at any patch release.
-func (w Workspace) Check() []report.Problem {
+// every library module needs a README.md, a VERSION and the module path RepoPath/Dir, or the path released maps its
+// directory to, the one it was last released under; and go.work's and every module's go directive must be the Go
+// language version in .go-version, at any patch release.
+func (w Workspace) Check(released map[string]string) []report.Problem {
 	var problems []report.Problem
 
 	for _, dir := range w.GoModDirs {
@@ -57,13 +58,13 @@ func (w Workspace) Check() []report.Problem {
 	}
 
 	for _, m := range w.Modules {
-		problems = append(problems, w.checkModule(m)...)
+		problems = append(problems, w.checkModule(m, released[m.Dir])...)
 	}
 
 	return problems
 }
 
-func (w Workspace) checkModule(m Module) []report.Problem {
+func (w Workspace) checkModule(m Module, released string) []report.Problem {
 	var problems []report.Problem
 
 	if !m.HasReadme {
@@ -82,7 +83,7 @@ func (w Workspace) checkModule(m Module) []report.Problem {
 		})
 	}
 
-	if p, ok := w.checkPath(m); !ok {
+	if p, ok := w.checkPath(m, released); !ok {
 		problems = append(problems, p)
 	}
 
@@ -104,8 +105,9 @@ func (w Workspace) checkModule(m Module) []report.Problem {
 }
 
 // checkPath reports a module path the go command wouldn't find this module's tags under: anything other than
-// RepoPath/Dir, which also puts a new major version in its own directory, logger/v2.
-func (w Workspace) checkPath(m Module) (report.Problem, bool) {
+// RepoPath/Dir, which also puts a new major version in its own directory, logger/v2. The path the module was last
+// released under, released, also passes, so modules can move to a new repository path one at a time.
+func (w Workspace) checkPath(m Module, released string) (report.Problem, bool) {
 	p := report.Problem{File: m.File(GoModFile), Module: m.Dir}
 
 	if err := module.CheckPath(m.Path); err != nil {
@@ -113,7 +115,7 @@ func (w Workspace) checkPath(m Module) (report.Problem, bool) {
 		return p, false
 	}
 
-	if want := w.RepoPath + "/" + m.Dir; m.Path != want {
+	if want := w.RepoPath + "/" + m.Dir; m.Path != want && m.Path != released {
 		p.Message = fmt.Sprintf("%s declares module %s, want %s", m.File(GoModFile), m.Path, want)
 		return p, false
 	}

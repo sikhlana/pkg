@@ -14,8 +14,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
 )
 
 // New is the trace.ExporterProvider for OTLP over gRPC. An endpoint from the Config is dialled at its

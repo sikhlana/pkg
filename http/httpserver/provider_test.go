@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestProviderFails(t *testing.T) {

@@ -32,9 +32,9 @@ import (
 
 	oteltrace "go.opentelemetry.io/otel/trace"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
 )
 
 // otelVars are every OpenTelemetry variable the module or the SDK reads that a test could trip over.

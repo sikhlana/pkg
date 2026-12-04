@@ -11,8 +11,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // Provider builds a client from a Config. The Config is validated; with TLS enabled its CA and key pair, and with a

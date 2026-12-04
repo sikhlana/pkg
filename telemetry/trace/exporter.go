@@ -13,7 +13,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry"
 )
 
 // The OTLP protocols, as OTEL_EXPORTER_OTLP_PROTOCOL names them.

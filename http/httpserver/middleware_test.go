@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // trail records the order middleware and the handler see a request in.

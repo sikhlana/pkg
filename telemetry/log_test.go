@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	oteltrace "go.opentelemetry.io/otel/trace"
 
-	"github.com/sikhlana/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry"
 )
 
 func TestLogMiddleware(t *testing.T) {

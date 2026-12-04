@@ -13,7 +13,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 func TestModuleWorksWithoutALogger(t *testing.T) {

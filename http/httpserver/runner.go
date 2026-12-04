@@ -6,7 +6,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // RunningGroup is the fx group tag that lists the servers the command runs, for a module that watches them, such as

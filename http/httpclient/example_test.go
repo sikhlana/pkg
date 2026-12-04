@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
 // userAgent sets the User-Agent of every request it passes on.

@@ -27,10 +27,10 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // authority is a private CA for TLS tests.

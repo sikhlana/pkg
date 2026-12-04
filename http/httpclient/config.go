@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"time"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 const (

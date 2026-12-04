@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
 func TestModuleWorksWithoutALogger(t *testing.T) {

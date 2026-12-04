@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
 )
 
 // cloudflareEdge is an address inside Cloudflare's published ranges.

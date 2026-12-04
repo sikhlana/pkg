@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 type Named struct {

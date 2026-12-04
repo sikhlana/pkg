@@ -12,7 +12,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 var errHook = errors.New("hook failed")

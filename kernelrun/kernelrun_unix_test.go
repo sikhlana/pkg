@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 const signalChildEnv = "KERNELRUN_TEST_SIGNAL_CHILD"

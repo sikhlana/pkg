@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 // traceExtractor returns trace_id, as an extractor reading the request's span would.

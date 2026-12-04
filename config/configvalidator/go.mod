@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/config/configvalidator
+module go.saifmahmud.name/pkg/config/configvalidator
 
 go 1.27
 

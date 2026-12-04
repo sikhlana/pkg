@@ -7,8 +7,8 @@ import (
 	"github.com/google/go-github/v93/github"
 	"github.com/spf13/cobra"
 
-	"github.com/sikhlana/pkg/tools/release/publish"
-	"github.com/sikhlana/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/publish"
+	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
 func newPublishCommand() *cobra.Command {

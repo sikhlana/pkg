@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/check"
-	"github.com/sikhlana/pkg/tools/release/fixture"
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/gorelease"
-	"github.com/sikhlana/pkg/tools/release/report"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/check"
+	"go.saifmahmud.name/pkg/tools/release/fixture"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 var errBuild = errors.New("building gorelease failed")

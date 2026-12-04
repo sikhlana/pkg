@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // rootConfig lists the root files that shape how every module is linted and tested.

@@ -5,7 +5,7 @@ package vulncheck
 import (
 	"context"
 
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // Options configures Run.

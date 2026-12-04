@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/vulncheck"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
 )
 
 func TestParseKeepsOnlyReachableFindings(t *testing.T) {

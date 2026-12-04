@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 func TestDetailsMarshalJSON(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 // dropping is a middleware that drops every record.

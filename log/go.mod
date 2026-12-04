@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/log
+module go.saifmahmud.name/pkg/log
 
 go 1.27
 

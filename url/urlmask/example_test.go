@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/sikhlana/pkg/url/urlmask"
+	"go.saifmahmud.name/pkg/url/urlmask"
 )
 
 func ExampleURL() {

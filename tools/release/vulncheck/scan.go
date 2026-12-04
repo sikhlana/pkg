@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sikhlana/pkg/tools/release/parallel"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // RunFunc runs govulncheck over the module in dir and returns its -format json output. An error means the scan didn't

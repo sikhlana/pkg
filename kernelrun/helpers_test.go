@@ -9,7 +9,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 // recorder is a slog handler that keeps every record it's handed, at every level.

@@ -12,7 +12,7 @@ import (
 	charmlog "charm.land/log/v2"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 // minLabelled and maxLabelled bound the levels that New labels with slog's name for them.

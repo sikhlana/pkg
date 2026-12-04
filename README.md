@@ -4,7 +4,7 @@ Reusable Go modules I reach for day to day, built around [Uber fx](https://uber-
 
 ## Modules
 
-Each module gets a row here, in alphabetical order, as it lands. Import paths follow `github.com/sikhlana/pkg/<dir>`.
+Each module gets a row here, in alphabetical order, as it lands. Import paths follow `go.saifmahmud.name/pkg/<dir>`.
 
 | Module | Description |
 |--------|-------------|
@@ -32,7 +32,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 Import only what you need:
 
 ```bash
-go get github.com/sikhlana/pkg/<module>@latest
+go get go.saifmahmud.name/pkg/<module>@latest
 ```
 
 ## How a module is shaped
@@ -71,14 +71,14 @@ Release flow:
 2. CI lints and tests the changed modules (every module when `.go-version`, `.golangci.yml` or `go.work` changes) with `GOWORK=off`, so each builds against its siblings' published versions. It also checks that:
    - every changed module's `VERSION` is a plain `MAJOR.MINOR.PATCH` whose major the module path takes, higher than on `main` and not already tagged;
    - each `VERSION` meets the API-diff floor;
-   - `go.work` lists every module, each module has a `README.md`, a `VERSION` and the module path `github.com/sikhlana/pkg/<dir>`, and every go directive names the Go version in `.go-version`.
+   - `go.work` lists every module, each module has a `README.md`, a `VERSION` and the module path `go.saifmahmud.name/pkg/<dir>`, and every go directive names the Go version in `.go-version`.
 3. Merge to `main`. CI creates the `<module>/v<version>` tag and a GitHub release for every version not yet released, with notes listing that module's own commits.
 
 Tags are never created by hand. The release tooling lives in [tools/release](./tools/release).
 
 ## Adding a module
 
-1. Create the directory with a `go.mod` for `github.com/sikhlana/pkg/<dir>`, a `VERSION` containing `0.1.0`, and a `README.md`.
+1. Create the directory with a `go.mod` for `go.saifmahmud.name/pkg/<dir>`, a `VERSION` containing `0.1.0`, and a `README.md`.
 2. Register it in the root `go.work`.
 3. Add a row to the [Modules](#modules) table.
 4. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).

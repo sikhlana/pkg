@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
 var problems = []report.Problem{

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/url/urlmask"
+	"go.saifmahmud.name/pkg/url/urlmask"
 )
 
 var queryScenarios = []struct {

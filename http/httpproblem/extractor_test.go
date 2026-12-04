@@ -10,7 +10,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 // extractorsParams collects the extractor group, as httprouter's ProviderParams does.

@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/kernelrun
+module go.saifmahmud.name/pkg/kernelrun
 
 go 1.27
 

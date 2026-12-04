@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sikhlana/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
 const markerPrefix = "<!-- govulncheck-findings:"

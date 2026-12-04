@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/sikhlana/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 // unauthorizedError is a 401 with a stable code, written by the auth middleware below.

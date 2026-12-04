@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sikhlana/pkg/tools/release/plan"
-	"github.com/sikhlana/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/plan"
+	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
 func newPlanCommand() *cobra.Command {

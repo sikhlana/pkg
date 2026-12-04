@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/parallel"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 func main() {

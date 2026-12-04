@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/kernelrun/runerr"
+	"go.saifmahmud.name/pkg/kernelrun/runerr"
 )
 
 func TestFromReadsWhatWithAttached(t *testing.T) {

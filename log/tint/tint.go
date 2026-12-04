@@ -11,7 +11,7 @@ import (
 	"go.uber.org/fx"
 	"golang.org/x/term"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 // New returns a tint handler writing to w with the level, source setting and ReplaceAttr in opts. It colours its

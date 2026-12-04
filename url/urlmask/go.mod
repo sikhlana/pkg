@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/url/urlmask
+module go.saifmahmud.name/pkg/url/urlmask
 
 go 1.27
 

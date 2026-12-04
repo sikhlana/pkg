@@ -9,8 +9,8 @@ import (
 	"github.com/google/go-github/v93/github"
 	"github.com/spf13/cobra"
 
-	"github.com/sikhlana/pkg/tools/release/report"
-	"github.com/sikhlana/pkg/tools/release/vulncheck"
+	"go.saifmahmud.name/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
 )
 
 func newVulncheckCommand() *cobra.Command {

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/sikhlana/pkg/log/tint"
+	"go.saifmahmud.name/pkg/log/tint"
 )
 
 func TestNewLeavesANonBlockingFileNonBlocking(t *testing.T) {

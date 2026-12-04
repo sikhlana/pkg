@@ -39,8 +39,8 @@ None. The start and stop timeouts are developer settings, passed to `Run` in `Op
 
 ```go
 import (
-	"github.com/sikhlana/pkg/cli"
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 ctx, stop := cli.SignalContext(context.Background())

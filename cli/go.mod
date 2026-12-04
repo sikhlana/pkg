@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/cli
+module go.saifmahmud.name/pkg/cli
 
 go 1.27
 

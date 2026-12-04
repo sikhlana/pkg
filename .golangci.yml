@@ -3,7 +3,7 @@
 
 # Based on the golden config for golangci-lint v2:
 # https://gist.github.com/maratori/47a4d00457a92aa426dbd48a18776322
-# Adapted for github.com/sikhlana/pkg: forbidigo bans, godoc enforcement and empty lines around blocks
+# Adapted for go.saifmahmud.name/pkg: forbidigo bans, godoc enforcement and empty lines around blocks
 # (wsl_v5) from openspec/config.yaml.
 
 version: "2"
@@ -28,6 +28,7 @@ formatters:
       # Default: []
       local-prefixes:
         - github.com/sikhlana/pkg
+        - go.saifmahmud.name/pkg
 
     golines:
       # Target maximum line length.

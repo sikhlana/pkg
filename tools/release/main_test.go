@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
 )
 
 func TestPrintPanicStack(t *testing.T) {

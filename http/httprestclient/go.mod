@@ -7,7 +7,7 @@ require (
 	github.com/sikhlana/pkg/config/configvalidator v0.2.0
 	github.com/sikhlana/pkg/config/configvalue v0.1.1
 	github.com/sikhlana/pkg/http/httpclient v0.1.0
-	github.com/sikhlana/pkg/http/httpnegotiation v0.1.0
+	github.com/sikhlana/pkg/http/httpnegotiation v0.2.0
 	github.com/sikhlana/pkg/tls/tlsconfig v0.2.1
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/fx v1.24.0

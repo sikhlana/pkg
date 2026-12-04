@@ -48,6 +48,8 @@ github.com/sikhlana/pkg/http/httpclient v0.1.0 h1:2zGwFFyc3vwA7UIEZVRx5NIA7YZhui
 github.com/sikhlana/pkg/http/httpclient v0.1.0/go.mod h1:2Vl7EU3047W6RVZGeGeXZHqfL22iftRjEO83OKzP/I0=
 github.com/sikhlana/pkg/http/httpnegotiation v0.1.0 h1:q7MAHb19YVUD6e1y59yLX/LQpE5f3cOYbbDiQU5GbZk=
 github.com/sikhlana/pkg/http/httpnegotiation v0.1.0/go.mod h1:9EyeKRNLu3T/C1BLxYmbXL6VHZtO7Q/e7aqp9rTX3cc=
+github.com/sikhlana/pkg/http/httpnegotiation v0.2.0 h1:s/S7+4W3ibQMIWdvFnKmoByD+1acf57/svmH2p5XbYc=
+github.com/sikhlana/pkg/http/httpnegotiation v0.2.0/go.mod h1:ISKyys6x7fgnGuYcFehXUrvTuMKAcLn0+4kmpWtYX6I=
 github.com/sikhlana/pkg/tls/tlsconfig v0.2.1 h1:XrdH3642l04UGh2QO0ForBGGYAjTVYXOnE0mKm+4i3I=
 github.com/sikhlana/pkg/tls/tlsconfig v0.2.1/go.mod h1:VOWCGuvKvq6JHz52k4zI6Dgjft5Uh2rVaWFBZNb7LsE=
 github.com/spf13/afero v1.16.1 h1:3J6xR0LbGJ/XS0gcwrRzUK5vLGQFbt6PmO/VeWtx3jQ=

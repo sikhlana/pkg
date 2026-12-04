@@ -24,27 +24,33 @@ import (
 // timeout bounds each attempt; the request's context bounds the whole request, retries and waits included. resty's
 // own logging is discarded.
 //
-// Request bodies and responses carrying a codec's media type encode and decode through it, and each request's Accept
-// and Content-Type follow its result and body, as NewProvider describes. Two codecs claiming one media type, or one
-// claiming application/json, fail the build with an error matching httpnegotiation.ErrDuplicateMediaType.
+// Request bodies and responses carrying a media type the codecs claim encode and decode through that type's chain,
+// application/json included, and each request's Accept and Content-Type follow its result and body, as NewProvider
+// describes. Codecs of equal order with overlapping claims fail the build with an error matching
+// httpnegotiation.ErrDuplicateMediaType.
 type Provider func(cfg Config, hc *http.Client) (*resty.Client, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
 	fx.In
 
-	// Codecs are the codecs every REST client encodes and decodes through, beside resty's own JSON: the app's
-	// httpnegotiation.CodecGroup under fx. A nil codec is left out.
+	// Codecs are the codecs every REST client encodes and decodes through: the app's httpnegotiation.CodecGroup under
+	// fx, where httpnegotiation.Module plugs in JSON. Without a codec claiming application/json, JSON stays resty's
+	// own. A nil codec is left out.
 	Codecs []httpnegotiation.Codec `group:"httpnegotiation:codec"`
 }
 
-// NewProvider returns a Provider whose clients register each of p.Codecs as resty's encoder and decoder for its
-// media types. Unless the request or the client sets one, a request is sent with:
+// NewProvider returns a Provider whose clients register, for each exact media type p.Codecs claim, an encoder and a
+// decoder walking that type's chain in order, the first codec that can take the value handling it. The
+// application/json chain is also registered under resty's json key, so every JSON-like content type, such as
+// application/problem+json or application/json; charset=utf-8, decodes through it. Unless the request or the client
+// sets one, a request is sent with:
 //
-//   - Accept: the written media types of the codecs supporting its result, followed by application/json;q=0.9. A
-//     request with no result, or one no codec supports, carries no Accept, as without codecs;
-//   - Content-Type: the written media type of the first codec, by that media type, supporting its body. Otherwise
-//     resty detects it, as without codecs.
+//   - Accept: the first claimed media type of each codec that writes and can decode its result, in chain order, each
+//     once, with q falling by 0.1 after the first. A request with no result, or one no codec can decode into, carries
+//     no Accept, as without codecs;
+//   - Content-Type: the written media type of the first codec that can encode its body. A string, []byte or
+//     io.Reader body, or one no codec can encode, gets the type resty detects, as without codecs.
 func NewProvider(p ProviderParams) Provider {
 	return func(cfg Config, hc *http.Client) (*resty.Client, error) {
 		if err := configvalidator.Validate(&cfg); err != nil {
@@ -66,12 +72,7 @@ func NewProvider(p ProviderParams) Provider {
 
 		codecs := negotiator.Codecs()
 
-		for _, codec := range codecs {
-			for _, mt := range codec.MediaTypes() {
-				c.AddContentTypeEncoder(mt, codec.Encode).AddContentTypeDecoder(mt, codec.Decode)
-			}
-		}
-
+		register(c, codecs)
 		c.AddRequestMiddleware(negotiate(codecs))
 
 		if cfg.RetryCount > 0 {

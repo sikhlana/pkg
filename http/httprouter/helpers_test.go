@@ -93,6 +93,7 @@ type problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
+	Code   string `json:"code"`
 }
 
 // route is a Handler that registers one route on its group, after adding mws to the group.

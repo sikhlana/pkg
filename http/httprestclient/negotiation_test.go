@@ -13,6 +13,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/typepb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"resty.dev/v3"
 
@@ -42,6 +43,28 @@ func (n *named) UnmarshalJSON(b []byte) error {
 	n.Value = v["named"]
 
 	return nil
+}
+
+// field returns a generated proto message without JSON methods, with a snake_case field.
+func field() *typepb.Field {
+	return &typepb.Field{Name: "id", TypeUrl: "t1"}
+}
+
+// withCore lists httpnegotiation.Module.
+func withCore() []fx.Option {
+	return []fx.Option{httpnegotiation.Module}
+}
+
+// withProtobuf lists httpnegotiation.Module and protobuf.Module.
+func withProtobuf() []fx.Option {
+	return []fx.Option{httpnegotiation.Module, protobuf.Module}
+}
+
+// allCodecs returns the codecs httpnegotiation.Module and protobuf.Module plug in.
+func allCodecs() []httpnegotiation.Codec {
+	return []httpnegotiation.Codec{
+		httpnegotiation.JSON{}, httpnegotiation.Text{}, protobuf.Codec{}, protobuf.JSONCodec{},
+	}
 }
 
 // plainName is a result or body that isn't a protobuf message.
@@ -138,7 +161,7 @@ func wired(t *testing.T, baseURL string, opts ...fx.Option) *resty.Client {
 
 func TestNegotiationProtobufResponse(t *testing.T) {
 	s := newEchoServer(t, http.StatusOK, "application/x-protobuf", marshal(t, wrapperspb.String("a")))
-	c := wired(t, s.srv.URL, protobuf.Module)
+	c := wired(t, s.srv.URL, withProtobuf()...)
 
 	var got wrapperspb.StringValue
 
@@ -152,9 +175,25 @@ func TestNegotiationProtobufResponse(t *testing.T) {
 	assert.Equal(t, "application/x-protobuf, application/json;q=0.9", header.Get("Accept"))
 }
 
+func TestNegotiationJSONIntoPlainProtoMessage(t *testing.T) {
+	for _, contentType := range []string{"application/json", "application/json; charset=utf-8"} {
+		t.Run(contentType, func(t *testing.T) {
+			s := newEchoServer(t, http.StatusOK, contentType, []byte(`{"typeUrl":"t1"}`))
+			c := wired(t, s.srv.URL, withProtobuf()...)
+
+			var got typepb.Field
+
+			_, err := c.R().SetContext(t.Context()).SetResult(&got).Get("/")
+
+			require.NoError(t, err)
+			assert.Equal(t, "t1", got.GetTypeUrl())
+		})
+	}
+}
+
 func TestNegotiationProblemResponse(t *testing.T) {
 	s := newEchoServer(t, http.StatusNotFound, "application/problem+json", []byte(`{"title":"Not Found","status":404}`))
-	c := wired(t, s.srv.URL, protobuf.Module)
+	c := wired(t, s.srv.URL, withProtobuf()...)
 
 	var problem struct {
 		Title  string `json:"title"`
@@ -181,12 +220,16 @@ func TestNegotiationAccept(t *testing.T) {
 		download bool
 		want     []string
 	}{
-		"protobuf result":   {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, want: []string{"application/x-protobuf, application/json;q=0.9"}},
-		"plain result":      {opts: []fx.Option{protobuf.Module}, result: &plainName{}},
-		"no result":         {opts: []fx.Option{protobuf.Module}},
-		"download":          {opts: []fx.Option{protobuf.Module}, download: true},
-		"without protobuf":  {result: &wrapperspb.StringValue{}},
-		"set by the caller": {opts: []fx.Option{protobuf.Module}, result: &wrapperspb.StringValue{}, accept: "text/csv", want: []string{"text/csv"}},
+		"protobuf result": {
+			opts: withProtobuf(), result: &typepb.Field{},
+			want: []string{"application/x-protobuf, application/json;q=0.9"},
+		},
+		"plain result":      {opts: withProtobuf(), result: &plainName{}, want: []string{"application/json"}},
+		"no result":         {opts: withProtobuf()},
+		"download":          {opts: withProtobuf(), download: true},
+		"without protobuf":  {opts: withCore(), result: &typepb.Field{}, want: []string{"application/json"}},
+		"without codecs":    {result: &plainName{}},
+		"set by the caller": {opts: withProtobuf(), result: &typepb.Field{}, accept: "text/csv", want: []string{"text/csv"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
@@ -220,10 +263,10 @@ func TestNegotiationAccept(t *testing.T) {
 
 func TestNegotiationAcceptSetOnTheClient(t *testing.T) {
 	s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
-	c := wired(t, s.srv.URL, protobuf.Module)
+	c := wired(t, s.srv.URL, withProtobuf()...)
 	c.SetHeader("Accept", "application/json")
 
-	_, err := c.R().SetContext(t.Context()).SetResult(&wrapperspb.StringValue{}).Get("/")
+	_, err := c.R().SetContext(t.Context()).SetResult(&typepb.Field{}).Get("/")
 	require.NoError(t, err)
 
 	header, _ := s.last()
@@ -232,7 +275,7 @@ func TestNegotiationAcceptSetOnTheClient(t *testing.T) {
 
 func TestNegotiationJSONWithoutProtobuf(t *testing.T) {
 	s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{"named":"a"}`))
-	c := wired(t, s.srv.URL)
+	c := wired(t, s.srv.URL, withCore()...)
 
 	var got named
 
@@ -240,12 +283,33 @@ func TestNegotiationJSONWithoutProtobuf(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "a", got.GetValue())
+
+	header, _ := s.last()
+	assert.Equal(t, "application/json", header.Get("Accept"))
+}
+
+func TestNegotiationWithoutCoreModule(t *testing.T) {
+	s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{"name":"a"}`))
+	c := wired(t, s.srv.URL)
+
+	var got plainName
+
+	_, err := c.R().SetContext(t.Context()).SetResult(&got).Get("/")
+
+	require.NoError(t, err)
+	assert.Equal(t, "a", got.Name)
+	assert.NotContains(t, c.ContentTypeDecoders(), "application/json", "JSON stays resty's own")
+	assert.NotContains(t, c.ContentTypeEncoders(), "application/json", "JSON stays resty's own")
+
+	withCodecs := wired(t, s.srv.URL, withCore()...)
+
+	assert.Contains(t, withCodecs.ContentTypeDecoders(), "application/json")
 }
 
 func TestNegotiationContentType(t *testing.T) {
 	t.Run("protobuf body", func(t *testing.T) {
 		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
-		c := wired(t, s.srv.URL, protobuf.Module)
+		c := wired(t, s.srv.URL, withProtobuf()...)
 
 		_, err := c.R().SetContext(t.Context()).SetBody(wrapperspb.String("a")).Post("/")
 		require.NoError(t, err)
@@ -257,7 +321,19 @@ func TestNegotiationContentType(t *testing.T) {
 
 	t.Run("set by the caller", func(t *testing.T) {
 		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
-		c := wired(t, s.srv.URL, protobuf.Module)
+		c := wired(t, s.srv.URL, withProtobuf()...)
+
+		_, err := c.R().SetContext(t.Context()).SetHeader("Content-Type", "application/json").SetBody(field()).Post("/")
+		require.NoError(t, err)
+
+		header, got := s.last()
+		assert.Equal(t, "application/json", header.Get("Content-Type"))
+		assert.JSONEq(t, `{"name":"id","typeUrl":"t1"}`, string(got))
+	})
+
+	t.Run("own JSON methods", func(t *testing.T) {
+		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
+		c := wired(t, s.srv.URL, withProtobuf()...)
 
 		body := &named{}
 		body.Value = "a"
@@ -265,27 +341,51 @@ func TestNegotiationContentType(t *testing.T) {
 		_, err := c.R().SetContext(t.Context()).SetHeader("Content-Type", "application/json").SetBody(body).Post("/")
 		require.NoError(t, err)
 
-		header, got := s.last()
-		assert.Equal(t, "application/json", header.Get("Content-Type"))
+		_, got := s.last()
 		assert.JSONEq(t, `{"named":"a"}`, string(got))
 	})
 
 	t.Run("plain body", func(t *testing.T) {
 		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
-		c := wired(t, s.srv.URL, protobuf.Module)
+		c := wired(t, s.srv.URL, withCore()...)
 
 		_, err := c.R().SetContext(t.Context()).SetBody(plainName{Name: "a"}).Post("/")
 		require.NoError(t, err)
 
 		header, got := s.last()
-		assert.Equal(t, "application/json", header.Get("Content-Type"))
+		assert.Equal(t, "application/json; charset=utf-8", header.Get("Content-Type"))
 		assert.JSONEq(t, `{"name":"a"}`, string(got))
+	})
+
+	t.Run("byte-slice body", func(t *testing.T) {
+		png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
+		c := wired(t, s.srv.URL, withCore()...)
+
+		_, err := c.R().SetContext(t.Context()).SetBody(png).Post("/")
+		require.NoError(t, err)
+
+		header, got := s.last()
+		assert.Equal(t, "image/png", header.Get("Content-Type"))
+		assert.Equal(t, png, got)
+	})
+
+	t.Run("string body", func(t *testing.T) {
+		s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{}`))
+		c := wired(t, s.srv.URL, withCore()...)
+
+		_, err := c.R().SetContext(t.Context()).SetBody("hello").Post("/")
+		require.NoError(t, err)
+
+		header, got := s.last()
+		assert.Equal(t, "text/plain; charset=utf-8", header.Get("Content-Type"))
+		assert.Equal(t, "hello", string(got))
 	})
 }
 
 func TestNegotiationStandalone(t *testing.T) {
 	s := newEchoServer(t, http.StatusOK, "application/x-protobuf", marshal(t, wrapperspb.String("a")))
-	c := standalone(t, s.srv.URL, protobuf.Codec{})
+	c := standalone(t, s.srv.URL, allCodecs()...)
 
 	var got wrapperspb.StringValue
 
@@ -298,10 +398,28 @@ func TestNegotiationStandalone(t *testing.T) {
 	assert.Equal(t, "application/x-protobuf, application/json;q=0.9", header.Get("Accept"))
 }
 
+func TestNegotiationStandaloneWithoutCodecs(t *testing.T) {
+	s := newEchoServer(t, http.StatusOK, "application/json", []byte(`{"name":"a"}`))
+	c := standalone(t, s.srv.URL)
+
+	var got plainName
+
+	_, err := c.R().SetContext(t.Context()).SetResult(&got).Get("/")
+
+	require.NoError(t, err)
+	assert.Equal(t, "a", got.Name)
+
+	header, _ := s.last()
+	assert.Empty(t, header.Values("Accept"))
+}
+
 func TestNegotiationDuplicateCodec(t *testing.T) {
 	for name, codecs := range map[string][]httpnegotiation.Codec{
-		"twice":         {protobuf.Codec{}, protobuf.Codec{}},
-		"claiming JSON": {httpnegotiation.JSON{}},
+		"protobuf twice": {protobuf.Codec{}, protobuf.Codec{}},
+		"JSON at one order": {
+			httpnegotiation.JSON{},
+			httpnegotiation.Ordered(100, protobuf.JSONCodec{}),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := httprestclient.Config{BaseURL: "https://api.test"}
@@ -328,7 +446,7 @@ func (x exchange) Response() http.ResponseWriter {
 }
 
 func TestNegotiationRoundTrip(t *testing.T) {
-	n, newErr := httpnegotiation.NewNegotiator(protobuf.Codec{})
+	n, newErr := httpnegotiation.NewNegotiator(allCodecs()...)
 	require.NoError(t, newErr)
 
 	// The server binds and answers through the same negotiator httprouter builds from the app's codecs.
@@ -354,8 +472,8 @@ func TestNegotiationRoundTrip(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for name, c := range map[string]*resty.Client{
-		"with fx":    wired(t, srv.URL, protobuf.Module),
-		"standalone": standalone(t, srv.URL, protobuf.Codec{}),
+		"with fx":    wired(t, srv.URL, withProtobuf()...),
+		"standalone": standalone(t, srv.URL, allCodecs()...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got wrapperspb.StringValue

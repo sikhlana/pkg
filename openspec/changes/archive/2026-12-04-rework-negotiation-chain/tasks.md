@@ -130,15 +130,15 @@ No mocked interface changes, so there's no go generate task. The generate direct
 
 Waits for `http/httpnegotiation/v0.2.0` and `http/httpvalidation/v0.2.0` to publish.
 
-- [ ] 7.1 Bump `http/httprouter/VERSION` from 0.6.0 to 0.7.0: minor, `ProviderParams.Rules` removed and raised requirements. Require the published httpnegotiation v0.2.0 and httpvalidation v0.2.0. Done when `go build ./...` passes in the module.
-- [ ] 7.2 The binder, responder and validation wiring, per design Decisions 4, 5 and 10:
+- [x] 7.1 Bump `http/httprouter/VERSION` from 0.6.0 to 0.7.0: minor, `ProviderParams.Rules` removed and raised requirements. Require the published httpnegotiation v0.2.0 and httpvalidation v0.2.0. Done when `go build ./...` passes in the module.
+- [x] 7.2 The binder, responder and validation wiring, per design Decisions 4, 5 and 10:
   - claimed bodies go through the chain, with a declined chain a 415;
   - only unclaimed media types reach Echo's binder;
   - Respond's failures render through httpproblem with their codes;
   - `ProviderParams.Rules` is dropped and `Validators` passed to `NewSet`.
 
   Done when the package builds.
-- [ ] 7.3 Update httprouter's tests, listing `httpnegotiation.Module` and `httpvalidation.Module` where they need JSON or struct validation, for the spec's scenarios:
+- [x] 7.3 Update httprouter's tests, listing `httpnegotiation.Module` and `httpvalidation.Module` where they need JSON or struct validation, for the spec's scenarios:
   - "Request bodies bind through the app's codecs" (including JSON without the core module through Echo);
   - "Text bodies without a body field are unsupported" (`text/plain`, `text/xml`, `application/xml`);
   - "Responses negotiate through the router's codecs" (including no codecs as a 500);
@@ -147,7 +147,7 @@ Waits for `http/httpnegotiation/v0.2.0` and `http/httpvalidation/v0.2.0` to publ
   - "Routers without fx take validators and rules".
 
   Done when the full `go test ./...` passes.
-- [ ] 7.4 Update `http/httprouter/README.md`:
+- [x] 7.4 Update `http/httprouter/README.md`:
   - the removed ProviderParams.Rules row;
   - With fx listing `httpnegotiation.Module` and `httpvalidation.Module`;
   - the 0.7.0 change: text/xml without a body field is a 415, and JSON and validation need the core modules.
@@ -158,15 +158,15 @@ Waits for `http/httpnegotiation/v0.2.0` and `http/httpvalidation/v0.2.0` to publ
 
 Waits for `http/httpnegotiation/v0.2.0` to publish.
 
-- [ ] 8.1 Bump `http/httprestclient/VERSION` from 0.2.0 to 0.3.0: minor, a raised requirement and changed Accept behaviour. Require the published httpnegotiation v0.2.0. Done when `go build ./...` passes in the module.
-- [ ] 8.2 `provider.go` and `negotiation.go`, per design Decision 9:
+- [x] 8.1 Bump `http/httprestclient/VERSION` from 0.2.0 to 0.3.0: minor, a raised requirement and changed Accept behaviour. Require the published httpnegotiation v0.2.0. Done when `go build ./...` passes in the module.
+- [x] 8.2 `provider.go` and `negotiation.go`, per design Decision 9:
   - one chain-walking encoder and decoder per exact claimed media type;
   - the `application/json` chain also registered under resty's `json` key, only when a codec claims `application/json`, so without the core module JSON stays resty's own;
   - Accept from the first claimed type of each codec with a `ContentType` that can decode the result, in order, deduplicated, with q falling by 0.1;
   - Content-Type from the first codec that can encode the body, leaving `string`, `[]byte` and `io.Reader` bodies alone, as resty's own body switch does.
 
   Done when the package builds.
-- [ ] 8.3 Update httprestclient's tests for the spec's scenarios:
+- [x] 8.3 Update httprestclient's tests for the spec's scenarios:
   - "REST clients encode and decode through the app's codecs" (including JSON into a plain proto message, and a response with `Content-Type: application/json; charset=utf-8` going through protojson);
   - "Accept follows the request's result" (including the plain struct now sending `Accept: application/json`);
   - "Content-Type follows the request's body" (including "A byte-slice body" keeping resty's detected `image/png`, and "A string body" sent as `text/plain; charset=utf-8`);
@@ -174,7 +174,7 @@ Waits for `http/httpnegotiation/v0.2.0` to publish.
   - "REST clients without fx take codecs".
 
   Done when the full `go test ./...` passes.
-- [ ] 8.4 Update `http/httprestclient/README.md`'s Negotiation section:
+- [x] 8.4 Update `http/httprestclient/README.md`'s Negotiation section:
   - Accept and Content-Type derived from codec order;
   - JSON going through the app's codecs, `json`-keyed types included;
   - With fx listing `httpnegotiation.Module`;
@@ -185,8 +185,8 @@ Waits for `http/httpnegotiation/v0.2.0` to publish.
 
 ## 9. Verification, tier 2
 
-- [ ] 9.1 In `http/httprouter` and `http/httprestclient`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings in both modules.
-- [ ] 9.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 9.1 and 9.2 until it passes. Done when every module passes.
+- [x] 9.1 In `http/httprouter` and `http/httprestclient`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings in both modules.
+- [x] 9.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 9.1 and 9.2 until it passes. Done when every module passes.
 
 ## Workflow follow-up
 

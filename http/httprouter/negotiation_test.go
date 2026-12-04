@@ -59,6 +59,16 @@ func answering(path string, v any) route {
 	}}
 }
 
+// core returns the codecs httpnegotiation.Module plugs in.
+func core() []httpnegotiation.Codec {
+	return []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}}
+}
+
+// withProtobuf returns the codecs httpnegotiation.Module and protobuf.Module plug in.
+func withProtobuf() []httpnegotiation.Codec {
+	return append(core(), protobuf.Codec{}, protobuf.JSONCodec{})
+}
+
 // negotiating builds a router for handlers through a Provider with codecs.
 func negotiating(t *testing.T, codecs []httpnegotiation.Codec, handlers ...httprouter.Handler) *echo.Echo {
 	t.Helper()
@@ -109,11 +119,7 @@ func marshal(t *testing.T, m proto.Message) string {
 }
 
 func TestBindProtobufBody(t *testing.T) {
-	e := negotiating(
-		t,
-		[]httpnegotiation.Codec{protobuf.Codec{}},
-		binding[wrapperspb.StringValue](http.MethodPost, "/names"),
-	)
+	e := negotiating(t, withProtobuf(), binding[wrapperspb.StringValue](http.MethodPost, "/names"))
 
 	w := send(
 		t,
@@ -135,7 +141,7 @@ func TestBindProtobufBody(t *testing.T) {
 }
 
 func TestBindPathValuesBesideClaimedBody(t *testing.T) {
-	e := router(t, plain(), binding[order](http.MethodPut, "/orders/:id"))
+	e := negotiating(t, core(), binding[order](http.MethodPut, "/orders/:id"))
 
 	w := send(t, e, http.MethodPut, "/orders/7", "application/json; charset=utf-8", "", `{"name":"a"}`)
 
@@ -153,7 +159,7 @@ func TestBindQueryValuesOnClaimedBody(t *testing.T) {
 		echo.QUERY:        "en",
 	} {
 		t.Run(method, func(t *testing.T) {
-			e := router(t, plain(), binding[order](method, "/orders"))
+			e := negotiating(t, core(), binding[order](method, "/orders"))
 
 			w := send(t, e, method, "/orders?lang=en", "application/json", "", `{}`)
 
@@ -164,7 +170,7 @@ func TestBindQueryValuesOnClaimedBody(t *testing.T) {
 }
 
 func TestBindTextBodyField(t *testing.T) {
-	e := router(t, plain(), binding[upload](http.MethodPost, "/uploads/:id"))
+	e := negotiating(t, core(), binding[upload](http.MethodPost, "/uploads/:id"))
 
 	w := send(t, e, http.MethodPost, "/uploads/7", "text/csv", "", "a,b")
 
@@ -172,21 +178,49 @@ func TestBindTextBodyField(t *testing.T) {
 	assert.Equal(t, upload{ID: "7", CSV: "a,b"}, decodeJSON[upload](t, w.Body.Bytes()))
 }
 
-func TestBindUnclaimedXML(t *testing.T) {
-	for _, contentType := range []string{"text/xml", "application/xml"} {
+func TestBindApplicationXML(t *testing.T) {
+	e := negotiating(t, core(), binding[order](http.MethodPost, "/orders"))
+
+	w := send(t, e, http.MethodPost, "/orders", "application/xml", "", "<order><name>a</name></order>")
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "a", decodeJSON[order](t, w.Body.Bytes()).Name)
+}
+
+func TestBindTextWithoutBodyField(t *testing.T) {
+	for contentType, body := range map[string]string{
+		"text/plain": "hi",
+		"text/xml":   "<order><name>a</name></order>",
+	} {
 		t.Run(contentType, func(t *testing.T) {
-			e := router(t, plain(), binding[order](http.MethodPost, "/orders"))
+			e := negotiating(t, core(), binding[order](http.MethodPost, "/orders"))
 
-			w := send(t, e, http.MethodPost, "/orders", contentType, "", "<order><name>a</name></order>")
+			w := send(t, e, http.MethodPost, "/orders", contentType, "", body)
 
-			require.Equal(t, http.StatusOK, w.Code)
-			assert.Equal(t, "a", decodeJSON[order](t, w.Body.Bytes()).Name)
+			assert.Equal(t, "unsupported_media_type", requireProblem(t, w, http.StatusUnsupportedMediaType).Code)
 		})
 	}
 }
 
+func TestBindJSONWithoutCoreModule(t *testing.T) {
+	e := router(t, plain(), route{method: http.MethodPost, path: "/orders", h: func(c *echo.Context) error {
+		var target order
+
+		if err := c.Bind(&target); err != nil {
+			return err
+		}
+
+		return c.String(http.StatusOK, target.Name)
+	}})
+
+	w := send(t, e, http.MethodPost, "/orders", "application/json", "", `{"name":"a"}`)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "a", w.Body.String())
+}
+
 func TestBindFormBody(t *testing.T) {
-	e := router(t, plain(), binding[order](http.MethodPost, "/signup"))
+	e := negotiating(t, core(), binding[order](http.MethodPost, "/signup"))
 
 	w := send(t, e, http.MethodPost, "/signup", "application/x-www-form-urlencoded", "", "email=a%40b.c")
 
@@ -208,7 +242,7 @@ func TestBindMultipartBody(t *testing.T) {
 	require.NoError(t, writeErr)
 	require.NoError(t, mw.Close())
 
-	e := router(t, plain(), route{method: http.MethodPost, path: "/profile", h: func(c *echo.Context) error {
+	e := negotiating(t, core(), route{method: http.MethodPost, path: "/profile", h: func(c *echo.Context) error {
 		var target order
 
 		if bindErr := c.Bind(&target); bindErr != nil {
@@ -245,26 +279,36 @@ func TestBindFailuresRenderAsProblems(t *testing.T) {
 	for name, tt := range map[string]struct {
 		contentType string
 		body        string
-		bind        route
 		status      int
+		code        string
 	}{
 		"malformed JSON": {
 			contentType: "application/json", body: `{"name":`,
-			bind: binding[order](http.MethodPost, "/bind"), status: http.StatusBadRequest,
+			status: http.StatusBadRequest, code: "malformed_body",
 		},
 		"protobuf into a plain struct": {
 			contentType: "application/x-protobuf", body: "\x0a\x01a",
-			bind: binding[order](http.MethodPost, "/bind"), status: http.StatusUnsupportedMediaType,
+			status: http.StatusUnsupportedMediaType, code: "unsupported_media_type",
 		},
 		"plain text without a body field": {
 			contentType: "text/plain", body: "hi",
-			bind: binding[order](http.MethodPost, "/bind"), status: http.StatusUnsupportedMediaType,
+			status: http.StatusUnsupportedMediaType, code: "unsupported_media_type",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp := call(t, http.MethodPost, "/bind", tt.body, http.Header{echo.HeaderContentType: {tt.contentType}},
+			resp := call(
+				t,
+				http.MethodPost,
+				"/bind",
+				tt.body,
+				http.Header{echo.HeaderContentType: {tt.contentType}},
+				httpnegotiation.Module,
 				protobuf.Module,
-				httprouter.ProvideServer("api", plain, func() route { return tt.bind }),
+				httprouter.ProvideServer(
+					"api",
+					plain,
+					func() route { return binding[order](http.MethodPost, "/bind") },
+				),
 			)
 
 			require.Equal(t, tt.status, resp.Status)
@@ -273,19 +317,38 @@ func TestBindFailuresRenderAsProblems(t *testing.T) {
 			p := decodeJSON[problem](t, []byte(resp.Body))
 
 			assert.Equal(t, tt.status, p.Status)
+			assert.Equal(t, tt.code, p.Code)
+			assert.Empty(t, p.Detail, "the decoder's message never reaches the problem")
 			assert.NotContains(t, resp.Body, "unexpected EOF")
 		})
 	}
 }
 
+func TestBindProtobufIntoPlainStructListsSupported(t *testing.T) {
+	e := negotiating(t, withProtobuf(), binding[order](http.MethodPost, "/bind"))
+
+	w := send(t, e, http.MethodPost, "/bind", "application/x-protobuf", "", "\x0a\x01a")
+
+	requireProblem(t, w, http.StatusUnsupportedMediaType)
+
+	body := decodeJSON[map[string]any](t, w.Body.Bytes())
+
+	assert.Equal(t, []any{"application/json"}, body["supported"])
+}
+
 func TestRespondNotAcceptableRendersAsProblem(t *testing.T) {
 	resp := call(t, http.MethodGet, "/order", "", http.Header{echo.HeaderAccept: {"application/xml"}},
+		httpnegotiation.Module,
 		httprouter.ProvideServer("api", plain, func() route { return answering("/order", order{Name: "a"}) }),
 	)
 
 	require.Equal(t, http.StatusNotAcceptable, resp.Status)
 	assert.Equal(t, echo.MIMEApplicationProblemJSON, resp.Header.Get(echo.HeaderContentType))
-	assert.Equal(t, http.StatusNotAcceptable, decodeJSON[problem](t, []byte(resp.Body)).Status)
+
+	p := decodeJSON[problem](t, []byte(resp.Body))
+
+	assert.Equal(t, http.StatusNotAcceptable, p.Status)
+	assert.Equal(t, "not_acceptable", p.Code)
 }
 
 func TestRespondProtobufOnEveryServer(t *testing.T) {
@@ -311,6 +374,7 @@ func TestRespondProtobufOnEveryServer(t *testing.T) {
 
 	require.NoError(t, kernelrun.Run(t.Context(), kernelrun.Options{StopTimeout: 5 * time.Second},
 		modules(),
+		httpnegotiation.Module,
 		protobuf.Module,
 		httprouter.ProvideServer("api", plain, name),
 		httprouter.ProvideServer("admin", plain, name),
@@ -329,16 +393,32 @@ func TestRespondProtobufOnEveryServer(t *testing.T) {
 func TestRespondWithoutCodecs(t *testing.T) {
 	e := router(t, plain(), answering("/name", wrapperspb.String("a")))
 
-	w := send(t, e, http.MethodGet, "/name", "", "application/x-protobuf", "")
-	assert.Equal(t, http.StatusNotAcceptable, w.Code)
+	for _, accept := range []string{"application/json", ""} {
+		t.Run(accept, func(t *testing.T) {
+			requireProblem(t, send(t, e, http.MethodGet, "/name", "", accept, ""), http.StatusInternalServerError)
+		})
+	}
+}
 
-	w = send(t, e, http.MethodGet, "/name", "", "", "")
+func TestRespondOpenAccept(t *testing.T) {
+	e := negotiating(t, withProtobuf(),
+		answering("/message", wrapperspb.String("a")),
+		answering("/order", order{Name: "a"}),
+	)
+
+	w := send(t, e, http.MethodGet, "/message", "", "*/*", "")
+
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "application/json", w.Header().Get(echo.HeaderContentType))
+	assert.Equal(t, "application/x-protobuf", w.Header().Get(echo.HeaderContentType))
+
+	w = send(t, e, http.MethodGet, "/order", "", "", "")
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "application/json; charset=utf-8", w.Header().Get(echo.HeaderContentType))
 }
 
 func TestStandaloneRouterTakesCodecs(t *testing.T) {
-	e := negotiating(t, []httpnegotiation.Codec{protobuf.Codec{}}, answering("/name", wrapperspb.String("a")))
+	e := negotiating(t, withProtobuf(), answering("/name", wrapperspb.String("a")))
 
 	w := send(t, e, http.MethodGet, "/name", "", "application/x-protobuf", "")
 

@@ -190,6 +190,31 @@ These are durable rationale for `docs/http.md` (the httpnegotiation and httpvali
 2. **Malformed claims fail startup (httpnegotiation).** A claim with parameters, the `*/*` range, or one that doesn't parse built without error and never matched a body, confirmed with a probe before fixing. `NewNegotiator` now fails with the new `ErrInvalidMediaType`. Test: `TestNegotiatorInvalidClaim`. Decision 3 and the new requirement "Malformed claims fail startup" added.
 3. **Claims without a subtype fail startup (httpnegotiation).** `mime.ParseMediaType` accepts a value with no `/`, so a codec claiming `json` or `application` still built and never matched a body, confirmed with a probe. `claimsOf` now also rejects a parsed claim without a `/`. Test: the `no subtype` case of `TestNegotiatorInvalidClaim`. Scenario "A claim without a subtype" added under "Malformed claims fail startup".
 
+## Outcome
+
+### Tier 1: shipped as #62
+
+httpnegotiation v0.2.0 and httpvalidation v0.2.0, with their protobuf subpackages, merged as #62 (`2ad4156`), with the review fixes above. Deviations from the decisions:
+
+- `Negotiator.Claims` takes only the request. Under Decision 4 a body is claimed when its chain is non-empty, so the target went unused.
+- `Ordered` returns an exported `OrderedCodec`, as httpserver's, httpclient's and log's middleware `Ordered` return theirs.
+- `*Error` carries its sentinel, media type, list and cause as exported fields (`Err`, `MediaType`, `Types`, `Cause`), as `httpvalidation.Error` exports `Fields`.
+- `Respond` fails with `ErrNoCodec` for a negotiator with codecs that only decode, such as Text alone, not only for one with none: it has nothing to write with.
+- A `Set` breaks ties after field and rule by in, param and message, so a merged failure is identical on every start even when two validators report one field and rule.
+- `Set` implements `Supports`, reporting true, so it still satisfies `Validator`.
+- `Text.Encode` fails with `errors.ErrUnsupported` rather than a new sentinel.
+
+### Tier 2: httprouter v0.7.0 and httprestclient v0.3.0
+
+Built as Decisions 4, 5, 9 and 10 describe, on the published tier-1 versions. Deviations:
+
+- When no codec in a media type's chain can take a value, httprestclient's chain encoder and decoder hand it to the chain's first codec, so the caller gets that codec's own error, such as protobuf's `ErrNotMessage`, as before, rather than a new sentinel.
+- httprouter's standalone rule-failure test moved out: routers no longer build the struct validator, so duplicate and invalid rules are httpvalidation's to report, and a duplicate rule under fx fails startup from `httpvalidation.Module`, without httprouter's `building validator:` prefix.
+
+### Open follow-up
+
+httprestclient's `exactClaims` and `chainOf` (`http/httprestclient/negotiation.go`) re-derive the claim-to-chain mapping the `Negotiator` already holds, lowercasing claims where the negotiator parses them with `mime.ParseMediaType`, so the two could drift. The fix is an exported chain lookup on httpnegotiation, a v0.3.0 release and a third tier. Parked until a real codec needs it.
+
 ## Risks / Trade-offs
 
 - [Every app must now list `httpnegotiation.Module`, and `httpvalidation.Module` to validate] → It's a breaking release with a migration note. Forgetting the negotiation module fails loudly (500s). Forgetting the validation module doesn't, so the README puts it first.

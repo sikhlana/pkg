@@ -31,10 +31,10 @@ A negative count or wait fails validation under its own key. Every problem is re
 | Module | Provides the Provider. Builds no client itself. List it beside httpclient.Module. |
 | ProvideClient | Provides a REST client under a name, built from the Config a constructor returns, optionally with an error. Declares the httpclient client of the same name from the Config's embedded httpclient Config, and builds the REST client through the app's Provider around it, so a decoration of the Provider at the app's root applies to it. Nothing is built unless something injects either client. Every build failure names it. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a REST client is provided under: name:"httprestclient:client:NAME". |
-| Provider | Builds a *resty.Client from a Config around a given *http.Client. Validates the Config, and fails with ErrNilClient for a nil client. Sets the base URL and, with retry_count above zero, the retry policy, and discards resty's own logging. Leaves the given client as it is. Encodes and decodes through the codecs, and fails with httpnegotiation.ErrDuplicateMediaType when two claim one media type or one claims application/json. |
+| Provider | Builds a *resty.Client from a Config around a given *http.Client. Validates the Config, and fails with ErrNilClient for a nil client. Sets the base URL and, with retry_count above zero, the retry policy, and discards resty's own logging. Leaves the given client as it is. Encodes and decodes through the codecs' chains, and fails with httpnegotiation.ErrDuplicateMediaType when two of equal order claim overlapping media types. |
 | ProviderParams | NewProvider's input: the codecs. |
-| ProviderParams.Codecs | The codecs every REST client encodes and decodes through, beside resty's own JSON: the app's httpnegotiation.CodecGroup under fx. A nil codec is left out. |
-| NewProvider | Returns a Provider whose clients register each of ProviderParams.Codecs for its media types and set each request's Accept and Content-Type from them, as Negotiation describes. |
+| ProviderParams.Codecs | The codecs every REST client encodes and decodes through: the app's httpnegotiation.CodecGroup under fx, where httpnegotiation.Module plugs in JSON. Without a codec claiming application/json, JSON stays resty's own. A nil codec is left out. |
+| NewProvider | Returns a Provider whose clients register a chain-walking encoder and decoder for each media type ProviderParams.Codecs claim and set each request's Accept and Content-Type from them, as Negotiation describes. |
 | Config | A REST client's operator settings: httpclient's Config, embedded, and the keys above. Checked by validate tags alone, so every problem is reported together. |
 | DefaultRetryWaitTime | 100ms, used when retry_wait_time is zero. |
 | DefaultRetryMaxWaitTime | 2s, used when retry_max_wait_time is zero, unless retry_wait_time is larger. |
@@ -60,7 +60,10 @@ if err != nil {
 }
 
 c, err := httprestclient.NewProvider(httprestclient.ProviderParams{
-	Codecs: []httpnegotiation.Codec{protobuf.Codec{}},
+	Codecs: []httpnegotiation.Codec{
+		httpnegotiation.JSON{}, httpnegotiation.Text{},
+		protobuf.Codec{}, protobuf.JSONCodec{},
+	},
 })(cfg, hc)
 if err != nil {
 	return err
@@ -76,16 +79,18 @@ The deadline matters: with 2 retries and a 5s timeout, the request can take 15s 
 
 ### Negotiation
 
-A client encodes and decodes through [http/httpnegotiation](../httpnegotiation/README.md)'s codecs: under fx, every codec the app plugs in, such as [httpnegotiation/protobuf.Module](../httpnegotiation/README.md#with-fx), listed once. JSON stays resty's own. A response is decoded by its Content-Type into the request's result, or its error result for a 4xx or 5xx, so problem details still decode as JSON.
+A client encodes and decodes through [http/httpnegotiation](../httpnegotiation/README.md)'s codecs: under fx, every codec the app plugs in, listed once. List [httpnegotiation.Module](../httpnegotiation/README.md#with-fx) for JSON, plus httpnegotiation/protobuf.Module for a proto app. A request body and a response carrying a media type the codecs claim go through that type's chain, the first codec that can take the value handling it, application/json included. Every JSON-like type, application/problem+json and application/json; charset=utf-8 among them, goes through the JSON chain, so a plain proto message gets the proto3 JSON mapping and a problem body still decodes into a plain struct. Without a codec claiming application/json, JSON stays resty's own. A response is decoded by its Content-Type into the request's result, or its error result for a 4xx or 5xx.
 
 Unless the request or the client sets one, each request carries:
 
 | Header | Value |
 |--------|-------|
-| Accept | The written media types of the codecs supporting the result, then application/json;q=0.9; none when no codec supports the result or there's no result, as without codecs |
-| Content-Type | The written media type of the first codec, by that media type, supporting the body; otherwise resty detects it, application/json for a struct |
+| Accept | The first claimed media type of each codec that writes and can decode the result, in chain order, each once, with q falling by 0.1 after the first; none when there's no result or no codec can decode it, as without codecs |
+| Content-Type | The written media type of the first codec, in chain order, that can encode the body; for a string, []byte or io.Reader body, or one no codec can encode, the type resty detects |
 
-With protobuf.Module, a request with a protobuf message result asks for application/x-protobuf, application/json;q=0.9, so the response stays decodable. A plain-struct result, a file download or a request without a result carries no Accept, as resty sends none by default; set one on the request when a server needs it. A protobuf message body goes out as application/x-protobuf, to every server, a third-party JSON-only API included; set Content-Type: application/json on the request to send it through the message's JSON marshalling instead.
+Codec order is the client's preference too. With both modules, a proto message result asks for application/x-protobuf, application/json;q=0.9, and a plain-struct result for application/json. A file download or a request without a result carries no Accept, as resty sends none by default. A proto message body goes out as application/x-protobuf, to every server, a third-party JSON-only API included; set Content-Type: application/json on the request to send it as JSON, through protojson or the message's own JSON methods. A []byte body keeps the type resty sniffs, such as image/png, and a string body goes out as text/plain; charset=utf-8.
+
+SetJSONEscapeHTML(false) makes resty encode JSON request bodies itself, bypassing the codecs, protojson included.
 
 resty looks a decoder up by the response's whole Content-Type, parameters included, so a server answering application/x-protobuf; charset=binary finds no decoder and the body isn't decoded. httprouter writes the bare media type; for other servers, call SetResponseForceContentType on the request.
 
@@ -113,7 +118,7 @@ func NewService(c *resty.Client) *Service {
 }
 ```
 
-The app lists `httpclient.Module` and `httprestclient.Module` once. One block configures both layers:
+The app lists `httpclient.Module`, `httprestclient.Module` and `httpnegotiation.Module` once. One block configures both layers:
 
 ```toml
 [billing.client]

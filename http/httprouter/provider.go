@@ -31,13 +31,13 @@ type Handler interface {
 //
 // The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when enabled,
 // the body limit and the context timeout, in that order, before the route's own middleware and handler. Middleware a
-// caller adds with e.Use runs after all of them, just before the route's. Bodies bind through ProviderParams.Codecs and
-// httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two codecs claiming one media
-// type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors render as RFC 9457 problem
-// details through httpproblem, with ProviderParams.Extractors' members. c.Validate and c.ValidateCtx validate through
-// httpvalidation with ProviderParams.Rules and ProviderParams.Validators, c.ValidateCtx handing rules the request's
-// context; a duplicate or invalid rule fails the build with an error matching httpvalidation.ErrDuplicateRule or
-// httpvalidation.ErrInvalidRule, and a validation failure renders as a 422 problem. c.RealIP() is
+// caller adds with e.Use runs after all of them, just before the route's. Bodies a codec in ProviderParams.Codecs claims
+// bind through httpnegotiation, and every other body through Echo's binder; httpnegotiation.Respond negotiates among
+// the same codecs, and fails with httpnegotiation.ErrNoCodec when there are none. Codecs of equal order with
+// overlapping claims fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors render as
+// RFC 9457 problem details through httpproblem, with ProviderParams.Extractors' members. c.Validate and c.ValidateCtx
+// validate through httpvalidation with ProviderParams.Validators, c.ValidateCtx handing rules the request's context,
+// and a validation failure renders as a 422 problem. c.RealIP() is
 // clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver server serving the request, or
 // the remote address's host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
@@ -49,21 +49,18 @@ type ProviderParams struct {
 	// Logger receives the routers' records, and Echo's own. Nil, or none in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
 
-	// Codecs are the codecs every router binds and answers through, beside httpnegotiation's built-in ones: the
-	// app's httpnegotiation.CodecGroup under fx. A nil codec is left out.
+	// Codecs are the codecs every router binds and answers through: the app's httpnegotiation.CodecGroup under fx,
+	// where httpnegotiation.Module plugs in JSON and text. A nil codec is left out.
 	Codecs []httpnegotiation.Codec `group:"httpnegotiation:codec"`
 
 	// Extractors add their members to every problem every router renders: the app's httpproblem.ExtractorGroup
 	// under fx. A nil extractor is left out.
 	Extractors []httpproblem.Extractor `group:"httpproblem:extractor"`
 
-	// Validators run after the built-in struct validator on every router's c.Validate and c.ValidateCtx: the app's
-	// httpvalidation.ValidatorGroup under fx. A nil validator is left out.
+	// Validators run on every router's c.Validate and c.ValidateCtx, each on the values it supports: the app's
+	// httpvalidation.ValidatorGroup under fx, where httpvalidation.Module plugs in the struct validator with the app's
+	// rules. A nil validator is left out.
 	Validators []httpvalidation.Validator `group:"httpvalidation:validator"`
-
-	// Rules are the custom rules every router's struct validator runs: the app's httpvalidation.RuleGroup under fx.
-	// A nil rule is left out.
-	Rules []httpvalidation.Rule `group:"httpvalidation:rule"`
 }
 
 // Option sets a per-build setting of a Provider.
@@ -80,7 +77,7 @@ type middlewareConfig interface {
 }
 
 // NewProvider returns a Provider whose routers log through p.Logger, negotiate through p.Codecs, render problems
-// with p.Extractors' members and validate with p.Rules and p.Validators.
+// with p.Extractors' members and validate with p.Validators.
 func NewProvider(p ProviderParams) Provider {
 	base := p.Logger
 	problems := httpproblem.NewWriter(p.Extractors...)
@@ -113,12 +110,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building negotiator: %w", err)
 		}
 
-		set, err := httpvalidation.NewSet(p.Rules, p.Validators...)
-		if err != nil {
-			return nil, fmt.Errorf("building validator: %w", err)
-		}
-
-		return newRouter(cfg, logger, negotiator, problems, set, handlers)
+		return newRouter(cfg, logger, negotiator, problems, httpvalidation.NewSet(p.Validators...), handlers)
 	}
 }
 
@@ -147,7 +139,7 @@ func newRouter(
 		return nil, err
 	}
 
-	// Without a plugged-in codec, Respond's fallback to the built-in codecs gives the same answers, so the request
+	// Without a codec, Respond fails with ErrNoCodec whether or not a negotiator is on the context, so the request
 	// copy is only paid when it changes something.
 	if len(negotiator.Codecs()) > 0 {
 		e.Use(carry(negotiator))

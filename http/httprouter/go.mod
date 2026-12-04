@@ -7,10 +7,10 @@ require (
 	github.com/labstack/echo/v5 v5.4.7
 	github.com/sikhlana/pkg/config/configloader v0.3.0
 	github.com/sikhlana/pkg/config/configvalidator v0.2.0
-	github.com/sikhlana/pkg/http/httpnegotiation v0.1.0
+	github.com/sikhlana/pkg/http/httpnegotiation v0.2.0
 	github.com/sikhlana/pkg/http/httpproblem v0.1.0
 	github.com/sikhlana/pkg/http/httpserver v0.5.0
-	github.com/sikhlana/pkg/http/httpvalidation v0.1.0
+	github.com/sikhlana/pkg/http/httpvalidation v0.2.0
 	github.com/sikhlana/pkg/kernelrun v0.4.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0

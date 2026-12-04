@@ -98,23 +98,27 @@ func tenant() echo.MiddlewareFunc {
 	}
 }
 
-// validated builds a router without fx, taking rules and validators.
-func validated(
-	t *testing.T,
-	rules []httpvalidation.Rule,
-	validators []httpvalidation.Validator,
-	handlers ...httprouter.Handler,
-) *echo.Echo {
+// validated builds a router without fx, taking validators.
+func validated(t *testing.T, validators []httpvalidation.Validator, handlers ...httprouter.Handler) *echo.Echo {
 	t.Helper()
 
 	e, err := httprouter.NewProvider(httprouter.ProviderParams{
 		Logger:     slog.New(slog.DiscardHandler),
-		Rules:      rules,
 		Validators: validators,
 	})(plain(), handlers)
 	require.NoError(t, err)
 
 	return e
+}
+
+// structs returns a struct validator running rules.
+func structs(t *testing.T, rules ...httpvalidation.Rule) httpvalidation.Validator {
+	t.Helper()
+
+	v, err := httpvalidation.NewStructValidator(rules...)
+	require.NoError(t, err)
+
+	return v
 }
 
 // requireValidation requires body to be a validation problem and returns its entries.
@@ -151,6 +155,7 @@ func TestValidateThroughEveryServer(t *testing.T) {
 
 	require.NoError(t, kernelrun.Run(t.Context(), kernelrun.Options{StopTimeout: 5 * time.Second},
 		modules(),
+		httpvalidation.Module,
 		httpvalidation.ProvideRule(skuRule),
 		httprouter.ProvideServer("api", plain, items),
 		httprouter.ProvideServer("admin", plain, items),
@@ -174,6 +179,7 @@ func TestValidateDuplicateRuleFailsStartup(t *testing.T) {
 
 	app := fx.New(fx.NopLogger,
 		modules(),
+		httpvalidation.Module,
 		httpvalidation.ProvideRule(skuRule),
 		httpvalidation.ProvideRule(skuRule),
 		httprouter.ProvideServer("api", plain),
@@ -181,14 +187,23 @@ func TestValidateDuplicateRuleFailsStartup(t *testing.T) {
 	)
 
 	require.ErrorIs(t, app.Err(), httpvalidation.ErrDuplicateRule)
-	assert.Contains(t, app.Err().Error(), `building router "api": building validator: `)
 	assert.Contains(t, app.Err().Error(), `"sku"`)
+}
+
+func TestValidateWithoutCoreModule(t *testing.T) {
+	t.Parallel()
+
+	resp := call(t, http.MethodPost, "/items", `{}`, http.Header{echo.HeaderContentType: {"application/json"}},
+		httprouter.ProvideServer("api", plain, func() route { return validating[named]("/items", validate) }),
+	)
+
+	assert.Equal(t, http.StatusNoContent, resp.Status)
 }
 
 func TestValidateBindingAlone(t *testing.T) {
 	t.Parallel()
 
-	e := router(t, plain(), binding[createItem](http.MethodPost, "/items"))
+	e := negotiating(t, core(), binding[createItem](http.MethodPost, "/items"))
 
 	w := send(t, e, http.MethodPost, "/items", "application/json", "", `{"sku":"abc"}`)
 
@@ -205,7 +220,7 @@ func TestValidateCtxSeesTheRequestsContext(t *testing.T) {
 	withoutCtx := validating[stamped]("/plain", validate)
 	withoutCtx.mws = []echo.MiddlewareFunc{tenant()}
 
-	e := validated(t, []httpvalidation.Rule{tenantRule()}, nil, withCtx, withoutCtx)
+	e := validated(t, []httpvalidation.Validator{structs(t, tenantRule())}, withCtx, withoutCtx)
 
 	w := send(t, e, http.MethodPost, "/ctx", "application/json", "", `{"store":"a"}`)
 
@@ -223,7 +238,7 @@ func TestValidateCtxSeesTheRequestsContext(t *testing.T) {
 func TestStandaloneRouterTakesRules(t *testing.T) {
 	t.Parallel()
 
-	e := validated(t, []httpvalidation.Rule{skuRule()}, nil, validating[createItem]("/items", validate))
+	e := validated(t, []httpvalidation.Validator{structs(t, skuRule())}, validating[createItem]("/items", validate))
 
 	w := send(t, e, http.MethodPost, "/items", "application/json", "", `{"name":"a","sku":"abc"}`)
 
@@ -241,7 +256,7 @@ func TestStandaloneRouterTakesValidators(t *testing.T) {
 		return &httpvalidation.Error{Fields: []httpvalidation.FieldError{{In: "body", Rule: "limits"}}}
 	})
 
-	e := validated(t, nil, []httpvalidation.Validator{nil, limits}, validating[named]("/items", validate))
+	e := validated(t, []httpvalidation.Validator{nil, limits}, validating[named]("/items", validate))
 
 	w := send(t, e, http.MethodPost, "/items", "application/json", "", `{"name":"a"}`)
 
@@ -255,47 +270,19 @@ func TestStandaloneRouterTakesValidators(t *testing.T) {
 func TestStandaloneRouterWithoutRulesOrValidators(t *testing.T) {
 	t.Parallel()
 
-	e := validated(t, nil, nil, validating[named]("/items", validate))
+	e := validated(t, nil, validating[named]("/items", validate))
 
 	w := send(t, e, http.MethodPost, "/items", "application/json", "", `{}`)
-
-	requireProblem(t, w, http.StatusUnprocessableEntity)
-	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "name", In: "body", Rule: "required"}},
-		requireValidation(t, w.Body.Bytes()),
-	)
-
-	w = send(t, e, http.MethodPost, "/items", "application/json", "", `{"name":"a"}`)
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
 
-func TestStandaloneRouterRuleFailures(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		rules []httpvalidation.Rule
-		err   error
-	}{
-		"duplicate": {[]httpvalidation.Rule{skuRule(), skuRule()}, httpvalidation.ErrDuplicateRule},
-		"invalid":   {[]httpvalidation.Rule{httpvalidation.FieldRule("required", nil)}, httpvalidation.ErrInvalidRule},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := httprouter.NewProvider(httprouter.ProviderParams{
-				Logger: slog.New(slog.DiscardHandler),
-				Rules:  tc.rules,
-			})(plain(), nil)
-
-			require.ErrorIs(t, err, tc.err)
-			assert.Contains(t, err.Error(), "building validator: ")
-		})
-	}
-}
-
 // validatorFunc is an httpvalidation.Validator calling its function.
 type validatorFunc func(ctx context.Context, v any) error
+
+func (validatorFunc) Supports(any) bool {
+	return true
+}
 
 func (f validatorFunc) Validate(ctx context.Context, v any) error {
 	return f(ctx, v)

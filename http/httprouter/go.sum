@@ -53,12 +53,16 @@ github.com/sikhlana/pkg/config/configvalue v0.1.1 h1:rRs249WjLYD7agmEg8S2C+cGU/9
 github.com/sikhlana/pkg/config/configvalue v0.1.1/go.mod h1:vQQYYT64V+6MNMdNujxF0cO7k9NqZSZPYqMhNhulLVA=
 github.com/sikhlana/pkg/http/httpnegotiation v0.1.0 h1:q7MAHb19YVUD6e1y59yLX/LQpE5f3cOYbbDiQU5GbZk=
 github.com/sikhlana/pkg/http/httpnegotiation v0.1.0/go.mod h1:9EyeKRNLu3T/C1BLxYmbXL6VHZtO7Q/e7aqp9rTX3cc=
+github.com/sikhlana/pkg/http/httpnegotiation v0.2.0 h1:s/S7+4W3ibQMIWdvFnKmoByD+1acf57/svmH2p5XbYc=
+github.com/sikhlana/pkg/http/httpnegotiation v0.2.0/go.mod h1:ISKyys6x7fgnGuYcFehXUrvTuMKAcLn0+4kmpWtYX6I=
 github.com/sikhlana/pkg/http/httpproblem v0.1.0 h1:LDb1QcKCbE+/aefQgUNeJ0/IqcEkhXAmOoXwDSCkeOM=
 github.com/sikhlana/pkg/http/httpproblem v0.1.0/go.mod h1:7Z32TYc3xVWHxwLK7vrCx4qHKX8QHYI7on269uWRaeY=
 github.com/sikhlana/pkg/http/httpserver v0.5.0 h1:UDvCrHZVbouBQz2/EYwwyiO5IL5WmwXpmetVf9Q508Q=
 github.com/sikhlana/pkg/http/httpserver v0.5.0/go.mod h1:ayqpj4Tjc213FMA9EFb/stNJv7KvoWzzu729GT3viIE=
 github.com/sikhlana/pkg/http/httpvalidation v0.1.0 h1:xS2dKsXXQKdqJoEvUjRFMM62ESqV+GyFhXq/1E9OnGU=
 github.com/sikhlana/pkg/http/httpvalidation v0.1.0/go.mod h1:iO7kAwRCst4z4pRNXHFywmKgRzry6ter+EoHHFmluhs=
+github.com/sikhlana/pkg/http/httpvalidation v0.2.0 h1:PFDcBqImryZtPgmIkqTbNDRX58mTlinkhBnUWMsk5hA=
+github.com/sikhlana/pkg/http/httpvalidation v0.2.0/go.mod h1:iO7kAwRCst4z4pRNXHFywmKgRzry6ter+EoHHFmluhs=
 github.com/sikhlana/pkg/kernelrun v0.4.0 h1:JKljwWHIPyJC96xFONlHfdTfa+GEzz7OqfHJsrmOxuw=
 github.com/sikhlana/pkg/kernelrun v0.4.0/go.mod h1:cA8uBWz55h6M6ZKlo6hCO+C/FSX6l9ghyn6+fzK2AZs=
 github.com/sikhlana/pkg/tls/tlsconfig v0.2.1 h1:XrdH3642l04UGh2QO0ForBGGYAjTVYXOnE0mKm+4i3I=

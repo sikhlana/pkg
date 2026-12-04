@@ -48,11 +48,10 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
 | ProviderParams | NewProvider's input: an optional Logger, the codecs, the problem extractors, and the validators and rules. |
 | ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
-| ProviderParams.Codecs | The codecs every router binds and answers through, beside httpnegotiation's built-in JSON codec and text binder: the app's httpnegotiation.CodecGroup under fx. A nil codec is left out; two claiming one media type fail every build with httpnegotiation.ErrDuplicateMediaType. |
+| ProviderParams.Codecs | The codecs every router binds and answers through: the app's httpnegotiation.CodecGroup under fx, where httpnegotiation.Module plugs in JSON and text. A nil codec is left out; two of equal order with overlapping claims fail every build with httpnegotiation.ErrDuplicateMediaType. |
 | ProviderParams.Extractors | The extractors whose members every router adds to every problem it renders: the app's httpproblem.ExtractorGroup under fx. A nil extractor is left out. |
-| ProviderParams.Validators | The validators every router's c.Validate and c.ValidateCtx run after httpvalidation's built-in struct validator: the app's httpvalidation.ValidatorGroup under fx. A nil validator is left out. |
-| ProviderParams.Rules | The custom rules every router's struct validator runs: the app's httpvalidation.RuleGroup under fx. A nil rule is left out; two for one tag or type, or an invalid one, fail every build with httpvalidation.ErrDuplicateRule or httpvalidation.ErrInvalidRule. |
-| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs, render problems with ProviderParams.Extractors' members and validate with ProviderParams.Rules and ProviderParams.Validators. |
+| ProviderParams.Validators | The validators every router's c.Validate and c.ValidateCtx run, each on the values it supports: the app's httpvalidation.ValidatorGroup under fx, where httpvalidation.Module plugs in the struct validator with the app's rules. A nil validator is left out. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs, render problems with ProviderParams.Extractors' members and validate with ProviderParams.Validators. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
 | Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
@@ -85,16 +84,18 @@ Errors render as RFC 9457 problem details, application/problem+json, through [ht
 
 ### Binding
 
-c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body it claims, by a codec for its media type, JSON included, or by the text binder for a target with a body field, is decoded through it after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, XML and other text bodies bind exactly as Echo binds them. A JSON body decodes through httpnegotiation's built-in codec, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding.
+c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body a codec claims is decoded through its media type's chain after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, application/xml and any body no codec claims bind exactly as Echo binds them. With httpnegotiation.Module listed, a JSON body decodes through the app's codecs, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding; without it, JSON is unclaimed and Echo binds it.
 
-| Body | Result |
-|------|--------|
-| application/json, malformed | 400 problem, without the decoder's message |
-| A plugged-in codec's type, into a target it doesn't support | 415 problem |
+| Body, with httpnegotiation.Module listed | Result |
+|------------------------------------------|--------|
+| application/json, malformed | 400 problem with code malformed_body, without the decoder's message |
+| A claimed type every claiming codec declines for the target | 415 problem with code unsupported_media_type and a supported member |
 | text/*, into a target with a body field | The body field holds it |
-| text/xml or application/xml, without a body field | Bound into xml-tagged fields by Echo |
-| Other text/*, without a body field | 415 problem, from Echo |
+| text/*, text/xml included, without a body field | 415 problem |
+| application/xml | Bound into xml-tagged fields by Echo |
 | urlencoded or multipart | Bound into form-tagged fields by Echo; files through c.FormFile |
+
+From 0.7.0, a text/xml body into a target without a body field is a 415 rather than Echo's XML binding; send application/xml for that. Routers have no JSON codec or struct validator of their own: list httpnegotiation.Module and httpvalidation.Module.
 
 ```go
 type createOrderRequest struct {
@@ -113,17 +114,17 @@ func (h *OrdersHandler) create(c *echo.Context) error {
 
 ### Responding
 
-httpnegotiation.Respond(c, status, v) answers in the codec best matching the request's Accept header, among the router's codecs able to encode v, and JSON for no Accept, */* or a browser's header. An Accept matching none renders as a 406 problem, and an encoding failure as a 500 problem, with nothing written first. c.JSON and the other Echo writers still write what they're told.
+httpnegotiation.Respond(c, status, v) answers in the codec best matching the request's Accept header, among the router's codecs able to encode v, and the first such codec in chain order for no Accept, */* or a browser's header: protobuf for a proto message with protobuf.Module listed, JSON for a plain struct. An Accept matching none renders as a 406 problem with code not_acceptable, a router without codecs as a 500 problem, and an encoding failure as a 500 problem, with nothing written first. c.JSON and the other Echo writers still write what they're told.
 
 ```go
 return httpnegotiation.Respond(c, http.StatusCreated, order)
 ```
 
-List [httpnegotiation/protobuf.Module](../httpnegotiation/README.md#with-fx) once and every router binds and answers protobuf. The router puts its negotiator on each request's context only when a codec is plugged in; a handler that replaces the request's context with one not derived from it answers with the built-in codecs alone.
+List [httpnegotiation.Module](../httpnegotiation/README.md#with-fx) once, plus httpnegotiation/protobuf.Module for a proto app, and every router binds and answers through them. The router puts its negotiator on each request's context; a handler that replaces the request's context with one not derived from it loses it, and Respond fails with a 500.
 
 ### Validation
 
-Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): the built-in struct validator with the app's rules, then the app's validators, such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member naming each failing field, and a validator's own fault as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
+Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): every validator in the app's group that supports v, the struct validator from httpvalidation.Module with the app's rules among them, and others such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s, their failures merged in field order. Without httpvalidation.Module, validate tags go unchecked, silently. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member naming each failing field, and a validator's own fault as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
 
 ```go
 var req CreateOrder
@@ -153,9 +154,9 @@ func (pingHandler) Register(g *echo.Group) {
 
 p := httprouter.NewProvider(httprouter.ProviderParams{
 	Logger:     logger,
-	Codecs:     []httpnegotiation.Codec{protobuf.Codec{}},
+	Codecs:     []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}, protobuf.Codec{}, protobuf.JSONCodec{}},
 	Extractors: []httpproblem.Extractor{traceID},
-	Rules:      []httpvalidation.Rule{skuRule},
+	Validators: []httpvalidation.Validator{structValidator}, // httpvalidation.NewStructValidator(skuRule)
 })
 
 e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
@@ -200,7 +201,11 @@ var Module = fx.Module("api",
 ```go
 app := kernel.New(kernel.Options{
 	// ...
-	Shared: fx.Options(httpserver.Module, httprouter.Module, api.Module),
+	Shared: fx.Options(
+		httpserver.Module, httprouter.Module,
+		httpnegotiation.Module, httpvalidation.Module,
+		api.Module,
+	),
 })
 
 cmd.AddCommand(app.Command("serve", "Serve the API", httpserver.ProvideRunner("api")))

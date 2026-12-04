@@ -142,7 +142,7 @@ resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each atte
 
 ## httpnegotiation: one codec set for the whole app
 
-[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/archive/2026-12-04-add-httpnegotiation/design.md) change.
+[http/httpnegotiation/README.md](../http/httpnegotiation/README.md) says how to bind, respond and plug in a codec. The full discussion is in the [add-httpnegotiation](../openspec/changes/archive/2026-12-04-add-httpnegotiation/design.md) change, and the codec chain in the [rework-negotiation-chain](../openspec/changes/archive/2026-12-04-rework-negotiation-chain/design.md) change.
 
 ### The consumers import the core package
 
@@ -180,9 +180,9 @@ Negotiation failures render as conformant problems: a 400 `malformed_body`, a 41
 
 ### httprouter hands unclaimed requests to Echo whole
 
-Every router's Binder asks the negotiator first whether a codec, or the text binder for a target with a `body` field, claims the body. An unclaimed request goes to `(&echo.DefaultBinder{}).Bind` untouched, so urlencoded and multipart forms, XML, map targets and Echo's query-method rule behave byte for byte as before. Only a claimed body repeats Echo's path-and-query step, through its exported `BindPathValues` and `BindQueryParams`, binding query values for GET, DELETE, HEAD and QUERY alone, as Echo's unexported `bindPathAndQuery` does; a test pins that rule. Copying Echo's logic for every request would have duplicated unexported behaviour on the path that should stay untouched, and drifted as Echo changes.
+Every router's Binder asks the negotiator first whether a codec claims the body. An unclaimed request goes to `(&echo.DefaultBinder{}).Bind` untouched, so urlencoded and multipart forms, `application/xml`, map targets and Echo's query-method rule behave byte for byte as before. A claimed body that every claiming codec declines is a 415, `text/xml` into a target without a `body` field included: the text codec is a chain member, so Echo's `text/xml` binding is gone, and XML clients send `application/xml`. Only a claimed body repeats Echo's path-and-query step, through its exported `BindPathValues` and `BindQueryParams`, binding query values for GET, DELETE, HEAD and QUERY alone, as Echo's unexported `bindPathAndQuery` does; a test pins that rule. Copying Echo's logic for every request would have duplicated unexported behaviour on the path that should stay untouched, and drifted as Echo changes.
 
-JSON is claimed by the built-in codec, so a malformed JSON body renders the shared 400 rather than Echo's message, and decoding goes through `encoding/json` rather than `e.JSONSerializer`. The router puts its negotiator on the request's context only when a codec is plugged in: without one, `Respond`'s fallback gives the same answers, and the request copy would be wasted.
+With the core module listed, JSON is claimed by the app's codecs, so a malformed JSON body renders the shared 400 rather than Echo's message, and decoding goes through the chain rather than `e.JSONSerializer`. Without it JSON is unclaimed, and Echo binds it. The router puts its negotiator on the request's context only when it has codecs: without any, `Respond` fails with `ErrNoCodec` either way, and the request copy would be wasted. Routers no longer build a struct validator: `httpvalidation.Module` puts it in the validator group with the app's rules, and `ProviderParams.Rules` is gone.
 
 ### httprestclient walks the chain through resty's registry
 
@@ -226,7 +226,7 @@ The bridge resolves in the order Echo's own handler does, and httprouter's span 
 
 ## httpvalidation: explicit validation, one failure shape
 
-[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/archive/2026-12-04-add-httpvalidation/design.md) change.
+[http/httpvalidation/README.md](../http/httpvalidation/README.md) says how to validate, plug in a rule and read a failure. The full discussion is in the [add-httpvalidation](../openspec/changes/archive/2026-12-04-add-httpvalidation/design.md) change, and support and merging in the [rework-negotiation-chain](../openspec/changes/archive/2026-12-04-rework-negotiation-chain/design.md) change.
 
 ### The core owns the interface, and routers collect it
 

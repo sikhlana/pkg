@@ -92,7 +92,7 @@ Echo sets `c.Path()` even when no route matched: to the node's template for a 40
 
 ## Health probes and drain
 
-[http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived add-httphealth change.
+[http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived [add-httphealth](../openspec/changes/archive/2026-12-04-add-httphealth/design.md) change.
 
 ### Drain is httpserver's
 

@@ -43,6 +43,9 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ProvideServer | Provides the httpserver server under a name, serving a router built from the Config a constructor returns and the Handlers the handler constructors return. The server runs, takes middleware and is injected through httpserver under the same name, and is built only when something injects it. The Config and Handlers are built for that server alone; a handler constructor listed for two servers builds one for each, and one returning a nil Handler leaves it out. An invalid name fails startup with ErrInvalidName, a name httpserver.ProvideServer also provides fails it, and so does a constructor whose result isn't a Handler. Every failure to build the router names the server. Takes no fx annotations. |
 | Handler | Mounts its routes on a router: Register(g *echo.Group). |
 | Handler.Register | Registers the handler's routes on a group of its own, with no prefix. Middleware added with g.Use runs only on routes registered on g afterwards. |
+| Mount | Returns a Handler serving a net/http handler for every method under a prefix, with the prefix stripped from the path it sees. Paths outside the prefix, and the bare prefix itself, get the router's own answers; the handler answers every other path under it. The span is named for the route PREFIX/*. A prefix that's empty, doesn't start with / or ends with / fails the build with ErrInvalidPrefix, wrapped in ErrRouteRegistration. |
+| RegisterFunc | Adapts a function taking the handler's group to a Handler, with the same scope as any handler's routes and middleware. |
+| RegisterFunc.Register | Calls the function. |
 | Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
@@ -68,6 +71,7 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
 | ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |
 | ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
+| ErrInvalidPrefix | A Mount prefix that's empty, doesn't start with / or ends with /. Fails the build wrapped in ErrRouteRegistration. Carries the prefix. |
 | ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 
 ## Usage
@@ -271,6 +275,35 @@ func NewDebugHandler(c Config) httprouter.Handler {
 ```
 
 Two handlers registering the same method and path fail startup with `ErrRouteRegistration`, naming the server and one of the handlers, rather than letting one silently win. A handler constructor listed for two servers builds an instance for each.
+
+`Mount` lists a net/http handler with the others, under a prefix it strips, such as the standard library's profiler on an internal server:
+
+```go
+httprouter.ProvideServer("internal",
+	func(c Config) httprouter.Config { return c.Internal },
+	func() httprouter.Handler {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/pprof/trace", pprof.Trace)
+		mux.Handle("/pprof/heap", pprof.Handler("heap"))
+
+		return httprouter.Mount("/debug", mux)
+	},
+)
+```
+
+The mounted handler sees `/pprof/profile`, not `/debug/pprof/profile`, so a handler that reads its own path from the request, such as `pprof.Index`, has to expect the stripped one.
+
+The prefix is required, starts with `/` and doesn't end with one. A net/http handler doesn't say which paths it serves, so a mount takes every path under its prefix; at the root it would take every unknown path from the router, answering with net/http's plain 404 rather than the router's problem. The bare prefix, `/debug` or `/debug/` once the trailing slash is removed, isn't under it and gets the router's 404. For a handful of net/http handlers at exact paths, `RegisterFunc` registers them with `echo.WrapHandler`:
+
+```go
+func(h *httphealth.Handler) httprouter.Handler {
+	return httprouter.RegisterFunc(func(g *echo.Group) {
+		g.GET("/healthz", echo.WrapHandler(h.Liveness()))
+		g.GET("/readyz", echo.WrapHandler(h.Readiness()))
+	})
+}
+```
 
 Configure CORS in the router's `cors` block rather than with Echo's CORS middleware on a handler's group: group middleware doesn't run on unmatched paths, so a per-group CORS middleware doesn't answer preflights for paths the group doesn't route.
 

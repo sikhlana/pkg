@@ -1,6 +1,6 @@
 # HTTP servers and clients
 
-[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router), and request validation under [httpvalidation: explicit validation, one failure shape](#httpvalidation-explicit-validation-one-failure-shape).
+[http/httpserver/README.md](../http/httpserver/README.md) says how to declare, run and wrap a server. This page says why the module is shaped that way. The full discussion, including the alternatives rejected and the code reviews, is in the archived [add-httpserver](../openspec/changes/archive/2026-10-20-add-httpserver/design.md) and [httpserver-spec-constructor](../openspec/changes/archive/2026-10-20-httpserver-spec-constructor/design.md) changes. Outbound clients are at the end, under [httpclient: outbound clients](#httpclient-outbound-clients) and [httprestclient is a layer over httpclient](#httprestclient-is-a-layer-over-httpclient), content negotiation, shared by both sides, under [httpnegotiation: one codec set for the whole app](#httpnegotiation-one-codec-set-for-the-whole-app), and error rendering, shared by routers and plain net/http middleware, under [httpproblem: one problem shape inside and outside the router](#httpproblem-one-problem-shape-inside-and-outside-the-router), and request validation under [httpvalidation: explicit validation, one failure shape](#httpvalidation-explicit-validation-one-failure-shape). Liveness and readiness probes, and why a server drains after a delay, are under [Health probes and drain](#health-probes-and-drain).
 
 ## The runner owns the lifecycle
 
@@ -89,6 +89,38 @@ A decoration of the Provider at the app's root reaches every router, as it reach
 otelhttp runs as httpserver middleware, so its span covers every request, including those httpserver middleware turns away before Echo sees them. The router starts no span and needs no tracer provider: its first middleware after routing enriches whatever span the request's context carries, naming it `<METHOD> <route template>`, setting `http.route`, recording the error the rest of the chain returns, and setting the status to error for a 5xx only, as OpenTelemetry's server-span rules ask. Only Echo knows the route template, and only after routing, which is why that middleware is the first `Use`, not a `Pre`.
 
 Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so a span is never named after a route that didn't serve the request. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
+
+## Health probes and drain
+
+[http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived add-httphealth change.
+
+### Drain is httpserver's
+
+A server stopped accepting connections the moment its runner's context ended, so a load balancer still routing to a terminating instance got refused connections until the endpoint change reached it. `WithDrainDelay` closes the gap inside the server: once its context ends it moves to a draining state, keeps accepting for the delay, then drains as before, with the shutdown timeout starting after the delay. A listener failure during the delay ends it, so a broken server doesn't sit it out.
+
+Two other places were rejected. A grace period in kernelrun, firing a stopping signal and cancelling runners only later, would touch every runner, and a queue consumer has no reason to wait for HTTP endpoints to propagate. Flipping readiness in an OnStop hook is too late: kernelrun runs OnStop only after every runner has returned, by which time the servers have stopped accepting. A `preStop` sleep in the pod spec works on Kubernetes, but readiness can't report it and every deployment repeats it.
+
+**On Kubernetes the delay, not readiness, is what closes the gap.** Deleting a pod marks its EndpointSlice endpoint not ready straight away, whatever its probe says, so the 503 readiness answers during the drain only reaches the endpoint's `serving` condition, load balancers that poll readiness themselves, and anyone watching. The endpoint change still takes time to reach every proxy and load balancer, and the delay is what keeps the server accepting meanwhile. Don't drop the delay thinking readiness covers it.
+
+### Readiness follows the servers a command runs
+
+`httpserver.ProvideRunner(name)` adds the server to `RunningGroup`, and httphealth adds one `httpserver:<name>` check per member, backed by `Server.Ready`: nil only while serving, `ErrDraining` from the context ending until `Serve` returns. dig builds group members only when something injects the group, so a command without httphealth pays nothing, and only servers a command runs join, so a `migrate` command's readiness never waits on an API server it doesn't serve.
+
+The constitution says a new group ships a `ProvideX` helper. This one deliberately doesn't: a server added without being run would never be ready, and would hold readiness down for good. `ProvideRunner` is its only producer.
+
+The Checker follows the group from an invoke, `Checker.Follow`, not when it's built. An app may mount the probes on a server the command runs; that server depends on the Handler, the Handler on the Checker, and the group on that server, so a Checker that took the group when built would close a cycle, which dig reports by overflowing the stack. The cost is that a command listing the module builds the Checker, and its check constructors, even where it serves no probes; no check runs there.
+
+### The health server is outside the app's Provider
+
+The dedicated health server is built through an httpserver Provider constructed on the spot, not the app's, and not through `httpserver.ProvideServer`. A decoration of the app's Provider, such as otelhttp around every server, would otherwise span every kubelet probe, and app-wide middleware such as auth could reject one. It never joins the running group it watches, and `httpserver.ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`. It's built only in a command that lists `httphealth.ProvideRunner`, so a command that doesn't needs no config for it.
+
+### The health server stops last
+
+Once its runner's context ends, the health server keeps serving on a context of its own until every server in the running group has signalled `Done`, then drains. Probes then see readiness fail through the other servers' drain, never a refused connection while another server still accepts. It needs no drain delay of its own: by the time it drains, nothing else is serving. The wait is bounded by the other servers' drain delays plus shutdown timeouts, and stays within the runner phase, so OnStop and kernelrun's stop timeout are unaffected. Serving until the process exits was rejected: it would break the OnStart and OnStop pairing, and leak a bound listener and a goroutine across in-process `kernelrun.Run` tests.
+
+### Probes on an app's router go through Mount
+
+Routes stay private to each router's declaration ([Handlers are private to their server](#handlers-are-private-to-their-server)), so httphealth offers no way to add routes to a router from outside it: that would bring back route injection, and make httphealth import httprouter and Echo only to integrate. The app lists `httprouter.Mount("/health", h)` with the router's other handlers instead. `Mount` is generic, for any net/http handler, and its prefix is required: a net/http handler doesn't say which paths it serves, so a mount is a wildcard, and at the root it would take every unknown path from the router, with net/http's plain 404 in place of the router's problem and a span named `GET /*` for every stray request. Probes at the root use `Handler.Liveness` and `Handler.Readiness` at exact paths through `httprouter.RegisterFunc`.
 
 ## httpclient: outbound clients
 

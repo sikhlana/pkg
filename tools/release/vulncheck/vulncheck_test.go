@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/sikhlana/pkg/tools/release/vulncheck"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 func TestRunScanErrorLeavesTheTrackerUntouched(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/log"
+	"go.saifmahmud.name/pkg/log"
 )
 
 // childEnv is set when the test binary re-runs itself to check what reaches standard error.

@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/tools/release
+module go.saifmahmud.name/pkg/tools/release
 
 go 1.27
 

@@ -8,7 +8,7 @@ import (
 
 // Link-time build values. Each is empty unless the build sets it with -ldflags -X, for example:
 //
-//	go build -ldflags "-X github.com/sikhlana/pkg/cli.Version=v1.2.3"
+//	go build -ldflags "-X go.saifmahmud.name/pkg/cli.Version=v1.2.3"
 //
 // ReadBuildInfo prefers a non-empty value here to what the go command stamped into the binary.
 var (

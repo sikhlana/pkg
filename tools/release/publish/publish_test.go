@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/sikhlana/pkg/tools/release/fixture"
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/parallel"
-	"github.com/sikhlana/pkg/tools/release/publish"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/fixture"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/publish"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 var errGitHub = errors.New("github unavailable")

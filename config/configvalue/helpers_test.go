@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
 // openValue opens v without a logger and returns its value.

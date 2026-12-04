@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 type Base struct {

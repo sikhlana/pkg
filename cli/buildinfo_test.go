@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/cli"
+	"go.saifmahmud.name/pkg/cli"
 )
 
 func TestResolveBuildInfo(t *testing.T) {

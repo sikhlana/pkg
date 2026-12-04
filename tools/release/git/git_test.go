@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/fixture"
-	"github.com/sikhlana/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/fixture"
+	"go.saifmahmud.name/pkg/tools/release/git"
 )
 
 func open(t *testing.T, f fixture.Repo) git.Repo {

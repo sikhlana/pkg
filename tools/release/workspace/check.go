@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/mod/module"
 
-	"github.com/sikhlana/pkg/tools/release/report"
+	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
 // Check reports every broken repository invariant: go.work must list exactly the go.mod directories outside ToolsDir;

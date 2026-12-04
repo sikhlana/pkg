@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/gorelease"
 )
 
 // fake writes a shell script standing in for gorelease and returns a Runner for it.

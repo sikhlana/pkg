@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/cli"
+	"go.saifmahmud.name/pkg/cli"
 )
 
 func TestRunInstallsTheHandlerBeforeBuilding(t *testing.T) {

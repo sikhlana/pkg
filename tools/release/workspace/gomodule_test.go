@@ -5,8 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sikhlana/pkg/tools/release/fixture"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/fixture"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 func TestModuleTagAndFile(t *testing.T) {

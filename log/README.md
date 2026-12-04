@@ -67,8 +67,8 @@ Fill `Params` by hand. Every field is optional; the zero value logs JSON from In
 
 ```go
 import (
-	"github.com/sikhlana/pkg/log"
-	"github.com/sikhlana/pkg/log/tint"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/log/tint"
 )
 
 logger, err := log.New(log.Params{

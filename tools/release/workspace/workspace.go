@@ -25,7 +25,7 @@ const (
 type Workspace struct {
 	// Root is the repository root.
 	Root string
-	// RepoPath is the repository's module path prefix, such as github.com/sikhlana/pkg, taken from the release tool's
+	// RepoPath is the repository's module path prefix, such as go.saifmahmud.name/pkg, taken from the release tool's
 	// go.mod.
 	RepoPath string
 	// GoVersion is the contents of .go-version.

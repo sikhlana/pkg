@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernelrun"
 )
 
 func TestProvideRunnerTakesAGraphValue(t *testing.T) {

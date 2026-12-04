@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/sikhlana/pkg/tools/release/version"
+	"go.saifmahmud.name/pkg/tools/release/version"
 )
 
 // Repo runs git in a repository's top-level directory.

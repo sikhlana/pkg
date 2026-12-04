@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/go-github/v93/github"
 
-	"github.com/sikhlana/pkg/tools/release/repository"
+	"go.saifmahmud.name/pkg/tools/release/repository"
 )
 
 const (

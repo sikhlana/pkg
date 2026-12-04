@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/vulncheck"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
 )
 
 const runURL = "https://github.com/sikhlana/pkg/actions/runs/42"

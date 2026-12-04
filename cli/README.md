@@ -51,7 +51,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sikhlana/pkg/cli"
+	"go.saifmahmud.name/pkg/cli"
 )
 
 func main() {
@@ -148,9 +148,9 @@ A build without the `.git` directory, such as a Docker build that excludes it, s
 
 ```bash
 go build -ldflags "\
-  -X 'github.com/sikhlana/pkg/cli.Version=${VERSION}' \
-  -X 'github.com/sikhlana/pkg/cli.Revision=${REVISION}' \
-  -X 'github.com/sikhlana/pkg/cli.Time=${COMMIT_TIME}'" \
+  -X 'go.saifmahmud.name/pkg/cli.Version=${VERSION}' \
+  -X 'go.saifmahmud.name/pkg/cli.Revision=${REVISION}' \
+  -X 'go.saifmahmud.name/pkg/cli.Time=${COMMIT_TIME}'" \
   ./cmd/myapp
 ```
 

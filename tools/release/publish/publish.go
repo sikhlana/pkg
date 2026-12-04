@@ -11,10 +11,10 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/parallel"
-	"github.com/sikhlana/pkg/tools/release/version"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/version"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // Options configures Run.

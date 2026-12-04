@@ -13,8 +13,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/log"
-	"github.com/sikhlana/pkg/log/tint"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/log/tint"
 )
 
 const escape = "\x1b["

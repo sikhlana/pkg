@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/config/configvalue
+module go.saifmahmud.name/pkg/config/configvalue
 
 go 1.27
 

@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/fixture"
-	"github.com/sikhlana/pkg/tools/release/parallel"
-	"github.com/sikhlana/pkg/tools/release/vulncheck"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/fixture"
+	"go.saifmahmud.name/pkg/tools/release/parallel"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // fake writes a shell script standing in for govulncheck.

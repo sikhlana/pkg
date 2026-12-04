@@ -3,8 +3,8 @@ package check
 import (
 	"context"
 
-	"github.com/sikhlana/pkg/tools/release/git"
-	"github.com/sikhlana/pkg/tools/release/workspace"
+	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // Released returns m's last release version, the module path its go.mod declared there, and the path m was renamed

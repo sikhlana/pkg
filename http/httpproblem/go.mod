@@ -1,4 +1,4 @@
-module github.com/sikhlana/pkg/http/httpproblem
+module go.saifmahmud.name/pkg/http/httpproblem
 
 go 1.27
 

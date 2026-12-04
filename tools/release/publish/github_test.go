@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/tools/release/publish"
-	"github.com/sikhlana/pkg/tools/release/repository"
+	"go.saifmahmud.name/pkg/tools/release/publish"
+	"go.saifmahmud.name/pkg/tools/release/repository"
 )
 
 var _ publish.Releases = publish.GitHub{}

@@ -15,8 +15,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/log"
-	"github.com/sikhlana/pkg/log/charm"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/log/charm"
 )
 
 func TestGroupsAreQualifiedKeys(t *testing.T) {

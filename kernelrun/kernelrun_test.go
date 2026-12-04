@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernelrun"
-	"github.com/sikhlana/pkg/kernelrun/runerr"
+	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/kernelrun/runerr"
 )
 
 func TestRunStartsRunnersTogetherAfterStart(t *testing.T) {

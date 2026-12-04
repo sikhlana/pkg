@@ -15,7 +15,7 @@ import (
 	"go.uber.org/dig"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/kernelrun/runerr"
+	"go.saifmahmud.name/pkg/kernelrun/runerr"
 )
 
 // DefaultStartTimeout bounds the app's OnStart hooks when Options.StartTimeout is zero.

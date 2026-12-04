@@ -13,6 +13,7 @@ import (
 	"github.com/sikhlana/pkg/http/httpnegotiation"
 	"github.com/sikhlana/pkg/http/httpproblem"
 	"github.com/sikhlana/pkg/http/httpserver/clientip"
+	"github.com/sikhlana/pkg/http/httpvalidation"
 )
 
 // Handler mounts its routes on a router. Register gets a group of its own, with no prefix, so middleware it adds with
@@ -33,9 +34,12 @@ type Handler interface {
 // caller adds with e.Use runs after all of them, just before the route's. Bodies bind through ProviderParams.Codecs and
 // httpnegotiation's built-in ones, and httpnegotiation.Respond negotiates among them; two codecs claiming one media
 // type fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors render as RFC 9457 problem
-// details through httpproblem, with ProviderParams.Extractors' members, and c.RealIP() is clientip.FromRequest's
-// answer: resolved through the trusted proxies of the httpserver server serving the request, or the remote address's
-// host for a router served any other way.
+// details through httpproblem, with ProviderParams.Extractors' members. c.Validate and c.ValidateCtx validate through
+// httpvalidation with ProviderParams.Rules and ProviderParams.Validators, c.ValidateCtx handing rules the request's
+// context; a duplicate or invalid rule fails the build with an error matching httpvalidation.ErrDuplicateRule or
+// httpvalidation.ErrInvalidRule, and a validation failure renders as a 422 problem. c.RealIP() is
+// clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver server serving the request, or
+// the remote address's host for a router served any other way.
 type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.
@@ -52,6 +56,14 @@ type ProviderParams struct {
 	// Extractors add their members to every problem every router renders: the app's httpproblem.ExtractorGroup
 	// under fx. A nil extractor is left out.
 	Extractors []httpproblem.Extractor `group:"httpproblem:extractor"`
+
+	// Validators run after the built-in struct validator on every router's c.Validate and c.ValidateCtx: the app's
+	// httpvalidation.ValidatorGroup under fx. A nil validator is left out.
+	Validators []httpvalidation.Validator `group:"httpvalidation:validator"`
+
+	// Rules are the custom rules every router's struct validator runs: the app's httpvalidation.RuleGroup under fx.
+	// A nil rule is left out.
+	Rules []httpvalidation.Rule `group:"httpvalidation:rule"`
 }
 
 // Option sets a per-build setting of a Provider.
@@ -67,8 +79,8 @@ type middlewareConfig interface {
 	ToMiddleware() (echo.MiddlewareFunc, error)
 }
 
-// NewProvider returns a Provider whose routers log through p.Logger, negotiate through p.Codecs and render problems
-// with p.Extractors' members.
+// NewProvider returns a Provider whose routers log through p.Logger, negotiate through p.Codecs, render problems
+// with p.Extractors' members and validate with p.Rules and p.Validators.
 func NewProvider(p ProviderParams) Provider {
 	base := p.Logger
 	problems := httpproblem.NewWriter(p.Extractors...)
@@ -101,7 +113,12 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building negotiator: %w", err)
 		}
 
-		return newRouter(cfg, logger, negotiator, problems, handlers)
+		set, err := httpvalidation.NewSet(p.Rules, p.Validators...)
+		if err != nil {
+			return nil, fmt.Errorf("building validator: %w", err)
+		}
+
+		return newRouter(cfg, logger, negotiator, problems, set, handlers)
 	}
 }
 
@@ -111,6 +128,7 @@ func newRouter(
 	logger *slog.Logger,
 	negotiator *httpnegotiation.Negotiator,
 	problems *httpproblem.Writer,
+	set *httpvalidation.Set,
 	handlers []Handler,
 ) (*echo.Echo, error) {
 	e := echo.NewWithConfig(echo.Config{
@@ -122,6 +140,7 @@ func newRouter(
 		Router:                       echo.NewRouter(echo.RouterConfig{}),
 		NoGroupAutoRegister404Routes: true,
 		Binder:                       binder{negotiator: negotiator},
+		Validator:                    validator{set: set},
 	})
 
 	if err := install(e, cfg, logger); err != nil {

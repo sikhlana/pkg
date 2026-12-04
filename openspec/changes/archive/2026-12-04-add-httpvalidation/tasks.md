@@ -50,15 +50,15 @@ Two tiers (design Migration Plan). Groups 1 to 6 are pull request 1, `http/httpv
 
 Waits for `http/httpvalidation/v0.1.0` to publish (design Migration Plan).
 
-- [ ] 7.1 Bump `http/httprouter/VERSION` from 0.5.0 to 0.6.0 (minor: new exports, a new requirement and `c.Validate` changing from a 500 to validation), and require the published `http/httpvalidation` v0.1.0. Done when `go build ./...` passes in the module.
-- [ ] 7.2 `validation.go`, per design Decisions 1 and 7: `Validators` and `Rules` fields on `ProviderParams` with the literal group tags; each build calling `NewSet`, failing with `building validator: ...` wrapping `ErrDuplicateRule` or `ErrInvalidRule`; an adapter set as the router's `echo.Validator`, implementing `Validate` with `context.Background()` and `ValidateCtx` with the given context. Done when the package builds.
-- [ ] 7.3 Tests in `validation_test.go`, end to end through `ProvideServer`, for the spec's "Handlers validate through the app's validators" (including a rule on two servers and a duplicate rule failing startup) and "Routers without fx take validators and rules" scenarios. Done when `go test -run 'TestValidat|TestStandalone' -v ./...` passes, and the full `go test ./...` passes.
-- [ ] 7.4 Update the httprouter README: the ProviderParams.Validators and ProviderParams.Rules rows, a Validation paragraph in Usage (explicit `c.Validate`, `c.ValidateCtx` for context-aware rules, the 422 problem, httpvalidation's link), and the change from 0.6.0 that `c.Validate` validates instead of failing as a 500. Done when every new export has a row and the tables pass the table rules.
+- [x] 7.1 Bump `http/httprouter/VERSION` from 0.5.0 to 0.6.0 (minor: new exports, a new requirement and `c.Validate` changing from a 500 to validation), and require the published `http/httpvalidation` v0.1.0. Done when `go build ./...` passes in the module.
+- [x] 7.2 `validation.go`, per design Decisions 1 and 7: `Validators` and `Rules` fields on `ProviderParams` with the literal group tags; each build calling `NewSet`, failing with `building validator: ...` wrapping `ErrDuplicateRule` or `ErrInvalidRule`; an adapter set as the router's `echo.Validator`, implementing `Validate` with `context.Background()` and `ValidateCtx` with the given context. Done when the package builds.
+- [x] 7.3 Tests in `validation_test.go`, end to end through `ProvideServer`, for the spec's "Handlers validate through the app's validators" (including a rule on two servers and a duplicate rule failing startup) and "Routers without fx take validators and rules" scenarios. Done when `go test -run 'TestValidat|TestStandalone' -v ./...` passes, and the full `go test ./...` passes.
+- [x] 7.4 Update the httprouter README: the ProviderParams.Validators and ProviderParams.Rules rows, a Validation paragraph in Usage (explicit `c.Validate`, `c.ValidateCtx` for context-aware rules, the 422 problem, httpvalidation's link), and the change from 0.6.0 that `c.Validate` validates instead of failing as a 500. Done when every new export has a row and the tables pass the table rules.
 
 ## 8. Verify httprouter
 
-- [ ] 8.1 In `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
-- [ ] 8.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 8.1 and 8.2 until it passes. Done when every module passes.
+- [x] 8.1 In `http/httprouter`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`. Done when every step passes with no new warnings.
+- [x] 8.2 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 8.1 and 8.2 until it passes. Done when every module passes.
 
 ## Workflow follow-up
 

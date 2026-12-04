@@ -46,11 +46,13 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
-| ProviderParams | NewProvider's input: an optional Logger, the codecs and the problem extractors. |
+| ProviderParams | NewProvider's input: an optional Logger, the codecs, the problem extractors, and the validators and rules. |
 | ProviderParams.Logger | Receives the routers' records, and Echo's own. Nil discards them. |
 | ProviderParams.Codecs | The codecs every router binds and answers through, beside httpnegotiation's built-in JSON codec and text binder: the app's httpnegotiation.CodecGroup under fx. A nil codec is left out; two claiming one media type fail every build with httpnegotiation.ErrDuplicateMediaType. |
 | ProviderParams.Extractors | The extractors whose members every router adds to every problem it renders: the app's httpproblem.ExtractorGroup under fx. A nil extractor is left out. |
-| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs and render problems with ProviderParams.Extractors' members. |
+| ProviderParams.Validators | The validators every router's c.Validate and c.ValidateCtx run after httpvalidation's built-in struct validator: the app's httpvalidation.ValidatorGroup under fx. A nil validator is left out. |
+| ProviderParams.Rules | The custom rules every router's struct validator runs: the app's httpvalidation.RuleGroup under fx. A nil rule is left out; two for one tag or type, or an invalid one, fail every build with httpvalidation.ErrDuplicateRule or httpvalidation.ErrInvalidRule. |
+| NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs, render problems with ProviderParams.Extractors' members and validate with ProviderParams.Rules and ProviderParams.Validators. |
 | Config | A router's operator settings, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
 | Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
@@ -119,6 +121,23 @@ return httpnegotiation.Respond(c, http.StatusCreated, order)
 
 List [httpnegotiation/protobuf.Module](../httpnegotiation/README.md#with-fx) once and every router binds and answers protobuf. The router puts its negotiator on each request's context only when a codec is plugged in; a handler that replaces the request's context with one not derived from it answers with the built-in codecs alone.
 
+### Validation
+
+Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): the built-in struct validator with the app's rules, then the app's validators, such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member naming each failing field, and a validator's own fault as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
+
+```go
+var req CreateOrder
+if err := c.Bind(&req); err != nil {
+	return err
+}
+
+if err := c.ValidateCtx(&req); err != nil {
+	return err
+}
+```
+
+A tag no rule registers panics when a struct carrying it is validated, which Recover turns into a 500.
+
 ### Standalone
 
 Build a router through a Provider and serve it with anything that takes an `http.Handler`:
@@ -136,6 +155,7 @@ p := httprouter.NewProvider(httprouter.ProviderParams{
 	Logger:     logger,
 	Codecs:     []httpnegotiation.Codec{protobuf.Codec{}},
 	Extractors: []httpproblem.Extractor{traceID},
+	Rules:      []httpvalidation.Rule{skuRule},
 })
 
 e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))

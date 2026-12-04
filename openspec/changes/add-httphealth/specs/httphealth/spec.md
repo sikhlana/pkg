@@ -46,7 +46,7 @@ Each check SHALL run within its own timeout, 5s unless set otherwise when the ch
 
 ### Requirement: Checks are added by name
 
-Under fx, an app SHALL add a check under a name from a constructor that may take dependencies from the graph. A constructor returning no check SHALL leave it out. A name used twice SHALL fail startup with an error naming it, and an invalid name SHALL fail startup with the module's invalid-name error.
+Under fx, an app SHALL add a check under a name from a constructor that may take dependencies from the graph. A constructor returning no check SHALL leave it out. A check's constructor SHALL run, and its dependencies be built, only in a command that serves the probes. A name used twice SHALL fail startup with an error naming it, and an invalid name SHALL fail startup with the module's invalid-name error.
 
 #### Scenario: A check from a dependency
 - **WHEN** an app adds check `db` from a constructor that takes the app's database client and returns its ping
@@ -55,6 +55,10 @@ Under fx, an app SHALL add a check under a name from a constructor that may take
 #### Scenario: No check returned
 - **WHEN** a check's constructor returns no check
 - **THEN** `/readyz` doesn't list it, and answers 200 when the other checks pass
+
+#### Scenario: No check built where the probes aren't served
+- **WHEN** a command lists the module with a check whose constructor takes a dependency, and neither runs the health server nor mounts the probes
+- **THEN** the check's constructor doesn't run and its dependency isn't built
 
 #### Scenario: A repeated name
 - **WHEN** two checks are added under the name `db`

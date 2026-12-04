@@ -108,7 +108,7 @@ Two other places were rejected. A grace period in kernelrun, firing a stopping s
 
 The constitution says a new group ships a `ProvideX` helper. This one deliberately doesn't: a server added without being run would never be ready, and would hold readiness down for good. `ProvideRunner` is its only producer.
 
-The Checker follows the group from an invoke, `Checker.Follow`, not when it's built. An app may mount the probes on a server the command runs; that server depends on the Handler, the Handler on the Checker, and the group on that server, so a Checker that took the group when built would close a cycle, which dig reports by overflowing the stack. The cost is that a command listing the module builds the Checker, and its check constructors, even where it serves no probes; no check runs there.
+The Checker doesn't take the group when it's built. An app may mount the probes on a server the command runs; that server depends on the Handler, the Handler on the Checker, and the group on that server, so a Checker that took the group would close a cycle, which dig reports by overflowing the stack. Instead the module provides a private holder that depends on nothing: an invoke takes the holder and the group and stores the group in it, and the Checker takes the holder and registers the `httpserver:<name>` checks, through `Checker.Follow`, on its first measurement. Every invoke has run before the app starts, so the group is complete by the first probe. The invoke builds only the servers the command runs, which their runners build anyway, so a command that serves no probes never builds the Checker, its check constructors or what they take, such as a database client.
 
 ### The health server is outside the app's Provider
 

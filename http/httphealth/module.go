@@ -13,28 +13,56 @@ import (
 // builtServer names the health server inside the graph, for ProvideRunner.
 const builtServer = `name:"httphealth:server::built"`
 
-// Module provides the Checker and the Handler, and the health server, which is built only in a command that lists
-// ProvideRunner. Before the app starts, the Checker follows every server in httpserver.RunningGroup. The server is
-// built from Config through an httpserver Provider of its own, not the app's, so a decoration of the app's Provider
-// doesn't reach it, and it logs through the app's *slog.Logger when there is one.
+// Module provides the Checker and the Handler, built only in a command that serves the probes, and the health server,
+// built only in a command that lists ProvideRunner. The Checker follows every server in httpserver.RunningGroup from
+// its first measurement. The health server is built from Config through an httpserver Provider of its own, not the
+// app's, so a decoration of the app's Provider doesn't reach it, and it logs through the app's *slog.Logger when there
+// is one.
 var Module = fx.Module("httphealth",
-	fx.Provide(New, NewHandler),
+	fx.Provide(newChecker, NewHandler),
+	fx.Provide(fx.Private, func() *followed { return &followed{} }),
 	fx.Provide(fx.Annotate(newServer, fx.ResultTags(builtServer))),
-	fx.Invoke(follow),
+	fx.Invoke(collect),
 )
 
-// followParams is follow's input.
-type followParams struct {
-	fx.In
-
-	Checker *Checker
-	Running []httpserver.Running `group:"httpserver:running"`
+// followed carries the servers the command runs from collect to the Checker. It depends on nothing, so the Checker can
+// take it while a server the command runs takes the Handler: the Checker takes the group itself only through this.
+type followed struct {
+	running []httpserver.Running
 }
 
-// follow has the Checker follow the servers the command runs. It's an invoke, not part of New, because a server the
-// command runs may serve the probes, and so depend on the Checker through the Handler.
-func follow(p followParams) error {
-	return p.Checker.Follow(p.Running...)
+// collectParams is collect's input.
+type collectParams struct {
+	fx.In
+
+	Followed *followed
+	Running  []httpserver.Running `group:"httpserver:running"`
+}
+
+// collect stores the servers the command runs for the Checker. Building the group builds only the servers the command
+// runs, which their runners build anyway, and never the Checker or its checks.
+func collect(p collectParams) {
+	p.Followed.running = p.Running
+}
+
+// checkerParams is newChecker's input.
+type checkerParams struct {
+	fx.In
+	Params
+
+	Followed *followed
+}
+
+// newChecker builds the Checker from p.Params, following the servers collect stores.
+func newChecker(p checkerParams) (*Checker, error) {
+	c, err := New(p.Params)
+	if err != nil {
+		return nil, err
+	}
+
+	c.followed = p.Followed
+
+	return c, nil
 }
 
 // serverParams is newServer's input.

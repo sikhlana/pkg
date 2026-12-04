@@ -18,13 +18,13 @@ The health server's Config is an httpserver Config, squashed so its keys sit dir
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Checker, the Handler and the health server, which is built only in a command that lists ProvideRunner, so a command that doesn't run it needs no Config. Before the app starts, has the Checker follow every server in httpserver.RunningGroup. The health server is built through an httpserver Provider of its own, so a decoration of the app's Provider doesn't reach it, and httpserver.ProvideMiddleware can't target it. Logs through the app's *slog.Logger when there is one. |
+| Module | Provides the Checker, the Handler and the health server. The Checker and Handler, and so every check's constructor and what it takes, are built only in a command that serves the probes, running the health server or mounting them on a server of its own. The health server is built only in a command that lists ProvideRunner, so a command that doesn't run it needs no Config. The Checker follows every server in httpserver.RunningGroup from its first measurement. The health server is built through an httpserver Provider of its own, so a decoration of the app's Provider doesn't reach it, and httpserver.ProvideMiddleware can't target it. Logs through the app's *slog.Logger when there is one. |
 | ProvideRunner | Opts a command in to running the health server as the kernelrun runner DefaultRunnerName: binds in OnStart, so a bind failure fails startup naming the address, and serves in the runner. Once the runner's context ends, it keeps answering until every server in httpserver.RunningGroup is done, then drains and returns, so probes see readiness fail rather than a refused connection. Releases an unserved listener in OnStop. |
 | DefaultRunnerName | httphealth: the runner's name, and the server name on the health server's records. |
 | Config | The health server's operator settings: an embedded, squashed httpserver.Config. |
 | Checker | Measures readiness, running every check one at a time, each within its timeout. Safe for concurrent use; concurrent measurements wait for each other. |
 | New | Returns a Checker for Params, built through health-go with system information, one check at a time, and the component. Returns ErrNoTracerProvider when tracing is on with no tracer provider. |
-| Checker.Follow | Adds a check named httpserver:NAME per server, failing unless httpserver.Server.Ready reports it ready. The Module calls it with the running group; call it yourself only for a Checker built without fx, before serving probes. |
+| Checker.Follow | Adds a check named httpserver:NAME per server, failing unless httpserver.Server.Ready reports it ready. Under fx the Checker calls it with the running group on its first measurement; call it yourself only for a Checker built without fx, before serving probes. |
 | Params | New's input. |
 | Params.Checks | The checks: CheckGroup under fx. A check with a nil CheckFunc is left out. |
 | Params.ComponentName | The component name every readiness body reports. Empty when unset. |

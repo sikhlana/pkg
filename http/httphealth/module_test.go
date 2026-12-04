@@ -20,6 +20,64 @@ import (
 	"github.com/sikhlana/pkg/http/httpserver"
 )
 
+// database stands in for a client a check takes, counting how often it's built.
+type database struct{}
+
+// counted provides a *database counting its builds in built, and the check db, taking it and counting its
+// constructor's calls in calls.
+func counted(built, calls *atomic.Int32) fx.Option {
+	return fx.Options(
+		fx.Provide(func() *database {
+			built.Add(1)
+
+			return &database{}
+		}),
+		httphealth.ProvideCheck("db", func(*database) httphealth.CheckFunc {
+			calls.Add(1)
+
+			return passing
+		}),
+	)
+}
+
+func TestModuleBuildsNoCheckWhereNothingServesTheProbes(t *testing.T) {
+	t.Parallel()
+
+	var built, calls atomic.Int32
+
+	err := run(t.Context(),
+		httpserver.Module,
+		httphealth.Module,
+		fx.Supply(discard),
+		counted(&built, &calls),
+		idle,
+	)
+
+	require.NoError(t, err)
+	assert.Zero(t, calls.Load(), "the check's constructor didn't run")
+	assert.Zero(t, built.Load(), "the check's dependency wasn't built")
+}
+
+func TestModuleBuildsNoCheckWhereAServerRunsWithoutTheProbes(t *testing.T) {
+	t.Parallel()
+
+	var built, calls atomic.Int32
+
+	_, cancel, result := background(t, false,
+		httpserver.Module,
+		httphealth.Module,
+		fx.Supply(discard),
+		counted(&built, &calls),
+		provide("api"),
+		httpserver.ProvideRunner("api"),
+	)
+
+	cancel()
+	require.NoError(t, waitFor(t, result))
+	assert.Zero(t, calls.Load(), "the check's constructor didn't run")
+	assert.Zero(t, built.Load(), "the check's dependency wasn't built")
+}
+
 func TestModuleServerTakesItsSettingsFromConfig(t *testing.T) {
 	t.Parallel()
 

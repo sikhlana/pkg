@@ -50,7 +50,8 @@ func CheckNameTag(name string) string {
 }
 
 // ProvideCheck adds the check name to CheckGroup, running the CheckFunc constructor returns, optionally with an error.
-// The constructor can take any dependency from the graph and runs only when readiness is built. A constructor
+// The constructor can take any dependency from the graph, and it runs, building them, only in a command that serves
+// the probes: one that runs the health server or builds the Handler for a server of its own. A constructor
 // returning a nil CheckFunc leaves the check out. A name added twice fails startup with fx's error naming the tag, and
 // an invalid name with ErrInvalidName.
 func ProvideCheck(name string, constructor any, opts ...CheckOption) fx.Option {

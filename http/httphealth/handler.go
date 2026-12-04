@@ -24,7 +24,7 @@ type HandlerParams struct {
 
 // NewHandler returns a Handler measuring readiness through p.Checker.
 func NewHandler(p HandlerParams) *Handler {
-	h := &Handler{mux: http.NewServeMux(), readiness: p.Checker.health.Handler()}
+	h := &Handler{mux: http.NewServeMux(), readiness: p.Checker.readiness()}
 
 	h.mux.Handle("GET /healthz", h.Liveness())
 	h.mux.Handle("GET /readyz", h.readiness)

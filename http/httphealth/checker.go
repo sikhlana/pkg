@@ -3,6 +3,8 @@ package httphealth
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"sync"
 
 	"github.com/hellofresh/health-go/v5"
 	"go.opentelemetry.io/otel/trace"
@@ -18,6 +20,11 @@ const instrumentation = "github.com/sikhlana/pkg/http/httphealth"
 // safe for concurrent use; concurrent measurements wait for each other.
 type Checker struct {
 	health *health.Health
+
+	// followed, set under fx, holds the servers the command runs; the first measurement follows them.
+	followed  *followed
+	once      sync.Once
+	followErr error
 }
 
 // Params is New's input.
@@ -73,9 +80,9 @@ func New(p Params) (*Checker, error) {
 }
 
 // Follow adds a check named httpserver:<name> for each server in running, failing unless the server reports itself
-// ready, so readiness fails before it serves and from the moment it starts draining. Under fx, the Module follows
-// httpserver.RunningGroup before the app starts; call it yourself only for a Checker built without fx, before serving
-// probes.
+// ready, so readiness fails before it serves and from the moment it starts draining. Under fx, the Checker follows
+// httpserver.RunningGroup on its first measurement; call it yourself only for a Checker built without fx, before
+// serving probes. It returns health-go's error for a server name already followed.
 func (c *Checker) Follow(running ...httpserver.Running) error {
 	for _, r := range running {
 		err := c.health.Register(config(Check{
@@ -88,6 +95,29 @@ func (c *Checker) Follow(running ...httpserver.Running) error {
 	}
 
 	return nil
+}
+
+// readiness returns the readiness handler: it follows the servers the Module collected on the first request, then
+// measures. Under fx every invoke has run before the app starts, so the collected servers are complete by the first
+// probe. A failure to follow them, which a name repeated in the group would cause, answers 500 with the error.
+func (c *Checker) readiness() http.Handler {
+	measure := c.health.Handler()
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.once.Do(func() {
+			if c.followed != nil {
+				c.followErr = c.Follow(c.followed.running...)
+			}
+		})
+
+		if c.followErr != nil {
+			http.Error(w, c.followErr.Error(), http.StatusInternalServerError)
+
+			return
+		}
+
+		measure.ServeHTTP(w, r)
+	})
 }
 
 // config returns the health-go check that runs c under a context ending at its timeout. health-go abandons a check

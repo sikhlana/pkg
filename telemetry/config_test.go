@@ -7,10 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestConfigValidate(t *testing.T) {

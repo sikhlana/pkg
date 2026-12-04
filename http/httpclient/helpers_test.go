@@ -27,8 +27,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/http/httpclient"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
 // authority is a private CA for TLS tests.

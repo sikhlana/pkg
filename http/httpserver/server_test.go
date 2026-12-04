@@ -28,9 +28,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestBuiltServerIsNotListening(t *testing.T) {

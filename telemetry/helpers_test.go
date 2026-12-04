@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/resource"
 
-	"github.com/sikhlana/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry"
 )
 
 // otelVars are every OpenTelemetry variable the module or the SDK reads that a test could trip over.

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/telemetry/trace"
 )
 
 func TestConfigValidate(t *testing.T) {

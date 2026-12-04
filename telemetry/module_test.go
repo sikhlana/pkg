@@ -14,7 +14,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry"
 )
 
 func TestModuleProvidesTheSharedValues(t *testing.T) {

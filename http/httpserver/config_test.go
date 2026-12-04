@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sikhlana/pkg/config/configloader"
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpserver"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestConfigZeroTimeoutsUseTheDefaults(t *testing.T) {

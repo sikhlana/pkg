@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 
-	"github.com/sikhlana/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry"
 )
 
 func TestInstallErrorSink(t *testing.T) {

@@ -1,12 +1,9 @@
-module github.com/sikhlana/pkg/telemetry
+module go.saifmahmud.name/pkg/telemetry
 
 go 1.27
 
 require (
 	github.com/go-logr/logr v1.4.4
-	github.com/sikhlana/pkg/config/configvalidator v0.2.0
-	github.com/sikhlana/pkg/config/configvalue v0.1.1
-	github.com/sikhlana/pkg/tls/tlsconfig v0.2.1
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0
@@ -14,6 +11,9 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.opentelemetry.io/proto/otlp v1.11.1
+	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/net v0.63.0
 	google.golang.org/grpc v1.85.0

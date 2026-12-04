@@ -20,9 +20,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/telemetry/trace"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestExportsOverHTTP(t *testing.T) {

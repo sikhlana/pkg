@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/telemetry/trace"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 func TestEndpointLayers(t *testing.T) {

@@ -29,11 +29,11 @@ import (
 
 	oteltrace "go.opentelemetry.io/otel/trace"
 
-	"github.com/sikhlana/pkg/config/configvalue"
-	"github.com/sikhlana/pkg/telemetry"
-	"github.com/sikhlana/pkg/telemetry/trace"
-	"github.com/sikhlana/pkg/telemetry/trace/otlpgrpc"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+	"go.saifmahmud.name/pkg/telemetry/trace/otlpgrpc"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // collector is an in-process OTLP gRPC trace service that keeps the spans and metadata it receives.

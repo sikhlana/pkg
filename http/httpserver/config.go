@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sikhlana/pkg/config/configvalidator"
-	"github.com/sikhlana/pkg/http/httpserver/clientip"
-	"github.com/sikhlana/pkg/tls/tlsconfig"
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 const (

@@ -1,15 +1,15 @@
-module github.com/sikhlana/pkg/http/httpclient
+module go.saifmahmud.name/pkg/http/httpclient
 
 go 1.27
 
 require (
-	github.com/sikhlana/pkg/config/configloader v0.3.0
-	github.com/sikhlana/pkg/config/configvalidator v0.2.0
-	github.com/sikhlana/pkg/config/configvalue v0.1.1
-	github.com/sikhlana/pkg/tls/tlsconfig v0.2.1
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel/trace v1.47.0
+	go.saifmahmud.name/pkg/config/configloader v0.4.0
+	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/net v0.63.0
 )

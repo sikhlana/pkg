@@ -5,6 +5,11 @@ go 1.27
 require (
 	github.com/realclientip/realclientip-go v1.0.0
 	github.com/stretchr/testify v1.12.1
+	go.saifmahmud.name/pkg/config/configloader v0.4.0
+	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/kernelrun v0.5.0
+	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/fx v1.24.0
 )
 
@@ -23,11 +28,6 @@ require (
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	go.saifmahmud.name/pkg/config/configloader v0.4.0
-	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
-	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/kernelrun v0.5.0
-	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect

@@ -47,13 +47,13 @@ Each tier's group is done on its own pull request, branched from `origin/main` (
 
 ## 4. Tier 3: http/httpclient, http/httpserver, telemetry (after tier 2's releases resolve)
 
-- [ ] 4.1 Branch from `origin/main`, cherry-pick the tier 3 commit and require tiers 1 and 2's published new-path versions, then run `GOWORK=off go mod tidy` in each tier 3 module; verify a second tidy leaves no go.mod or go.sum diff
+- [x] 4.1 Branch from `origin/main`, cherry-pick the tier 3 commit and require tiers 1 and 2's published new-path versions, then run `GOWORK=off go mod tidy` in each tier 3 module; verify a second tidy leaves no go.mod or go.sum diff
 - [ ] 4.2 Bump `http/httpclient/VERSION` by a minor, to the next minor above `origin/main`'s (0.2.0 at planning time), and verify `release check` accepts it as renamed
 - [ ] 4.3 Bump `http/httpserver/VERSION` by a minor, to the next minor above `origin/main`'s (0.7.0 at planning time), and verify `release check` accepts it as renamed
 - [ ] 4.4 Bump `telemetry/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 4.5 Run the constitution's chain in `http/httpclient` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
-- [ ] 4.6 Run the constitution's chain in `http/httpserver` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
-- [ ] 4.7 Run the constitution's chain in `telemetry` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
+- [x] 4.5 Run the constitution's chain in `http/httpclient` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
+- [x] 4.6 Run the constitution's chain in `http/httpserver` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
+- [x] 4.7 Run the constitution's chain in `telemetry` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [ ] 4.8 Run `go test -short ./...` across every module in `go.work`, then `release check --base origin/main` from `tools/release`; if either fails, fix and repeat this tier's verification tasks until both pass
 
 ## 5. Tier 4: http/httphealth, http/httprestclient, http/httprouter (after tier 3's releases resolve)

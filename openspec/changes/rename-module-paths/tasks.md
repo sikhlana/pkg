@@ -33,17 +33,17 @@ Each tier's group is done on its own pull request, branched from `origin/main` (
 
 - [x] 3.1 Branch from `origin/main`, cherry-pick the tier 2 commit and require tier 1's published new-path versions, then run `GOWORK=off go mod tidy` in each tier 2 module; verify a second tidy leaves no go.mod or go.sum diff
 - [x] 3.2 Check that the cherry-picked `messages.proto` names `go.saifmahmud.name/pkg/http/httpvalidation/protobuf;protobuf_test`, and that `messages_test.go` was regenerated, not edited: `go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12` (the version its header names) and buf on PATH, then `go generate ./...` in `http/httpvalidation/protobuf`. Verify `git diff origin/main -- http/httpvalidation/protobuf/messages_test.go` shows only the `go_package` string and its raw-descriptor bytes, the package's tests pass, and `git grep sikhlana http/httpvalidation` finds nothing
-- [ ] 3.3 Bump `config/configloader/VERSION` by a minor, to the next minor above `origin/main`'s (0.4.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 3.4 Bump `http/httpnegotiation/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 3.5 Bump `http/httpvalidation/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 3.6 Bump `kernel/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
-- [ ] 3.7 Bump `tls/tlsconfig/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 3.3 Bump `config/configloader/VERSION` by a minor, to the next minor above `origin/main`'s (0.4.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 3.4 Bump `http/httpnegotiation/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 3.5 Bump `http/httpvalidation/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 3.6 Bump `kernel/VERSION` by a minor, to the next minor above `origin/main`'s (0.5.0 at planning time), and verify `release check` accepts it as renamed
+- [x] 3.7 Bump `tls/tlsconfig/VERSION` by a minor, to the next minor above `origin/main`'s (0.3.0 at planning time), and verify `release check` accepts it as renamed
 - [x] 3.8 Run the constitution's chain in `config/configloader` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 3.9 Run the constitution's chain in `http/httpnegotiation` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 3.10 Run the constitution's chain in `http/httpvalidation` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 3.11 Run the constitution's chain in `kernel` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
 - [x] 3.12 Run the constitution's chain in `tls/tlsconfig` (`modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`); verify each passes
-- [ ] 3.13 Run `go test -short ./...` across every module in `go.work`, then `release check --base origin/main` from `tools/release`; if either fails, fix and repeat this tier's verification tasks until both pass
+- [x] 3.13 Run `go test -short ./...` across every module in `go.work`, then `release check --base origin/main` from `tools/release`; if either fails, fix and repeat this tier's verification tasks until both pass
 
 ## 4. Tier 3: http/httpclient, http/httpserver, telemetry (after tier 2's releases resolve)
 

@@ -27,7 +27,6 @@ formatters:
       # with the given prefixes are grouped after 3rd-party packages.
       # Default: []
       local-prefixes:
-        - github.com/sikhlana/pkg
         - go.saifmahmud.name/pkg
 
     golines:

@@ -1,6 +1,6 @@
 # Vanity imports
 
-The modules' import path is to be `go.saifmahmud.name/pkg/...` rather than `github.com/sikhlana/pkg/...`, so the path outlives any one code host. The go command resolves a path on a custom domain over HTTPS: it requests the path with `?go-get=1` and reads a `go-import` meta tag naming the repository behind it. This page says how `go.saifmahmud.name` answers, why it's shaped that way, and how to rebuild it. The full discussion, including the alternatives rejected, is in the add-vanity change's design.md under [openspec/changes](../openspec/changes); the behaviour is specced in [openspec/specs/vanity-imports](../openspec/specs/vanity-imports/spec.md).
+The modules' import path is `go.saifmahmud.name/pkg/...` rather than `github.com/sikhlana/pkg/...`, so the path outlives any one code host. The go command resolves a path on a custom domain over HTTPS: it requests the path with `?go-get=1` and reads a `go-import` meta tag naming the repository behind it. This page says how `go.saifmahmud.name` answers, why it's shaped that way, and how to rebuild it. The full discussion, including the alternatives rejected, is in the add-vanity change's design.md under [openspec/changes](../openspec/changes); the behaviour is specced in [openspec/specs/vanity-imports](../openspec/specs/vanity-imports/spec.md).
 
 ## Proxy config, not a server
 
@@ -72,4 +72,4 @@ These need DNS and TLS, so they run against the live host:
 2. `curl -sI https://go.saifmahmud.name/pkg/kernel` is a 302 to `https://pkg.go.dev/go.saifmahmud.name/pkg/kernel`, and `curl -sI https://go.saifmahmud.name/other` is a 404.
 3. `curl -sI 'http://go.saifmahmud.name/pkg?go-get=1'` is Cloudflare's 301 to the same URL on HTTPS.
 4. `curl -sS -o /dev/null -D - 'https://go.saifmahmud.name/pkg/%0d%0aSet-Cookie:%20x=1' | cat -v` shows one Location header with `%0d%0a` still encoded, and no `set-cookie: x=1`.
-5. `GOPROXY=direct GONOSUMDB=go.saifmahmud.name go mod download -json go.saifmahmud.name/pkg/kernel@v0.4.0` fails with "module declares its path as github.com/sikhlana/pkg/kernel" until the modules are renamed. That error proves the go command followed the tag to the repository. `GONOSUMDB` keeps sum.golang.org's lookup from reporting a different error first.
+5. `GOPROXY=direct GONOSUMDB=go.saifmahmud.name go mod download -json go.saifmahmud.name/pkg/kernel@v0.5.0` succeeds, with `Origin.URL` `https://github.com/sikhlana/pkg`, which proves the go command followed the tag to the repository. `GONOSUMDB` keeps sum.golang.org's lookup from reporting a different error first.

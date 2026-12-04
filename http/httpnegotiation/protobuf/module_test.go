@@ -15,18 +15,31 @@ func TestModule(t *testing.T) {
 	var got []httpnegotiation.Codec
 
 	app := fxtest.New(t,
+		httpnegotiation.Module,
 		protobuf.Module,
 		fx.Invoke(func(p struct {
 			fx.In
 
 			Codecs []httpnegotiation.Codec `group:"httpnegotiation:codec"`
 		},
-		) {
-			got = p.Codecs
+		) error {
+			n, err := httpnegotiation.NewNegotiator(p.Codecs...)
+			if err != nil {
+				return err
+			}
+
+			got = n.Codecs()
+
+			return nil
 		}),
 	)
 
 	app.RequireStart().RequireStop()
 
-	assert.Equal(t, []httpnegotiation.Codec{protobuf.Codec{}}, got)
+	assert.Equal(t, []httpnegotiation.Codec{
+		protobuf.Codec{},
+		protobuf.JSONCodec{},
+		httpnegotiation.JSON{},
+		httpnegotiation.Text{},
+	}, got)
 }

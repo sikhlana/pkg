@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/go-playground/validator/v10"
 )
@@ -30,7 +31,9 @@ var bindingTags = []struct {
 // passes a value that isn't a struct or a pointer to one, and a struct without validate tags. A tag it doesn't know
 // panics when a struct carrying it is validated. It's safe for concurrent use.
 type StructValidator struct {
-	validate *validator.Validate
+	validate  *validator.Validate
+	ruleTypes map[reflect.Type]struct{}
+	supported sync.Map
 }
 
 // NewStructValidator returns a StructValidator running the given rules, leaving out a nil rule. It fails with
@@ -53,7 +56,70 @@ func NewStructValidator(rules ...Rule) (*StructValidator, error) {
 		}
 	}
 
-	return &StructValidator{validate: v}, nil
+	return &StructValidator{validate: v, ruleTypes: seen.types}, nil
+}
+
+// Supports reports whether v is a struct, or a pointer to one, that carries a validate tag or has a struct rule, or
+// reaches a type that does through its exported fields, pointers, slices, arrays or maps. So a proto message, which
+// carries protobuf tags, isn't supported unless a struct rule names its type. The answer is computed once per type.
+func (s *StructValidator) Supports(v any) bool {
+	t := reflect.TypeOf(v)
+
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	if t == nil || t.Kind() != reflect.Struct {
+		return false
+	}
+
+	if answer, cached := s.supported.Load(t); cached {
+		supported, _ := answer.(bool)
+
+		return supported
+	}
+
+	ok := s.reaches(t, map[reflect.Type]struct{}{})
+
+	s.supported.Store(t, ok)
+
+	return ok
+}
+
+// reaches reports whether t, or a type it reaches through exported or embedded fields, pointers, slices, arrays or
+// maps, carries a validate tag or has a struct rule. visited holds the struct types already walked, so a recursive type
+// ends.
+func (s *StructValidator) reaches(t reflect.Type, visited map[reflect.Type]struct{}) bool {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map {
+		t = t.Elem()
+	}
+
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+
+	if _, ok := visited[t]; ok {
+		return false
+	}
+
+	visited[t] = struct{}{}
+
+	if _, ok := s.ruleTypes[t]; ok {
+		return true
+	}
+
+	for f := range t.Fields() {
+		// go-playground skips unexported fields that aren't embedded.
+		if !f.IsExported() && !f.Anonymous {
+			continue
+		}
+
+		if _, ok := f.Tag.Lookup("validate"); ok || s.reaches(f.Type, visited) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Validate checks v, handing ctx to the rules it runs, and returns an *Error listing every failure, or nil. Each

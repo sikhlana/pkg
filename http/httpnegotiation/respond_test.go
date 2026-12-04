@@ -28,6 +28,11 @@ func respond(
 	return rec, httpnegotiation.Respond(x, code, v)
 }
 
+// binary stands in for protobuf's binary codec: testCodec at order 10.
+func binary() httpnegotiation.Codec {
+	return httpnegotiation.Ordered(10, testCodec{})
+}
+
 func TestRespondByAccept(t *testing.T) {
 	for name, accept := range map[string]string{
 		"exact":                "application/x-test",
@@ -36,7 +41,9 @@ func TestRespondByAccept(t *testing.T) {
 		"subtype range":        "text/html, application/*;q=0.9, application/json;q=0.1",
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec, err := respond(t, newNegotiator(t, testCodec{}), accept, http.StatusCreated, &message{Name: "a"})
+			n := newNegotiator(t, append(core(), testCodec{})...)
+
+			rec, err := respond(t, n, accept, http.StatusCreated, &message{Name: "a"})
 
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusCreated, rec.Code)
@@ -46,41 +53,76 @@ func TestRespondByAccept(t *testing.T) {
 	}
 }
 
-func TestRespondJSONByDefault(t *testing.T) {
-	for name, codecs := range map[string][]httpnegotiation.Codec{
-		"none":        nil,
-		"test first":  {testCodec{}, claimingCodec{"application/x-a"}},
-		"test last":   {claimingCodec{"application/x-a"}, testCodec{}},
-		"sorting low": {claimingCodec{"application/a"}, testCodec{}},
-	} {
-		for _, accept := range []string{"", "*/*", "text/html,application/xhtml+xml,*/*;q=0.8"} {
-			t.Run(name+"/"+accept, func(t *testing.T) {
-				rec, err := respond(t, newNegotiator(t, codecs...), accept, http.StatusOK, &message{Name: "a"})
+func TestRespondOpenAccept(t *testing.T) {
+	n := newNegotiator(t, append(core(), binary())...)
 
-				require.NoError(t, err)
-				assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-				assert.JSONEq(t, `{"messageName":"a"}`, rec.Body.String())
-			})
-		}
+	for _, accept := range []string{"", "*/*", "text/html,application/xhtml+xml,*/*;q=0.8"} {
+		t.Run("message/"+accept, func(t *testing.T) {
+			rec, err := respond(t, n, accept, http.StatusOK, &message{Name: "a"})
+
+			require.NoError(t, err)
+			assert.Equal(t, "application/x-test", rec.Header().Get("Content-Type"))
+		})
+
+		t.Run("plain struct/"+accept, func(t *testing.T) {
+			rec, err := respond(t, n, accept, http.StatusOK, map[string]string{"name": "a"})
+
+			require.NoError(t, err)
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+			assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
+		})
 	}
 }
 
-func TestRespondOffersOnlySupportingCodecs(t *testing.T) {
-	type plain struct {
-		Name string `json:"name"`
-	}
+func TestRespondClientListingOrderAtEqualQ(t *testing.T) {
+	n := newNegotiator(t, append(core(), binary())...)
 
-	rec, err := respond(
-		t,
-		newNegotiator(t, testCodec{}),
-		"application/x-test, application/json;q=0.9",
-		http.StatusOK,
-		plain{Name: "a"},
-	)
+	rec, err := respond(t, n, "application/json, application/x-test", http.StatusOK, &message{Name: "a"})
 
 	require.NoError(t, err)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
+	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.JSONEq(t, `{"messageName":"a"}`, rec.Body.String())
+}
+
+func TestRespondPlainStructBesideProtojson(t *testing.T) {
+	n := newNegotiator(t, append(core(), binary(), protoLike{})...)
+
+	t.Run("plain struct", func(t *testing.T) {
+		rec, err := respond(t, n, "application/json", http.StatusOK, map[string]string{"name": "a"})
+
+		require.NoError(t, err)
+		assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+		assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
+	})
+
+	t.Run("message", func(t *testing.T) {
+		rec, err := respond(t, n, "application/json", http.StatusOK, &message{Name: "a"})
+
+		require.NoError(t, err)
+		assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+		assert.JSONEq(t, `{"proto":"a"}`, rec.Body.String())
+	})
+}
+
+func TestRespondAliasOffer(t *testing.T) {
+	rec, err := respond(t, newNegotiator(t, testCodec{}), "application/vnd.test", http.StatusOK, &message{Name: "a"})
+
+	require.NoError(t, err)
+	assert.Equal(t, "application/x-test", rec.Header().Get("Content-Type"))
+}
+
+func TestRespondDecodeOnlyNeverOffered(t *testing.T) {
+	type upload struct {
+		Body string `body:""`
+	}
+
+	for _, accept := range []string{"text/plain", "text/*"} {
+		t.Run(accept, func(t *testing.T) {
+			_, err := respond(t, newNegotiator(t, core()...), accept, http.StatusOK, upload{Body: "hi"})
+
+			require.ErrorIs(t, err, httpnegotiation.ErrNotAcceptable)
+		})
+	}
 }
 
 func TestRespondNotAcceptable(t *testing.T) {
@@ -89,10 +131,10 @@ func TestRespondNotAcceptable(t *testing.T) {
 		accept string
 		v      any
 	}{
-		"unsupported type":        {n: newNegotiator(t, testCodec{}), accept: "application/xml", v: &message{}},
-		"codec not plugged in":    {n: newNegotiator(t), accept: "application/x-test", v: &message{}},
-		"codec doesn't support v": {n: newNegotiator(t, testCodec{}), accept: "application/x-test", v: struct{}{}},
-		"malformed Accept":        {n: newNegotiator(t), accept: "application/json;q=x", v: struct{}{}},
+		"unsupported type":     {n: newNegotiator(t, core()...), accept: "application/xml", v: &message{}},
+		"codec not plugged in": {n: newNegotiator(t, core()...), accept: "application/x-test", v: &message{}},
+		"codec can't encode v": {n: newNegotiator(t, testCodec{}), accept: "application/x-test", v: struct{}{}},
+		"malformed Accept":     {n: newNegotiator(t, core()...), accept: "application/json;q=x", v: struct{}{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x, _ := newExchange(t, tt.accept)
@@ -110,8 +152,34 @@ func TestRespondNotAcceptable(t *testing.T) {
 	}
 }
 
+func TestRespondNoCodec(t *testing.T) {
+	for name, n := range map[string]*httpnegotiation.Negotiator{
+		"no negotiator":    nil,
+		"no codecs":        newNegotiator(t),
+		"decode-only only": newNegotiator(t, httpnegotiation.Text{}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			x, _ := newExchange(t, "application/json")
+
+			if n != nil {
+				x.r = x.r.WithContext(httpnegotiation.NewContext(x.r.Context(), n))
+			}
+
+			w := &untouched{}
+			x.w = w
+
+			err := httpnegotiation.Respond(x, http.StatusOK, map[string]string{"name": "a"})
+
+			require.ErrorIs(t, err, httpnegotiation.ErrNoCodec)
+			assert.Zero(t, statusCode(err))
+			assert.False(t, w.written)
+		})
+	}
+}
+
 func TestRespondEncodingFailureWritesNothing(t *testing.T) {
 	x, _ := newExchange(t, "application/json")
+	x.r = x.r.WithContext(httpnegotiation.NewContext(x.r.Context(), newNegotiator(t, core()...)))
 	w := &untouched{}
 	x.w = w
 
@@ -122,18 +190,13 @@ func TestRespondEncodingFailureWritesNothing(t *testing.T) {
 	assert.Empty(t, w.header)
 }
 
-func TestRespondBuiltInWithoutNegotiator(t *testing.T) {
-	x, rec := newExchange(t, "application/json")
-
-	require.NoError(t, httpnegotiation.Respond(x, http.StatusOK, map[string]string{"name": "a"}))
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
-}
-
 func TestRespondFromPlainHandler(t *testing.T) {
+	n := newNegotiator(t, core()...)
 	respondErr := make(chan error, 1)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(httpnegotiation.NewContext(r.Context(), n))
+
 		respondErr <- httpnegotiation.Respond(exchange{r: r, w: w}, http.StatusOK, map[string]string{"name": "a"})
 	}))
 	defer srv.Close()
@@ -151,7 +214,7 @@ func TestRespondFromPlainHandler(t *testing.T) {
 	body, err := io.ReadAll(res.Body)
 
 	require.NoError(t, err)
-	assert.Equal(t, "application/json", res.Header.Get("Content-Type"))
+	assert.Equal(t, "application/json; charset=utf-8", res.Header.Get("Content-Type"))
 	assert.JSONEq(t, `{"name":"a"}`, string(body))
 	require.NoError(t, <-respondErr)
 }
@@ -194,7 +257,13 @@ func TestRespondStandardAccept(t *testing.T) {
 		{accept: "image/png"},
 	} {
 		t.Run(tt.accept, func(t *testing.T) {
-			rec, err := respond(t, newNegotiator(t), tt.accept, http.StatusOK, map[string]string{"name": "a"})
+			rec, err := respond(
+				t,
+				newNegotiator(t, core()...),
+				tt.accept,
+				http.StatusOK,
+				map[string]string{"name": "a"},
+			)
 
 			if !tt.acceptable {
 				require.ErrorIs(t, err, httpnegotiation.ErrNotAcceptable)
@@ -204,7 +273,7 @@ func TestRespondStandardAccept(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
 			assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
 		})
 	}

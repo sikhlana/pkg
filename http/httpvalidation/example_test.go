@@ -22,16 +22,19 @@ type createOrder struct {
 	} `json:"items" validate:"required,dive"`
 }
 
-// A plain net/http handler validates a decoded body through a Set and writes the failure as a problem.
+// A plain net/http handler validates a decoded body through a Set holding the struct validator, and writes the
+// failure as a problem.
 func Example() {
 	sku := httpvalidation.FieldRule("sku", func(_ context.Context, fl validator.FieldLevel) bool {
 		return strings.HasPrefix(fl.Field().String(), "SKU-")
 	})
 
-	set, err := httpvalidation.NewSet([]httpvalidation.Rule{sku})
+	structs, err := httpvalidation.NewStructValidator(sku)
 	if err != nil {
 		panic(err)
 	}
+
+	set := httpvalidation.NewSet(structs)
 
 	problems := httpproblem.NewWriter()
 
@@ -62,5 +65,5 @@ func Example() {
 	fmt.Println(rec.Body.String())
 	// Output:
 	// 422
-	// {"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"field":"sku","in":"body","rule":"sku"},{"field":"items[1].qty","in":"body","rule":"gte","param":"1"}]}
+	// {"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"field":"items[1].qty","in":"body","rule":"gte","param":"1"},{"field":"sku","in":"body","rule":"sku"}]}
 }

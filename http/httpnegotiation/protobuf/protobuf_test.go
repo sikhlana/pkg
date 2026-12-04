@@ -16,7 +16,7 @@ import (
 	"github.com/sikhlana/pkg/http/httpnegotiation/protobuf"
 )
 
-var _ httpnegotiation.Codec = protobuf.Codec{}
+var _ httpnegotiation.OrderedCodec = protobuf.Codec{}
 
 // encode returns m's protobuf encoding.
 func encode(t *testing.T, m proto.Message) []byte {
@@ -28,14 +28,34 @@ func encode(t *testing.T, m proto.Message) []byte {
 	return b
 }
 
-// newNegotiator returns a Negotiator with the protobuf codec.
-func newNegotiator(t *testing.T) *httpnegotiation.Negotiator {
+// newNegotiator returns a Negotiator with the given codecs.
+func newNegotiator(t *testing.T, codecs ...httpnegotiation.Codec) *httpnegotiation.Negotiator {
 	t.Helper()
 
-	n, err := httpnegotiation.NewNegotiator(protobuf.Codec{})
+	n, err := httpnegotiation.NewNegotiator(codecs...)
 	require.NoError(t, err)
 
 	return n
+}
+
+// all returns the codecs the core and protobuf modules plug in.
+func all() []httpnegotiation.Codec {
+	return []httpnegotiation.Codec{
+		httpnegotiation.JSON{},
+		httpnegotiation.Text{},
+		protobuf.Codec{},
+		protobuf.JSONCodec{},
+	}
+}
+
+// newRequest returns a POST with body and the Content-Type contentType.
+func newRequest(t *testing.T, contentType string, body []byte) *http.Request {
+	t.Helper()
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+
+	return r
 }
 
 // exchange is an Exchange over a request and a recorder.
@@ -52,12 +72,12 @@ func (x exchange) Response() http.ResponseWriter {
 	return x.w
 }
 
-// respond answers a GET with the given Accept through a Negotiator with the protobuf codec.
-func respond(t *testing.T, accept string, v any) (*httptest.ResponseRecorder, error) {
+// respond answers a GET with the given Accept, when non-empty, through n.
+func respond(t *testing.T, n *httpnegotiation.Negotiator, accept string, v any) (*httptest.ResponseRecorder, error) {
 	t.Helper()
 
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	r = r.WithContext(httpnegotiation.NewContext(r.Context(), newNegotiator(t)))
+	r = r.WithContext(httpnegotiation.NewContext(r.Context(), n))
 
 	if accept != "" {
 		r.Header.Set("Accept", accept)
@@ -68,20 +88,26 @@ func respond(t *testing.T, accept string, v any) (*httptest.ResponseRecorder, er
 	return rec, httpnegotiation.Respond(exchange{r: r, w: rec}, http.StatusOK, v)
 }
 
+func TestProtobufDeclares(t *testing.T) {
+	c := protobuf.Codec{}
+
+	assert.Equal(t, "application/x-protobuf", c.ContentType())
+	assert.Equal(t, 10, c.Order())
+	assert.True(t, c.CanDecode(&wrapperspb.StringValue{}))
+	assert.True(t, c.CanEncode(&wrapperspb.StringValue{}))
+	assert.False(t, c.CanDecode(&struct{}{}))
+	assert.False(t, c.CanEncode(struct{}{}))
+}
+
 func TestProtobufBindEachClaimedType(t *testing.T) {
 	for _, contentType := range []string{"application/x-protobuf", "application/protobuf", "application/vnd.google.protobuf"} {
 		t.Run(contentType, func(t *testing.T) {
-			r := httptest.NewRequestWithContext(
-				t.Context(),
-				http.MethodPost,
-				"/",
-				bytes.NewReader(encode(t, wrapperspb.String("a"))),
-			)
-			r.Header.Set("Content-Type", contentType)
-
 			var got wrapperspb.StringValue
 
-			claimed, err := newNegotiator(t).Bind(r, &got)
+			claimed, err := newNegotiator(t, all()...).Bind(
+				newRequest(t, contentType, encode(t, wrapperspb.String("a"))),
+				&got,
+			)
 
 			require.NoError(t, err)
 			assert.True(t, claimed)
@@ -99,41 +125,39 @@ func TestProtobufMergesIntoSetFields(t *testing.T) {
 }
 
 func TestProtobufBindPlainStruct(t *testing.T) {
-	r := httptest.NewRequestWithContext(
-		t.Context(),
-		http.MethodPost,
-		"/",
-		bytes.NewReader(encode(t, wrapperspb.String("a"))),
-	)
-	r.Header.Set("Content-Type", "application/x-protobuf")
-
 	var got struct {
 		Value string
 	}
 
-	_, err := newNegotiator(t).Bind(r, &got)
+	_, err := newNegotiator(t, all()...).Bind(
+		newRequest(t, "application/x-protobuf", encode(t, wrapperspb.String("a"))),
+		&got,
+	)
 
 	require.ErrorIs(t, err, httpnegotiation.ErrUnsupportedMediaType)
+
+	e, ok := err.(*httpnegotiation.Error) //nolint:errorlint // Bind returns the *Error itself.
+
+	require.True(t, ok)
+	assert.Equal(t, []string{"application/json"}, e.Types)
 }
 
 func TestProtobufMalformedBody(t *testing.T) {
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader([]byte{0xff}))
-	r.Header.Set("Content-Type", "application/x-protobuf")
-
-	_, err := newNegotiator(t).Bind(r, &wrapperspb.StringValue{})
+	_, err := newNegotiator(t, all()...).Bind(
+		newRequest(t, "application/x-protobuf", []byte{0xff}),
+		&wrapperspb.StringValue{},
+	)
 
 	require.ErrorIs(t, err, httpnegotiation.ErrMalformedBody)
 }
 
-func TestProtobufSupports(t *testing.T) {
-	assert.True(t, protobuf.Codec{}.Supports(&wrapperspb.StringValue{}))
-	assert.False(t, protobuf.Codec{}.Supports(struct{}{}))
-	assert.False(t, protobuf.Codec{}.Supports(wrapperspb.StringValue{}))
-}
-
 func TestProtobufNotMessage(t *testing.T) {
-	require.ErrorIs(t, protobuf.Codec{}.Decode(bytes.NewReader(nil), &struct{}{}), protobuf.ErrNotMessage)
-	require.ErrorIs(t, protobuf.Codec{}.Encode(&bytes.Buffer{}, struct{}{}), protobuf.ErrNotMessage)
+	for name, c := range map[string]httpnegotiation.Codec{"binary": protobuf.Codec{}, "JSON": protobuf.JSONCodec{}} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, c.Decode(bytes.NewReader(nil), &struct{}{}), protobuf.ErrNotMessage)
+			require.ErrorIs(t, c.Encode(&bytes.Buffer{}, struct{}{}), protobuf.ErrNotMessage)
+		})
+	}
 }
 
 func TestProtobufRespond(t *testing.T) {
@@ -144,7 +168,7 @@ func TestProtobufRespond(t *testing.T) {
 		"preferred by q": "application/json;q=0.5, application/x-protobuf",
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec, err := respond(t, accept, wrapperspb.String("a"))
+			rec, err := respond(t, newNegotiator(t, all()...), accept, wrapperspb.String("a"))
 
 			require.NoError(t, err)
 			assert.Equal(t, "application/x-protobuf", rec.Header().Get("Content-Type"))
@@ -157,21 +181,108 @@ func TestProtobufRespond(t *testing.T) {
 	}
 }
 
-func TestProtobufRespondJSONByDefault(t *testing.T) {
+func TestProtobufNotListed(t *testing.T) {
+	n := newNegotiator(t, httpnegotiation.JSON{}, httpnegotiation.Text{})
+
+	_, err := respond(t, n, "application/x-protobuf", wrapperspb.String("a"))
+
+	require.ErrorIs(t, err, httpnegotiation.ErrNotAcceptable)
+
+	r := newRequest(t, "application/x-protobuf", encode(t, wrapperspb.String("a")))
+
+	assert.False(t, n.Claims(r))
+}
+
+func TestOpenAccept(t *testing.T) {
+	n := newNegotiator(t, all()...)
+
 	for _, accept := range []string{"", "*/*", "text/html,application/xhtml+xml,*/*;q=0.8"} {
-		t.Run(accept, func(t *testing.T) {
-			rec, err := respond(t, accept, wrapperspb.String("a"))
+		t.Run("message/"+accept, func(t *testing.T) {
+			rec, err := respond(t, n, accept, wrapperspb.String("a"))
 
 			require.NoError(t, err)
-			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+			assert.Equal(t, "application/x-protobuf", rec.Header().Get("Content-Type"))
+		})
+
+		t.Run("plain struct/"+accept, func(t *testing.T) {
+			rec, err := respond(t, n, accept, map[string]string{"name": "a"})
+
+			require.NoError(t, err)
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+			assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
 		})
 	}
 }
 
-func TestProtobufRespondPlainStructGetsJSON(t *testing.T) {
-	rec, err := respond(t, "application/x-protobuf, application/json;q=0.9", map[string]string{"name": "a"})
+func TestOpenAcceptClientListingOrder(t *testing.T) {
+	rec, err := respond(t, newNegotiator(t, all()...), "application/json, application/x-protobuf", field())
 
 	require.NoError(t, err)
-	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-	assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
+	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.JSONEq(t, fieldJSON, rec.Body.String())
+}
+
+func TestPlainStructBesideProtojson(t *testing.T) {
+	n := newNegotiator(t, all()...)
+
+	for _, accept := range []string{"application/json", "application/x-protobuf, application/json;q=0.9"} {
+		t.Run(accept, func(t *testing.T) {
+			rec, err := respond(t, n, accept, map[string]string{"name": "a"})
+
+			require.NoError(t, err)
+			assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+			assert.JSONEq(t, `{"name":"a"}`, rec.Body.String())
+		})
+	}
+}
+
+func TestChainEndToEnd(t *testing.T) {
+	n := newNegotiator(t, all()...)
+
+	t.Run("protojson declines a plain struct", func(t *testing.T) {
+		var got struct {
+			Name string `json:"name"`
+		}
+
+		claimed, err := n.Bind(newRequest(t, "application/json", []byte(`{"name":"a"}`)), &got)
+
+		require.NoError(t, err)
+		assert.True(t, claimed)
+		assert.Equal(t, "a", got.Name)
+	})
+
+	t.Run("protojson takes a plain message", func(t *testing.T) {
+		got := field()
+		got.Reset()
+
+		claimed, err := n.Bind(
+			newRequest(t, "application/json; charset=utf-8", []byte(`{"typeUrl":"t1"}`)),
+			got,
+		)
+
+		require.NoError(t, err)
+		assert.True(t, claimed)
+		assert.Equal(t, "t1", got.GetTypeUrl())
+	})
+
+	t.Run("a message with its own methods", func(t *testing.T) {
+		got := &selfJSON{Field: field()}
+		got.Reset()
+
+		_, err := n.Bind(newRequest(t, "application/json", []byte(`{"own":"t1"}`)), got)
+
+		require.NoError(t, err)
+		assert.Equal(t, "t1", got.GetName())
+	})
+}
+
+func TestTextStillBindsBesideProtobuf(t *testing.T) {
+	var got struct {
+		CSV string `body:""`
+	}
+
+	_, err := newNegotiator(t, all()...).Bind(newRequest(t, "text/csv", []byte("a,b")), &got)
+
+	require.NoError(t, err)
+	assert.Equal(t, "a,b", got.CSV)
 }

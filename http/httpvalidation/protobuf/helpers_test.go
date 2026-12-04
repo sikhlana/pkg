@@ -45,3 +45,13 @@ func fields(t *testing.T, m *CreateOrderRequest) []httpvalidation.FieldError {
 
 	return verr.Fields
 }
+
+// failure returns the entries of err, which must be an *httpvalidation.Error.
+func failure(t *testing.T, err error) []httpvalidation.FieldError {
+	t.Helper()
+
+	verr, ok := errors.AsType[*httpvalidation.Error](err)
+	require.True(t, ok, "want *httpvalidation.Error, got %v", err)
+
+	return verr.Fields
+}

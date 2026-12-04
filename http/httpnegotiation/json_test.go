@@ -10,7 +10,7 @@ import (
 	"github.com/sikhlana/pkg/http/httpnegotiation"
 )
 
-var _ httpnegotiation.Codec = httpnegotiation.JSON{}
+var _ httpnegotiation.OrderedCodec = httpnegotiation.JSON{}
 
 func TestJSONRoundTrip(t *testing.T) {
 	type order struct {
@@ -27,8 +27,16 @@ func TestJSONRoundTrip(t *testing.T) {
 
 	require.NoError(t, httpnegotiation.JSON{}.Decode(&buf, &got))
 	assert.Equal(t, order{ID: 7, Name: "a"}, got)
-	assert.Equal(t, []string{"application/json"}, httpnegotiation.JSON{}.MediaTypes())
-	assert.True(t, httpnegotiation.JSON{}.Supports(got))
+}
+
+func TestJSONDeclares(t *testing.T) {
+	c := httpnegotiation.JSON{}
+
+	assert.Equal(t, []string{"application/json"}, c.MediaTypes())
+	assert.Equal(t, "application/json; charset=utf-8", c.ContentType())
+	assert.Equal(t, 100, c.Order())
+	assert.True(t, c.CanDecode(&struct{}{}))
+	assert.True(t, c.CanEncode(map[string]int{}))
 }
 
 func TestJSONMarshalerMethods(t *testing.T) {

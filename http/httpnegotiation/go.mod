@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/elnormous/contenttype v1.0.4
+	github.com/sikhlana/pkg/http/httpproblem v0.1.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.12

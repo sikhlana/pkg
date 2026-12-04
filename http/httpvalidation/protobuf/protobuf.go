@@ -18,7 +18,7 @@ import (
 	"github.com/sikhlana/pkg/http/httpvalidation"
 )
 
-// Validator checks proto messages against their protovalidate constraints and passes any other value. It's safe for
+// Validator checks proto messages against their protovalidate constraints, and supports nothing else. It's safe for
 // concurrent use.
 type Validator struct {
 	validator protovalidate.Validator
@@ -33,6 +33,13 @@ func NewValidator() (*Validator, error) {
 	}
 
 	return &Validator{validator: v}, nil
+}
+
+// Supports reports whether v is a proto.Message.
+func (v *Validator) Supports(value any) bool {
+	_, ok := value.(proto.Message)
+
+	return ok
 }
 
 // Validate checks v when it's a proto.Message, and returns an *httpvalidation.Error with an entry per violation, or

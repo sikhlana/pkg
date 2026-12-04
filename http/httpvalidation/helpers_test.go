@@ -66,8 +66,12 @@ func writeProblem(t *testing.T, err error) (*httptest.ResponseRecorder, problem)
 	return rec, p
 }
 
-// funcValidator is a Validator calling its function.
+// funcValidator is a Validator supporting every value and calling its function.
 type funcValidator func(ctx context.Context, v any) error
+
+func (funcValidator) Supports(any) bool {
+	return true
+}
 
 func (f funcValidator) Validate(ctx context.Context, v any) error {
 	return f(ctx, v)
@@ -76,13 +80,43 @@ func (f funcValidator) Validate(ctx context.Context, v any) error {
 // ptrValidator is a Validator with a pointer receiver, so a nil *ptrValidator is a nil pointer behind the interface.
 type ptrValidator struct{}
 
+func (*ptrValidator) Supports(any) bool {
+	return true
+}
+
 func (*ptrValidator) Validate(context.Context, any) error {
 	return nil
 }
 
-// failing returns a Validator failing every value with an entry for rule.
-func failing(rule string) httpvalidation.Validator {
+// failing returns a Validator failing every value with an entry for each field, named field and failing rule, or one
+// without a field when none is given.
+func failing(rule string, fields ...string) httpvalidation.Validator {
 	return funcValidator(func(context.Context, any) error {
-		return &httpvalidation.Error{Fields: []httpvalidation.FieldError{{In: "body", Rule: rule}}}
+		if len(fields) == 0 {
+			return &httpvalidation.Error{Fields: []httpvalidation.FieldError{{In: "body", Rule: rule}}}
+		}
+
+		entries := make([]httpvalidation.FieldError, 0, len(fields))
+
+		for _, f := range fields {
+			entries = append(entries, httpvalidation.FieldError{Field: f, In: "body", Rule: rule})
+		}
+
+		return &httpvalidation.Error{Fields: entries}
 	})
+}
+
+// declining is a Validator supporting nothing, recording whether it was asked to validate.
+type declining struct {
+	called *bool
+}
+
+func (declining) Supports(any) bool {
+	return false
+}
+
+func (d declining) Validate(context.Context, any) error {
+	*d.called = true
+
+	return nil
 }

@@ -1,22 +1,23 @@
 package httpvalidation
 
-import "context"
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+)
 
-// Set runs the built-in struct validator, then each plugged-in validator in the order given, and returns the first
-// failure without running the validators after it. It's safe for concurrent use.
+// Set runs every validator that supports a value and merges their failures into one, so the result never depends on
+// the order the validators were given in. It's safe for concurrent use.
 type Set struct {
 	validators []Validator
 }
 
-// NewSet returns a Set whose struct validator runs the given rules, followed by validators, leaving out a nil
-// validator or a nil pointer behind one. It fails as NewStructValidator does.
-func NewSet(rules []Rule, validators ...Validator) (*Set, error) {
-	sv, err := NewStructValidator(rules...)
-	if err != nil {
-		return nil, err
-	}
-
-	s := &Set{validators: []Validator{sv}}
+// NewSet returns a Set of validators, leaving out a nil validator or a nil pointer behind one. A Set without
+// validators passes every value; list the StructValidator to check validate tags.
+func NewSet(validators ...Validator) *Set {
+	s := &Set{}
 
 	for _, v := range validators {
 		if !isNil(v) {
@@ -24,17 +25,52 @@ func NewSet(rules []Rule, validators ...Validator) (*Set, error) {
 		}
 	}
 
-	return s, nil
+	return s
 }
 
-// Validate runs each validator over v in turn, handing it ctx, and returns the first error, an *Error or a
-// validator's own fault as it was returned.
+// Supports reports true: a Set takes any value and runs the validators that support it.
+func (s *Set) Supports(any) bool {
+	return true
+}
+
+// Validate runs every validator that supports v, handing it ctx. A validator's own fault, any error that isn't an
+// *Error, is returned as it was, even beside another's failure. Otherwise the failures' entries merge into one *Error,
+// sorted by field path, entries without a field first, then by rule, in, param and message.
 func (s *Set) Validate(ctx context.Context, v any) error {
+	var fields []FieldError
+
 	for _, validator := range s.validators {
-		if err := validator.Validate(ctx, v); err != nil {
+		if !validator.Supports(v) {
+			continue
+		}
+
+		err := validator.Validate(ctx, v)
+		if err == nil {
+			continue
+		}
+
+		verr, ok := errors.AsType[*Error](err)
+
+		if !ok {
 			return err
 		}
+
+		fields = append(fields, verr.Fields...)
 	}
 
-	return nil
+	if len(fields) == 0 {
+		return nil
+	}
+
+	slices.SortStableFunc(fields, func(a, b FieldError) int {
+		return cmp.Or(
+			strings.Compare(a.Field, b.Field),
+			strings.Compare(a.Rule, b.Rule),
+			strings.Compare(a.In, b.In),
+			strings.Compare(a.Param, b.Param),
+			strings.Compare(a.Message, b.Message),
+		)
+	})
+
+	return &Error{Fields: fields}
 }

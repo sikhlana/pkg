@@ -4,21 +4,25 @@ Request validation for an fx app's [http/httprouter](../httprouter/README.md) ro
 
 ## Configuration
 
-httpvalidation has no Config. Which rules and validators an app runs is developer wiring: plug a rule in with ProvideRule, and a validator with its Module, such as protobuf.Module, or ProvideValidator.
+httpvalidation has no Config. Which rules and validators an app runs is developer wiring: list Module for the struct validator, plug a rule in with ProvideRule, and a validator with its Module, such as protobuf.Module, or ProvideValidator.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Validator | Validates the values it owns and passes the rest: Validate(ctx, v) error. Returns an Error for a value the client got wrong, and any other error for a fault of its own, which renders as a 500. |
+| Validator | Validates the values it supports: Supports(v) bool and Validate(ctx, v) error. Returns an Error for a value the client got wrong, and any other error for a fault of its own, which renders as a 500. |
+| Validator.Supports | Reports whether the validator checks a value. A Set runs Validate only on values it supports. |
 | Validator.Validate | Validates a value, handing the context to the rules it runs. |
 | ValidatorGroup | The fx group tag validators plug in through: group:"httpvalidation:validator". httprouter collects it. |
 | ProvideValidator | Plugs the validator a constructor builds from the graph into ValidatorGroup. A constructor returning a nil Validator plugs in nothing. |
-| Set | Runs the built-in struct validator, then each plugged-in validator in order, and returns the first failure without running the rest. Safe for concurrent use. |
-| NewSet | Returns a Set whose struct validator runs the given rules, followed by the given validators, leaving out a nil validator or a nil pointer behind one. Fails as NewStructValidator does. |
-| Set.Validate | Runs each validator in turn and returns the first error, an Error or a validator's own fault as it was returned. |
+| Set | Runs every validator that supports a value and merges their failures, so the result never depends on the order the validators were given in. Safe for concurrent use. |
+| NewSet | Returns a Set of the given validators, leaving out a nil validator or a nil pointer behind one. A Set without the StructValidator checks no validate tags. |
+| Set.Supports | Reports true: a Set takes any value. |
+| Set.Validate | Runs every validator that supports the value. A validator's own fault is returned as it was, even beside another's failure; otherwise the failures merge into one Error, as Merging describes. |
+| Module | Plugs a StructValidator, built from the rules in RuleGroup, into ValidatorGroup. An app that doesn't list it checks no validate tags at all. |
 | StructValidator | Checks a struct's validate tags and the struct rules for its type, on go-playground/validator with required structs enabled. Passes a value that isn't a struct or a pointer to one, and a struct without validate tags. Safe for concurrent use. |
 | NewStructValidator | Returns a StructValidator running the given rules, leaving out a nil rule. Fails with ErrInvalidRule or ErrDuplicateRule, naming the tag or type. |
+| StructValidator.Supports | Reports whether a value is a struct, or a pointer to one, that carries a validate tag or has a struct rule, or reaches a type that does through exported or embedded fields, pointers, slices, arrays or maps. Computed once per type. |
 | StructValidator.Validate | Checks a value and returns an Error listing every failure, naming each field by its full path and binding tag. |
 | Rule | A custom check the struct validator runs: a field rule for a validate tag, or a struct rule for a type. Only FieldRule and StructRule make one. |
 | FieldRule | A rule running a go-playground validator.FuncCtx on every field tagged with a tag, with the validation's context. |
@@ -39,8 +43,9 @@ httpvalidation has no Config. Which rules and validators an app runs is develope
 | FieldError.Message | The validator's own description of the failure. Left out when the validator supplies none, as the struct validator never does. |
 | ErrDuplicateRule | Two field rules for one tag, or two struct rules for one type, a pointer counting as its element type. Carries the tag or type. |
 | ErrInvalidRule | A rule go-playground would refuse: an empty or reserved tag, a tag containing a character it reserves, a struct rule without a type, or a rule without a function. Carries the tag or type. |
-| protobuf.Validator | Checks proto messages against their protovalidate constraints and passes any other value. Safe for concurrent use. |
+| protobuf.Validator | Checks proto messages against their protovalidate constraints, and supports nothing else. Safe for concurrent use. |
 | protobuf.NewValidator | Returns a protobuf.Validator over one protovalidate validator, which compiles each message type's constraints once. |
+| protobuf.Validator.Supports | Reports whether the value is a proto.Message. |
 | protobuf.Validator.Validate | Checks a proto message and returns an Error with an entry per violation, naming fields by their proto3 JSON names. A constraint that can't be compiled or evaluated is returned as it is, rendering as a 500. |
 | protobuf.Module | Plugs protobuf.Validator into ValidatorGroup, for every router in the app. |
 
@@ -48,13 +53,21 @@ httpvalidation has no Config. Which rules and validators an app runs is develope
 
 ### Validating
 
-Handlers validate explicitly: binding never does. A Set runs the built-in struct validator first, then the plugged-in validators in order, and the first failure wins. Each validator passes values it doesn't own (the struct validator passes anything that isn't a struct, and the protobuf validator anything that isn't a proto message), so validators plugged in for the whole app never meet a value meant for another.
+Handlers validate explicitly: binding never does. A Set runs every validator that supports the value, and only those. The struct validator supports a struct that carries validate tags, or has a struct rule, itself or in a type it reaches; the protobuf validator supports proto messages. So a proto message skips go-playground unless a struct rule names its type, in which case both validators run. A value no validator supports passes.
 
 A failure is an Error, which httpproblem renders as a 422 problem. For POST /orders:
 
 ```json
-{"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"field":"sku","in":"body","rule":"sku"},{"field":"items[1].qty","in":"body","rule":"gte","param":"1"}]}
+{"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"field":"items[1].qty","in":"body","rule":"gte","param":"1"},{"field":"sku","in":"body","rule":"sku"}]}
 ```
+
+#### Merging
+
+When several validators fail one value, their entries merge into one Error, sorted by field path, entries without a field first, then by rule, so the failure is the same on every start of the app. A validator's own fault, such as a constraint protovalidate can't evaluate, wins over every failure and renders as a 500.
+
+### Protobuf apps
+
+A proto app lists protobuf.Module beside Module. Without it, a proto message's protovalidate constraints go unchecked, and nothing says so: the message passes.
 
 A body that can't be bound at all (malformed JSON, abc into an int) stays a 400, so clients can tell binding from validation by status alone.
 
@@ -92,10 +105,12 @@ sku := httpvalidation.FieldRule("sku", func(_ context.Context, fl validator.Fiel
 	return strings.HasPrefix(fl.Field().String(), "SKU-")
 })
 
-set, err := httpvalidation.NewSet([]httpvalidation.Rule{sku}, protobufValidator)
+structs, err := httpvalidation.NewStructValidator(sku)
 if err != nil {
 	return err
 }
+
+set := httpvalidation.NewSet(structs, protobufValidator)
 
 problems := httpproblem.NewWriter()
 
@@ -118,13 +133,14 @@ handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
 ### With fx
 
-httprouter collects the rule and validator groups from 0.6.0. Provide a rule once, beside it, and list protobuf.Module to validate proto messages, and every router validates with them, with no per-server wiring:
+httprouter collects the validator group. List Module first: without it, validate tags go unchecked, silently. Provide a rule once, beside it, and list protobuf.Module to validate proto messages, and every router validates with them, with no per-server wiring:
 
 ```go
 app := kernel.New(kernel.Options{
 	// ...
 	Shared: fx.Options(
 		httpserver.Module, httprouter.Module,
+		httpvalidation.Module,
 		httpvalidation.ProvideRule(func(skus *catalog.SKUs) httpvalidation.Rule {
 			return httpvalidation.FieldRule("sku", func(ctx context.Context, fl validator.FieldLevel) bool {
 				return skus.Exists(ctx, fl.Field().String())
@@ -153,7 +169,7 @@ func (h *OrdersHandler) create(c *echo.Context) error {
 }
 ```
 
-Two rules for one tag or type, or an invalid rule, fail startup with ErrDuplicateRule or ErrInvalidRule. Plug in a validator of your own with ProvideValidator; it should pass values it doesn't own:
+Two rules for one tag or type, or an invalid rule, fail startup with ErrDuplicateRule or ErrInvalidRule. Plug in a validator of your own with ProvideValidator; its Supports names the values it checks:
 
 ```go
 httpvalidation.ProvideValidator(func() httpvalidation.Validator { return OrderLimits{} })

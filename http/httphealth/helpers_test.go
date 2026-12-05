@@ -276,19 +276,6 @@ func background(t *testing.T, withHealth bool, opts ...fx.Option) (started, cont
 	return started{}, cancel, result
 }
 
-// closedAt returns a channel receiving the time s signals it's done.
-func closedAt(s *httpserver.Server) <-chan time.Time {
-	at := make(chan time.Time, 1)
-
-	go func() {
-		<-s.Done()
-
-		at <- time.Now()
-	}()
-
-	return at
-}
-
 // run runs an app of opts under kernelrun.
 func run(ctx context.Context, opts ...fx.Option) error {
 	return kernelrun.Run(ctx, kernelrun.Options{StopTimeout: 10 * time.Second}, opts...)

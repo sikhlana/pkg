@@ -8,6 +8,7 @@ use (
 	./http/httpclient
 	./http/httphealth
 	./http/httpnegotiation
+	./http/httppagination
 	./http/httpproblem
 	./http/httprestclient
 	./http/httprouter

@@ -4,7 +4,7 @@ Every list endpoint a service built on this library exposes needs pagination, an
 
 ## What Changes
 
-- New module `http/httppagination` (`go.saifmahmud.name/pkg/http/httppagination`), starting at 0.1.0, adapted from Laravel Go's `pagination` package. It doesn't import httprouter or Echo, so a store package can use its types without pulling the HTTP stack into its module graph.
+- New module `http/httppagination` (`go.saifmahmud.name/pkg/http/httppagination`), starting at 0.1.0, adapted from Laravel Go's `pagination` package. It requires neither httprouter nor Echo, so a store package can use its types without building the HTTP stack or pulling it into its module graph.
 - **Three modes**, each taking the rows the caller's own query returned:
   - offset with a total (the caller runs a count and a `LIMIT`/`OFFSET` query),
   - simple offset (the caller fetches one row more than a page to learn whether another follows, with no count),
@@ -32,7 +32,7 @@ None.
 
 - **`http/httppagination` (new module):** all of its exported API is new. Its exposure shapes are a singleton signer (`Module` provides it from `Config`, with a plain constructor beside it) and plain generic functions and value types for the query structs, paginators and cursors. It has a `Module` and a `Config` and no runner.
 - **Other modules:** none touched. httprouter apps use it through `c.Bind`, `c.Validate` and `httpnegotiation.Respond` as they stand; its errors render through `http/httpproblem`'s existing interfaces.
-- **New dependencies:** none outside the repo. In-repo, it requires `config/configvalue` (keys) and fx; `http/httprouter` is a test-only requirement for the end-to-end test. Signing uses the standard library's `crypto/hmac` and `crypto/sha256`; cursors encode with `encoding/json/v2`.
+- **New dependencies:** in-repo, it requires `config/configvalue` (keys) and fx. Its tests also require `http/httpproblem` and `github.com/go-playground/validator/v10` (already used by `httpvalidation`), which consumers' module graphs gain but never build. Signing uses the standard library's `crypto/hmac` and `crypto/sha256`; cursors encode with `encoding/json/v2`.
 - **Operators:** an app listing the Module must configure at least one signing key. Browser clients on another origin can only read the pagination headers once the operator lists them in httprouter's `cors.expose_headers`.
 - **Docs and repo files:** `http/httppagination/README.md`, `docs/pagination.md` (why metadata lives in headers and why cursors are signed), the root `README.md` Modules row and `go.work`.
 - **Release:** one pull request; merging publishes `http/httppagination/v0.1.0`.

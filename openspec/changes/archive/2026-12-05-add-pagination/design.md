@@ -8,7 +8,7 @@ httprouter already provides what the HTTP side needs: `c.Bind` binds query value
 
 **Goals:**
 - One pagination contract, in headers, shared by JSON and proto responses.
-- Types a store package can use without the HTTP stack in its module graph.
+- Types a store package can use without building the HTTP stack.
 - Cursors a client can't forge or move between listings.
 
 **Non-Goals:**
@@ -21,9 +21,9 @@ httprouter already provides what the HTTP side needs: `c.Bind` binds query value
 
 ### 1. A standalone module beside httprouter
 
-`http/httppagination`, package `httppagination`, fx.Module name `httppagination`, starting at 0.1.0. It reads requests through plain `query` struct tags, which Echo's binder honours, and writes metadata to an `http.Header`, so it imports neither httprouter nor Echo. Its requirements are `config/configvalue` and fx; a store package importing it gains nothing of the HTTP stack, in builds or in its module graph.
+`http/httppagination`, package `httppagination`, fx.Module name `httppagination`, starting at 0.1.0. It reads requests through plain `query` struct tags, which Echo's binder honours, and writes metadata to an `http.Header`, so it imports neither httprouter nor Echo. Its non-test requirements are `config/configvalue` and fx; a store package importing it builds nothing of the HTTP stack.
 
-`http/httprouter`, with what its tests import (Echo, httpvalidation, testify), is a test-only requirement, for the end-to-end test that binds, validates and renders through a real router. Go's pruned module graphs don't load a dependency's own requirements for a consumer that imports none of its packages, so consumers get httprouter's go.mod and nothing below it.
+Test-only requirements still reach consumers' module graphs: a dependency's go.mod requirements are all loaded, whether or not the consumer imports the packages that need them, and only their own requirements below them are pruned. So the tests don't use httprouter, which would put Echo, OpenTelemetry and the rest of httprouter's tree into every consumer's graph. They check the validate tags with go-playground/validator directly, render failures through `http/httpproblem` (whose own requirements are fx and testify), and run the end-to-end test over plain `net/http` and `httptest`. go-playground/validator and testify are the test-only requirements consumers see; neither is built for them.
 
 Alternative: a subpackage of httprouter (`http/httprouter/pagination`). Rejected: it uses nothing from httprouter, and importing any package of the httprouter module puts all of httprouter's requirements (Echo, OpenTelemetry, viper, tlsconfig) into the consumer's module graph and go.sum, against small dependency trees.
 
@@ -84,7 +84,7 @@ Alternatives: Laravel's unsigned cursor (relies on reflection to reject bad valu
 
 Key bytes are used exactly as given: a literal's text, or a file's whole contents, trailing newline included, with no base64 decoding. The README's Configuration row says so, so replicas configured differently (a literal on one, a file on another) don't disagree.
 
-Rotation takes two steps, because each replica re-reads its files only after the reload interval (`configvalue.DefaultInterval`, 30 seconds) on top of the platform's secret sync delay: add the new key second, wait for both, then move it first. A one-step swap would have replicas that haven't reloaded reject cursors signed by those that have. Removing a leaked key at once accepts brief 400s instead. The README and `docs/pagination.md` describe both.
+The keys list is read once, when the signer is built, so adding, moving or removing an entry takes a rolling restart; only a key file's contents are re-read in place, after the reload interval (`configvalue.DefaultInterval`, 30 seconds) on top of the platform's secret sync delay. Rotation takes three steps, each finished on every replica (a completed rolling restart, or a passed reload interval for a file rotated within its slot) before the next starts: add the new key second, move it first, then remove the old one. A one-step swap would have replicas still on the old keys reject cursors signed by those on the new. Removing a leaked key at once accepts brief 400s instead. The README and `docs/pagination.md` describe both.
 
 `Module` provides the signer from `New(Params{Config, Logger})`, a singleton; `New` also works without fx. The reloader re-reads files lazily on `Get`, so the signer needs no lifecycle hooks and has no runner. `configvalue` is required at its published v0.2.0.
 
@@ -101,6 +101,25 @@ Alternative: the app opens the keys and passes bytes. Rejected: the constitution
 
 ## Migration Plan
 
-Additive: a new module, and no existing module changes. It requires published versions of `config/configvalue` (v0.2.0) and, for tests, `http/httprouter` (v0.9.0), so it releases alone in one pull request; merging publishes `http/httppagination/v0.1.0`.
+Additive: a new module, and no existing module changes. It requires published versions of `config/configvalue` (v0.2.0) and, for tests, `http/httpproblem` (v0.2.0), so it releases alone in one pull request; merging publishes `http/httppagination/v0.1.0`.
 
 At archive, roll the durable rationale (headers over a body envelope and the proto exception; signed, scope-bound, unencrypted cursors) into `docs/pagination.md` if it has drifted from what the change wrote there.
+
+## Review fixes
+
+Round 1 (2026-12-05), from the implementation review:
+
+1. The package didn't build on 32-bit targets: the page ceiling, an untyped 4294967295, overflowed int. The ceiling is now `min(math.MaxUint32, math.MaxInt)`, the tests use the same constant expression, and `GOOS=linux GOARCH=arm go vet ./...` joins the verification.
+2. Decision 1 claimed pruned module graphs drop a test-only requirement's requirements; they don't, so httprouter's test-only requirement put Echo, httprouter and OpenTelemetry into every consumer's `go mod graph`. Saif decided to drop the router-backed tests: go.mod no longer requires Echo, httprouter, httpvalidation or configvalidator. Validate tags and the Config's keys rule are tested with go-playground/validator directly, the cap failure and `ErrInvalidCursor` through httpproblem's interfaces and its Writer, and the end-to-end test runs over plain `net/http`, parsing the query into the structs by hand. Decision 1, the package doc and the README now claim only that consumers don't build the HTTP stack. A fresh consumer's `go mod graph` lists no Echo, httprouter or OpenTelemetry.
+3. `WriteHeaders` replaced a Link header the handler had already set (deprecation, preload). It now adds the pagination relations as a further Link value, beside the existing ones.
+4. `DecodeCursor` split the tag off by the minimum key size, equal to the tag length only by coincidence. The cursor format now has its own `tagSize`, `sha256.Size`, for the length check and the split.
+
+proposal.md's What Changes and Impact were corrected by the reviewing session to match: no httprouter requirement, and httpproblem and go-playground/validator as test-only requirements that reach consumers' module graphs.
+
+Round 2 (2026-12-05), nits:
+
+1. Rotation: the keys list is read once, when the signer is built, and only key file contents are re-read, so editing the list takes a rolling restart per step, not a reload interval. The README, `docs/pagination.md` and Decision 7 now describe both ways (rotating a file within its slot, editing the list) and the three steps.
+2. Tasks 2.2, 4.1, 4.3 and 5.2 still named the router- and configvalidator-backed checks round 1 replaced; they're reworded to what's verified now: go-playground/validator directly, rendering through httpproblem's Writer, and the `net/http` end-to-end test.
+3. `DecodeCursor` checked the direction after verifying the tag, which can't fail: only `EncodeCursor` produces a valid tag, and it writes next or prev. The check is gone; Backward is the direction being prev.
+4. `Page.Offset`'s doc comment is wrapped at 120 columns.
+

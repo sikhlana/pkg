@@ -2,3 +2,6 @@
 
 *.go diff=golang
 go.sum linguist-generated=true
+*.binpb binary
+http/httpvalidation/protobuf/messages_test.go linguist-generated=true
+proto/protoschema/messages_test.go linguist-generated=true

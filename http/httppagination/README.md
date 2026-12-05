@@ -41,7 +41,6 @@ keys = ["file:///run/secrets/pagination-key"]
 | Paginator | One offset page out of a known total. |
 | NewPaginator | Returns the Paginator for a Page from its rows and the total count. |
 | Paginator.Items | The page's items, an empty slice rather than nil. |
-| Paginator.Map | Returns a Paginator with each item transformed and the same position. |
 | Paginator.CurrentPage | The page's number. |
 | Paginator.PerPage | The page size. |
 | Paginator.Total | The matching rows across every page. |
@@ -52,7 +51,6 @@ keys = ["file:///run/secrets/pagination-key"]
 | SimplePaginator | One offset page without a total. |
 | NewSimplePaginator | Returns the SimplePaginator for a Page from up to Page.FetchSize rows: a next page exactly when the extra row is there, which it drops. |
 | SimplePaginator.Items | The page's items, without the extra row, an empty slice rather than nil. |
-| SimplePaginator.Map | Returns a SimplePaginator with each item transformed and the same position. |
 | SimplePaginator.CurrentPage | The page's number. |
 | SimplePaginator.PerPage | The page size. |
 | SimplePaginator.PrevPage | The page before and true, or false on the first page. |
@@ -70,7 +68,6 @@ keys = ["file:///run/secrets/pagination-key"]
 | CursorPaginator | One keyset page with its neighbours' signed cursors. |
 | NewCursorPaginator | Returns the CursorPaginator for a CursorPage from up to CursorPage.FetchSize rows, as the query returned them, and a function returning a row's key. Drops the extra row, puts a backward page's rows in forward order, and signs the neighbours' cursors. Fails only for a key JSON can't encode. |
 | CursorPaginator.Items | The page's items in forward sort order, an empty slice rather than nil. |
-| CursorPaginator.Map | Returns a CursorPaginator with each item transformed and the same cursors. |
 | CursorPaginator.PerPage | The page size. |
 | CursorPaginator.NextCursor | The next page's cursor and true, or false when no page follows. |
 | CursorPaginator.PrevCursor | The previous page's cursor and true, or false on the first page. |
@@ -333,8 +330,13 @@ func (h *OrdersHandler) list(c *echo.Context) error {
 		return err
 	}
 
+	items := make([]OrderResponse, len(p.Items()))
+	for i, o := range p.Items() {
+		items[i] = toOrderResponse(o)
+	}
+
 	p.WriteHeaders(c.Response().Header(), c.Request().URL)
 
-	return httpnegotiation.Respond(c, http.StatusOK, p.Map(toOrderResponse).Items())
+	return httpnegotiation.Respond(c, http.StatusOK, items)
 }
 ```

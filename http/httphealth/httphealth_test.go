@@ -35,9 +35,6 @@ func TestRunHealthServerStopsLast(t *testing.T) {
 		return status == http.StatusOK
 	}, 5*time.Second, 10*time.Millisecond, "ready once api serves")
 
-	apiDone := closedAt(s.API)
-	healthDone := closedAt(s.Health)
-
 	cancel()
 	time.Sleep(delay / 2)
 
@@ -51,8 +48,13 @@ func TestRunHealthServerStopsLast(t *testing.T) {
 
 	require.NoError(t, waitFor(t, result))
 
-	apiAt, healthAt := waitFor(t, apiDone), waitFor(t, healthDone)
-	assert.False(t, healthAt.Before(apiAt), "the health server was done only after api")
+	waitFor(t, s.Health.Done())
+
+	select {
+	case <-s.API.Done():
+	default:
+		assert.Fail(t, "the health server was done before api")
+	}
 
 	_, _, err = fetch(t.Context(), s.Health.Addr(), "/healthz")
 	assert.Error(t, err, "the health server drained once api was done")

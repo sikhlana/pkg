@@ -13,10 +13,13 @@ A personal library of reusable Go modules, wired through [Uber fx](https://uber-
 | openspec/specs/<module>/spec.md | The behavioural guarantees a module makes to consumers                                                                              |
 | docs/<topic>.md                 | Why a cross-module pattern or trade-off is shaped the way it is                                                                     |
 | tools/release/README.md         | The release CI tool: what plan, check and publish enforce on pull requests and main, and the weekly vulncheck scan and its issue    |
+| skills/<name>/SKILL.md          | An agent skill, with every file it has an agent write inlined; not a module, never released                                         |
 
 ## Making a change
 
 Changes go through OpenSpec: `/opsx:propose`, then `/opsx:apply`, `/opsx:verify` and `/opsx:archive`. Use `/opsx:explore` to think something through first. Lint config, workflow plumbing and doc tweaks that change no behaviour a spec describes skip OpenSpec and go straight to a pull request. OpenSpec injects the constitution into every artifact, and its `rules` block says what each proposal, design, task list and spec must contain.
+
+A skill's scaffold is verified by running it, not by reading it: scaffold each variant and layout it offers into `.scratch/` from its `SKILL.md` alone, run the scaffold's own gates, and fix the `SKILL.md` and repeat until a run from the final text passes.
 
 ## Build and test
 

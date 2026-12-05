@@ -66,6 +66,24 @@ context: |
     go.mod, sits outside go.work and runs with GOWORK=off; it has no
     VERSION and is never released. The code and test standards apply
     to it; the module layout, README and spec rules don't.
+  - skills/ holds agent skills, one directory each, named for the
+    skill, with its SKILL.md. A skill isn't a module: no go.mod, no
+    VERSION, never released, so the module layout, README, VERSION
+    and spec-per-module rules don't apply to it.
+  - Every file a skill has an agent write is inlined in its SKILL.md,
+    since agents skip referenced files and an installed skill's path
+    differs per agent.
+  - A skill's Go templates are application code for the projects it
+    scaffolds, so the library-only rules don't bind them: they use
+    internal/. The rest of the code and test standards do: one fx.In
+    Params struct per named, provided constructor, errors, logging,
+    godoc, empty lines, testify, gomock and t.Context().
+  - A skill's templates pin mockgen with a go.mod tool directive and
+    run it as go tool mockgen, so a scaffold carries its own version;
+    the rule that mockgen comes from PATH is for this repo's modules.
+  - Inline adapter functions passed to fx.Provide or
+    httphealth.ProvideCheck in a skill's templates are exempt from the
+    Params rule, as they are in the modules' READMEs.
 
   Commits and pull requests:
   - Commit messages and pull request titles follow Conventional
@@ -76,9 +94,9 @@ context: |
   - Types: feat, fix, perf, refactor, test, docs, build (go.mod and
     dependencies), ci (workflows and tools/release), chore, revert.
   - The scope is the package name of the one module a change touches
-    (cli, httpserver), the directory of the one tool (tools/release), or
-    openspec for a spec-only change. Leave it out when a change spans
-    several.
+    (cli, httpserver), the directory of the one tool (tools/release) or
+    skill (skills/create-go-project), or openspec for a spec-only
+    change. Leave it out when a change spans several.
   - ! marks a breaking change to a module's exported API at any
     version, even before 1.0, where it takes only a minor bump.
   - The description is lowercase and imperative, with no trailing

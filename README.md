@@ -35,6 +35,18 @@ Import only what you need:
 go get go.saifmahmud.name/pkg/<module>@latest
 ```
 
+## Skills
+
+Agent skills that build on these modules, installable with the [skills CLI](https://github.com/vercel-labs/skills) for Claude Code and the other agents it supports. [docs/skills.md](./docs/skills.md) says why they're shaped the way they are.
+
+| Skill | Description |
+|-------|-------------|
+| [create-go-project](./skills/create-go-project/SKILL.md) | Scaffolds a Go service or CLI on these modules: the fx graph, operator config, httprouter servers, httphealth probes with a drain delay, tests, lint, make targets, Dockerfile and CI |
+
+```bash
+npx skills add sikhlana/pkg --skill create-go-project
+```
+
 ## How a module is shaped
 
 fx is the integration layer, not a requirement. Every module works both ways:

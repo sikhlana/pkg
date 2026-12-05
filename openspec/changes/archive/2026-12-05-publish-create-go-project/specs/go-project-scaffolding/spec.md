@@ -1,0 +1,95 @@
+# Spec Delta
+
+## Purpose
+
+An agent skill, published from this repository, that scaffolds a Go service or command-line tool on its modules: installable by anyone, needing nothing outside itself, and producing a project that builds and passes its own gates on the modules' current releases.
+
+## ADDED Requirements
+
+### Requirement: Installable from the repository
+
+The skill SHALL be installable from this repository by name with the skills CLI, for any agent that CLI supports, and SHALL be discoverable without extra configuration.
+
+#### Scenario: Installing by name
+- **WHEN** a user runs `npx skills add sikhlana/pkg --skill create-go-project`
+- **THEN** the skill is installed for the agents they choose, and their agent offers it when they ask to scaffold a Go service or CLI
+
+#### Scenario: Listing the repository's skills
+- **WHEN** a user runs `npx skills add sikhlana/pkg --list`
+- **THEN** create-go-project is listed with its description
+
+### Requirement: Self-contained
+
+Every file the skill tells an agent to write SHALL come from the skill's own text. The skill SHALL NOT refer to paths, scripts or rule files on the author's machine, and SHALL NOT name modules or services that aren't public. It SHALL state its prerequisites, and scaffolding and verifying SHALL reach only public sources over the network: the Go module proxy, this repository's public tags and Go version, the tool releases mise installs, and the vulnerability database.
+
+#### Scenario: A machine without the author's files
+- **WHEN** an agent follows the skill on a machine that has only mise, git, curl and make, with Go and the linters installed through mise as the skill says
+- **THEN** it writes every file of the scaffold and runs its gates without reading any private or machine-local source
+
+#### Scenario: No private references
+- **WHEN** the skill's text is searched for machine-local paths or non-public module paths
+- **THEN** none are found
+
+### Requirement: Inputs are gathered before anything is written
+
+The skill SHALL have the agent ask for the project's name, module path, variant and layout, with a recommended default for each, before writing any file, and SHALL NOT have it fill a missing answer with a guess.
+
+#### Scenario: Missing answers
+- **WHEN** a user asks for a new service without giving its module path
+- **THEN** the agent asks for it, proposing a default, and writes nothing until it's answered
+
+### Requirement: Two variants, two layouts
+
+The skill SHALL scaffold either an HTTP service or a command-line tool, each either as its own repository or as a unit inside an existing monorepo. A command-line tool SHALL have no servers and no health probes. A monorepo unit SHALL reuse the repository's existing root tooling rather than adding copies.
+
+#### Scenario: A command-line tool
+- **WHEN** a user scaffolds a command-line tool
+- **THEN** the project has a runnable command, no HTTP servers and no health endpoints
+
+#### Scenario: A unit in a monorepo
+- **WHEN** a user scaffolds a service inside a monorepo that already has root lint, make and CI configuration
+- **THEN** the unit gets its own module and Makefile, and no second copy of the root configuration
+
+### Requirement: Current module releases
+
+The scaffold SHALL pin the newest released version of every module of this repository it uses, resolved when it's scaffolded, and SHALL declare the Go version this repository declares.
+
+#### Scenario: A module released since the skill was written
+- **WHEN** a module the scaffold uses has a release newer than the one the skill was verified with
+- **THEN** the scaffold pins the newer release
+
+### Requirement: The scaffold passes its own gates
+
+A freshly scaffolded project SHALL fetch, generate its mocks, pass its linter with no findings, build, pass its tests and its vulnerability scan, and leave no change behind when its dependencies are tidied, using only the commands the scaffold itself provides.
+
+#### Scenario: Gates on a fresh scaffold
+- **WHEN** either variant is scaffolded and its fix, lint, build, test and vulnerability targets are run
+- **THEN** each succeeds, the tests are seen running, and tidying the dependencies leaves the tree unchanged
+
+### Requirement: API servers declare their routes
+
+A scaffolded HTTP service SHALL serve a public API and an internal API on separate listeners, each declaring every route it serves in one place, and SHALL answer errors, unknown paths included, as RFC 9457 problem details.
+
+#### Scenario: Default listeners
+- **WHEN** a scaffolded service runs `serve` with no config
+- **THEN** its public API answers on 8080 and its internal API on 8090
+
+#### Scenario: Unknown paths
+- **WHEN** a path no route serves is requested from the public API
+- **THEN** the response is a 404 with an `application/problem+json` body
+
+### Requirement: Probes follow the servers and the app's checks
+
+A scaffolded HTTP service SHALL answer liveness and readiness probes on a listener of their own, with readiness failing until its API servers serve and from the moment they start draining, and running at least one example check from the app's own code.
+
+#### Scenario: Probes while serving
+- **WHEN** the service is serving on its default ports and its example check passes, and `/healthz` and `/readyz` are requested on 9090
+- **THEN** both answer 200
+
+### Requirement: Shutdown drains after a delay
+
+Once told to stop, a scaffolded HTTP service SHALL keep accepting on its API listeners for a drain delay while readiness fails, then drain and exit cleanly.
+
+#### Scenario: Stopping
+- **WHEN** the running service is interrupted
+- **THEN** readiness fails while the API listeners still accept, and the process exits 0 once they have drained

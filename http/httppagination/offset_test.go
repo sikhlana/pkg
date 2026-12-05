@@ -1,7 +1,6 @@
 package httppagination_test
 
 import (
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,17 +78,6 @@ func TestPaginatorPastTheLast(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestPaginatorMap(t *testing.T) {
-	p := httppagination.NewPaginator([]int{1, 2}, 5, httppagination.Page{Number: 2, Size: 2})
-
-	mapped := p.Map(func(id int) string { return "post " + strconv.Itoa(id) })
-
-	assert.Equal(t, []string{"post 1", "post 2"}, mapped.Items())
-	assert.Equal(t, 2, mapped.CurrentPage())
-	assert.Equal(t, 3, mapped.LastPage())
-	assert.Equal(t, 5, mapped.Total())
-}
-
 func TestSimplePaginatorExtraRow(t *testing.T) {
 	p := httppagination.NewSimplePaginator(seq(1, 21), httppagination.Page{Number: 1, Size: 20})
 
@@ -140,16 +128,4 @@ func TestSimplePaginatorPastTheEnd(t *testing.T) {
 
 	_, ok = p.NextPage()
 	assert.False(t, ok)
-}
-
-func TestSimplePaginatorMap(t *testing.T) {
-	p := httppagination.NewSimplePaginator([]int{1, 2, 3}, httppagination.Page{Number: 2, Size: 2})
-
-	mapped := p.Map(strconv.Itoa)
-
-	assert.Equal(t, []string{"1", "2"}, mapped.Items())
-
-	next, ok := mapped.NextPage()
-	require.True(t, ok)
-	assert.Equal(t, 3, next)
 }

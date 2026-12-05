@@ -36,11 +36,6 @@ func (p *Paginator[T]) Items() []T {
 	return p.items
 }
 
-// Map returns a paginator with each item transformed by fn and the same position.
-func (p *Paginator[T]) Map[U any](fn func(T) U) *Paginator[U] {
-	return &Paginator[U]{items: mapItems(p.items, fn), total: p.total, page: p.page}
-}
-
 // CurrentPage returns the page's 1-based number.
 func (p *Paginator[T]) CurrentPage() int {
 	return p.page.Number
@@ -107,11 +102,6 @@ func (p *SimplePaginator[T]) Items() []T {
 	return p.items
 }
 
-// Map returns a paginator with each item transformed by fn and the same position.
-func (p *SimplePaginator[T]) Map[U any](fn func(T) U) *SimplePaginator[U] {
-	return &SimplePaginator[U]{items: mapItems(p.items, fn), hasMore: p.hasMore, page: p.page}
-}
-
 // CurrentPage returns the page's 1-based number.
 func (p *SimplePaginator[T]) CurrentPage() int {
 	return p.page.Number
@@ -153,15 +143,4 @@ func nonNil[T any](items []T) []T {
 	}
 
 	return items
-}
-
-// mapItems returns items with each transformed by fn.
-func mapItems[T, U any](items []T, fn func(T) U) []U {
-	mapped := make([]U, len(items))
-
-	for i, item := range items {
-		mapped[i] = fn(item)
-	}
-
-	return mapped
 }

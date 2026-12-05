@@ -54,13 +54,14 @@ A repeated field's schema SHALL be an array whose items are the element's schema
 - **THEN** the first is an array of strings and the second an object whose additional properties are integers with format `int32`
 
 ### Requirement: Well-known types take their protojson shape
-A field of a `google.protobuf` well-known type SHALL take protojson's shape for it, never the message's own fields:
+A field of a well-known type protojson encodes specially SHALL take protojson's shape for it, never the message's own fields:
 - `Timestamp` is a string with format `date-time`;
 - `Duration` and `FieldMask` are strings;
-- each wrapper type is its wrapped scalar's schema, as above;
+- each of the nine wrapper types is its wrapped scalar's schema, as above;
 - `ListValue` is an array;
 - `Value` is an unconstrained schema, since it holds any JSON value;
-- `Struct`, `Any`, `Empty` and any other well-known type are open objects.
+- `Struct` and `Any` are open objects;
+- `NullValue` is null.
 
 #### Scenario: Timestamp
 - **WHEN** a consumer builds the schema of a message with a `google.protobuf.Timestamp` field
@@ -73,6 +74,22 @@ A field of a `google.protobuf` well-known type SHALL take protojson's shape for 
 #### Scenario: Wrapper type
 - **WHEN** a consumer builds the schema of a message with a `google.protobuf.Int64Value` field
 - **THEN** the property is a string with format `int64`
+
+#### Scenario: NullValue is null
+- **WHEN** a consumer builds the schema of a message with a `google.protobuf.NullValue` field, singular or a oneof member, with or without the enum zero value omitted
+- **THEN** the property's schema has type `null`
+
+#### Scenario: Well-known type built as the root
+- **WHEN** a consumer builds the schema of a well-known type itself, such as `google.protobuf.Timestamp` or `google.protobuf.Struct`, with or without a reference prefix and with objects closed
+- **THEN** it gets that type's protojson shape, as a field of that type would
+- **AND** no definition is added and the schema isn't closed
+
+### Requirement: Other google.protobuf messages are ordinary messages
+A `google.protobuf` message outside the set protojson encodes specially SHALL be built from its fields like any other message, as a field or as the root, with objects closed, comments and references applying to it as usual.
+
+#### Scenario: Other google.protobuf messages are ordinary
+- **WHEN** a consumer builds the schema of a message with a `google.protobuf.SourceContext` field
+- **THEN** the property is an object schema with a `fileName` property
 
 ### Requirement: Required follows a narrow set of protovalidate rules
 A field whose rules are ignored always SHALL NOT be listed as required. Any other field SHALL be listed as required exactly when it's marked `required`, or when it has no presence, its rules aren't ignored at the zero value, and it has a positive string minimum length, repeated minimum item count or map minimum pair count. Other rules that reject a zero value don't make a field required.
@@ -117,15 +134,11 @@ A string field's schema, or for a repeated string field each item's schema, SHAL
 - **THEN** its schema has `minLength: 1`, though the server accepts `""`
 
 ### Requirement: Integer rules become inclusive bounds
-A field's `int32`, `int64` and `uint32` rules SHALL become `minimum` and `maximum`, an exclusive bound written as its inclusive neighbour, an inclusive bound winning when both are set. A lower bound above the upper (protovalidate's outside-the-range form) SHALL carry neither, as SHALL rules ignored always. On a 64-bit field the bounds are documentation only, on its string schema.
+A field's `int32`, `int64` and `uint32` rules SHALL become `minimum` and `maximum`, an exclusive bound written as its inclusive neighbour. A lower bound above the upper (protovalidate's outside-the-range form) SHALL carry neither, as SHALL rules ignored always. On a 64-bit field the bounds are documentation only, on its string schema.
 
 #### Scenario: Exclusive bound
 - **WHEN** an `int32` field has `gt: 0` and `lt: 100`
 - **THEN** its schema has `minimum: 1` and `maximum: 99`
-
-#### Scenario: Inclusive bound wins
-- **WHEN** an `int32` field has both `gte: 5` and `gt: 0`
-- **THEN** its schema has `minimum: 5`
 
 #### Scenario: Outside-the-range form
 - **WHEN** an `int32` field has `gt: 10` and `lt: 5`
@@ -136,7 +149,7 @@ A field's `int32`, `int64` and `uint32` rules SHALL become `minimum` and `maximu
 - **THEN** its schema is a string with format `int64` and `maximum: 10`
 
 ### Requirement: Unsupported protovalidate rules are left out
-The schema SHALL NOT express any protovalidate rule beyond required, string minimum and maximum length and pattern, and `int32`, `int64` and `uint32` bounds. Leaving a rule out SHALL NOT fail the build.
+The schema SHALL NOT express any protovalidate rule beyond required, string minimum and maximum length and pattern, and `int32`, `int64` and `uint32` bounds. Leaving a rule out SHALL NOT fail the build. Proto2 `required` and editions `LEGACY_REQUIRED` field presence SHALL NOT make a field required either.
 
 #### Scenario: Rules with no counterpart
 - **GIVEN** a message using any of these rules:
@@ -149,7 +162,8 @@ The schema SHALL NOT express any protovalidate rule beyond required, string mini
   - `enum.in`, `enum.not_in` or `enum.defined_only`;
   - repeated item counts, beyond their effect on required;
   - map key and value rules;
-  - message-level or CEL rules
+  - message-level or CEL rules;
+  - proto2 `required` or editions `LEGACY_REQUIRED` field presence, although protojson rejects input that omits such a field
 - **WHEN** a consumer builds its schema
 - **THEN** building succeeds, and the schema carries no keyword for those rules
 

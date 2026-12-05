@@ -16,6 +16,8 @@ use (
 	./kernel
 	./kernelrun
 	./log
+	./proto/protoenum
+	./proto/protoschema
 	./telemetry
 	./tls/tlsconfig
 	./url/urlmask

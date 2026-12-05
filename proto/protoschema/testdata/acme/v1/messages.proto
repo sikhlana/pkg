@@ -1,0 +1,259 @@
+// Test messages for protoschema. go generate in the protoschema package compiles them into
+// messages_test.go and builds descriptors.binpb, the descriptor set with source info the comment
+// tests read.
+syntax = "proto3";
+
+package acme.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/source_context.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+option go_package = "go.saifmahmud.name/pkg/proto/protoschema;protoschema_test";
+
+enum Grade {
+  GRADE_UNSPECIFIED = 0;
+  // The best grade.
+  GRADE_A = 1;
+  GRADE_B = 2;
+}
+
+message Page {
+  string page_url = 1;
+  string site_id = 2;
+}
+
+message Empty {}
+
+message Scalars {
+  bool bool_value = 1;
+  string string_value = 2;
+  bytes bytes_value = 3;
+  int32 int32_value = 4;
+  sint32 sint32_value = 5;
+  sfixed32 sfixed32_value = 6;
+  uint32 uint32_value = 7;
+  fixed32 fixed32_value = 8;
+  int64 int64_value = 9;
+  sint64 sint64_value = 10;
+  sfixed64 sfixed64_value = 11;
+  uint64 uint64_value = 12;
+  fixed64 fixed64_value = 13;
+  float float_value = 14;
+  double double_value = 15;
+  Grade grade = 16;
+}
+
+message Collections {
+  repeated string tags = 1;
+  map<string, int32> counts = 2;
+  oneof contact {
+    string email = 3;
+    string phone = 4;
+  }
+}
+
+message WellKnown {
+  google.protobuf.Timestamp timestamp = 1;
+  google.protobuf.Duration duration = 2;
+  google.protobuf.FieldMask field_mask = 3;
+  google.protobuf.Struct struct = 4;
+  google.protobuf.Value value = 5;
+  google.protobuf.ListValue list_value = 6;
+  google.protobuf.Any any = 7;
+  google.protobuf.Empty empty = 8;
+  google.protobuf.DoubleValue double_value = 9;
+  google.protobuf.FloatValue float_value = 10;
+  google.protobuf.Int64Value int64_value = 11;
+  google.protobuf.UInt64Value uint64_value = 12;
+  google.protobuf.Int32Value int32_value = 13;
+  google.protobuf.UInt32Value uint32_value = 14;
+  google.protobuf.BoolValue bool_value = 15;
+  google.protobuf.StringValue string_value = 16;
+  google.protobuf.BytesValue bytes_value = 17;
+  google.protobuf.SourceContext source_context = 18;
+  google.protobuf.NullValue null_value = 19;
+  oneof patch {
+    google.protobuf.NullValue clear = 20;
+    string replacement = 21;
+  }
+}
+
+message Required {
+  string name = 1 [(buf.validate.field).required = true];
+  string non_empty = 2 [(buf.validate.field).string.min_len = 1];
+  optional string optional_non_empty = 3 [(buf.validate.field).string.min_len = 1];
+  string ignored_if_zero = 4 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string ignored_always = 5 [
+    (buf.validate.field).ignore = IGNORE_ALWAYS,
+    (buf.validate.field).required = true
+  ];
+  int32 positive = 6 [(buf.validate.field).int32.gt = 0];
+  string fixed_length = 7 [(buf.validate.field).string.len = 5];
+  repeated string non_empty_list = 8 [(buf.validate.field).repeated.min_items = 1];
+  map<string, string> non_empty_map = 9 [(buf.validate.field).map.min_pairs = 1];
+  string unconstrained = 10;
+}
+
+message Constraints {
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+    pattern: "^[a-z]+$"
+  }];
+  repeated string labels = 2 [(buf.validate.field).repeated.items.string.max_len = 10];
+  string ignored_always = 3 [
+    (buf.validate.field).ignore = IGNORE_ALWAYS,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string ignored_if_zero = 4 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.min_len = 1
+  ];
+  int32 exclusive = 5 [(buf.validate.field).int32 = {
+    gt: 0
+    lt: 100
+  }];
+  int32 inclusive = 6 [(buf.validate.field).int32 = {
+    gte: 5
+    lte: 20
+  }];
+  int32 outside = 7 [(buf.validate.field).int32 = {
+    gt: 10
+    lt: 5
+  }];
+  int64 big = 8 [(buf.validate.field).int64.lte = 10];
+  uint32 count = 9 [(buf.validate.field).uint32.gte = 1];
+  int32 ignored_bounds = 10 [
+    (buf.validate.field).ignore = IGNORE_ALWAYS,
+    (buf.validate.field).int32.gt = 0
+  ];
+  repeated string ignored_labels = 11 [
+    (buf.validate.field).ignore = IGNORE_ALWAYS,
+    (buf.validate.field).repeated.items.string.max_len = 10
+  ];
+}
+
+message Unsupported {
+  option (buf.validate.message).cel = {
+    id: "unsupported.window"
+    message: "ends_at must be after starts_at"
+    expression: "this.ends_at > this.starts_at"
+  };
+
+  oneof choice {
+    option (buf.validate.oneof).required = true;
+    string first = 1;
+    string second = 2;
+  }
+  uint64 big_unsigned = 3 [(buf.validate.field).uint64.gt = 1];
+  sint32 signed32 = 4 [(buf.validate.field).sint32.gt = 1];
+  sint64 signed64 = 5 [(buf.validate.field).sint64.gt = 1];
+  fixed32 fixed32_value = 6 [(buf.validate.field).fixed32.gt = 1];
+  fixed64 fixed64_value = 7 [(buf.validate.field).fixed64.gt = 1];
+  sfixed32 sfixed32_value = 8 [(buf.validate.field).sfixed32.gt = 1];
+  sfixed64 sfixed64_value = 9 [(buf.validate.field).sfixed64.gt = 1];
+  float ratio = 10 [(buf.validate.field).float.gt = 0];
+  double score = 11 [(buf.validate.field).double.lte = 1];
+  string exact = 12 [(buf.validate.field).string.len = 5];
+  string byte_bounded = 13 [(buf.validate.field).string = {
+    min_bytes: 1
+    max_bytes: 8
+  }];
+  string affixed = 14 [(buf.validate.field).string = {
+    prefix: "a"
+    suffix: "z"
+    contains: "m"
+    not_contains: "q"
+  }];
+  string listed = 15 [(buf.validate.field).string = {
+    in: ["a", "b"]
+  }];
+  string unlisted = 16 [(buf.validate.field).string = {
+    not_in: ["c"]
+  }];
+  string fixed = 17 [(buf.validate.field).string.const = "x"];
+  string email = 18 [(buf.validate.field).string.email = true];
+  string id = 19 [(buf.validate.field).string.uuid = true];
+  int32 constant = 20 [(buf.validate.field).int32.const = 3];
+  int32 choices = 21 [(buf.validate.field).int32 = {
+    in: [1, 2]
+  }];
+  int64 excluded = 22 [(buf.validate.field).int64 = {
+    not_in: [4]
+  }];
+  bytes payload = 23 [(buf.validate.field).bytes = {
+    min_len: 1
+    max_len: 16
+  }];
+  Grade grade = 24 [(buf.validate.field).enum = {
+    defined_only: true
+    in: [1]
+    not_in: [2]
+  }];
+  repeated string bounded_list = 25 [(buf.validate.field).repeated = {
+    max_items: 3
+    unique: true
+  }];
+  map<string, string> checked_map = 26 [(buf.validate.field).map = {
+    max_pairs: 2
+    keys: {
+      string: {min_len: 1}
+    }
+    values: {
+      string: {max_len: 4}
+    }
+  }];
+  string checked = 27 [(buf.validate.field).cel = {
+    id: "unsupported.checked"
+    message: "must be lowercase"
+    expression: "this == this.lowerAscii()"
+  }];
+  int64 starts_at = 28;
+  int64 ends_at = 29;
+}
+
+// A site an account publishes.
+message Site {
+  // The site's public hostname.
+  string host = 1;
+  // Where the site's owner receives post.
+  Address address = 2;
+  Address billing = 3;
+  // Every office the site lists.
+  repeated Address branches = 4;
+  string trailing = 5; // A trailing comment.
+
+  // A detached comment.
+
+  string detached = 6;
+  Grade grade = 7;
+  map<string, string> labels = 8;
+}
+
+// A postal address,
+// as printed on an envelope.
+message Address {
+  string street = 1;
+  string city = 2;
+}
+
+message Customer {
+  Address home = 1;
+}
+
+message Node {
+  string name = 1;
+  Node next = 2;
+  google.protobuf.Struct metadata = 3;
+  map<string, string> tags = 4;
+}

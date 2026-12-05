@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for why. The source is an earlier internal implementation of both packages (61 and 271 lines). Its pinned revision is recorded locally under `.scratch/`, not in the repo. Neither package imports anything project-specific outside its tests: protoenum needs only `google.golang.org/protobuf`, and protoschema adds protovalidate's generated types and `github.com/invopop/jsonschema`. Upstream protoschema also imports protoenum; the port doesn't (Decision 2).
+See proposal.md for why. The source is an earlier internal implementation of both packages (61 and 271 lines). Neither package imports anything project-specific outside its tests: protoenum needs only `google.golang.org/protobuf`, and protoschema adds protovalidate's generated types and `github.com/invopop/jsonschema`. Upstream protoschema also imports protoenum; the port doesn't (Decision 2).
 
 This repo already handles proto messages at the HTTP boundary: `httpnegotiation/protobuf` encodes them and `httpvalidation/protobuf` checks their protovalidate rules, naming fields by their proto3 JSON names. Nothing here turns a message into a schema yet, and that's what `http/httpopenapi`, the next change, needs.
 
@@ -79,12 +79,14 @@ Enum value comments are ignored. An enum property is a list of names, with nowhe
 
 ### 10. Behaviour and API fixed while porting
 
-Five upstream behaviours contradicted protovalidate, the wire, or the packages' own guarantees, so the port changes them:
+Seven upstream behaviours contradicted protovalidate, the wire, or the packages' own guarantees, so the port changes them:
 - **Rules ignored always (`IGNORE_ALWAYS`) add nothing.** protovalidate enforces none of them, but upstream still applied their constraints and still listed a `required` field as required. Rules ignored at the zero value are still carried, which makes the schema reject a zero value the server accepts; the spec states this. Expressing "zero, or else these constraints" would need an `anyOf` that LLM strict modes handle unevenly.
 - **An outside-the-range bound (`gt: 10, lt: 5`) carries nothing.** protovalidate reads it as "outside 5–10", but upstream wrote `minimum: 11, maximum: 4`, which nothing satisfies.
 - **Enum schemas list the zero value by default.** protojson writes the zero name for an `optional` enum, a repeated element, a map value and a oneof member, and the server accepts it unless `defined_only` or `not_in` says otherwise. Upstream left it out by default, so its default schema rejected what the wire carries. `OmitEnumZero` replaces upstream's `EnumZero`; the LLM schema module sets it, since a model must never be offered the unset value.
 - **protoenum's options are generic over the enum.** Upstream's `Option` wasn't, so `Project[pb.Status](Permitting(isPublicKind))` with a `func(pb.Kind) bool` compiled and converted one enum's numbers into the other's, defeating the exhaustive switch `Permitting` exists for. `Option[E]` makes the mismatch a compile error, and `IncludingZero[E]()` takes the type parameter like the rest. 0.1.0 is the cheap moment for it.
 - **`Vocabulary.Values` returns a copy.** Upstream returned its internal slice with a "don't modify" comment, and a caller that modified it changed a projection other callers share. Projections are built once and listed rarely, so the copy costs nothing worth measuring.
+- **Only the types protojson encodes specially are well-known.** Upstream matched the `google.protobuf.` prefix, so any message there it didn't list (`SourceContext`, `Type`, `DescriptorProto`) became an open object. protojson special-cases exactly `Any`, `Timestamp`, `Duration`, the nine wrappers, `Struct`, `ListValue`, `Value` and `FieldMask`, and encodes every other message by its fields; `Empty` has no special mapping, so it's built as an ordinary message with no fields. The port matches that set by full name, keeps `Struct` and `Any` open objects, and builds every other `google.protobuf` message as an ordinary one (fields, `Closed`, comments, `$ref`), as a field or as the root.
+- **`google.protobuf.NullValue` is null.** protojson writes it as JSON `null`, but upstream listed it as the enum `["NULL_VALUE"]`. The port gives it `{"type": "null"}`, as a singular field or a oneof member such as a "clear" option, and `OmitEnumZero` doesn't touch it.
 
 ## Risks / Trade-offs
 
@@ -103,6 +105,23 @@ One pull request adds both modules, each with VERSION 0.1.0, a README, a go.work
 
 Rollback before a consumer exists is deleting the module in a later pull request. A tag, once published, stays.
 
+## Review fixes
+
+- Removed an unreachable scenario: gt/gte and lt/lte are protovalidate oneofs. The protoschema spec no longer has "Inclusive bound wins" or the clause about an inclusive bound winning when both are set.
+- Review round 1:
+  - `Builder.Message` on a well-known type (a body of `google.protobuf.Empty` or `Struct`) returned the type's raw descriptor fields. It now returns the protojson shape a field of that type gets, with or without a `RefPrefix`, adding no definition and never closed. The README states the behaviour, and the spec gained the scenario "Well-known type built as the root".
+  - `Vocabulary.Values` returned nil when nothing was admitted, so it marshalled to `null`. It now uses `slices.Clone`, giving a non-nil empty slice that marshals to `[]`.
+  - The protoschema README's With fx example had no return statement. It now assembles and returns the document, and was compiled against stub types.
+- Review round 2: the protoschema README states that float and double fields (and `FloatValue`, `DoubleValue`) are typed as number, while protojson writes NaN and the infinities as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, which the schema doesn't admit. Docs only; the code is unchanged.
+- Review round 3:
+  - `wellKnown` matched the `google.protobuf.` prefix, turning unlisted messages such as `SourceContext` into open objects. It now matches protojson's exact set, and every other `google.protobuf` message is an ordinary message. The spec states the set, and a new requirement, split out to keep the well-known one under openspec's length limit, says other `google.protobuf` messages are ordinary, with the `SourceContext` scenario (Decision 10).
+  - A `google.protobuf.NullValue` field was the enum `["NULL_VALUE"]`; it's now `{"type": "null"}`, whatever `OmitEnumZero` says. The spec adds the bullet and a scenario (Decision 10).
+- Review round 4: `google.protobuf.Empty` has no special protojson mapping, so it's no longer an open object: it's built as an ordinary message with no fields, closed under `Closed` and a `$ref` with a definition under a `RefPrefix`, as a field or the root. The spec's well-known list now says `Struct` and `Any` are open objects, its root scenario uses `Struct` as the example, and Decision 10 lists protojson's set exactly.
+- Review round 5:
+  - The root `.gitattributes` marks `*.binpb` binary, rather than relying on git's NUL heuristic, and marks both generated `messages_test.go` files `linguist-generated`.
+  - The README's `descriptors` package example was compiled and run outside the repo against a copy of `testdata/descriptors.binpb`; it worked as written, so the README is unchanged.
+  - The spec, proposal and README state that proto2 `required` and editions `LEGACY_REQUIRED` field presence don't make a field required, although protojson rejects input that omits one.
+
 ## Docs rollup at archive
 
-Decisions 4, 6 and 9 (inclusive integer bounds, schemas describing protojson's output, and the descriptor-set layout for comments), plus why protoenum withholds the zero value by default while protoschema lists it (a vocabulary offers values a client should choose; a schema describes what the wire may carry), are cross-module rationale `http/httpopenapi` will lean on too. At archive they move into a new `docs/proto.md`, linked from both READMEs.
+Decisions 4, 6 and 9 (inclusive integer bounds, schemas describing protojson's output, and the descriptor-set layout for comments), plus why protoenum withholds the zero value by default while protoschema lists it (a vocabulary offers values a client should choose; a schema describes what the wire may carry), are cross-module rationale `http/httpopenapi` will lean on too. At archive they moved into a new `docs/proto.md`, with the well-known type list and the protojson-shape reasoning, linked from both READMEs.

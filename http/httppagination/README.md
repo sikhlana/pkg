@@ -236,7 +236,7 @@ var Module = fx.Module("api",
 )
 ```
 
-In an httprouter handler, bind and validate, resolve, run the query, write the headers and respond:
+In an httprouter handler, bind and validate, then hand the query to [httprouter/pagination](../httprouter/README.md#pagination), which resolves the page, runs it, writes the headers and responds:
 
 ```go
 type orderKey struct {
@@ -250,6 +250,15 @@ type listOrdersRequest struct {
 	Status string `query:"status" validate:"required,oneof=open closed"`
 }
 
+type OrdersHandler struct {
+	q     *db.Queries
+	pages pagination.Pages
+}
+
+func NewOrdersHandler(q *db.Queries, signer *httppagination.Signer) *OrdersHandler {
+	return &OrdersHandler{q: q, pages: pagination.Pages{Signer: signer, DefaultSize: 20, MaxSize: 100}}
+}
+
 func (h *OrdersHandler) list(c *echo.Context) error {
 	var req listOrdersRequest
 	if err := c.Bind(&req); err != nil {
@@ -260,7 +269,40 @@ func (h *OrdersHandler) list(c *echo.Context) error {
 		return err
 	}
 
-	page, err := req.Resolve[orderKey](c.Request(), h.signer, 20, 100)
+	fetch := func(ctx context.Context, page httppagination.CursorPage[orderKey]) ([]db.Order, error) {
+		lim := int32(page.FetchSize())
+		key, after := page.Key()
+
+		switch {
+		case !after:
+			return h.q.ListOrdersFirst(ctx, db.ListOrdersFirstParams{Status: req.Status, Lim: lim})
+		case page.Backward():
+			return h.q.ListOrdersBefore(ctx, db.ListOrdersBeforeParams{Status: req.Status, CreatedAt: key.CreatedAt, ID: key.ID, Lim: lim})
+		default:
+			return h.q.ListOrdersAfter(ctx, db.ListOrdersAfterParams{Status: req.Status, CreatedAt: key.CreatedAt, ID: key.ID, Lim: lim})
+		}
+	}
+
+	return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, func(o db.Order) orderKey {
+		return orderKey{CreatedAt: o.CreatedAt, ID: o.ID}
+	}, pagination.Map(toOrderResponse))
+}
+```
+
+To go beyond the helpers, such as another status or extra headers, write the steps yourself: resolve, run the query, build the paginator, write the headers and respond:
+
+```go
+func (h *OrdersHandler) list(c *echo.Context) error {
+	var req listOrdersRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+
+	if err := c.ValidateCtx(&req); err != nil {
+		return err
+	}
+
+	page, err := req.Resolve[orderKey](c.Request(), h.pages.Signer, h.pages.DefaultSize, h.pages.MaxSize)
 	if err != nil {
 		return err
 	}

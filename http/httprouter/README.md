@@ -37,6 +37,8 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 
 ## Exported Members
 
+### httprouter
+
 | Name | Description |
 |------|-------------|
 | Module | Provides the Provider, over the app's *slog.Logger when it has one. List it beside httpserver.Module. |
@@ -73,6 +75,23 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
 | ErrInvalidPrefix | A Mount prefix that's empty, doesn't start with / or ends with /. Fails the build wrapped in ErrRouteRegistration. Carries the prefix. |
 | ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+
+### httprouter/pagination
+
+| Name | Description |
+|------|-------------|
+| Pages | One endpoint's paging settings, built once in the handler's constructor: Signer, DefaultSize and MaxSize. Every helper panics, naming itself, before resolving the page when DefaultSize is below 1 or MaxSize is below DefaultSize, and Cursor when Signer is nil; the router renders the panic as a 500. |
+| Pages.Signer | The app's *httppagination.Signer, read only by Cursor. Offset endpoints leave it unset. |
+| Pages.DefaultSize | The page size of a request that sends no per_page. |
+| Pages.MaxSize | The largest per_page a request may send; a larger one is httppagination's 422 validation_failed problem. |
+| Offset | Answers an offset request with a total: resolves the bound OffsetQuery, runs the count, then the list for the page, skipping the list when the page starts at or past the count, and responds 200 with the page's body and headers through httpnegotiation.Respond. |
+| Simple | Answers an offset request without a total: resolves the bound OffsetQuery and runs the list, which binds Page.FetchSize as its limit, reporting a next page when the extra row comes back. Responds as Offset does. |
+| Cursor | Answers a keyset request: resolves the bound CursorQuery with Pages.Signer, runs the fetch, which binds CursorPage.FetchSize and returns a backward page in reverse sort order, builds the neighbouring cursors with the key function, and responds as Offset does, the rows in forward order. |
+| Option | Sets the response body a helper builds from the page's rows. Without one the body is the rows; given several, the last applies. |
+| Body | An Option whose body is what a function builds from the page's rows, such as a proto list message. |
+| Map | An Option whose body is the page's rows, each mapped by a function, in order; an empty page encodes as an empty list. |
+
+Every helper returns the errors it meets unchanged: resolving the page (a per_page above the cap, an invalid cursor), the handler's queries, building the cursors and responding. One before responding writes no pagination headers; a failure in Respond, such as a 406, keeps them.
 
 ## Usage
 
@@ -142,6 +161,110 @@ if err := c.ValidateCtx(&req); err != nil {
 ```
 
 A tag no rule registers panics when a struct carrying it is validated, which Recover turns into a 500.
+
+### Pagination
+
+The pagination package cuts a list handler to its bind, its validate, its queries and one call. Embed [http/httppagination](../httppagination/README.md)'s OffsetQuery or CursorQuery in the request struct, bind and validate it as any request, then call Offset, Simple or Cursor last with the endpoint's Pages. The helper resolves the page, runs the queries, writes the Link and Pagination-* headers and responds 200 through httpnegotiation.Respond; errors return unchanged and render as problems. List the pagination headers in the router's cors.expose_headers for browsers on another origin.
+
+A Simple list and a Cursor fetch bind FetchSize, one more than the page size, as their limit, not Limit: the extra row is how the helper knows another page follows, and binding Limit never shows a next page. An Offset list binds Limit and Offset.
+
+A cursor handler takes the app's signer in its constructor, and switches on the page's key and direction to pick the first, after or before query:
+
+```go
+type OrdersHandler struct {
+	q     *db.Queries
+	pages pagination.Pages
+}
+
+func NewOrdersHandler(q *db.Queries, signer *httppagination.Signer) *OrdersHandler {
+	return &OrdersHandler{q: q, pages: pagination.Pages{Signer: signer, DefaultSize: 20, MaxSize: 100}}
+}
+
+type orderKey struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        uuid.UUID `json:"id"`
+}
+
+type listOrdersRequest struct {
+	httppagination.CursorQuery
+
+	Status string `query:"status" validate:"required,oneof=open closed"`
+}
+
+func (h *OrdersHandler) list(c *echo.Context) error {
+	var req listOrdersRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+
+	if err := c.ValidateCtx(&req); err != nil {
+		return err
+	}
+
+	fetch := func(ctx context.Context, page httppagination.CursorPage[orderKey]) ([]db.Order, error) {
+		lim := int32(page.FetchSize())
+		key, after := page.Key()
+
+		switch {
+		case !after:
+			return h.q.ListOrdersFirst(ctx, db.ListOrdersFirstParams{Status: req.Status, Lim: lim})
+		case page.Backward():
+			return h.q.ListOrdersBefore(ctx, db.ListOrdersBeforeParams{Status: req.Status, CreatedAt: key.CreatedAt, ID: key.ID, Lim: lim})
+		default:
+			return h.q.ListOrdersAfter(ctx, db.ListOrdersAfterParams{Status: req.Status, CreatedAt: key.CreatedAt, ID: key.ID, Lim: lim})
+		}
+	}
+
+	return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, orderKeyOf, pagination.Map(toOrderResponse))
+}
+
+func orderKeyOf(o db.Order) orderKey {
+	return orderKey{CreatedAt: o.CreatedAt, ID: o.ID}
+}
+```
+
+An offset handler leaves the signer unset and passes a count and a list; the list doesn't run for a page past the last:
+
+```go
+type listCustomersRequest struct {
+	httppagination.OffsetQuery
+}
+
+func (h *CustomersHandler) list(c *echo.Context) error {
+	var req listCustomersRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+
+	if err := c.ValidateCtx(&req); err != nil {
+		return err
+	}
+
+	count := func(ctx context.Context) (int, error) {
+		n, err := h.q.CountCustomers(ctx)
+
+		return int(n), err
+	}
+
+	list := func(ctx context.Context, page httppagination.Page) ([]db.Customer, error) {
+		return h.q.ListCustomers(ctx, db.ListCustomersParams{Lim: int32(page.Limit()), Off: int64(page.Offset())})
+	}
+
+	return pagination.Offset(c, pagination.Pages{DefaultSize: 20, MaxSize: 100}, req.OffsetQuery, count, list)
+}
+```
+
+A proto body's top level must be a message, so a proto endpoint builds its list message from the whole page with Body rather than mapping rows one by one with Map:
+
+```go
+return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, orderKeyOf,
+	pagination.Body(func(rows []db.Order) *pb.ListOrdersResponse {
+		return &pb.ListOrdersResponse{Orders: toOrderMessages(rows)}
+	}),
+)
+```
+
+Without an option the body is the rows as they are; given several, the last applies. A handler that needs another status or extra headers writes the steps itself with httppagination.
 
 ### Standalone
 

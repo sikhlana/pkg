@@ -80,7 +80,7 @@ A proto body's top level must be a message, so a proto endpoint answers with a l
 
 - `Option[Row]` carries a function from the page's rows to the body, as `any`.
 - `Body[Row, B any](fn func([]Row) B) Option[Row]` builds the body from the page.
-- `Map[Row, Resp any](fn func(Row) Resp) Option[Row]` builds a typed `[]Resp` through the paginator's own `Map` method, so JSON encodes the real type and an empty page encodes as `[]`, never `null`.
+- `Map[Row, Resp any](fn func(Row) Resp) Option[Row]` builds a typed `[]Resp` by mapping the rows into `make([]Resp, len(rows))`, which is never nil, so JSON encodes the real type and an empty page encodes as `[]`, never `null`. It doesn't go through a paginator's `Map` method: the option only sees the rows, and building a throwaway paginator just to reach that method adds nothing.
 - Without an option, the body is the rows. With several, the last applies: simpler than failing at request time for a mistake that's plain in the code.
 
 Type inference holds at every call: `Row` comes from the query function, and `Body` and `Map` infer their own parameters from the function they're given, so no call spells out type arguments. Carrying the body as `any` loses nothing, since `httpnegotiation.Respond` takes `any`.
@@ -104,3 +104,12 @@ Each helper builds the paginator, applies the body option to its items, writes t
 Additive: no existing behaviour changes. httprouter goes from 0.9.0 to 0.10.0 (new exports, and a new requirement on the published `http/httppagination` v0.1.0). httppagination goes from 0.1.0 to 0.1.1 for its README. One pull request; merging publishes `http/httprouter/v0.10.0` and `http/httppagination/v0.1.1`.
 
 At archive, consider rolling Decisions 1 and 5 (helpers over a declarative handler; page-level body options for proto) into `docs/pagination.md`.
+
+## Review fixes
+
+Round 1 of the implementation review (2026-12-05):
+
+- `Map` maps the rows with a plain loop into `make([]Resp, len(rows))` instead of building a throwaway `httppagination.Paginator` to reach its `Map` method; Decision 5 now says so. The option only sees the rows, so the paginator existed only to reach a method.
+- Tests follow the file they test: the protobuf `Body` test moved to `option_test.go`, and the binding tests and the page-size cap test, which drives both `Cursor` and `Offset`, moved to `pagination_test.go`.
+- The `Offset` respond-failure test also checks that `Pagination-Page`, `Pagination-Total` and `Link` stay on the 406 problem, as the spec promises.
+- httprouter's README defines `orderKeyOf`, which its proto `Body` example uses; httppagination's README defines `OrdersHandler` and its `pages` field for its "With fx" examples.

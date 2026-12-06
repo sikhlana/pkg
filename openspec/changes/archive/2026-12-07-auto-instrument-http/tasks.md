@@ -67,15 +67,15 @@
 
 ## 6. httphealth (second pull request: waits for httpserver 0.8.0's release)
 
-- [ ] 6.1 Once httpserver 0.8.0 is released, require it in `http/httphealth/go.mod`, adding `otel/sdk/metric` for the tests, then `go mod tidy`. Verify `git diff http/httphealth/go.mod` shows only those changes.
-- [ ] 6.2 Add the "Telemetry in the app" test: with a recording tracer provider and meter provider in the app, a probe on the health server records no server span and no server metric. Verify it passes with `GOWORK=off`.
-- [ ] 6.3 Update `http/httphealth/README.md`: the "mount on the app's own servers" caveat now says the app server's instrumentation spans every probe mounted there, and the health server's own section says it isn't instrumented and that the `public_endpoint` key it now inherits from httpserver's Config has no effect there. Verify no line still says otelhttp is wired as middleware.
-- [ ] 6.4 Bump `http/httphealth/VERSION` minor (0.2.2 to 0.3.0): it raises its httpserver requirement. Verify the file holds `0.3.0`.
-- [ ] 6.5 In `http/httphealth`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a no-fix `golangci-lint run ./...` if files changed, `go test ./...`, then `govulncheck ./...`. Verify every step exits 0.
+- [x] 6.1 Once httpserver 0.8.0 is released, require it in `http/httphealth/go.mod`, adding `otel/sdk/metric` for the tests, then `go mod tidy`. Verify `git diff http/httphealth/go.mod` shows only those changes.
+- [x] 6.2 Add the "Telemetry in the app" test: with a recording tracer provider and meter provider in the app, a probe on the health server records no server span and no server metric. Verify it passes with `GOWORK=off`.
+- [x] 6.3 Update `http/httphealth/README.md`: the "mount on the app's own servers" caveat now says the app server's instrumentation spans every probe mounted there, and the health server's own section says it isn't instrumented and that the `public_endpoint` key it now inherits from httpserver's Config has no effect there. Verify no line still says otelhttp is wired as middleware.
+- [x] 6.4 Bump `http/httphealth/VERSION` minor (0.2.2 to 0.3.0): it raises its httpserver requirement. Verify the file holds `0.3.0`.
+- [x] 6.5 In `http/httphealth`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a no-fix `golangci-lint run ./...` if files changed, `go test ./...`, then `govulncheck ./...`. Verify every step exits 0.
 
 ## 7. Scaffold (second pull request: waits for the first pull request's releases)
 
-- [ ] 7.1 Once httpserver 0.8.0, httpclient 0.3.0 and httprouter 0.11.0 are released, update `skills/create-go-project/SKILL.md`:
+- [x] 7.1 Once httpserver 0.8.0, httpclient 0.3.0 and httprouter 0.11.0 are released, update `skills/create-go-project/SKILL.md`:
   - delete both `tracing.go` templates and their `httpserver.ProvideMiddleware(Name, newTracing)` lines;
   - remove the layout lines and the "Server middleware" guidance that name `tracing.go`;
   - drop otelhttp from the pinned requirements and the `go get` line;
@@ -85,5 +85,5 @@
   - pin the released versions, `telemetry` v0.6.0 and httphealth 0.3.0 among them.
 
   Verify `grep -n "tracing.go\|otelhttp" skills/create-go-project/SKILL.md` finds nothing.
-- [ ] 7.2 Scaffold each variant and layout the skill offers into `.scratch/` from the final `SKILL.md` alone, and run each scaffold's own gates. Fix `SKILL.md` and repeat until a run from the final text passes. Verify each scaffold's gates exit 0. Verify that a scaffolded HTTP service run with a local collector exports a server span named after the method and route, and that a `traceparent` sent to its public API starts a new linked trace. With no collector configured, check that the trace id from a `traceparent` sent to the public API doesn't appear in the service's log records.
-- [ ] 7.3 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 6.5 and 7.3 until both pass.
+- [x] 7.2 Scaffold each variant and layout the skill offers into `.scratch/` from the final `SKILL.md` alone, and run each scaffold's own gates. Fix `SKILL.md` and repeat until a run from the final text passes. Verify each scaffold's gates exit 0. Verify that a scaffolded HTTP service run with a local collector exports a server span named after the method and route, and that a `traceparent` sent to its public API starts a new linked trace. With no collector configured, check that the trace id from a `traceparent` sent to the public API doesn't appear in the service's log records.
+- [x] 7.3 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 6.5 and 7.3 until both pass.

@@ -66,7 +66,7 @@ git ls-remote --tags --refs https://github.com/sikhlana/pkg | sed 's#.*refs/tags
 curl -fsSL https://raw.githubusercontent.com/sikhlana/pkg/main/.go-version
 ```
 
-A tag `http/httprouter/v0.9.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.9.0`. The templates were
+A tag `http/httprouter/v0.11.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.11.0`. The templates were
 last verified with these; anything newer from the commands above wins, and when a minor version moved, skim that
 module's README (Step 7) before writing:
 
@@ -78,14 +78,13 @@ module's README (Step 7) before writing:
 | go.saifmahmud.name/pkg/config/configloader | v0.4.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/config/configvalidator | v0.3.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/log | v0.4.0 | yes | yes |
-| go.saifmahmud.name/pkg/http/httpserver | v0.7.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httprouter | v0.9.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httphealth | v0.2.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httpserver | v0.8.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httprouter | v0.11.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httphealth | v0.2.2 | yes | no |
 | go.saifmahmud.name/pkg/http/httpnegotiation | v0.3.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httpvalidation | v0.3.0 | yes | no |
-| go.saifmahmud.name/pkg/telemetry | v0.5.0 | yes | yes |
+| go.saifmahmud.name/pkg/http/httpvalidation | v0.4.0 | yes | no |
+| go.saifmahmud.name/pkg/telemetry | v0.6.0 | yes | yes |
 | github.com/labstack/echo/v5 | v5.4.7 | yes | no |
-| go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp | v0.72.0 | yes | no |
 | go.uber.org/mock (mockgen tool) | v0.6.0 | yes | yes |
 | golang.org/x/vuln (govulncheck tool) | v1.10.0 | yes | yes |
 | golangci-lint (pinned in mise.toml) | v2.15.0 | yes | yes |
@@ -628,8 +627,8 @@ go.mod  main.go
 cmd/                root.go  serve.go  export_test.go  serve_test.go
 internal/app/       app.go                   one kernel.App, a function per tier, probes and drain delay
 internal/config/    config.go  defaults.go  errors.go  module.go  config_test.go  configtest/configtest.go
-internal/public/    the public server and its routes: module.go tracing.go + tests
-internal/private/   the private server and its routes: module.go tracing.go + tests
+internal/public/    the public server and its routes: module.go + tests
+internal/private/   the private server and its routes: module.go + tests
 internal/greeting/  domain example (no HTTP), with a readiness check
 internal/hello/     service example: a handler the public server lists, consumes greeting through an interface
 ```
@@ -676,7 +675,7 @@ source_up_if_exists
 export {{ENV}}_PUBLIC_PORT="8080"
 export {{ENV}}_PRIVATE_PORT="8090"
 export {{ENV}}_HEALTH_PORT="9090"
-# Traces export only once an endpoint is set (here or through OTEL_EXPORTER_OTLP_ENDPOINT).
+# Traces and metrics export only once an endpoint is set (here or through OTEL_EXPORTER_OTLP_ENDPOINT).
 export {{ENV}}_TELEMETRY_ENDPOINT=""
 
 # Tools come from mise (mise.toml and .go-version), not from here: never `use mise`.
@@ -1184,6 +1183,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -1273,12 +1273,12 @@ func TestServeDrains(t *testing.T) {
 
 	var rec *httptest.ResponseRecorder
 
+	// Every server starts draining at once, but each reports it on its own, so wait for the public one.
 	require.Eventually(t, func() bool {
 		rec = readiness(t, s.probes)
 
-		return rec.Code == http.StatusServiceUnavailable
-	}, app.DrainDelay, 20*time.Millisecond, "readiness never answered 503")
-	assert.Contains(t, rec.Body.String(), "httpserver:"+public.Name)
+		return rec.Code == http.StatusServiceUnavailable && strings.Contains(rec.Body.String(), "httpserver:"+public.Name)
+	}, app.DrainDelay, 20*time.Millisecond, "readiness never answered 503 for the public server")
 
 	// A new connection: the listener still accepts through the drain delay, and the router answers.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -1449,6 +1449,7 @@ import (
 	"go.saifmahmud.name/pkg/kernel"
 	"go.saifmahmud.name/pkg/log"
 	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/metric"
 	"go.saifmahmud.name/pkg/telemetry/trace"
 
 	"{{MODULE}}/internal/config"
@@ -1498,6 +1499,7 @@ func InfrastructureModules() fx.Option {
 	return fx.Options(
 		telemetry.Module,
 		trace.Module,
+		metric.Module,
 		telemetry.WithServiceName(Name),
 		telemetry.WithServiceVersion(version),
 		log.WithMiddleware(telemetry.LogMiddleware{}),
@@ -1726,7 +1728,7 @@ const DefaultHealthPort = 9090
 // defaults returns the values an operator inherits when they set nothing.
 func defaults() Config {
 	return Config{
-		Public:  public.Config{Config: httprouter.Config{Port: public.DefaultPort}},
+		Public:  public.Config{Config: httprouter.Config{Port: public.DefaultPort, PublicEndpoint: true}},
 		Private: private.Config{Config: httprouter.Config{Port: private.DefaultPort}},
 		Health:  httphealth.Config{Config: httpserver.Config{Port: DefaultHealthPort}},
 	}
@@ -1860,6 +1862,8 @@ func TestProvideDefaultsAndEnv(t *testing.T) {
 	assert.Equal(t, private.DefaultPort, privateCfg.Port)
 	assert.Equal(t, config.DefaultHealthPort, healthCfg.Port)
 	assert.Empty(t, publicCfg.CORS.AllowOrigins)
+	assert.True(t, publicCfg.PublicEndpoint, "the public server starts its own traces")
+	assert.False(t, privateCfg.PublicEndpoint, "the private server continues its callers' traces")
 }
 
 func TestProvideRejects(t *testing.T) {
@@ -1915,7 +1919,8 @@ func TestProvideRejects(t *testing.T) {
 
 Each server lives in a package of its own, as the modules' READMEs show a module that serves HTTP owning its server:
 the package holds the server's name, its `Config` (its own section of `internal/config.Config`), its default port,
-its tracing middleware, its `httprouter.ProvideServer` call listing every handler it serves, and its tests. Public
+its `httprouter.ProvideServer` call listing every handler it serves, and its tests. httpserver instruments every
+server from the app's telemetry, so a server package wires no tracing of its own. Public
 and private traffic are separate listeners, not path rules. The scaffold's two are `internal/public` (server
 `public`, port 8080) and `internal/private` (server `private`, port 8090); rename either to what it serves, such as
 `internal/admin`, keeping its server name, config key and env names in step, and never name one `internal/internal`.
@@ -1937,7 +1942,6 @@ import (
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
-	"go.saifmahmud.name/pkg/http/httpserver"
 
 	"{{MODULE}}/internal/hello"
 )
@@ -1961,51 +1965,7 @@ var Module = fx.Module("public",
 	httprouter.ProvideServer(Name, func(c Config) httprouter.Config { return c.Config },
 		hello.NewHandler,
 	),
-	httpserver.ProvideMiddleware(Name, newTracing),
 )
-```
-
-#### `internal/public/tracing.go` (http-service)
-
-```go
-package public
-
-import (
-	"net/http"
-
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/propagation"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	"go.uber.org/fx"
-
-	"go.saifmahmud.name/pkg/http/httpserver"
-)
-
-// tracingOrder puts tracing outside the server's other middleware, so a span covers the whole request.
-const tracingOrder = -900
-
-// TracingParams is what the server's tracing middleware takes from the graph.
-type TracingParams struct {
-	fx.In
-
-	TracerProvider oteltrace.TracerProvider
-	Propagator     propagation.TextMapPropagator
-}
-
-// newTracing traces every request the server serves, through the app's tracer provider and propagator. otelhttp
-// starts the span and httprouter names it after the matched route.
-func newTracing(p TracingParams) httpserver.Middleware {
-	wrap := otelhttp.NewMiddleware(Name,
-		otelhttp.WithTracerProvider(p.TracerProvider),
-		otelhttp.WithPropagators(p.Propagator),
-	)
-
-	return httpserver.Ordered(tracingOrder, httpserver.MiddlewareFunc(
-		func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-			wrap(next).ServeHTTP(w, r)
-		},
-	))
-}
 ```
 
 #### `internal/public/config_test.go` (http-service)
@@ -2152,7 +2112,6 @@ import (
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
-	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 const (
@@ -2172,51 +2131,7 @@ type Config struct {
 // Module declares the private server, built only in the commands that run or inject it.
 var Module = fx.Module("private",
 	httprouter.ProvideServer(Name, func(c Config) httprouter.Config { return c.Config }),
-	httpserver.ProvideMiddleware(Name, newTracing),
 )
-```
-
-#### `internal/private/tracing.go` (http-service)
-
-```go
-package private
-
-import (
-	"net/http"
-
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/propagation"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	"go.uber.org/fx"
-
-	"go.saifmahmud.name/pkg/http/httpserver"
-)
-
-// tracingOrder puts tracing outside the server's other middleware, so a span covers the whole request.
-const tracingOrder = -900
-
-// TracingParams is what the server's tracing middleware takes from the graph.
-type TracingParams struct {
-	fx.In
-
-	TracerProvider oteltrace.TracerProvider
-	Propagator     propagation.TextMapPropagator
-}
-
-// newTracing traces every request the server serves, through the app's tracer provider and propagator. otelhttp
-// starts the span and httprouter names it after the matched route.
-func newTracing(p TracingParams) httpserver.Middleware {
-	wrap := otelhttp.NewMiddleware(Name,
-		otelhttp.WithTracerProvider(p.TracerProvider),
-		otelhttp.WithPropagators(p.Propagator),
-	)
-
-	return httpserver.Ordered(tracingOrder, httpserver.MiddlewareFunc(
-		func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-			wrap(next).ServeHTTP(w, r)
-		},
-	))
-}
 ```
 
 #### `internal/private/module_test.go` (http-service)
@@ -2648,14 +2563,14 @@ untrusted config) yourself either: if mise reports `mise.toml` untrusted, tell t
    go get go.saifmahmud.name/pkg/cli@v0.5.0 go.saifmahmud.name/pkg/kernel@v0.5.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.5.0 go.saifmahmud.name/pkg/log@v0.4.0 \
      go.saifmahmud.name/pkg/config/configloader@v0.4.0 go.saifmahmud.name/pkg/config/configvalidator@v0.3.0 \
-     go.saifmahmud.name/pkg/http/httpserver@v0.7.0 go.saifmahmud.name/pkg/http/httprouter@v0.9.0 \
-     go.saifmahmud.name/pkg/http/httphealth@v0.2.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.3.0 \
-     go.saifmahmud.name/pkg/http/httpvalidation@v0.3.0 go.saifmahmud.name/pkg/telemetry@v0.5.0 \
-     github.com/labstack/echo/v5@v5.4.7 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0
+     go.saifmahmud.name/pkg/http/httpserver@v0.8.0 go.saifmahmud.name/pkg/http/httprouter@v0.11.0 \
+     go.saifmahmud.name/pkg/http/httphealth@v0.2.2 go.saifmahmud.name/pkg/http/httpnegotiation@v0.3.0 \
+     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.6.0 \
+     github.com/labstack/echo/v5@v5.4.7
    # cli-tool
    go get go.saifmahmud.name/pkg/cli@v0.5.0 go.saifmahmud.name/pkg/kernel@v0.5.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.5.0 go.saifmahmud.name/pkg/log@v0.4.0 \
-     go.saifmahmud.name/pkg/telemetry@v0.5.0
+     go.saifmahmud.name/pkg/telemetry@v0.6.0
    # both
    go get -tool go.uber.org/mock/mockgen@v0.6.0
    go get -tool golang.org/x/vuln/cmd/govulncheck@v1.10.0
@@ -2705,13 +2620,15 @@ path after `go.saifmahmud.name/pkg/`, before using an export not in the template
   validate with `c.Validate` and answer with `httpnegotiation.Respond`.
 - **A server**: a package of its own, as `internal/public` is: a `Name` and `DefaultPort` constant, a `Config`
   embedding `httprouter.Config` (squashed) as a field of `internal/config.Config`, with a default in `defaults.go`,
-  its key in `Config.Validate`'s `ValidateField` list and its port in the shared-port check, its tracing middleware,
-  its `httprouter.ProvideServer` call, and its tests. List its `Module` in `ServiceModules()` and its
+  its key in `Config.Validate`'s `ValidateField` list and its port in the shared-port check, its
+  `httprouter.ProvideServer` call, and its tests; set `PublicEndpoint: true` in its default when it faces clients
+  you don't control. List its `Module` in `ServiceModules()` and its
   `httpserver.ProvideRunner(Name)` in the commands that serve it.
 - **Server middleware**: `httpserver.ProvideMiddleware(public.Name, constructor)` in the server's package (or
   `private.Name` in `internal/private`) for middleware that wraps the whole router, such as auth that must see a CORS
   preflight, returning an `httpserver.Middleware`, wrapped in `httpserver.Ordered` when its place matters (lower runs
-  outer), as `tracing.go` does. Middleware for one handler's routes goes on its group with `g.Use`, before the routes it covers.
+  outer). Tracing and HTTP metrics aren't middleware to add: httpserver instruments every server. Middleware for
+  one handler's routes goes on its group with `g.Use`, before the routes it covers.
 - **Request id**: an `httpserver.ProvideMiddleware` per server: keep a well-formed incoming `X-Request-Id`, else mint
   a UUIDv7; carry it on `context.Context`.
 - **Readiness checks**: `httphealth.ProvideCheck("<name>", constructor)` in `DomainModules()`, the constructor taking the
@@ -2728,7 +2645,16 @@ path after `go.saifmahmud.name/pkg/`, before using an export not in the template
   (httprouter's Config).
 - **TLS on a listener**: operators enable `<server>.tls` or `health.tls` (httpserver's
   `tlsconfig.ServerConfig`); key pairs rotate without a restart.
-- **gRPC trace export**: `otlpgrpc.ProvideExporter()` from `go.saifmahmud.name/pkg/telemetry/trace/otlpgrpc`.
+- **gRPC export**: both exporter packages are named `otlpgrpc`, so alias them and list each `ProvideExporter()` in
+  `InfrastructureModules()`: `traceotlpgrpc.ProvideExporter()` for traces and, in the http-service,
+  `metricotlpgrpc.ProvideExporter()` for metrics.
+
+  ```go
+  import (
+  	metricotlpgrpc "go.saifmahmud.name/pkg/telemetry/metric/otlpgrpc"
+  	traceotlpgrpc "go.saifmahmud.name/pkg/telemetry/trace/otlpgrpc"
+  )
+  ```
 - **Third-party code that reads OpenTelemetry's globals**: list `telemetry.InstallGlobals` in
   `InfrastructureModules()`.
 - **A new "use X, not Y" rule**: add it to `forbidigo` in `.golangci.yml` with a message naming X.

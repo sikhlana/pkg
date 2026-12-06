@@ -12,6 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
@@ -163,6 +167,69 @@ func TestModuleAppWideDecorationsDontReachTheHealthServer(t *testing.T) {
 
 	cancel()
 	require.NoError(t, waitFor(t, result))
+}
+
+func TestModuleTelemetryInTheAppDoesntReachTheHealthServer(t *testing.T) {
+	t.Parallel()
+
+	spans, tp := recording()
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+
+	s, cancel, result := background(t, true,
+		httpserver.Module,
+		httphealth.Module,
+		fx.Supply(discard, healthConfig()),
+		fx.Supply(
+			fx.Annotate(tp, fx.As(new(trace.TracerProvider))),
+			fx.Annotate(metric.MeterProvider(mp), fx.As(new(metric.MeterProvider))),
+		),
+		provide("api"),
+		httpserver.ProvideRunner("api"),
+		httphealth.ProvideRunner(),
+	)
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		status, _, err := fetch(t.Context(), s.Health.Addr(), path)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, status)
+	}
+
+	assert.Empty(t, spans.Ended(), "no server span for a probe")
+	assert.Zero(t, serverRequests(t, reader), "no server metric for a probe")
+
+	_, _, err := fetch(t.Context(), s.API.Addr(), "/")
+	require.NoError(t, err)
+
+	assert.Len(t, spans.Ended(), 1, "the app's own server is instrumented")
+	assert.Equal(t, uint64(1), serverRequests(t, reader))
+
+	cancel()
+	require.NoError(t, waitFor(t, result))
+}
+
+// serverRequests returns how many requests http.server.request.duration has recorded, across every series.
+func serverRequests(t *testing.T, reader *sdkmetric.ManualReader) uint64 {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+
+	var n uint64
+
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if hist, isHistogram := m.Data.(metricdata.Histogram[float64]); isHistogram &&
+				m.Name == "http.server.request.duration" {
+				for _, dp := range hist.DataPoints {
+					n += dp.Count
+				}
+			}
+		}
+	}
+
+	return n
 }
 
 // syncBuffer is a buffer safe for concurrent writes and reads.

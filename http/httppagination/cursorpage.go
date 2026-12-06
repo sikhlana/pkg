@@ -121,6 +121,11 @@ func (p *CursorPaginator[T]) Items() []T {
 	return p.items
 }
 
+// Map returns a paginator with each item transformed by fn and the same cursors.
+func (p *CursorPaginator[T]) Map[U any](fn func(T) U) *CursorPaginator[U] {
+	return &CursorPaginator[U]{items: mapItems(p.items, fn), size: p.size, next: p.next, prev: p.prev}
+}
+
 // PerPage returns the most items a page holds.
 func (p *CursorPaginator[T]) PerPage() int {
 	return p.size

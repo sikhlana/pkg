@@ -70,7 +70,7 @@ func (v *Validator) Validate(_ context.Context, value any) error {
 	for _, violation := range verr.Violations {
 		fields = append(fields, httpvalidation.FieldError{
 			Field:   fieldPath(md, violation.Proto.GetField().GetElements()),
-			In:      "body",
+			In:      httpvalidation.InBody,
 			Rule:    violation.Proto.GetRuleId(),
 			Param:   param(violation.RuleValue, violation.RuleDescriptor),
 			Message: violation.Proto.GetMessage(),

@@ -36,5 +36,5 @@ Given a server's name and the fx options a test passes, the harness SHALL serve 
 
 #### Scenario: The trusted client address on the span
 - **GIVEN** a server whose config trusts `10.0.0.0/8`, and a recording tracer provider among the test's options
-- **WHEN** a test sends a request from remote address `10.1.2.3:1234` with `X-Forwarded-For: 203.0.113.7`
-- **THEN** the recorded server span's `client.address` is `203.0.113.7`
+- **WHEN** a test sends a request from remote address `10.1.2.3:1234` with `X-Forwarded-For: 203.0.113.7, 198.51.100.4`
+- **THEN** the recorded server span's `client.address` is `198.51.100.4`, not the first entry otelhttp would take unchecked

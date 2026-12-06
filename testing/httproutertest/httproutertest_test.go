@@ -10,6 +10,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
@@ -192,4 +197,90 @@ func TestNewFailsForAServerBuiltAroundTheProvider(t *testing.T) {
 	})
 
 	assert.Contains(t, msg, `server "api" wasn't built through httpserver.Provider`)
+}
+
+// recordingTracer returns a tracer provider that keeps the spans it ends, and an option supplying it to the graph as
+// telemetry's module provides it.
+func recordingTracer(t *testing.T) (*tracetest.SpanRecorder, fx.Option) {
+	t.Helper()
+
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+
+	t.Cleanup(func() { _ = tp.Shutdown(context.WithoutCancel(t.Context())) })
+
+	return spans, fx.Supply(fx.Annotate(tp, fx.As(new(trace.TracerProvider))))
+}
+
+func TestNewServesTheServersTelemetry(t *testing.T) {
+	t.Parallel()
+
+	spans, tracer := recordingTracer(t)
+	env := httproutertest.New(t, "api", apiApp(apiConfig{}), tracer)
+
+	rec := env.Do(t, http.MethodGet, "/users/42", nil)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, trace.SpanKindServer, ended[0].SpanKind())
+	assert.Equal(t, "GET /users/:id", ended[0].Name())
+}
+
+func TestNewServesAPublicServersOwnTrace(t *testing.T) {
+	t.Parallel()
+
+	const callerTraceID = "4bf92f3577b34da6a3ce929b0e0e4736"
+
+	var cfg apiConfig
+
+	cfg.API.PublicEndpoint = true
+
+	spans, tracer := recordingTracer(t)
+	env := httproutertest.New(t, "api", apiApp(cfg), tracer,
+		fx.Supply(fx.Annotate(propagation.TraceContext{}, fx.As(new(propagation.TextMapPropagator)))),
+	)
+
+	rec := env.Do(t, http.MethodGet, "/sites", nil,
+		httproutertest.WithHeader("Traceparent", "00-"+callerTraceID+"-00f067aa0ba902b7-01"),
+	)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	assert.NotEqual(t, callerTraceID, ended[0].SpanContext().TraceID().String())
+}
+
+func TestNewPutsTheTrustedClientAddressOnTheSpan(t *testing.T) {
+	t.Parallel()
+
+	var cfg apiConfig
+
+	cfg.API.TrustedProxies = clientip.TrustedProxies{Additional: []string{"10.0.0.0/8"}}
+
+	spans, tracer := recordingTracer(t)
+	env := httproutertest.New(t, "api", apiApp(cfg), tracer)
+
+	rec := env.Do(t, http.MethodGet, "/sites", nil,
+		httproutertest.WithRemoteAddr("10.1.2.3:1234"),
+		// otelhttp alone would record the first entry, 203.0.113.7.
+		httproutertest.WithHeader("X-Forwarded-For", "203.0.113.7, 198.51.100.4"),
+	)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+
+	var got string
+
+	for _, a := range ended[0].Attributes() {
+		if a.Key == semconv.ClientAddressKey {
+			got = a.Value.AsString()
+		}
+	}
+
+	assert.Equal(t, "198.51.100.4", got)
 }

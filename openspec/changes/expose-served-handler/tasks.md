@@ -2,11 +2,11 @@
 
 ## 1. httpserver
 
-- [ ] 1.1 Add `Server.Handler()` returning the handler the server serves. Its godoc says it includes the telemetry, excludes what `Serve` adds per connection (the client IP resolver, TLS, timeouts), that an in-process caller adds the resolver with `clientip.NewContext`, and that it's meant for in-process serving such as tests. Verify with tests for an instrumented server, a server with no telemetry (`Handler()` is the handler the Provider was given), and no resolver outside serving.
-- [ ] 1.2 Add `Server.Handler` to `http/httpserver/README.md`'s Exported Members. Verify the table format.
-- [ ] 1.3 Bump `http/httpserver/VERSION` minor (0.8.0 to 0.9.0). Verify the file holds `0.9.0`.
-- [ ] 1.4 In `http/httpserver`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a no-fix re-run if files changed, `go test ./...`, then `govulncheck ./...`. Verify every step exits 0.
-- [ ] 1.5 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 1.4 and 1.5.
+- [x] 1.1 Add `Server.Handler()` returning the handler the server serves. Its godoc says it includes the telemetry, excludes what `Serve` adds per connection (the client IP resolver, TLS, timeouts), that an in-process caller adds the resolver with `clientip.NewContext`, and that it's meant for in-process serving such as tests. Verify with tests for an instrumented server, a server with no telemetry (`Handler()` is the handler the Provider was given), and no resolver outside serving.
+- [x] 1.2 Add `Server.Handler` to `http/httpserver/README.md`'s Exported Members. Verify the table format.
+- [x] 1.3 Bump `http/httpserver/VERSION` minor (0.8.0 to 0.9.0). Verify the file holds `0.9.0`.
+- [x] 1.4 In `http/httpserver`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a no-fix re-run if files changed, `go test ./...`, then `govulncheck ./...`. Verify every step exits 0.
+- [x] 1.5 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat 1.4 and 1.5.
 
 ## 2. httproutertest (second pull request: waits for httpserver 0.9.0's release)
 

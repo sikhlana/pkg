@@ -78,6 +78,7 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Server.Ready | Returns nil while the server serves, ErrDraining from the moment its context ends until Serve returns, and ErrNotServing before Serve takes its listener or once it has returned. Never waits on requests in flight. |
 | Server.Done | Returns a channel closed once Serve has returned, however it ended, or Close has released a listener Serve never took over. A server that never bound is never done. |
 | Server.Addr | Returns the bound address, with the real port, or nil before Listen. |
+| Server.Handler | Returns the handler the server serves: the handler its Provider was given, inside its telemetry when it's instrumented, and exactly that handler when it isn't. Leaves out what Serve adds per connection: the client IP resolver, TLS and the timeouts. For in-process serving, such as tests; add the resolver with clientip.NewContext. |
 | Config | A server's operator settings. |
 | Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
 | DefaultReadTimeout | 5s, used when read_timeout is zero. |

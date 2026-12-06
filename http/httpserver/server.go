@@ -203,6 +203,14 @@ func (s *Server) Addr() net.Addr {
 	return s.listener.Addr()
 }
 
+// Handler returns the handler the server serves: the handler its Provider was given, inside the server's telemetry
+// when it's instrumented, and exactly that handler when it isn't. It leaves out what Serve adds per connection: the
+// client IP resolver in each request's context, TLS and the timeouts. A caller serving it in process, such as a test,
+// adds the resolver with clientip.NewContext; without one, the client IP is the request's remote address.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
 // httpServer returns the net/http server Serve runs.
 func (s *Server) httpServer(ctx context.Context) *http.Server {
 	base := clientip.NewContext(context.WithoutCancel(ctx), s.resolver)

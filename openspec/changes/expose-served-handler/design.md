@@ -24,3 +24,7 @@
 
 1. One pull request: httpserver, a minor bump for the new export.
 2. Once it's released, a second: httproutertest requires it, a minor bump for the raised requirement. Archive the change in that pull request.
+
+## Rollup at archive
+
+- **docs/http.md:** alongside task 2.4's rewrite of "The handler is captured, not rebuilt", Decision 1's rationale: why `Handler()` leaves the client IP resolver out (the harness still needs the Config for `TLS.Enabled`, and the handler would differ from what `Serve` hands net/http), and why an exported instrument function the harness applies itself was rejected (it duplicates the Provider's wrap and would drift).

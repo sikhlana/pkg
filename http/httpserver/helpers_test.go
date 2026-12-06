@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"go.uber.org/fx"
 
@@ -407,4 +409,15 @@ func fileURI(path string) configvalue.Bytes {
 	}
 
 	return v
+}
+
+// spanClientAddress returns the client.address the span recorded, or "" when it has none.
+func spanClientAddress(span sdktrace.ReadOnlySpan) string {
+	for _, a := range span.Attributes() {
+		if a.Key == semconv.ClientAddressKey {
+			return a.Value.AsString()
+		}
+	}
+
+	return ""
 }

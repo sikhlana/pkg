@@ -606,15 +606,7 @@ func TestSpanClientAddressFollowsTrustedProxies(t *testing.T) {
 			spans := rec.spans.Ended()
 			require.Len(t, spans, 1)
 
-			var got string
-
-			for _, a := range spans[0].Attributes() {
-				if a.Key == semconv.ClientAddressKey {
-					got = a.Value.AsString()
-				}
-			}
-
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, spanClientAddress(spans[0]))
 		})
 	}
 }

@@ -184,8 +184,10 @@ func TestProviderTimeoutBoundsEachAttempt(t *testing.T) {
 
 	assert.Equal(t, http.StatusAccepted, res.StatusCode())
 
+	// The gap is measured between arrivals at the server, and the first arrival lags the start of the client's timeout
+	// by however long sending took, so the gap can fall a little short of the timeout itself.
 	gap := b.gap(t, 0)
-	assert.GreaterOrEqual(t, gap, 100*time.Millisecond)
+	assert.GreaterOrEqual(t, gap, 90*time.Millisecond)
 	assert.Less(t, gap, 500*time.Millisecond)
 }
 

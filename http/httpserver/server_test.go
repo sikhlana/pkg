@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
@@ -1456,4 +1458,49 @@ func TestLogsDrainingWhenTheContextEnds(t *testing.T) {
 	assert.Equal(t, "2s", draining.Attrs["drain_delay"])
 
 	require.NoError(t, waitFor(t, done))
+}
+
+func TestHandlerIncludesTheTelemetry(t *testing.T) {
+	t.Parallel()
+
+	rec := newTelemetryRecorder(t)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(plain(), ok)
+	require.NoError(t, err)
+
+	s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	spans := rec.spans.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, trace.SpanKindServer, spans[0].SpanKind())
+}
+
+func TestHandlerWithoutTelemetryIsTheGivenHandler(t *testing.T) {
+	t.Parallel()
+
+	h := &capture{}
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), h)
+	require.NoError(t, err)
+
+	assert.Same(t, h, s.Handler())
+}
+
+func TestHandlerCarriesNoResolver(t *testing.T) {
+	t.Parallel()
+
+	rec := newTelemetryRecorder(t)
+	cfg := plain()
+	cfg.TrustedProxies = clientip.TrustedProxies{Private: true}
+
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(cfg, ok)
+	require.NoError(t, err)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.1.2.3:1234"
+	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+
+	spans := rec.spans.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "10.1.2.3", spanClientAddress(spans[0]))
 }

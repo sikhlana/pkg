@@ -302,14 +302,14 @@ defer srv.Close()
 ```go
 package api
 
-// Config is the API's operator settings.
+// Config is the API server's operator config: its router's settings.
 type Config struct {
-	Router httprouter.Config `mapstructure:"router"`
+	httprouter.Config `mapstructure:",squash"`
 }
 
 var Module = fx.Module("api",
 	httprouter.ProvideServer("api",
-		func(c Config) httprouter.Config { return c.Router },
+		func(c Config) httprouter.Config { return c.Config },
 		NewUsersHandler,
 		NewDebugHandler,
 	),
@@ -339,11 +339,11 @@ cmd.AddCommand(app.Command("serve", "Serve the API", httpserver.ProvideRunner("a
 ```
 
 ```toml
-[api.router]
+[api]
 port = 8080
 body_limit = 10485760
 
-[api.router.cors]
+[api.cors]
 enabled = true
 allow_origins = ["https://app.example.com"]
 ```
@@ -403,7 +403,7 @@ Two handlers registering the same method and path fail startup with `ErrRouteReg
 
 ```go
 httprouter.ProvideServer("internal",
-	func(c Config) httprouter.Config { return c.Internal },
+	func(c Config) httprouter.Config { return c.Config },
 	func() httprouter.Handler {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/pprof/profile", pprof.Profile)

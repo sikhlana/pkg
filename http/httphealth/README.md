@@ -149,7 +149,7 @@ An app can serve the probes from one of its own routers, as well as or instead o
 
 ```go
 httprouter.ProvideServer("internal",
-	func(c Config) httprouter.Config { return c.Internal },
+	func(c Config) httprouter.Config { return c.Config },
 	func(h *httphealth.Handler) httprouter.Handler { return httprouter.Mount("/health", h) },
 )
 ```

@@ -13,7 +13,7 @@ The Config holds the cursor signing keys; only an app with cursor endpoints need
 A Config without keys fails its validate tag under keys. A key under 32 bytes, as a literal or in its file, fails startup with ErrShortKey; a rotated file holding one is rejected and logged, and the keys in use stay in use.
 
 ```toml
-[pagination]
+[api.pagination]
 keys = ["file:///run/secrets/pagination-key"]
 ```
 
@@ -122,7 +122,7 @@ Write the headers immediately before responding. If the response then fails, a 4
 Browsers on another origin can only read these headers once the router exposes them. Add them to the server's [cors.expose_headers](../httprouter/README.md#configuration):
 
 ```toml
-[api.router.cors]
+[api.cors]
 expose_headers = [
   "Link",
   "Pagination-Page", "Pagination-Per-Page", "Pagination-Prev-Page", "Pagination-Next-Page",
@@ -229,10 +229,17 @@ p.WriteHeaders(w.Header(), r.URL)
 List Module and provide its Config from the app's config, then inject the Signer into the handlers with cursor endpoints:
 
 ```go
+// Config is the API server's operator config: its router's settings, with the cursor signing keys beside them.
+type Config struct {
+	httprouter.Config `mapstructure:",squash"`
+
+	Pagination httppagination.Config `mapstructure:"pagination"`
+}
+
 var Module = fx.Module("api",
 	httppagination.Module,
 	fx.Provide(func(c Config) httppagination.Config { return c.Pagination }),
-	httprouter.ProvideServer("api", func(c Config) httprouter.Config { return c.Router }, NewOrdersHandler),
+	httprouter.ProvideServer("api", func(c Config) httprouter.Config { return c.Config }, NewOrdersHandler),
 )
 ```
 

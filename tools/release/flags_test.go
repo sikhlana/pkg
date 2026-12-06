@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"runtime"
 	"strconv"
 	"testing"
@@ -46,4 +47,31 @@ func TestJobsDefaultsToGOMAXPROCS(t *testing.T) {
 
 	assert.Equal(t, runtime.GOMAXPROCS(0), *jobs)
 	assert.Equal(t, strconv.Itoa(runtime.GOMAXPROCS(0)), cmd.Flags().Lookup("jobs").DefValue)
+}
+
+func TestGoreleaseMemoryBelowOneIsRejectedBeforeAnyWork(t *testing.T) {
+	for _, value := range []string{"0", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			// Outside a repository, any work would fail on opening it first.
+			t.Chdir(t.TempDir())
+
+			root := newRootCommand()
+			root.SetArgs([]string{"check", "--gorelease-memory-mib=" + value})
+
+			err := root.ExecuteContext(t.Context())
+			require.ErrorIs(t, err, errGoreleaseMemory)
+			require.ErrorContains(t, err, "--gorelease-memory-mib must be at least 1, not "+value)
+		})
+	}
+}
+
+func TestGoreleaseMemoryHelpShowsTheDefault(t *testing.T) {
+	var out bytes.Buffer
+
+	root := newRootCommand()
+	root.SetOut(&out)
+	root.SetArgs([]string{"check", "--help"})
+
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	assert.Regexp(t, `--gorelease-memory-mib int +.*\(default 2048\)`, out.String())
 }

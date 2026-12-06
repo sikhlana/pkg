@@ -24,6 +24,14 @@ A spike against Go 1.27 confirmed the suggestions match the constitution's bump 
 
 gorelease is experimental and still runs a deprecated `go get -d`. It's pinned by a `tool` directive in the tool's `go.mod`, given a timeout, and allowed to block: when it breaks, CI fails visibly rather than letting an unchecked version through.
 
+## The comparison is bounded in memory, not only time
+
+gorelease's API diff (`golang.org/x/exp/apidiff`) recurses without end on a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter (`func (p Page[T]) Map[U any](fn func(T) U) Page[U]`), a shape Go 1.27 made writable. Each level yields a fresh instantiation that apidiff's comparison cache never matches, so gorelease's resident memory grows by about 6 GB a second; an ordinary comparison here peaks near 330 MB. The 10-minute timeout never fires in time: on PR #76 the comparison exhausted the runner's memory within seconds, and run locally it took the machine down with it. Memory, not time, is what runs away.
+
+So `check` reads each gorelease process's resident memory every 100 ms, through gopsutil on Linux and macOS, and stops it past a cap, 2 GiB by default. At that growth rate the overshoot is about 0.6 GB, so the cap isn't a hard guarantee, only a kill while the machine still responds. The alternatives didn't hold: `GOMEMLIMIT` is a soft limit that only makes the runtime collect harder, `RLIMIT_AS` can't be set for one child from os/exec and misfires on Go's large address reservations, and a shorter timeout would still lose the race while cutting off slow downloads.
+
+A run stopped by either bound fails its module as a problem in the report, naming the bound, the cause and the remedy, rather than as an error: an error means a module couldn't be checked at all, and those drop the summary, so the author would never see the message. There's no per-module skip. A module with the cycle can't pass until apidiff is fixed, which keeps the version floor for every module; httppagination 0.2.0 dropped its paginators' `Map` methods for this reason.
+
 ## Publishing creates the releases that should exist
 
 `publish` doesn't look at what a push changed. For every module, it checks whether the current `VERSION` has a release and creates it if not, on HEAD. Re-running is harmless, and a failed run is repaired by the next push that leaves the module's `VERSION` alone.

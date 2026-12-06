@@ -302,7 +302,8 @@ func (c *checker) versionRules(m workspace.Module, v string, result Module) []re
 }
 
 // apiMinimum runs gorelease against rel, m's last release, or against nothing when m has none or was renamed since,
-// since gorelease suggests no version across module paths, and requires v to be at least its suggestion.
+// since gorelease suggests no version across module paths, and requires v to be at least its suggestion. A run stopped
+// by its memory limit or timeout fails m with a problem naming the bound.
 func (c *checker) apiMinimum(
 	ctx context.Context,
 	m workspace.Module,
@@ -328,6 +329,13 @@ func (c *checker) apiMinimum(
 
 	out, err := runner.Run(ctx, filepath.Join(c.opts.Repo.Root, filepath.FromSlash(m.Dir)), base)
 	if err != nil {
+		if errors.Is(err, gorelease.ErrMemoryLimit) || errors.Is(err, gorelease.ErrTimeout) {
+			p := problem(m, workspace.GoModFile, fmt.Sprintf("%s's API comparison was stopped: %v", m.Dir, err))
+			p.Detail = out.Output
+
+			return []report.Problem{p}, nil
+		}
+
 		return nil, err
 	}
 

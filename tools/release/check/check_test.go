@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -448,6 +451,30 @@ func released(t *testing.T, v string) fixture.Repo {
 	return f
 }
 
+// releasedWithKernel returns a fixture with logger released at 0.3.0, holding files besides its own, and kernel at
+// 0.1.0, on a feature branch that already gives kernel a patch bump that passes.
+func releasedWithKernel(t *testing.T, files map[string]string) fixture.Repo {
+	t.Helper()
+
+	f := fixture.New(t)
+	f.ServeModules()
+	f.AddModule("logger", "0.3.0")
+
+	for name, content := range files {
+		f.Write(name, content)
+	}
+
+	f.AddModule("kernel", "0.1.0")
+	f.Commit("Release logger and kernel")
+	f.Tag("logger/v0.3.0")
+	f.Tag("kernel/v0.1.0")
+	f.Git("switch", "--quiet", "--create", "feature")
+	f.Write("kernel/README.md", "# kernel, reworded\n")
+	f.Write("kernel/VERSION", "0.1.1\n")
+
+	return f
+}
+
 // runAPI commits the working tree and checks the branch against main with the API comparison.
 func runAPI(t *testing.T, f fixture.Repo, runner gorelease.Runner) check.Report {
 	t.Helper()
@@ -634,6 +661,64 @@ func TestAPIMinimum(t *testing.T) {
 		assert.Equal(t, "logger/go.mod", r.Problems[0].File)
 		assert.Equal(t, "the API comparison against none failed", r.Problems[0].Message)
 		assert.Contains(t, r.Problems[0].Detail, "kernel@v0.2.0")
+	})
+
+	t.Run("comparison past the memory limit", func(t *testing.T) {
+		// apidiff recurses without bound on this shape, which it only compares when both sides have the method.
+		const paginator = "package logger\n\n// Page is a page of items.\ntype Page[T any] struct{ Items []T }\n\n" +
+			"// Map maps the items.\nfunc (p Page[T]) Map[U any](fn func(T) U) Page[U] {\n" +
+			"\tout := make([]U, len(p.Items))\n\n\tfor i, v := range p.Items {\n\t\tout[i] = fn(v)\n\t}\n\n" +
+			"\treturn Page[U]{Items: out}\n}\n"
+
+		f := releasedWithKernel(t, map[string]string{"logger/page.go": paginator})
+		f.Write("logger/logger.go", loggerSource("Hello", "Goodbye"))
+		f.Write("logger/VERSION", "0.4.0\n")
+
+		capped := runner
+		capped.MemoryLimit = 256 << 20
+
+		start := time.Now()
+		r := runAPI(t, f, capped)
+
+		assert.Less(t, time.Since(start), time.Minute)
+		require.Len(t, r.Modules, 2)
+		require.Len(t, r.Problems, 1)
+		assert.Equal(t, "logger", r.Problems[0].Module)
+		assert.Equal(t, "logger/go.mod", r.Problems[0].File)
+		assert.Contains(t, r.Problems[0].Message, "logger's API comparison was stopped: "+
+			"gorelease exceeded its memory limit of 256 MiB against v0.3.0")
+		assert.Contains(t, r.Problems[0].Message, "cycle of generic methods")
+		assert.NotContains(t, r.Problems[0].Message, f.Root, "the message names the module, not the checkout")
+		assert.True(t, r.Failed())
+
+		kernel := slices.IndexFunc(r.Modules, func(m check.Module) bool { return m.Dir == "kernel" })
+		require.NotEqual(t, -1, kernel, "kernel is still checked and reported")
+		assert.Contains(t, r.Modules[kernel].APIReport, "Suggested version: v0.1.1")
+	})
+
+	t.Run("comparison past the time limit", func(t *testing.T) {
+		f := releasedWithKernel(t, nil)
+		f.Write("logger/README.md", "# logger, reworded\n")
+		f.Write("logger/VERSION", "0.3.1\n")
+
+		bin := filepath.Join(t.TempDir(), "gorelease")
+		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"+
+			"case \"$(pwd)\" in */logger) echo 'fetching'; exec sleep 30;; esac\n"+
+			"echo 'Suggested version: v0.1.1'\n"), 0o700))
+
+		r := runAPI(t, f, gorelease.Runner{Path: bin, Timeout: time.Second})
+
+		require.Len(t, r.Modules, 2)
+		require.Len(t, r.Problems, 1)
+		assert.Equal(t, "logger", r.Problems[0].Module)
+		assert.Equal(t, "logger/go.mod", r.Problems[0].File)
+		assert.Contains(t, r.Problems[0].Message, "logger's API comparison was stopped: gorelease timed out after 1s")
+		assert.Equal(t, "fetching", r.Problems[0].Detail)
+		assert.True(t, r.Failed())
+
+		kernel := slices.IndexFunc(r.Modules, func(m check.Module) bool { return m.Dir == "kernel" })
+		require.NotEqual(t, -1, kernel, "kernel is still checked and reported")
+		assert.Contains(t, r.Modules[kernel].APIReport, "Suggested version: v0.1.1")
 	})
 
 	t.Run("module with no release", func(t *testing.T) {

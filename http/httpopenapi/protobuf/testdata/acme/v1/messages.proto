@@ -1,0 +1,42 @@
+// Test messages for httpopenapi/protobuf. go generate in the protobuf package compiles them into
+// messages_test.go and builds descriptors.binpb, the descriptor set with source info the comment
+// tests read.
+syntax = "proto3";
+
+package acme.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "go.saifmahmud.name/pkg/http/httpopenapi/protobuf;protobuf_test";
+
+// A site's lifecycle state.
+enum State {
+  STATE_UNSPECIFIED = 0;
+  STATE_ACTIVE = 1;
+}
+
+// A postal address.
+message Address {
+  string street = 1;
+  string city = 2;
+}
+
+// A site served by the platform.
+message Site {
+  string id = 1;
+  // The host the site is served on.
+  string host = 2 [(buf.validate.field).string.min_len = 1];
+  // Where the site's owner is based.
+  Address address = 3;
+  State state = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Struct labels = 6;
+  // The site this one was copied from.
+  Site parent = 7;
+  oneof plan {
+    string free = 8;
+    int32 seats = 9;
+  }
+}

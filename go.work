@@ -21,6 +21,7 @@ use (
 	./proto/protoenum
 	./proto/protoschema
 	./telemetry
+	./testing/httproutertest
 	./tls/tlsconfig
 	./url/urlmask
 )

@@ -1,10 +1,10 @@
-# Spec Delta
+# httproutertest Specification
 
 ## Purpose
 
 Serves an httprouter server's production handler in-process for handler tests, built from the same modules the app lists, so a test exercises the boundary the app really runs instead of one it assembled by hand.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: A named server is served as the app wires it
 Given a server's name and the fx options a test passes, the harness SHALL serve the handler httpserver would serve for that server: the router with its codecs, validators, problem rendering and route middleware, wrapped in the server's httpserver middleware, with each request carrying the server's client IP resolver as httpserver gives it. It SHALL bind no socket, and SHALL add no module of its own: the test lists httpserver's, httprouter's and the plug-in modules as the app does.
@@ -107,7 +107,7 @@ Reading a problem SHALL check the response's content type is `application/proble
 - **THEN** the test fails, showing the status and the body
 
 ### Requirement: Requests can carry headers, cookies and negotiation choices
-A request SHALL be able to carry headers, cookies, an `Accept` header, a content type and a remote address set by the test, applied after the harness's own so the test's win. Each request SHALL use the calling test's context.
+A request SHALL be able to carry headers, cookies, an `Accept` header, a content type and a remote address set by the test, applied after the harness's own so the test's win. Each request SHALL carry the calling test's context values, without its cancellation, so a request sent from the test's cleanup still arrives live.
 
 #### Scenario: Header and Accept
 - **WHEN** a test sends a request with an `Authorization` header and `Accept: application/json` for a route responding with the test codec's type

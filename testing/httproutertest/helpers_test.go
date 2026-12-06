@@ -140,7 +140,7 @@ type sitesParams struct {
 }
 
 // newSites builds the handler under test: GET /sites lists the store's sites, POST /sites binds and validates a site,
-// answering 409 for example.com, and GET /ip answers the client IP.
+// answering 409 for example.com, GET /ip answers the client IP, and GET /users/:id answers the id.
 func newSites(p sitesParams) httprouter.Handler {
 	return httprouter.RegisterFunc(func(g *echo.Group) {
 		g.GET("/sites", func(c *echo.Context) error {
@@ -165,6 +165,9 @@ func newSites(p sitesParams) httprouter.Handler {
 		})
 		g.GET("/ip", func(c *echo.Context) error {
 			return c.String(http.StatusOK, c.RealIP())
+		})
+		g.GET("/users/:id", func(c *echo.Context) error {
+			return c.String(http.StatusOK, c.Param("id"))
 		})
 	})
 }

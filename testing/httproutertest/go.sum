@@ -8,6 +8,7 @@ github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx5
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/gabriel-vasile/mimetype v1.4.16 h1:5izNFuvA37st1dDRAcA7TtmngBmRgiIPDmTtiEvjx1E=
 github.com/gabriel-vasile/mimetype v1.4.16/go.mod h1:3oFFwxX8kTklZwzIl2aQEDZT0lKY8xH92ST88bAwba4=
+github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
 github.com/go-logr/stdr v1.2.2 h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag=
@@ -60,6 +61,8 @@ go.opentelemetry.io/otel/metric v1.47.0 h1:4PptaldXx3Eat1XjMZ68pPJEs5wrhlemctZE9
 go.opentelemetry.io/otel/metric v1.47.0/go.mod h1:ADGSXxRrXM6bjbvLo535EstVFlPpPYZm4LBKixjDHwU=
 go.opentelemetry.io/otel/sdk v1.47.0 h1:zWXEr4j2lFefG87TU6Yg8a7ngfohIKFZHKp0Hf5hC6I=
 go.opentelemetry.io/otel/sdk v1.47.0/go.mod h1:VUc24kiOeoGsxG8G9ULx3fWKvB7jMhnGE8Oi607lgR0=
+go.opentelemetry.io/otel/sdk/metric v1.47.0 h1:lfISg2j93VT6yqdk9OfUaZmw/GfcZqCCV3jdXtsPnKw=
+go.opentelemetry.io/otel/sdk/metric v1.47.0/go.mod h1:ypLp+mW1Nt2x+Szt3b5/i1syodyts49lMOwxpDI3VGw=
 go.opentelemetry.io/otel/trace v1.47.0 h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=
 go.opentelemetry.io/otel/trace v1.47.0/go.mod h1:jNaSLa2PZEYFG6fRjJABAu+bw4FS08uDmPg28lTghu0=
 go.saifmahmud.name/pkg/config/configloader v0.4.0 h1:xk7M44np8utodyaXwG1MUJnva5lKnSLLpJA3TQhPqws=
@@ -74,8 +77,8 @@ go.saifmahmud.name/pkg/http/httpproblem v0.3.0 h1:/PjjlAvmzZOa0fCUntJS2oMie0Q1ql
 go.saifmahmud.name/pkg/http/httpproblem v0.3.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
 go.saifmahmud.name/pkg/http/httprouter v0.10.1 h1:NclMX4BDP4TYa9QY32E5jPa4p1qu5z2/zpI4SOS02FY=
 go.saifmahmud.name/pkg/http/httprouter v0.10.1/go.mod h1:T1hypkM63u3oKMIqYxrHWhZwCx0ZJYOEy/pL4l+fLME=
-go.saifmahmud.name/pkg/http/httpserver v0.7.0 h1:mNI+KgbEXnkvek0U8YBUNr+V24D0vKAhdOjUlb7cdws=
-go.saifmahmud.name/pkg/http/httpserver v0.7.0/go.mod h1:Bq+NDktXCUMURX+qPRwMXgwrsWcgL6yEivwSP72Q3Ag=
+go.saifmahmud.name/pkg/http/httpserver v0.9.0 h1:SloaDj7cebfhiGzkzDElJXKLBU4dCzW/WIBwtFg4rYA=
+go.saifmahmud.name/pkg/http/httpserver v0.9.0/go.mod h1:7n11G87Et6JidtK9CHH/VeQDsJKBqFBnPxojwuQZVko=
 go.saifmahmud.name/pkg/http/httpvalidation v0.4.0 h1:uZW76nS8YYWkpnrsncNMVELcw3UOZkal2YI0dCxyEPM=
 go.saifmahmud.name/pkg/http/httpvalidation v0.4.0/go.mod h1:mJVmArdfaH+JGQ5xGsPjBZT+oqU8JoOy5GEt9zDxpSs=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=

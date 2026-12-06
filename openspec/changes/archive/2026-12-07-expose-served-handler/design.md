@@ -28,3 +28,15 @@
 ## Rollup at archive
 
 - **docs/http.md:** alongside task 2.4's rewrite of "The handler is captured, not rebuilt", Decision 1's rationale: why `Handler()` leaves the client IP resolver out (the harness still needs the Config for `TLS.Enabled`, and the handler would differ from what `Serve` hands net/http), and why an exported instrument function the harness applies itself was rejected (it duplicates the Provider's wrap and would drift).
+
+## Outcome
+
+What happened against this design, recorded at archive (2026-12-07):
+
+- Shipped in two pull requests:
+  - #87: httpserver 0.9.0 with `Server.Handler()`, alongside two auto-instrument-http follow-ups (the scaffold's httphealth pin, httprestclient 0.4.3's timing test);
+  - the second: httproutertest 0.2.0 serving `Server.Handler()`, and this archive.
+- Deviations: none from the decisions. The test fixture gained a `GET /users/:id` route, and the trusted-client-address scenario uses two forwarded entries, so otelhttp's own unchecked pick can't pass it.
+- Review fixes: the Handler tests moved to `server_test.go`, with a shared span helper and `t.Context()`; `NewHandler`'s godoc and README now mention telemetry; the comments were re-flowed.
+- Durable rationale is in `docs/http.md` ("The handler is captured, not rebuilt").
+- Follow-ups: none.

@@ -1,8 +1,9 @@
 // Package httproutertest serves an fx app's httpserver servers in-process for handler tests. A test lists the modules
 // the app's main lists, the server's own module among them, with the server's Config and fakes for its handlers'
 // dependencies, and gets an Env serving exactly the handler httpserver would serve: the router with the app's codecs,
-// validators and problem rendering, wrapped in the server's middleware. No socket is bound. Requests and responses
-// go through the app's own codecs, so a test exercises the boundary production runs rather than one it re-chose.
+// validators and problem rendering, wrapped in the server's middleware and, when the app has telemetry, the server's
+// telemetry. No socket is bound. Requests and responses go through the app's own codecs, so a test exercises the
+// boundary production runs rather than one it re-chose.
 package httproutertest
 
 import (
@@ -19,12 +20,6 @@ import (
 	"go.saifmahmud.name/pkg/http/httpserver/clientip"
 )
 
-// served is what a server was built from: the Config and handler its Provider was handed.
-type served struct {
-	cfg     httpserver.Config
-	handler http.Handler
-}
-
 // New builds and starts an fx app from opts and returns an Env serving the httpserver server name. opts are the app's
 // own: httpserver.Module, httprouter.Module, the plug-in modules main lists (httpnegotiation.Module,
 // httpvalidation.Module and so on), the server's module, its Config and fakes supplied with fx.Supply. New adds no
@@ -34,10 +29,12 @@ type served struct {
 // in a module, opts must be options fx accepts in one: fx.StartTimeout, fx.StopTimeout, fx.RecoverFromPanics and
 // fx.Logger or fx.WithLogger are top-level only and fail startup.
 //
-// The Env serves the handler the server's Provider was handed, its router wrapped in its httpserver middleware, and
-// gives each request the client IP resolver the server's TrustedProxies build, as the server does, and, when its Config
-// enables TLS, the completed connection state a TLS connection gives it. Nothing listens:
-// only httpserver.ProvideRunner, which a test doesn't list, binds a socket. The app is stopped when t ends.
+// The Env serves the server's httpserver.Server.Handler: its router wrapped in its httpserver middleware and, when the
+// app has a tracer provider, meter provider or propagator, the server's telemetry, exactly as the server serves it. It
+// reads the server's Config through its own decoration of the Provider, and from it gives each request the client IP
+// resolver the server's TrustedProxies build, as the server does, and, when its Config enables TLS, the completed
+// connection state a TLS connection gives it. Nothing listens: only httpserver.ProvideRunner, which a test doesn't
+// list, binds a socket. The app is stopped when t ends.
 //
 // A failure to build or start the app fails t with fx's error, which names a missing type or tag. A name no server in
 // opts is provided under fails t as a missing *httpserver.Server under that name's tag, and a server built by a
@@ -45,7 +42,7 @@ type served struct {
 func New(t testing.TB, name string, opts ...fx.Option) *Env {
 	t.Helper()
 
-	built := map[*httpserver.Server]served{}
+	built := map[*httpserver.Server]httpserver.Config{}
 
 	var (
 		server *httpserver.Server
@@ -69,7 +66,7 @@ func New(t testing.TB, name string, opts ...fx.Option) *Env {
 			return func(cfg httpserver.Config, h http.Handler, o ...httpserver.Option) (*httpserver.Server, error) {
 				s, err := p(cfg, h, o...)
 				if err == nil {
-					built[s] = served{cfg: cfg, handler: h}
+					built[s] = cfg
 				}
 
 				return s, err
@@ -80,16 +77,16 @@ func New(t testing.TB, name string, opts ...fx.Option) *Env {
 	app.RequireStart()
 	t.Cleanup(app.RequireStop)
 
-	s, ok := built[server]
+	cfg, ok := built[server]
 	require.Truef(t, ok, "httproutertest: server %q wasn't built through httpserver.Provider: "+
 		"a decoration in its module replaced the Provider without calling it", name)
 
 	// The real Provider already built a resolver from these proxies.
-	resolver, err := clientip.New(s.cfg.TrustedProxies)
+	resolver, err := clientip.New(cfg.TrustedProxies)
 	require.NoErrorf(t, err, "httproutertest: server %q: building client ip resolver", name)
 
 	n, err := httpnegotiation.NewNegotiator(codecs...)
 	require.NoErrorf(t, err, "httproutertest: server %q: building negotiator", name)
 
-	return &Env{name: name, handler: s.handler, resolver: resolver, codecs: n.Codecs(), tls: s.cfg.TLS.Enabled}
+	return &Env{name: name, handler: server.Handler(), resolver: resolver, codecs: n.Codecs(), tls: cfg.TLS.Enabled}
 }

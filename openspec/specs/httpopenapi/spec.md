@@ -1,10 +1,10 @@
-# Spec Delta
+# httpopenapi Specification
 
 ## Purpose
 
 Serves an OpenAPI 3.1 document of an httprouter server's routes on that server's own router, built from the proto messages and Go structs its handlers already accept and return, so the description can't drift from the code.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: A documented server serves its document on its own router
 A server wired through httpopenapi SHALL be built as httprouter builds it, with the same config and handlers, and SHALL also answer `GET` on its document path with the OpenAPI 3.1 document of its own router's routes, as JSON. The document SHALL describe that server only; a second documented server SHALL have a document of its own.
@@ -79,7 +79,7 @@ A route option SHALL describe the request body type and the response type per st
 - **THEN** the accepting route's body is an inline schema without the `param` field, and the response refers to the struct's component, which has every `json` property
 
 ### Requirement: Proto messages are described when the protobuf subpackage is plugged in
-When the protobuf subpackage is listed, a proto message SHALL be described by its protojson schema, as protoschema builds it with every enum value listed, as a component named by its full proto name, with `.proto` leading comments as descriptions when a descriptor set with source info is configured. This SHALL hold wherever it appears: the route's type, a slice or map element, or a struct field. Without the subpackage, any proto message reached SHALL fail startup.
+When the protobuf subpackage is listed, a proto message SHALL be described by its protojson schema, as protoschema builds it with every enum value listed, as a component named by its full proto name, with `.proto` leading comments as descriptions when a descriptor set with source info is configured. This SHALL hold for the route's own type, and for a nested message as the next requirement allows. Without the subpackage, any proto message reached SHALL fail startup.
 
 #### Scenario: Proto response
 - **GIVEN** the protobuf subpackage is listed
@@ -87,8 +87,8 @@ When the protobuf subpackage is listed, a proto message SHALL be described by it
 - **THEN** the 200 response's schema refers to the `acme.v1.Site` component, whose properties are the message's proto3 JSON names
 
 #### Scenario: Slice of messages
-- **GIVEN** the protobuf subpackage is listed
-- **WHEN** a route responds with `[]*acmev1.Site`
+- **GIVEN** the protobuf subpackage is listed, and a type wrapping `acmev1.Site` that has `MarshalJSON`
+- **WHEN** a route responds with a slice of that type
 - **THEN** the response is an array whose items refer to the `acme.v1.Site` component, not to the generated Go struct's fields
 
 #### Scenario: Comments as descriptions
@@ -98,15 +98,23 @@ When the protobuf subpackage is listed, a proto message SHALL be described by it
 
 #### Scenario: Not plugged in
 - **WHEN** a route responds with a proto message, or a struct with a proto field, and the protobuf subpackage isn't listed
-- **THEN** startup fails with an error naming the route and saying to list the protobuf subpackage, rather than describing the generated Go struct
+- **THEN** startup fails with an error naming the route and matching `ErrNotPluggedIn`, rather than describing the generated Go struct
 
 #### Scenario: Described reference
 - **GIVEN** the protobuf subpackage is listed with a descriptor set
 - **WHEN** a message field of type `acme.v1.Address` has a leading comment
 - **THEN** the document keeps that description beside its reference to the `acme.v1.Address` component
 
+### Requirement: Nested proto messages need JSON methods
+A proto message nested below a route type's top level, such as a slice element or a struct field, SHALL be documented only when its type implements `json.Marshaler` where a route responds with it, and `json.Unmarshaler` where a route accepts it, since only a top-level message is encoded through protojson. Otherwise startup SHALL fail, naming the route and the message and matching `ErrNestedProtoWithoutJSON`.
+
+#### Scenario: Nested message without JSON methods
+- **GIVEN** the protobuf subpackage is listed
+- **WHEN** a route responds with `[]*acmev1.Site`, or accepts a struct with a field of type `*acmev1.Site`, and `acmev1.Site` has no `MarshalJSON` or `UnmarshalJSON`
+- **THEN** startup fails, naming the route and `acme.v1.Site`, and matching `ErrNestedProtoWithoutJSON`
+
 ### Requirement: Struct schemas carry json names and descriptions
-A struct's schema SHALL name each property by its `json` tag, or its Go name without one, and SHALL leave out fields tagged `json:"-"`. A field's `description` tag SHALL become its property's description. A pointer field SHALL be optional unless `required`, and SHALL also allow `null` unless its `json` tag has `omitempty` or `omitzero`, as encoding/json writes a nil pointer as `null`, the same in requests and responses.
+A struct's schema SHALL name each property by its `json` tag, or its Go name without one, and SHALL leave out fields tagged `json:"-"`. A field's `description` tag SHALL become its property's description. A pointer field SHALL be optional unless `required`, and nullable as the next requirement says.
 
 #### Scenario: Pointer fields
 - **WHEN** a struct has `Note *string` tagged `json:"note"`, and `Tag *string` tagged `json:"tag,omitempty"`
@@ -120,8 +128,15 @@ A struct's schema SHALL name each property by its `json` tag, or its Go name wit
 - **WHEN** a route accepts a struct with `SiteID string` tagged `json:"siteId" description:"The site."`, an untagged `Note string`, and a field tagged `json:"-"`
 - **THEN** its schema has properties `siteId`, described as `The site.`, and `Note`, and nothing for the third field
 
+### Requirement: Fields encoding/json may write as null allow null
+A pointer, slice or map field, `[]byte` included, SHALL allow `null` unless its `json` tag has `omitempty` or `omitzero`, as encoding/json writes a nil pointer, slice or map as `null`, the same in requests and responses. A field allowing `null` that has an enum SHALL list `null` in it too.
+
+#### Scenario: Nil collections and enums
+- **WHEN** a struct has `Tags []string` tagged `json:"tags"`, `Opt []string` tagged `json:"opt,omitempty"`, and `Status *string` tagged `json:"status" validate:"oneof=a b"`
+- **THEN** `tags` is typed array or null, `opt` is an array that isn't null, and `status` is typed string or null with enum `a`, `b` and `null`, so the struct's zero value validates against its schema
+
 ### Requirement: Validate tags with a schema counterpart become keywords
-A struct field's `validate` tags SHALL become schema keywords by the field's type: string, collection or number, as the mapping scenario's table lists. Every other tag, an alternative (`a|b`), a time bound without a parameter, and a `datetime` layout other than RFC 3339 or `2006-01-02` SHALL be left out.
+A struct field's `validate` tags SHALL become schema keywords by the field's type: string, collection or number, as the mapping scenario's table lists. Every other tag, an alternative (`a|b`), a time bound without a parameter, a `datetime` layout other than RFC 3339 or `2006-01-02`, and length rules on a `[]byte` field, whose base64 string's length isn't the byte count the validator measures, SHALL be left out.
 
 #### Scenario: Mapping
 - **WHEN** a field carries one of these tags
@@ -129,7 +144,7 @@ A struct field's `validate` tags SHALL become schema keywords by the field's typ
 
 | Tag | String | Slice, array or map | Number |
 |-----|--------|---------------------|--------|
-| required (not after omitempty, omitnil or omitzero) | in the parent's required list | same | same |
+| required (not after omitempty or omitzero, nor after omitnil on a field that can be nil) | in the parent's required list | same | same |
 | min, max, len | minLength, maxLength (both for len) | minItems, maxItems or minProperties, maxProperties | minimum, maximum |
 | gte, lte | minLength, maxLength | minItems, maxItems | minimum, maximum |
 | gt, lt | minLength, maxLength one past the bound | minItems, maxItems one past the bound | exclusiveMinimum, exclusiveMaximum |
@@ -164,6 +179,24 @@ A struct field's `validate` tags SHALL become schema keywords by the field's typ
 #### Scenario: Tags without a counterpart
 - **WHEN** a field is tagged `validate:"required_if=Kind a,eqfield=Other"`, `validate:"datetime=Jan 2"`, or with an app's custom rule
 - **THEN** the schema carries no keyword for those tags, and the document builds
+
+#### Scenario: Byte length rules
+- **WHEN** a `[]byte` field is tagged `validate:"max=16"`
+- **THEN** its schema is a string with format `byte` and no `maxLength`
+
+### Requirement: Rules after omitempty admit the zero value
+A string or number field whose rules all follow `omitempty` or `omitzero` SHALL keep their keywords and also admit the field's zero value, which the validator accepts and encoding/json writes: in its enum when it has one, otherwise as an `anyOf` of the zero value and the constrained schema, with the description outside it. `omitnil` skips only a nil value, so on such a field it admits nothing. A nil pointer, slice or map is admitted as `null`.
+
+#### Scenario: Zero value admitted
+- **WHEN** a struct has `Nick string` tagged `validate:"omitempty,min=3"` and `Color string` tagged `validate:"omitempty,oneof=red blue"`
+- **THEN** `""` and `"abc"` validate against `nick` and `"ab"` doesn't, and `color`'s enum is `red`, `blue` and `""`
+
+### Requirement: Scalars with the json string option are strings
+A number or boolean field whose `json` tag has the `string` option SHALL be described as a string, keeping its format, without numeric keywords, since encoding/json reads and writes it quoted.
+
+#### Scenario: Quoted integer
+- **WHEN** a route accepts and responds with a struct with `ID int64` tagged `json:"id,string" validate:"gte=1"`
+- **THEN** `id` is a string with format `int64` and no `minimum`, in the request and the response
 
 ### Requirement: An accepted struct's binding fields become parameters
 For an accepted struct, fields bound from `param`, `query` or `header` SHALL become path, query or header parameters named by their tag, carrying their schema, validate keywords, description and requiredness, whatever the route's method. They SHALL be left out of the request body, as SHALL `form` fields, which aren't described. An embedded struct without a binding tag SHALL count as the struct's own fields. A struct with no body fields SHALL document no request body.
@@ -266,9 +299,12 @@ Schemas SHALL be built when routes are recorded, so a route type that can't be d
 - **THEN** startup fails with an error naming the route's method and path
 
 ### Requirement: The document is assembled once and served from memory
-The document SHALL be assembled once, on its first request, and every later `GET` SHALL get the same bytes with an `ETag`, and `HEAD` the same headers, conditional requests answered as `net/http` answers them for a static file. If assembly fails, every request for the document SHALL get a 500 problem for the rest of the process, and the failure SHALL be logged once.
+The document SHALL be assembled once, on its first request, and every later `GET` SHALL get the same bytes with an `ETag`, and `HEAD` the same headers, conditional requests answered as `net/http` answers them for a static file. Two routes whose paths differ only in their parameters' names, which OpenAPI can't tell apart, SHALL fail assembly, naming both. If assembly fails, every request for the document SHALL get a 500 problem for the rest of the process, and the failure SHALL be logged once.
 
 #### Scenario: Conditional request
 - **WHEN** a client repeats a request for the document with the `ETag` it was given in `If-None-Match`
 - **THEN** it gets 304 with no body
 
+#### Scenario: Paths differing only in parameter names
+- **WHEN** a router serves `GET /r/:id` and `DELETE /r/:rid`
+- **THEN** every request for the document gets a 500 problem, and the failure, naming both routes, is logged once

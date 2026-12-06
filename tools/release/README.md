@@ -30,6 +30,8 @@ It prints a markdown report, one row per changed module plus each gorelease repo
 
 By default it builds the gorelease version `go.mod` pins, the first time a module needs it; `--gorelease <path>` uses a prebuilt binary instead.
 
+Each gorelease run is bounded in time (10 minutes) and in resident memory: `--gorelease-memory-mib` sets the cap, by default 2048, and must be at least 1. A run past either bound is stopped, and the module fails with a problem on its `go.mod` in the summary and annotations, beside the other modules' rows, naming the bound and its known cause, with gorelease's output so far as the detail. The memory cap's cause is x/exp/apidiff recursing without end on a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter; the remedy is to avoid that shape. Until apidiff is fixed, a module with such a cycle in its code or its highest release can't pass the check. A timeout names a stalled download of the base version or the same recursion growing slowly. [docs/release.md](../../docs/release.md#the-comparison-is-bounded-in-memory-not-only-time) says why memory is capped and not only time.
+
 It checks up to `--jobs` modules at once, by default `GOMAXPROCS`. When a module can't be checked at all (git or gorelease failing to run, not a broken rule), the others are still checked, and the command fails with every such module's error.
 
 ### publish
@@ -86,4 +88,4 @@ GOWORK=off go test -short ./...  # skips the tests that build and run gorelease
 GOWORK=off go test ./...
 ```
 
-Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule.
+Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease, and the test binary itself where a stand-in has to allocate memory. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule.

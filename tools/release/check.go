@@ -17,7 +17,7 @@ import (
 func newCheckCommand() *cobra.Command {
 	var (
 		base, goreleasePath string
-		jobs                *int
+		jobs, goreleaseMiB  *int
 	)
 
 	cmd := &cobra.Command{
@@ -54,17 +54,12 @@ func newCheckCommand() *cobra.Command {
 				Workspace: ws,
 				Base:      base,
 				Jobs:      *jobs,
-				Gorelease: func(ctx context.Context) (gorelease.Runner, error) {
-					if goreleasePath != "" {
-						return gorelease.Runner{Path: goreleasePath}, nil
-					}
-
-					return gorelease.Build(
-						ctx,
-						filepath.Join(repo.Root, filepath.FromSlash(workspace.ToolModuleDir)),
-						tmp,
-					)
-				},
+				Gorelease: goreleaseRunner(
+					goreleasePath,
+					filepath.Join(repo.Root, filepath.FromSlash(workspace.ToolModuleDir)),
+					tmp,
+					*goreleaseMiB,
+				),
 			})
 			if err != nil {
 				return err
@@ -87,6 +82,29 @@ func newCheckCommand() *cobra.Command {
 		"a prebuilt gorelease binary; by default check builds the version go.mod pins")
 
 	jobs = jobsFlag(cmd, "how many modules to check at once")
+	goreleaseMiB = goreleaseMemoryFlag(cmd, "the resident memory, in MiB, past which a module's gorelease run is "+
+		"stopped and the module fails")
 
 	return cmd
+}
+
+// goreleaseRunner returns check.Options.Gorelease: a Runner for the prebuilt binary at path, or for one built from
+// toolDir's go.mod into tmp when path is empty, capped at memoryMiB.
+func goreleaseRunner(path, toolDir, tmp string, memoryMiB int) func(context.Context) (gorelease.Runner, error) {
+	return func(ctx context.Context) (gorelease.Runner, error) {
+		runner := gorelease.Runner{Path: path}
+
+		if path == "" {
+			built, err := gorelease.Build(ctx, toolDir, tmp)
+			if err != nil {
+				return gorelease.Runner{}, err
+			}
+
+			runner = built
+		}
+
+		runner.MemoryLimit = uint64(memoryMiB) << 20 //nolint:gosec // The flag only takes values from 1 up.
+
+		return runner, nil
+	}
 }

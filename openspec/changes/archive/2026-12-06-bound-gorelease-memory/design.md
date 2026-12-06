@@ -74,3 +74,12 @@ Alternative: keep both as `Run` errors, which `check` reports as unchecked modul
 `tools/release` isn't released: merging the pull request is the rollout, and the next release check builds the new tool, since the release-tool action's cache key hashes this module's go.mod and non-test Go files. Rolling back is reverting the PR.
 
 At archive, record the upstream apidiff issue as a follow-up, and consider rolling Decision 1's rationale (memory, not time, is what runs away) into `docs/release.md`.
+
+## Review fixes
+
+Round 1 (2026-12-06):
+
+- **Problem messages name the module, not the checkout.** `Run`'s memory and timeout errors name the bound, base and cause but neither the directory nor gorelease's output, which `Result.Output` carries alongside the error. `apiMinimum` builds the message from the module's directory and that error (`logger's API comparison was stopped: ...`), with the output as the detail; no unwrapping.
+- **A failed memory read no longer ends the watch (changes Decision 2).** Decision 2 said a failed read stops the polling; one transient failure would then leave only the timeout, which can't stop the runaway in time. The watchdog now skips a failed read and polls again until the run's context ends, which happens once gorelease exits. Failing to find the process at the start still ends the watch without failing the run.
+- **Tests added:** a check-level subtest for a timeout becoming a problem while another module is still reported, and a unit test that `--gorelease-memory-mib` reaches `Runner.MemoryLimit`.
+- **Empty-lines rule:** `apiMinimum`'s `if err != nil` sits directly under the `Run` call, with the bound branch inside it.

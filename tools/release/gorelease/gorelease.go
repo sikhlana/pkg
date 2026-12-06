@@ -24,8 +24,9 @@ const BaseNone = "none"
 // hours.
 const DefaultTimeout = 10 * time.Minute
 
-// ErrTimeout reports a gorelease run that didn't finish within its timeout.
-var ErrTimeout = errors.New("gorelease timed out")
+// timeoutCause explains a run stopped by the timeout.
+const timeoutCause = "a stalled download of the base version, or x/exp/apidiff recursing slowly on a cycle of generic " +
+	"methods"
 
 var suggestedVersion = regexp.MustCompile(`(?m)^Suggested version: (v\S+)`)
 
@@ -35,6 +36,8 @@ type Runner struct {
 	Path string
 	// Timeout bounds one run. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// MemoryLimit caps one run's resident memory, in bytes. Zero means DefaultMemoryLimit.
+	MemoryLimit uint64
 }
 
 // Result is gorelease's verdict on one module.
@@ -71,8 +74,12 @@ func Build(ctx context.Context, toolDir, outDir string) (Runner, error) {
 }
 
 // Run compares the module in dir against base, a version such as v0.3.0 or BaseNone, with GOWORK=off so sibling modules
-// resolve as a consumer sees them. gorelease exiting non-zero sets Result.Failed rather than returning an error; an
-// error means gorelease couldn't run at all or timed out, which wraps ErrTimeout.
+// resolve as a consumer sees them. gorelease exiting non-zero sets Result.Failed rather than returning an error.
+//
+// Run stops gorelease once it runs past r.Timeout, returning an error wrapping ErrTimeout, or once its resident memory,
+// read every 100 ms, passes r.MemoryLimit, returning one wrapping ErrMemoryLimit. Either error names the bound, base
+// and known causes, not dir or gorelease's output; the returned Result carries the output so far. A cancelled ctx
+// returns ctx's cause. Any other error means gorelease couldn't run at all.
 func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 	timeout := r.Timeout
 
@@ -80,7 +87,16 @@ func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 		timeout = DefaultTimeout
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	limit := r.MemoryLimit
+
+	if limit == 0 {
+		limit = DefaultMemoryLimit
+	}
+
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, ErrTimeout)
 	defer cancel()
 
 	var output bytes.Buffer
@@ -94,16 +110,33 @@ func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 	// gorelease starts go commands of its own; don't wait on their pipes after it's killed.
 	cmd.WaitDelay = 10 * time.Second
 
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("running gorelease in %s: %w", dir, err)
+	}
 
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return Result{}, fmt.Errorf(
-			"%w after %s in %s: %s",
-			ErrTimeout,
-			timeout,
-			dir,
-			strings.TrimSpace(output.String()),
-		)
+	watchCtx, endWatch := context.WithCancel(ctx)
+	watched := make(chan struct{})
+
+	go func() {
+		defer close(watched)
+
+		watchMemory(watchCtx, stop, cmd.Process.Pid, limit)
+	}()
+
+	err := cmd.Wait()
+
+	endWatch()
+	<-watched
+
+	out := strings.TrimSpace(output.String())
+
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, ErrMemoryLimit):
+		return Result{Output: out}, fmt.Errorf("%w against %s: %s", cause, base, memoryCause)
+	case errors.Is(cause, ErrTimeout):
+		return Result{Output: out}, fmt.Errorf("%w after %s against %s: %s", ErrTimeout, timeout, base, timeoutCause)
+	case cause != nil:
+		return Result{}, fmt.Errorf("running gorelease in %s: %w", dir, cause)
 	}
 
 	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
@@ -111,9 +144,9 @@ func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 	}
 
 	result := Result{
-		Output:       strings.TrimSpace(output.String()),
+		Output:       out,
 		Failed:       err != nil,
-		Incompatible: strings.Contains(output.String(), "Incompatible changes were detected."),
+		Incompatible: strings.Contains(out, "Incompatible changes were detected."),
 	}
 
 	if match := suggestedVersion.FindStringSubmatch(result.Output); match != nil {

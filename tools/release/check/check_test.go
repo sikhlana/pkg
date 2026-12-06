@@ -663,8 +663,9 @@ func TestAPIMinimum(t *testing.T) {
 		assert.Contains(t, r.Problems[0].Detail, "kernel@v0.2.0")
 	})
 
-	t.Run("comparison past the memory limit", func(t *testing.T) {
-		// apidiff recurses without bound on this shape, which it only compares when both sides have the method.
+	t.Run("generic method returning its own type", func(t *testing.T) {
+		// x/exp/apidiff before golang/go#83666's fix recursed without bound on this shape, which it only compares
+		// when both sides have the method; the pinned version must compare it like any other.
 		const paginator = "package logger\n\n// Page is a page of items.\ntype Page[T any] struct{ Items []T }\n\n" +
 			"// Map maps the items.\nfunc (p Page[T]) Map[U any](fn func(T) U) Page[U] {\n" +
 			"\tout := make([]U, len(p.Items))\n\n\tfor i, v := range p.Items {\n\t\tout[i] = fn(v)\n\t}\n\n" +
@@ -681,19 +682,35 @@ func TestAPIMinimum(t *testing.T) {
 		r := runAPI(t, f, capped)
 
 		assert.Less(t, time.Since(start), time.Minute)
-		require.Len(t, r.Modules, 2)
-		require.Len(t, r.Problems, 1)
-		assert.Equal(t, "logger", r.Problems[0].Module)
-		assert.Equal(t, "logger/go.mod", r.Problems[0].File)
-		assert.Contains(t, r.Problems[0].Message, "logger's API comparison was stopped: "+
-			"gorelease exceeded its memory limit of 256 MiB against v0.3.0")
-		assert.Contains(t, r.Problems[0].Message, "cycle of generic methods")
-		assert.NotContains(t, r.Problems[0].Message, f.Root, "the message names the module, not the checkout")
+		assert.Empty(t, r.Problems)
+		assert.False(t, r.Failed())
+	})
+
+	t.Run("comparison past the memory limit", func(t *testing.T) {
+		f := releasedWithKernel(t, nil)
+		f.Write("logger/README.md", "# logger, reworded\n")
+		f.Write("logger/VERSION", "0.3.1\n")
+
+		// logger's stand-in outlives the first poll, which a one-byte cap always trips. kernel's usually exits first,
+		// but may not under load, so kernel's outcome isn't asserted; the time-limit subtest covers the other module.
+		bin := filepath.Join(t.TempDir(), "gorelease")
+		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"+
+			"case \"$(pwd)\" in */logger) echo 'comparing'; exec sleep 30;; esac\n"+
+			"echo 'Suggested version: v0.1.1'\n"), 0o700))
+
+		r := runAPI(t, f, gorelease.Runner{Path: bin, Timeout: 20 * time.Second, MemoryLimit: 1})
+
+		require.Len(t, r.Modules, 2, "both modules are still reported")
 		assert.True(t, r.Failed())
 
-		kernel := slices.IndexFunc(r.Modules, func(m check.Module) bool { return m.Dir == "kernel" })
-		require.NotEqual(t, -1, kernel, "kernel is still checked and reported")
-		assert.Contains(t, r.Modules[kernel].APIReport, "Suggested version: v0.1.1")
+		i := slices.IndexFunc(r.Problems, func(p report.Problem) bool { return p.Module == "logger" })
+		require.NotEqual(t, -1, i, "logger's comparison was stopped")
+
+		p := r.Problems[i]
+		assert.Equal(t, "logger/go.mod", p.File)
+		assert.Contains(t, p.Message, "logger's API comparison was stopped: gorelease exceeded its memory limit of")
+		assert.Contains(t, p.Message, "check the golang.org/x/exp that tools/release pins")
+		assert.NotContains(t, p.Message, f.Root, "the message names the module, not the checkout")
 	})
 
 	t.Run("comparison past the time limit", func(t *testing.T) {

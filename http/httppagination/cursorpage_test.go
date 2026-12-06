@@ -196,3 +196,17 @@ func TestCursorRowsBeforeTheCursorDeleted(t *testing.T) {
 	// The way forward starts one row past the incoming cursor's row, 4.
 	assert.Equal(t, []int{5, 6, 7}, c.pageAt(next(t, empty)).Items())
 }
+
+func TestCursorPaginatorMap(t *testing.T) {
+	c := newClient(t)
+	second := c.pageAt(next(t, c.pageAt("")))
+
+	mapped := second.Map(at)
+
+	assert.Equal(t, []orderKey{at(4), at(5), at(6)}, mapped.Items())
+	mappedNext, _ := mapped.NextCursor()
+	mappedPrev, _ := mapped.PrevCursor()
+
+	assert.Equal(t, next(t, second), mappedNext)
+	assert.Equal(t, prev(t, second), mappedPrev)
+}

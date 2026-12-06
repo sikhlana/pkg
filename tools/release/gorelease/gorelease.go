@@ -25,8 +25,7 @@ const BaseNone = "none"
 const DefaultTimeout = 10 * time.Minute
 
 // timeoutCause explains a run stopped by the timeout.
-const timeoutCause = "a stalled download of the base version, or x/exp/apidiff recursing slowly on a cycle of generic " +
-	"methods"
+const timeoutCause = "a stalled download of the base version, or a runaway comparison growing slowly"
 
 var suggestedVersion = regexp.MustCompile(`(?m)^Suggested version: (v\S+)`)
 

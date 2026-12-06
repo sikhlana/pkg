@@ -16,8 +16,9 @@ const DefaultMemoryLimit = 2 << 30
 const pollInterval = 100 * time.Millisecond
 
 // memoryCause explains a run stopped by the memory limit, with what the author can do about it.
-const memoryCause = "x/exp/apidiff recurses on a cycle of generic methods, such as a generic method returning its own " +
-	"type instantiated with the method's type parameter; avoid that shape until apidiff is fixed"
+const memoryCause = "an x/exp/apidiff older than v0.0.0-20261204235906-32bfc6760be1 recurses without end on a cycle of " +
+	"generic methods, such as a generic method returning its own type instantiated with the method's type parameter " +
+	"(golang/go#83666); check the golang.org/x/exp that tools/release pins"
 
 // watchMemory reads pid's resident memory every pollInterval until ctx is done, and calls stop with a cause wrapping
 // ErrMemoryLimit once it passes limit bytes. A failed read is skipped and the next poll tries again; ctx ends once the

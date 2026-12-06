@@ -323,3 +323,47 @@ func TestConfigUseTLS(t *testing.T) {
 	assert.False(t, telemetry.Config{TLS: enabled}.UseTLS(), "endpoint from the environment")
 	assert.False(t, telemetry.Config{Endpoint: "https://collector:4318"}.UseTLS(), "tls disabled")
 }
+
+func TestConfigEndpointURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		endpoint string
+		path     string
+		want     string
+	}{
+		{name: "traces", endpoint: "http://collector:4318", path: "v1/traces", want: "http://collector:4318/v1/traces"},
+		{
+			name:     "metrics, with a trailing slash",
+			endpoint: "https://collector:4318/",
+			path:     "v1/metrics",
+			want:     "https://collector:4318/v1/metrics",
+		},
+		{
+			name:     "under a base path",
+			endpoint: "http://gateway/otlp/",
+			path:     "v1/metrics",
+			want:     "http://gateway/otlp/v1/metrics",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := telemetry.Config{Endpoint: tt.endpoint}.EndpointURL(tt.path)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestConfigEndpointURLUnparsable(t *testing.T) {
+	t.Parallel()
+
+	_, err := telemetry.Config{Endpoint: "http://collector:port"}.EndpointURL("v1/traces")
+
+	require.ErrorContains(t, err, "parsing endpoint: ")
+}

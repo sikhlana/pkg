@@ -150,6 +150,7 @@ func TestProtocol(t *testing.T) {
 		err := startErr(fx.Supply(telemetry.Config{Endpoint: newCollector(t).URL}))
 
 		require.ErrorIs(t, err, trace.ErrUnsupportedProtocol)
+		require.ErrorIs(t, err, telemetry.ErrUnsupportedProtocol, "the core's sentinel matches too")
 		assert.Contains(
 			t,
 			err.Error(),

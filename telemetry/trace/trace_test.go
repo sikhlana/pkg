@@ -206,11 +206,13 @@ func TestSuppliedProvider(t *testing.T) {
 	setup(t)
 
 	c := newCollector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", c.URL+"/v1/traces")
+
 	spans := tracetest.NewSpanRecorder()
 	supplied := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 	rec := &recorder{}
 
-	run(t, rec, fx.Supply(telemetry.Config{Endpoint: c.URL}), trace.WithTracerProvider(supplied))
+	run(t, rec, trace.WithTracerProvider(supplied))
 
 	_, span := supplied.Tracer("test").Start(t.Context(), "after stop")
 	span.End()
@@ -241,12 +243,17 @@ func TestSuppliedProviderUnusedSettings(t *testing.T) {
 			want: "sampler",
 		},
 		{
-			name: "an endpoint and a sampler",
+			name: "the config's endpoint and a sampler",
 			opts: []fx.Option{
 				fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"}),
 				fx.Supply(trace.Config{Sampler: trace.SamplerAlwaysOff}),
 			},
-			want: "endpoint, sampler",
+			want: "sampler",
+		},
+		{
+			name: "the config's endpoint alone",
+			opts: []fx.Option{fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"})},
+			want: "",
 		},
 		{
 			name: "the trace endpoint and sampler variables",

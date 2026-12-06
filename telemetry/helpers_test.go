@@ -31,6 +31,9 @@ var otelVars = []string{
 	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
 	"OTEL_EXPORTER_OTLP_PROTOCOL",
 	"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+	"OTEL_METRICS_EXPORTER",
 	"OTEL_TRACES_EXPORTER",
 	"OTEL_TRACES_SAMPLER",
 	"OTEL_TRACES_SAMPLER_ARG",
@@ -45,7 +48,8 @@ func clearEnv(t *testing.T) {
 	}
 }
 
-// restoreGlobals puts OpenTelemetry's global error handler, tracer provider and propagator back after the test.
+// restoreGlobals puts OpenTelemetry's global error handler, tracer provider, meter provider and propagator back after
+// the test.
 func restoreGlobals(t *testing.T) {
 	t.Helper()
 
@@ -55,11 +59,13 @@ func restoreGlobals(t *testing.T) {
 
 	handler := otel.GetErrorHandler()
 	tp := otel.GetTracerProvider()            //nolint:forbidigo // the test restores the global it may change
+	mp := otel.GetMeterProvider()             //nolint:forbidigo // the test restores the global it may change
 	propagator := otel.GetTextMapPropagator() //nolint:forbidigo // the test restores the global it may change
 
 	t.Cleanup(func() {
 		otel.SetErrorHandler(handler)
 		otel.SetTracerProvider(tp)            //nolint:forbidigo // restores the global the test may change
+		otel.SetMeterProvider(mp)             //nolint:forbidigo // restores the global the test may change
 		otel.SetTextMapPropagator(propagator) //nolint:forbidigo // restores the global the test may change
 	})
 }

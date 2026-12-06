@@ -18,8 +18,8 @@ import (
 // Config is the operator's OTLP export settings, shared by every signal. A field that's set is passed to the exporter
 // and wins over the OTEL_EXPORTER_OTLP_* variables; a field that's empty leaves the exporter to read them.
 type Config struct {
-	// Endpoint is the collector's base URL, such as http://collector:4318. The HTTP exporter appends /v1/traces. Its
-	// scheme picks plaintext (http) or TLS (https).
+	// Endpoint is the collector's base URL, such as http://collector:4318. The HTTP exporters append their signal's
+	// path: /v1/traces for spans, /v1/metrics for metrics. Its scheme picks plaintext (http) or TLS (https).
 	Endpoint string `mapstructure:"endpoint" validate:"omitempty,http_url"`
 
 	// Headers are sent with every export request.
@@ -110,6 +110,18 @@ func (c Config) Enabled(signal string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// EndpointURL returns Endpoint with path, a signal's path such as v1/traces or v1/metrics, joined onto it, so a
+// trailing slash on Endpoint doesn't double up. It fails when Endpoint can't be parsed; call it only when Endpoint is
+// set.
+func (c Config) EndpointURL(path string) (string, error) {
+	u, err := url.Parse(c.Endpoint)
+	if err != nil {
+		return "", fmt.Errorf("parsing endpoint: %w", err)
+	}
+
+	return u.JoinPath(path).String(), nil
 }
 
 // UseTLS reports whether an exporter should use the TLS settings: they're enabled and Endpoint is an https URL. An

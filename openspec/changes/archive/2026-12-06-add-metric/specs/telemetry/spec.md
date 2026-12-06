@@ -28,7 +28,7 @@ Metrics SHALL be exported only when the config or the environment sets an endpoi
 
 ### Requirement: Metrics export over OTLP HTTP by default, or over gRPC when wired
 
-With export enabled, metrics SHALL be sent over OTLP HTTP, as protobuf unless the environment's protocol is `http/json`, to the endpoint, with `/v1/metrics` appended when it came from the config. When the app wires the metric gRPC exporter, metrics SHALL be sent over OTLP gRPC instead. An `http://` endpoint SHALL be plaintext and an `https://` one TLS, using the rotating TLS client settings as traces do.
+With export enabled, metrics SHALL be sent over OTLP HTTP as protobuf to the endpoint, with `/v1/metrics` appended when it came from the config. When the app wires the metric gRPC exporter, metrics SHALL be sent over OTLP gRPC instead. An `http://` endpoint SHALL be plaintext and an `https://` one TLS, using the rotating TLS client settings as traces do.
 
 #### Scenario: HTTP by default
 - **WHEN** the endpoint is `http://127.0.0.1:<port>`, a counter is incremented and the app stops
@@ -58,6 +58,10 @@ With metric export enabled, when `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`, or faili
 - **WHEN** the app wires the metric gRPC exporter, an endpoint is configured, and `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` is `http/protobuf`
 - **THEN** startup fails with the unsupported-protocol error
 
+#### Scenario: JSON asked for, HTTP linked
+- **WHEN** the app doesn't wire the metric gRPC exporter, an endpoint is configured, and `OTEL_EXPORTER_OTLP_PROTOCOL` is `http/json`
+- **THEN** startup fails with the unsupported-protocol error
+
 #### Scenario: Ignored when metrics are disabled
 - **WHEN** an endpoint is configured, `OTEL_METRICS_EXPORTER` is `none` and `OTEL_EXPORTER_OTLP_PROTOCOL` is `grpc`
 - **THEN** startup succeeds
@@ -84,11 +88,11 @@ Exported metrics SHALL carry the same resource as exported spans: the wired serv
 
 ### Requirement: Metric export runs nothing in the background before start
 
-With metric export enabled, the module SHALL start no goroutine and open no connection until the app starts, and an app that fails before starting SHALL leave neither behind. Measurements recorded before start SHALL be exported with the first export after start.
+With metric export enabled, the module SHALL export nothing and open no connection until the app starts, and SHALL start no goroutine of its own before start. The gRPC exporter's client MAY hold idle goroutines from when it's built: they end on stop, and remain if the app fails before start. Measurements recorded before start SHALL be exported with the first export after start.
 
 #### Scenario: A later constructor fails
 - **WHEN** metric export is configured and another constructor in the app fails before it starts
-- **THEN** no goroutine started by the module remains and no connection was attempted
+- **THEN** no connection was attempted and, with the HTTP exporter, no goroutine started by the module remains
 
 #### Scenario: A measurement before start
 - **WHEN** a counter is incremented in a constructor, before the app starts, and the app then starts and stops
@@ -116,7 +120,7 @@ Startup SHALL succeed when the collector is unreachable. A failed metric export 
 
 #### Scenario: A collector that hangs on stop
 - **WHEN** the collector accepts connections but never answers, and the app stops with a one-second stop timeout
-- **THEN** stopping returns within the timeout without error
+- **THEN** stopping returns within the timeout, and any error it returns is only fx's deadline exceeded; the module itself returns no error
 
 ### Requirement: The app can supply its own meter provider
 

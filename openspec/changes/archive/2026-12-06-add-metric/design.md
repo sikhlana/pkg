@@ -76,7 +76,9 @@ Alternatives:
 - **A deferred exporter that drops until start.** It would report a temporality before the real exporter exists, so instruments created in constructors could get the wrong one. Rejected.
 - **A provider that delegates to one built on start.** That means wrapping every instrument type, as OpenTelemetry's internal global delegate does. Rejected as too much code for the gain.
 
-The cost: the exporter is built in New, so TLS files it can't read fail building the app rather than starting it (the spec's build-failure requirement says so). An app that fails before start leaves a built, idle exporter behind, with no goroutine and no connection. Trace's guarantee keeps its wording but now names spans, so the two signals' requirements don't conflict.
+The cost: the exporter is built in New, so TLS files it can't read fail building the app rather than starting it (the spec's build-failure requirement says so). An app that fails before start leaves a built, idle exporter behind, with no connection. The HTTP exporter holds no goroutine. The gRPC exporter's client does: `grpc.NewClient` starts three idle `grpcsync.CallbackSerializer` goroutines when `otlpmetricgrpc.New` builds it. They end on stop, and remain if the app fails before start. Saif accepted this in implementation and narrowed the spec: before start the module exports nothing, opens no connection and starts no goroutine of its own. Building the gRPC exporter on start instead would need its temporality before it exists, the problem the deferred-exporter alternative ran into. Trace's guarantee keeps its wording but now names spans, so the two signals' requirements don't conflict.
+
+The metric HTTP exporter speaks only `http/protobuf`: OpenTelemetry's `otlpmetrichttp` sends only protobuf, unlike the trace HTTP exporter. With metrics enabled, an `http/json` protocol fails startup with `ErrUnsupportedProtocol`, since failing beats ignoring the setting. An operator who wants JSON for traces sets `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf` beside it.
 
 ### 3. Shared OTLP plumbing moves to the core
 
@@ -113,9 +115,11 @@ Alternative: count the shared endpoint only when the other signal isn't enabled.
 
 ## Risks / Trade-offs
 
-- [The gRPC exporter starts goroutines when built] → `grpc.NewClient` is meant to stay idle until the first RPC, but the "later constructor fails" test runs against both exporters and counts goroutines. If the gRPC one fails it, stop and revisit Decision 2 before working around it.
+- [The gRPC exporter starts goroutines when built] → Found in implementation; accepted by Saif. `grpc.NewClient` connects lazily but starts three idle goroutines. The spec allows them (Decision 2's cost), and the gRPC "later constructor fails" test asserts only that no connection is attempted.
 - [The bridge's collection and the PeriodicReader's timing interact oddly] → The bridge does one `Collect` per `Produce`, and nothing else collects from the ManualReader, so delta temporality resets once per export as it would with the reader attached directly. Tests run delta and cumulative through the collector.
 - [A slow final flush delays stopping] → The SDK bounds it by the hook's context; the "collector that hangs on stop" scenario covers it.
+- [The returned provider's ForceFlush exports nothing] → Found in review. The app's provider holds only the ManualReader, so its `ForceFlush` returns nil without reaching the PeriodicReader on the internal provider. Accepted and documented rather than changed: apps stop through fx, which exports once more. New's godoc and the README say metrics go out only on the export interval and on stop.
+- [A hung collector makes fx report the stop deadline] → The exporter retries until the hook's context ends, and fx's `Stop` returns `context deadline exceeded` whenever a hook is still running at its deadline, even though the hook returns nil. The "collector that hangs on stop" scenario says so: stopping returns within the timeout, any error is only fx's deadline exceeded, and the module itself returns none. Trace stops the same way.
 - [The SDK reports a malformed interval at Error, not Warn] → That's the SDK's internal logger level, which the error sink maps to Error. The spec says so.
 
 ## Migration Plan
@@ -131,3 +135,26 @@ Into `docs/telemetry.md`:
 - an amendment to "A down collector never fails the app", whose "The exporter is built on start" now holds for spans only: metrics build theirs with the provider, and TLS failures surface when the app is built;
 - an amendment to the provider-seam paragraph: the unused-settings warning now counts only per-signal settings (Decision 5);
 - the "only variables the module reads" sentence, extended with the variables read only to check whether a warning is due.
+
+## Review fixes
+
+Round 1 of the implementation review (2026-12-06):
+
+1. `ForceFlush` on the returned provider exports nothing (see Risks). Documented in New's godoc and the telemetry/metric README section; behaviour unchanged.
+2. New's godoc had a 202-character line with the gRPC note spliced into a sentence. The note is its own sentence now, wrapped at 120 columns.
+3. The `Module` and `InstallGlobals` godocs in the core and trace's `New` godoc, edited in this change, ran past 120 columns. Rewrapped at 120.
+
+## Outcome
+
+What happened against this design, recorded at archive (2026-12-06):
+
+- Deviations, each decided by Saif during implementation:
+  - The gRPC exporter's `grpc.NewClient` starts three idle goroutines at build, with no connection (Risk 1 came true). The before-start requirement was narrowed to allow them, rather than building the exporter twice.
+  - `otlpmetrichttp` sends only protobuf, so the metric HTTP exporter declares only `http/protobuf`, and `http/json` with metrics on fails startup.
+  - fx's `Stop` always reports a deadline exceeded while a hook still runs at the deadline, so the hung-collector scenario now allows that error and nothing else.
+- Review fixes: see Review fixes above (proposal review: 15 findings; implementation review: 3).
+- Durable rationale rolled into `docs/telemetry.md`.
+- Follow-ups left open:
+  - `auto-instrument-http`: httpserver and httpclient take the providers by injection, and httprouter adds the route to otelhttp's labeler.
+  - Go runtime metrics.
+  - A Prometheus scrape endpoint, parked.

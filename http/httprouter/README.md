@@ -8,7 +8,7 @@ One Config per server, holding the server's settings beside the router's. config
 
 | Field | Type | Description |
 |-------|------|-------------|
-| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them. See [http/httpserver](../httpserver/README.md#configuration). |
+| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them, public_endpoint among them with httpserver 0.8.0 or later. See [http/httpserver](../httpserver/README.md#configuration). |
 | body_limit | int64 | Bounds a request body, in bytes; a larger one is rejected with a 413. Zero means 1 MiB. |
 | context_timeout | duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
 | cors.enabled | bool | Installs the CORS middleware. Disabled settings aren't validated, so they can be staged. |
@@ -297,7 +297,7 @@ defer srv.Close()
 
 ### With fx
 
-`ProvideServer` declares a server, its config and its routes in one place. The server is httpserver's: list `httpserver.ProvideRunner` in the commands that serve it, and wire otelhttp, auth and other middleware that wraps the whole router through `httpserver.ProvideMiddleware`:
+`ProvideServer` declares a server, its config and its routes in one place. The server is httpserver's: list `httpserver.ProvideRunner` in the commands that serve it, and wire auth and other middleware that wraps the whole router through `httpserver.ProvideMiddleware`:
 
 ```go
 package api
@@ -313,15 +313,6 @@ var Module = fx.Module("api",
 		NewUsersHandler,
 		NewDebugHandler,
 	),
-	httpserver.ProvideMiddleware("api", func(tp trace.TracerProvider, prop propagation.TextMapPropagator) httpserver.Middleware {
-		wrap := otelhttp.NewMiddleware("api", otelhttp.WithTracerProvider(tp), otelhttp.WithPropagators(prop))
-
-		return httpserver.Ordered(-900, httpserver.MiddlewareFunc(
-			func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-				wrap(next).ServeHTTP(w, r)
-			},
-		))
-	}),
 )
 ```
 
@@ -348,7 +339,7 @@ enabled = true
 allow_origins = ["https://app.example.com"]
 ```
 
-otelhttp starts the span and the router names it, so a request to /users/42 shows up as GET /users/:id with http.route set. A 5xx sets the span's status to error; a 4xx records the error without it. The status is the one the client gets: a response already sent stays at its status whatever the handler returns afterwards.
+With httpserver 0.8.0 or later there's no tracing to wire: httpserver instruments every server when the app has telemetry (see its [Instrumentation](../httpserver/README.md#instrumentation)). An app on an older httpserver keeps its own otelhttp middleware until it upgrades. It starts the span and the router names it, so a request to /users/42 shows up as GET /users/:id with http.route set. The route reaches the HTTP server metrics too, through otelhttp's labeler, whether or not the span is sampled. With httpserver 0.8.0 or later, set `public_endpoint` in the router's Config on a server facing clients you don't control, so it starts its own traces and drops the callers' baggage. A 5xx sets the span's status to error; a 4xx records the error without it. The status is the one the client gets: a response already sent stays at its status whatever the handler returns afterwards.
 
 #### Handlers
 
@@ -453,7 +444,7 @@ Middleware a decoration adds runs innermost: after CORS, CSRF, the body limit an
 
 #### Logging
 
-A recovered panic is logged as `http handler panicked` at Error, through the app's `*slog.Logger` with the request's context, carrying the panic as `error`, the goroutine's stack as `stack`, and the server's name as `server`. The router logs nothing else per request; otelhttp's spans cover that.
+A recovered panic is logged as `http handler panicked` at Error, through the app's `*slog.Logger` with the request's context, carrying the panic as `error`, the goroutine's stack as `stack`, and the server's name as `server`. The router logs nothing else per request; the server's spans cover that.
 
 ## Test Helpers
 

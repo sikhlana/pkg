@@ -9,6 +9,9 @@ import (
 	"net/url"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
@@ -29,10 +32,19 @@ type ProviderParams struct {
 	// Logger receives the clients' records: tlsconfig's and the proxy URL's, when they're loaded and rotate. Nil, or
 	// none in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// TracerProvider, MeterProvider and Propagator instrument every client the Provider builds when any is set: its
+	// transport is wrapped, inside any middleware, so each round trip, a retry or a redirect hop among them, gets a
+	// client span and the HTTP client metrics, and carries the trace context. Each one absent is a no-op, never
+	// OpenTelemetry's global. With none set, clients aren't instrumented.
+	TracerProvider trace.TracerProvider          `optional:"true"`
+	MeterProvider  metric.MeterProvider          `optional:"true"`
+	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// NewProvider returns a Provider whose clients log through p.Logger.
+// NewProvider returns a Provider whose clients log through p.Logger and are instrumented through p's providers.
 func NewProvider(p ProviderParams) Provider {
+	instr := newInstrumentation(p.TracerProvider, p.MeterProvider, p.Propagator)
 	base := p.Logger
 
 	if base == nil {
@@ -61,7 +73,10 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building proxy: %w", err)
 		}
 
-		return &http.Client{Transport: transport(cfg, tlsConfig, proxy), Timeout: cfg.timeout()}, nil
+		return &http.Client{
+			Transport: instr.wrap(transport(cfg, tlsConfig, proxy), cfg.External),
+			Timeout:   cfg.timeout(),
+		}, nil
 	}
 }
 

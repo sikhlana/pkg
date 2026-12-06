@@ -22,6 +22,8 @@ A negative count or wait fails validation under its own key. Every problem is re
 
 **timeout bounds each attempt.** httpclient's timeout applies to every attempt on its own, so a request can take up to (retry_count + 1) × timeout plus the waits. The request's context bounds the whole request, retries and waits included.
 
+**TLS and pools come from httpclient's config.** Set them in the embedded keys, not through resty: with telemetry in the app the client's transport is instrumented and isn't an `*http.Transport`, so resty's transport-typed helpers, such as HTTPTransport, SetTLSClientConfig and SetRootCertificates, return ErrNotHttpTransportType or only log.
+
 **Read bodies in a way that reports errors.** Decode responses through SetResult or SetResultError, or read res.Body yourself and check the error. res.String() and res.Bytes() read the body lazily and discard a read error, so a body cut off by the timeout or a reset connection comes back empty or truncated with no error.
 
 ## Exported Members
@@ -156,4 +158,4 @@ Every client `ProvideClient` provides is built through the Provider, so an `fx.D
 
 #### Logging
 
-resty's own log output is discarded. Neither layer logs per request; add logging, or otelhttp, as httpclient middleware.
+resty's own log output is discarded. Neither layer logs per request; add logging as httpclient middleware. Clients are instrumented by httpclient 0.3.0 or later when the app has telemetry: each request gets a client span and the HTTP client metrics, with no middleware to add (see httpclient's [Instrumentation](../httpclient/README.md#instrumentation)).

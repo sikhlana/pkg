@@ -3,15 +3,14 @@ package httpclient_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
+	"golang.org/x/oauth2"
 
 	"go.saifmahmud.name/pkg/http/httpclient"
 )
@@ -58,22 +57,25 @@ type billingConfig struct {
 
 func ExampleProvideMiddleware() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, r.Method)
+		fmt.Fprint(w, r.Header.Get("Authorization"))
 	}))
 	defer srv.Close()
 
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(billingConfig{Client: httpclient.Config{Timeout: 5 * time.Second}}),
-		fx.Supply(fx.Annotate(noop.NewTracerProvider(), fx.As(new(trace.TracerProvider)))),
+		fx.Supply(fx.Annotate(
+			oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "billing-token"}),
+			fx.As(new(oauth2.TokenSource)),
+		)),
 		httpclient.Module,
 		httpclient.ProvideClient("billing", func(c billingConfig) httpclient.Config {
 			return c.Client
 		}),
-		httpclient.ProvideMiddleware("billing", func(tp trace.TracerProvider) httpclient.Middleware {
-			return httpclient.Ordered(-900, httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {
-				return otelhttp.NewTransport(next, otelhttp.WithTracerProvider(tp))
-			}))
+		httpclient.ProvideMiddleware("billing", func(src oauth2.TokenSource) httpclient.Middleware {
+			return httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {
+				return &oauth2.Transport{Source: src, Base: next}
+			})
 		}),
 		fx.Invoke(fx.Annotate(func(c *http.Client) error {
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
@@ -87,7 +89,13 @@ func ExampleProvideMiddleware() {
 			}
 			defer resp.Body.Close()
 
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
+
 			fmt.Println(resp.Status)
+			fmt.Println(string(body))
 
 			return nil
 		}, fx.ParamTags(httpclient.NameTag("billing")))),
@@ -97,5 +105,7 @@ func ExampleProvideMiddleware() {
 		panic(err)
 	}
 
-	// Output: 200 OK
+	// Output:
+	// 200 OK
+	// Bearer billing-token
 }

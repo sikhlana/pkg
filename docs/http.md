@@ -86,9 +86,9 @@ A decoration of the Provider at the app's root reaches every router, as it reach
 
 ### Tracing is split between the two
 
-otelhttp runs as httpserver middleware, so its span covers every request, including those httpserver middleware turns away before Echo sees them. The router starts no span and needs no tracer provider: its first middleware after routing enriches whatever span the request's context carries, naming it `<METHOD> <route template>`, setting `http.route`, recording the error the rest of the chain returns, and setting the status to error for a 5xx only, as OpenTelemetry's server-span rules ask. Only Echo knows the route template, and only after routing, which is why that middleware is the first `Use`, not a `Pre`.
+httpserver's Provider wraps every server in otelhttp when the app has telemetry, outside the server's middleware chain, so its span covers every request, including those httpserver middleware turns away before Echo sees them ([telemetry.md](telemetry.md#http-servers-and-clients-instrument-themselves)). The router starts no span and needs no tracer provider: its first middleware after routing enriches whatever span the request's context carries, naming it `<METHOD> <route template>`, setting `http.route`, recording the error the rest of the chain returns, and setting the status to error for a 5xx only, as OpenTelemetry's server-span rules ask. It also adds `http.route` to otelhttp's labeler, sampled or not, so the server metrics carry the route. Only Echo knows the route template, and only after routing, which is why that middleware is the first `Use`, not a `Pre`.
 
-Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so a span is never named after a route that didn't serve the request. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
+Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so the router never names a span after a route that didn't serve the request. Echo puts the same template in `req.Pattern`, though, and otelhttp names the span and labels the metrics from it after the handler returns, so a 405's span is still named after the route's template, without `http.route` on the span. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
 
 ## Health probes and drain
 
@@ -112,7 +112,7 @@ The Checker doesn't take the group when it's built. An app may mount the probes 
 
 ### The health server is outside the app's Provider
 
-The dedicated health server is built through an httpserver Provider constructed on the spot, not the app's, and not through `httpserver.ProvideServer`. A decoration of the app's Provider, such as otelhttp around every server, would otherwise span every kubelet probe, and app-wide middleware such as auth could reject one. It never joins the running group it watches, and `httpserver.ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`. It's built only in a command that lists `httphealth.ProvideRunner`, so a command that doesn't needs no config for it.
+The dedicated health server is built through an httpserver Provider constructed on the spot, not the app's, and not through `httpserver.ProvideServer`. The app's Provider instruments every server when the app has telemetry, and a decoration of it can wrap every server too, so either would otherwise span every kubelet probe, and app-wide middleware such as auth could reject one. It never joins the running group it watches, and `httpserver.ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`. It's built only in a command that lists `httphealth.ProvideRunner`, so a command that doesn't needs no config for it.
 
 ### The health server stops last
 
@@ -132,7 +132,7 @@ A client is httpserver turned around: a named `*http.Client` built through a Pro
 
 `Middleware` is `RoundTrip(r, next)`, ordered and filtered as httpserver's is, and copied rather than shared, for the reasons in [middleware.md](middleware.md). Passing `next` keeps the same property as on the server: a type can't be both an `http.RoundTripper` and a `Middleware`, so a transport can't be registered as middleware by mistake.
 
-The difference is `Decorator`. Client-side middleware in the ecosystem is a constructor that wraps a round tripper, `otelhttp.NewTransport(next, opts...)` among them, and most do real setup when called. Adapted through `MiddlewareFunc`, that setup would run on every request. A `Decorator` is a `func(next http.RoundTripper) http.RoundTripper`, and `Chain` calls it once, with its position's next, when it builds the chain. Constructors rarely match the shape exactly, so wiring one takes a one-line closure. The server side has no equivalent because otelhttp's server middleware does its setup up front.
+The difference is `Decorator`. Client-side middleware in the ecosystem wraps a round tripper, a constructor or a struct such as `oauth2.Transport{Source, Base}`, and many do real setup when built. Adapted through `MiddlewareFunc`, that setup would run on every request. A `Decorator` is a `func(next http.RoundTripper) http.RoundTripper`, and `Chain` calls it once, with its position's next, when it builds the chain. Wrappers rarely match the shape exactly, so wiring one takes a one-line closure. The server side has no equivalent because otelhttp's server middleware does its setup up front.
 
 ### Proxies come from config alone
 

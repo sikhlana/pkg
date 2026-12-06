@@ -19,6 +19,7 @@ One Config per client. configloader validates it when it loads it; the Provider 
 | max_conns_per_host | int | Limits the connections per host, dialling, active and idle; a request over the limit waits for one to free up. Zero means no limit. |
 | tls | tlsconfig.ClientConfig | Sets the client's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
 | proxy | ProxyConfig | Chooses the proxy requests go through. See below. |
+| external | bool | Marks a client that calls hosts outside the system, such as third-party APIs. On an instrumented client its requests carry the trace context but not the caller's baggage. Does nothing on a client that isn't instrumented. See Instrumentation below. |
 
 A negative timeout or limit fails validation under its own key. Every problem is reported at once: a failing timeout or limit never hides the tls section's.
 
@@ -56,9 +57,12 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | Option | A per-build setting of a Provider. |
 | WithName | Names the client: every record it logs, tlsconfig's and the proxy URL's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every client. |
 | WithReloadInterval | Sets the least time between checks of the client's TLS files and proxy URL file for changes. Zero means 30s. A negative interval fails the build of a client with TLS enabled or a proxy URL set. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
-| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the clients. |
 | ProviderParams.Logger | Receives the clients' records: tlsconfig's and the proxy URL's, as they load and rotate. Nil discards them. |
-| NewProvider | Returns a Provider whose clients log through ProviderParams.Logger. |
+| ProviderParams.TracerProvider | Starts a client span for every round trip when set. Under fx, the app's trace.TracerProvider, when there is one. |
+| ProviderParams.MeterProvider | Records the HTTP client metrics for every round trip when set. Under fx, the app's metric.MeterProvider, when there is one. |
+| ProviderParams.Propagator | Injects the trace context into every request when set. Under fx, the app's propagation.TextMapPropagator, when there is one. With any of the three set the clients are instrumented, each absent one a no-op, never OpenTelemetry's global; with none set they aren't. |
+| NewProvider | Returns a Provider whose clients log through ProviderParams.Logger and are instrumented through its providers. |
 | Config | A client's operator settings. Its timeouts and limits are checked by validate tags and its tls section by its own Validate, so every problem is reported together. |
 | ProxyConfig | The proxy section: URL and NoProxy, the url and no_proxy keys above. |
 | DefaultTimeout | 30s, used when timeout is zero. |
@@ -137,17 +141,32 @@ no_proxy = ["10.0.0.0/8", ".internal"]
 
 `ProvideMiddleware` adds to one client's chain, in the same shape as httpserver's: lower orders run outer, undeclared counts as 0, `Ordered` sets an order at wiring time, and a constructor returning nil leaves its middleware out. Every request passes through the whole chain, each redirect hop included.
 
-A constructor in the ecosystem's shape, which wraps a round tripper, becomes a `Decorator`. `Chain` calls it once, so a wrapper that does setup, as `otelhttp.NewTransport` builds its instruments, does it once rather than per request. Constructors rarely match the type exactly, so wire one through a closure, with the tracer provider injected:
+A wrapper in the ecosystem's shape, which wraps a round tripper, becomes a `Decorator`. `Chain` calls it once, so a wrapper that does setup does it once rather than per request. Wrappers rarely match the type exactly, so wire one through a closure, such as `oauth2.Transport` with the app's token source injected:
 
 ```go
-httpclient.ProvideMiddleware("billing", func(tp trace.TracerProvider) httpclient.Middleware {
-	return httpclient.Ordered(-900, httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {
-		return otelhttp.NewTransport(next, otelhttp.WithTracerProvider(tp))
-	}))
+httpclient.ProvideMiddleware("billing", func(src oauth2.TokenSource) httpclient.Middleware {
+	return httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {
+		return &oauth2.Transport{Source: src, Base: next}
+	})
 })
 ```
 
+`oauth2.Transport` doesn't pass `CloseIdleConnections` on, so behind it `http.Client`'s `CloseIdleConnections` no longer reaches the transport.
+
 A `ProvideMiddleware` whose name matches no `ProvideClient` fails startup with `ErrUnknownClient`, without building anything.
+
+#### Instrumentation
+
+When the app provides a `trace.TracerProvider`, a `metric.MeterProvider` or a `propagation.TextMapPropagator`, as [telemetry](../../telemetry/README.md)'s modules do, the Provider wraps every client's transport in otelhttp. Each round trip gets a client span, a child of the span in the request's context, and the HTTP client metrics, such as `http.client.request.duration`, and the trace context is injected into the request. There's nothing to list, and nothing to add as middleware: an app that lists telemetry has instrumented clients, and one that doesn't has none. A provider the app doesn't have is a no-op, never OpenTelemetry's global.
+
+The instrumentation wraps the transport itself, inside every middleware, so each call a middleware makes to the next round tripper, such as a retry, and each redirect hop gets its own span. `CloseIdleConnections` still reaches the transport through it. A client built without fx is instrumented the same way when its `ProviderParams` sets any of the three. Send requests with the incoming request's context, so their spans join its trace. [docs/telemetry.md](../../docs/telemetry.md#http-servers-and-clients-instrument-themselves) says why it's shaped this way.
+
+Set `external` on a client that calls hosts outside the system. Its requests still carry `traceparent`, but not the baggage in the request's context, so baggage set by the app's own callers doesn't reach third-party APIs. Clients that call the app's own services leave it unset and propagate both.
+
+```toml
+[payments]
+external = true
+```
 
 #### Decorating the Provider
 
@@ -161,8 +180,8 @@ fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
 })
 ```
 
-The client a decoration returns is wrapped in its middleware afterwards, so a transport a decoration installs runs inside the middleware.
+The client a decoration returns is wrapped in its middleware afterwards, so a transport a decoration installs runs inside the middleware. A decoration that replaces the client's transport replaces its instrumentation too.
 
 #### Logging
 
-Records go through the app's `*slog.Logger`, each carrying the client's name as `client`: tlsconfig's as the TLS material loads and rotates, and `proxy url loaded` and `proxy url reloaded` at Info, with `parsing proxy url failed, keeping the last good one` at Warn. The client logs nothing per request; add logging, or otelhttp, as middleware.
+Records go through the app's `*slog.Logger`, each carrying the client's name as `client`: tlsconfig's as the TLS material loads and rotates, and `proxy url loaded` and `proxy url reloaded` at Info, with `parsing proxy url failed, keeping the last good one` at Warn. The client logs nothing per request; add logging as middleware. Tracing and metrics need none: see [Instrumentation](#instrumentation).

@@ -64,6 +64,11 @@ type Config struct {
 
 	// Proxy chooses the proxy requests go through. The environment's proxy variables are never read.
 	Proxy ProxyConfig `mapstructure:"proxy"`
+
+	// External marks a client that calls hosts outside the system, such as third-party APIs. On an instrumented client
+	// its requests carry the trace context but not the caller's baggage. It does nothing on a client that isn't
+	// instrumented.
+	External bool `mapstructure:"external"`
 }
 
 // ProxyConfig chooses the proxy a client's requests go through.

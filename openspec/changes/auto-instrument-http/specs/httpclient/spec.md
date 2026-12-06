@@ -33,3 +33,19 @@ The instrumentation SHALL wrap the transport itself, inside every middleware, so
 #### Scenario: Idle connections close through the instrumentation
 - **WHEN** an instrumented client has an idle connection and its `CloseIdleConnections` is called
 - **THEN** the idle connection is closed
+
+### Requirement: An external client sends no baggage
+
+When a client's config sets `external`, an instrumented client SHALL inject the trace context into each request without the baggage in the request's context, so the caller's baggage doesn't reach hosts outside the system. Unset, the client SHALL inject both. It's configured per client and only matters when the client is instrumented.
+
+#### Scenario: An external client
+- **WHEN** a client with `external` set, given a recording tracer provider and the W3C trace context and baggage propagator, sends a request from a context carrying a span and baggage
+- **THEN** the server receives a `traceparent` and no `baggage` header
+
+#### Scenario: An internal client
+- **WHEN** a client without `external`, given a recording tracer provider and the W3C trace context and baggage propagator, sends a request from a context carrying a span and baggage
+- **THEN** the server receives a `traceparent` and the `baggage` header
+
+#### Scenario: Per client
+- **WHEN** an app has an external client with `external` set and an internal client without it, and each sends a request from a context carrying baggage
+- **THEN** only the internal client's request carries the `baggage` header

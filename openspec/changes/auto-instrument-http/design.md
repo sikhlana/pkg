@@ -13,7 +13,8 @@ See proposal.md for why. What the code does today on `origin/main`:
   - Its `newConfig` starts from `otel.GetTextMapPropagator()` and `otel.GetMeterProvider()` and lets options override them. It uses `otel.GetTracerProvider()` when no tracer provider is given. So any of the three left out means the global is used.
   - Its default server span name is the semconv one, the method, whatever operation name it's given.
   - Its `*Transport` has no `CloseIdleConnections`.
-  - Its handler puts a `Labeler` in the request context and adds the labeler's attributes to the server metrics. It takes `http.route` from `req.Pattern`, which Echo never sets.
+  - Its handler puts a `Labeler` in the request context and adds the labeler's attributes to the server metrics. After the handler returns, it reads `req.Pattern` from its own copy of the request, the one it passed down, naming the span `<method> <pattern>` and adding `http.route` to the metrics, though not to the span's attributes.
+- Echo v5.4.7 sets `req.Pattern` on every request it routes (`router.go:1202`): the matched route's template, the route's template for a 405, and the catch-all's path for a request a not-found route serves. An unknown path with no catch-all leaves it empty. So otelhttp already sees the route, unless a server middleware copied the request with `WithContext` before the router, which hands Echo a copy otelhttp never reads.
   - `WithPublicEndpointFn` makes the server span a new root linked to the extracted remote span, but only through a tracer that honours `WithNewRoot`: the no-op tracer ignores start options and returns the extracted remote span itself. The extracted baggage stays in the context either way.
 
 ## Goals / Non-Goals
@@ -118,7 +119,7 @@ Alternative: the instrumentation as an ordered middleware. Rejected for the same
 
 `report` already finds the matched route. Before its `span.IsRecording()` check, it now calls `otelhttp.LabelerFromContext(ctx)` and, when there is a labeler, adds `semconv.HTTPRoute(route)`. It's outside the recording check because metrics are recorded for every request, sampled or not.
 
-The labeler lives in the context, so it survives any app middleware that copies the request with `r.WithContext`. Setting `req.Pattern` wouldn't: otelhttp reads its own request copy after the handler returns.
+With no middleware between otelhttp and the router, the labeler only repeats what otelhttp reads from the `req.Pattern` Echo sets. It matters when a server middleware copies the request with `r.WithContext` before the router, as any middleware adding a context value does: Echo then sets the pattern on a copy otelhttp never reads, while the labeler lives in the context and survives the copy. The router doesn't clear `req.Pattern` for an unmatched request, so a 405 and a request a catch-all not-found route serves still reach the metrics, and otelhttp's span name, with Echo's pattern; the specs describe that.
 
 The router takes no providers (spec). It only reads a context value otelhttp puts there. Its tests wrap the router in `otelhttp.NewHandler` directly, as `report_test.go` already does, because in CI httprouter's tests run against httpserver v0.7.0.
 
@@ -147,12 +148,19 @@ The rationale goes into `docs/telemetry.md` in the first pull request, so the ru
 
 The skill's text is verified by running it (CLAUDE.md): scaffold each variant into `.scratch/` from the final `SKILL.md` and run its own gates.
 
+### 9. `external` is per-client operator config
+
+`httpclient.Config` gains `External bool` (`mapstructure:"external"`). Every instrumented client injects the app's propagator into every request, third-party hosts included, so baggage set by internal callers would reach external APIs. Whether a client calls outside the system is a deployment fact, like whether a server faces untrusted clients, so it's operator config set per client, mirroring `public_endpoint`.
+
+On an instrumented client with it set, the propagator handed to `otelhttp.NewTransport` is wrapped so `Inject` runs on `baggage.ContextWithoutBaggage(ctx)`: the `baggage` header is dropped and `traceparent` still goes out, as Risks accepts. The otelhttp options are built per client build, since the setting comes from that client's Config. Unset, clients propagate in full, which is right for calls between the app's own services. Like `public_endpoint`, it does nothing on a client that isn't instrumented.
+
 ### Dependencies
 
 - `httpserver` gains otelhttp (v0.72.0, as `httpclient` and `httprouter` already pin) and OpenTelemetry's `otel`, `otel/trace`, `otel/metric` and `otel/baggage` API packages, at the versions the repo already uses. The SDK (`otel/sdk`, `otel/sdk/metric`) is used only in tests, for recording providers.
 - These are the API packages plus `felixge/httpsnoop`, not an SDK or an exporter, so they don't count as the heavy dependency the constitution puts behind a subpackage.
 - Writing this by hand would mean re-implementing otelhttp's semantic conventions.
 - `httpclient` and `httprouter` already require otelhttp; it moves from test-only use to real use. `httpclient`'s tests also need the SDK.
+- `httpclient` gains `golang.org/x/oauth2` (v0.38.0) as a test-only dependency, imported only by `ExampleProvideMiddleware`. The example, the `Decorator` godoc and the README needed a real ecosystem round-tripper wrapper in place of otelhttp, which the Provider now applies itself; `oauth2.Transport` is a common one, and a hand-written wrapper would show nothing about wiring the ecosystem's.
 
 ## Risks / Trade-offs
 
@@ -165,16 +173,51 @@ The skill's text is verified by running it (CLAUDE.md): scaffold each variant in
   - builds the metric attribute slice.
 
   Task 2.2 adds a benchmark of wrapped against unwrapped allocations per request, so the cost is a number. Accepted over trying to detect no-op providers by type. An app that doesn't list `telemetry` pays nothing.
+
+  Measured by `BenchmarkInstrumentation` in `http/httpserver` (Apple M-series, Go 1.27, an `httptest` recorder and a handler writing "ok"): unwrapped 520 ns, 1016 B and 10 allocations per request; wrapped with no-op tracer and meter providers and the W3C propagator, 1496 ns, 2810 B and 37 allocations. So about 1 µs, 1.8 KB and 27 allocations per request.
 - [An internal server continues untrusted context if it's ever exposed] → `public_endpoint` is per-server config. The scaffold turns it on for its public server, and the README says to set it on any server that faces clients you don't control.
-- [Outbound requests carry `traceparent` to third parties] → That's W3C propagation's normal behaviour and what otelhttp does wherever it's wired. No caller needs to strip it today; noted, not acted on.
+- [Outbound requests carry `traceparent` to third parties] → That's W3C propagation's normal behaviour and what otelhttp does wherever it's wired. No caller needs to strip it today; noted, not acted on. Baggage is different: an `external` client drops it (Decision 9).
 - [A test or caller type-asserting `c.Transport.(*http.Transport)`] → Only `httpclient`'s own tests do, on clients built without providers, which stay `*http.Transport`.
 - [Tests that set OpenTelemetry's globals race with parallel tests] → The "nothing given" and "partial set" tests are top-level and not parallel. They restore the globals as `telemetry`'s `restoreGlobals` helper does, with a `forbidigo` reason on each setter.
+
+## Decided during implementation
+
+- **httpclient's example wrapper.** No ecosystem round-tripper wrapper was among httpclient's dependencies. `ExampleProvideMiddleware`, the `Decorator` godoc and the README use `&oauth2.Transport{Source: src, Base: next}` with a static token source, with `golang.org/x/oauth2` as a test-only dependency (see Dependencies), so the example shows a real ecosystem wrapper. `docs/http.md` and a test comment that said otelhttp passes `CloseIdleConnections` on were corrected to match.
+- **httprouter's version.** v0.10.2 was already tagged when implementation started, so task 4.3 bumps from 0.10.2. Review round 3 made that bump 0.11.0 rather than 0.10.3 (see Review fixes), and task 7.1 pins 0.11.0.
+- **Echo sets `req.Pattern`.** The Context and Decision 5 first said Echo never sets it; it does, on every routed request. The router gets no code beyond the labeler and doesn't clear the pattern. The httprouter spec delta now says what happens: an unknown path on a router with no catch-all carries no `http.route` on the metrics, a 405 carries the route's template, and a MODIFIED copy of "The route reaches the request's span" records that otelhttp names a 405's span `POST /users` with no `http.route` attribute while the router itself starts no span and renames none for an unmatched request.
+
+## Review fixes
+
+Round 1 of the implementation review:
+
+1. **Host header cardinality.** otelhttp took `server.address` and `server.port` from the client's `req.Host` on every span and `http.server.*` data point, so any client could add metric series. The Provider now passes `otelhttp.WithServerName` per server: the server's name, or `http.server` unnamed, joined with the configured port (round 3 made the port unconditional). Test: `TestHostHeaderAddsNoMetricSeries`.
+2. **The public wrap's request copy.** `untrusted` passes the handler a copy of the request when it drops the caller's span context or baggage. What the handler set on the copy was lost: `req.Pattern`, so the span name and `http.route` depended on whether the client sent baggage, and `MultipartForm`, so net/http didn't remove multipart temp files. It now copies both back after the handler, as otelhttp does for its own copy. Test: `TestPublicServerKeepsWhatTheHandlerSetsOnItsRequest`.
+3. **client.address.** otelhttp records the first X-Forwarded-For entry as the span's `client.address` with no trust check. Every instrumented server now has an unexported wrap just inside otelhttp, outside the public wrap, so the span still records, that sets `client.address` on a recording span from `clientip.FromRequest`, overwriting otelhttp's value, so it follows the server's `trusted_proxies`. It resolves once per recorded request, nothing for an unsampled one. Test: `TestSpanClientAddressFollowsTrustedProxies`.
+4. **wrap's godoc** said the span is named after the server; otelhttp names it after the method. Corrected.
+5. **fx tests** in httpserver and httpclient supply the providers with `fx.Supply(fx.Annotate(..., fx.As(...)))` instead of hand-written `fx.Provide` constructors, as the constitution's testing rule asks.
+6. **untrusted.ServeHTTP** gained a godoc, as did the new `clientAddress.ServeHTTP`.
+
+Round 2:
+
+1. **A panicking handler on a public server.** `untrusted` copied `Pattern` and `MultipartForm` back only after the handler returned, so a panic, such as `http.ErrAbortHandler`, which httprouter's Recover re-panics, left net/http's cleanup without the form and the multipart temp files on disk. Confirmed by a failing test before the fix. The copy-back now runs in a defer, as otelhttp's does. Test: `TestPublicServerKeepsTheMultipartFormOfAnAbortedHandler`.
+2. **External clients.** New scope, decided in review: `httpclient.Config.External` drops the baggage from what an instrumented client injects (Decision 9). Tests: `TestExternalClientSendsNoBaggage` and `TestExternalIsPerClient`.
+3. **httprestclient's README** says TLS and pool settings come from httpclient's config, and that resty's transport-typed helpers don't work on an instrumented client, whose transport isn't an `*http.Transport`.
+
+Round 3:
+
+1. **httprouter's version.** gorelease, run against `http/httprouter/v0.10.2` on a throwaway clone with the uncommitted changes committed, suggested v0.11.0: go.mod adds `otel/sdk/metric` for the tests, and an added requirement counts as a minor change. httprouter now bumps to 0.11.0, and tasks 4.3 and 7.1 say so. The same run confirmed httpserver 0.8.0, httpclient 0.3.0 and httprestclient 0.4.2.
+2. **server.port with port 0.** `wrap` added the port to otelhttp's server name only when it wasn't zero, and a name without a port makes otelhttp read the port from the Host header, so with port 0 a client still controlled `server.port`. Confirmed by a failing test before the fix. The name now always carries the configured port, and a port of 0 records no `server.port`. Test: the port 0 case of `TestHostHeaderAddsNoMetricSeries`.
+3. **client.address and samplers.** The trusted-proxy `client.address` is set after the span starts, so a sampler, or a span processor reading start attributes, still sees otelhttp's unchecked value. The httpserver README says so.
+
+Round 4:
+
+1. **httprouter's README** said there was no tracing to wire, unqualified, while httprouter still requires httpserver v0.7.0, which doesn't instrument. It now says so only for httpserver 0.8.0 or later, as the `public_endpoint` line does, and that an app on an older httpserver keeps its own otelhttp middleware.
 
 ## Migration Plan
 
 There are no consumers, so nothing to migrate. Release order:
 
-1. One pull request with the constitution, `docs/telemetry.md`, `httpserver` (minor), `httpclient` (minor), `httprouter` (patch) and `httprestclient` (patch, README). Each requires only siblings already published.
+1. One pull request with the constitution, `docs/telemetry.md`, `httpserver` (minor), `httpclient` (minor), `httprouter` (minor, for its added test requirement) and `httprestclient` (patch, README). Each requires only siblings already published.
 2. Once CI has released those, a second pull request on the same change branch:
    - moves `httphealth` to httpserver 0.8.0, with its test and README (minor);
    - updates the scaffold's pins and templates;

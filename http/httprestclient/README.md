@@ -96,19 +96,19 @@ resty looks a decoder up by the response's whole Content-Type, parameters includ
 
 ### With fx
 
-A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Config, usually a section of the module's own:
+A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Config, usually embedded in the module's own:
 
 ```go
 package billing
 
-// Config is the billing module's operator settings, the REST client's among them.
+// Config is the billing module's operator config: its REST client's settings.
 type Config struct {
-	Client httprestclient.Config `mapstructure:"client"`
+	httprestclient.Config `mapstructure:",squash"`
 }
 
 var Module = fx.Module("billing",
 	httprestclient.ProvideClient("billing", func(c Config) httprestclient.Config {
-		return c.Client
+		return c.Config
 	}),
 	fx.Provide(fx.Annotate(NewService, fx.ParamTags(httprestclient.NameTag("billing")))),
 )
@@ -121,7 +121,7 @@ func NewService(c *resty.Client) *Service {
 The app lists `httpclient.Module`, `httprestclient.Module` and `httpnegotiation.Module` once. One block configures both layers:
 
 ```toml
-[billing.client]
+[billing]
 base_url = "https://billing.internal/v1"
 retry_count = 3
 timeout = "5s"

@@ -99,19 +99,19 @@ The result is a plain `*http.Client`, for net/http and any SDK that takes one.
 
 ### With fx
 
-A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Config, usually a section of the module's own:
+A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Config, usually embedded in the module's own:
 
 ```go
 package billing
 
-// Config is the billing module's operator settings, the client's among them.
+// Config is the billing module's operator config: its client's settings.
 type Config struct {
-	Client httpclient.Config `mapstructure:"client"`
+	httpclient.Config `mapstructure:",squash"`
 }
 
 var Module = fx.Module("billing",
 	httpclient.ProvideClient("billing", func(c Config) httpclient.Config {
-		return c.Client
+		return c.Config
 	}),
 	fx.Provide(fx.Annotate(NewService, fx.ParamTags(httpclient.NameTag("billing")))),
 )
@@ -124,11 +124,11 @@ func NewService(c *http.Client) *Service {
 The app lists `httpclient.Module` once. A command that never injects the client never builds it, never calls its middleware constructors and never reads its files:
 
 ```toml
-[billing.client]
+[billing]
 timeout = "10s"
 max_idle_conns_per_host = 32
 
-[billing.client.proxy]
+[billing.proxy]
 url = "file:///etc/billing/proxy-url"
 no_proxy = ["10.0.0.0/8", ".internal"]
 ```

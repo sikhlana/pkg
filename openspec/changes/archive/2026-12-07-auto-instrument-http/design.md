@@ -185,6 +185,7 @@ On an instrumented client with it set, the propagator handed to `otelhttp.NewTra
 - **httpclient's example wrapper.** No ecosystem round-tripper wrapper was among httpclient's dependencies. `ExampleProvideMiddleware`, the `Decorator` godoc and the README use `&oauth2.Transport{Source: src, Base: next}` with a static token source, with `golang.org/x/oauth2` as a test-only dependency (see Dependencies), so the example shows a real ecosystem wrapper. `docs/http.md` and a test comment that said otelhttp passes `CloseIdleConnections` on were corrected to match.
 - **httprouter's version.** v0.10.2 was already tagged when implementation started, so task 4.3 bumps from 0.10.2. Review round 3 made that bump 0.11.0 rather than 0.10.3 (see Review fixes), and task 7.1 pins 0.11.0.
 - **Echo sets `req.Pattern`.** The Context and Decision 5 first said Echo never sets it; it does, on every routed request. The router gets no code beyond the labeler and doesn't clear the pattern. The httprouter spec delta now says what happens: an unknown path on a router with no catch-all carries no `http.route` on the metrics, a 405 carries the route's template, and a MODIFIED copy of "The route reaches the request's span" records that otelhttp names a 405's span `POST /users` with no `http.route` attribute while the router itself starts no span and renames none for an unmatched request.
+- **httphealth's scaffold pin.** Task 7.1 named httphealth 0.3.0, but 0.3.0 is released only when the second pull request merges, and the scaffold pins released versions only, so `SKILL.md` pins v0.2.2. httphealth v0.2.2 requires httpserver v0.7.0, and the scaffold requires httpserver v0.8.0, so Go's minimal version selection builds the scaffold with httpserver v0.8.0 beside httphealth v0.2.2 (checked in the task 7.2 runs with `go mod graph`). The health server still stays uninstrumented: v0.2.2 already builds it through an httpserver Provider of its own with only a Logger, and the collector run recorded no span for a probe. Follow-up: once httphealth v0.3.0 is released, move the `SKILL.md` pin (the Step 2 table and the Step 5 `go get` line) to v0.3.0.
 
 ## Review fixes
 
@@ -213,6 +214,11 @@ Round 4:
 
 1. **httprouter's README** said there was no tracing to wire, unqualified, while httprouter still requires httpserver v0.7.0, which doesn't instrument. It now says so only for httpserver 0.8.0 or later, as the `public_endpoint` line does, and that an app on an older httpserver keeps its own otelhttp middleware.
 
+Second pull request:
+
+1. **The scaffold's drain test was flaky.** `TestServeDrains` in `SKILL.md`'s `cmd/serve_test.go` template failed about one run in ten during task 7.2: the first 503 readiness answer it saw listed only `httpserver:private` as draining. Cause: every server starts draining when the app stops, but each reports it on its own, and the test asserted the public server on whichever 503 came first. It predates this change. The template now waits until a 503 names the public server; it then passed 15 runs of 15.
+2. **Final nits.** The http-service `.envrc.example` comment says traces and metrics export once an endpoint is set; the gRPC export guidance shows the two `otlpgrpc` packages under the aliases `traceotlpgrpc` and `metricotlpgrpc`; and the `internal/config` template's `TestProvideDefaultsAndEnv` asserts the public server's `PublicEndpoint` default is true and the private server's false.
+
 ## Migration Plan
 
 There are no consumers, so nothing to migrate. Release order:
@@ -226,3 +232,21 @@ There are no consumers, so nothing to migrate. Release order:
 ## Rollup at archive
 
 Task 1.2 writes the rationale into `docs/telemetry.md` in the first pull request. At archive, check it still matches what was built, and add anything the implementation changed.
+
+## Outcome
+
+What happened against this design, recorded at archive (2026-12-07):
+
+- Shipped in two pull requests:
+  - #85: the constitution, `docs/telemetry.md`, httpserver 0.8.0, httpclient 0.3.0, httprouter 0.11.0, httprestclient 0.4.2;
+  - the second: httphealth 0.3.0, the scaffold and this archive.
+- Scope added by Saif during review and implementation:
+  - httpserver's `public_endpoint` (proposal review);
+  - httpclient's `external` (implementation review);
+  - x/oauth2 as a test-only dependency of httpclient.
+- Deviations: Echo sets `req.Pattern`, so the httprouter specs were narrowed to Echo's behaviour (see "Decided during implementation"); httprouter's floor was a minor bump; the scaffold pins httphealth v0.2.2 until v0.3.0 is released.
+- Review fixes: see Review fixes above. Durable rationale is in `docs/telemetry.md`, including the attribute overrides added in review.
+- Follow-ups left open:
+  - move the scaffold's httphealth pin to v0.3.0 once released;
+  - testing/httproutertest serves the handler from before the instrumentation, so handler tests see no server span;
+  - httprestclient's `TestProviderTimeoutBoundsEachAttempt` is flaky under load.

@@ -13,6 +13,7 @@ The health server's Config is an httpserver Config, squashed so its keys sit dir
 | read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout | duration | As for any httpserver server. |
 | tls | tlsconfig.ServerConfig | As for any httpserver server; usually off on an internal health port. |
 | trusted_proxies | clientip.TrustedProxies | As for any httpserver server. |
+| public_endpoint | bool | Inherited from httpserver's Config, and has no effect: the health server isn't instrumented. |
 
 ## Exported Members
 
@@ -141,7 +142,7 @@ Keep the drain delay plus shutdown_timeout under the orchestrator's grace period
 
 **Tracing** is off by default. `httphealth.WithTracing()` records a span per readiness request through the graph's `trace.TracerProvider`, with a child span per check; without one in the graph, startup fails with `ErrNoTracerProvider`.
 
-The health server is httpserver's, so its records carry `server` as `httphealth`, but it's not the app's: `httpserver.ProvideMiddleware("httphealth", ...)` fails startup with `httpserver.ErrUnknownServer`, and app-wide decorations, such as otelhttp around every server, don't span every kubelet probe.
+The health server is httpserver's, so its records carry `server` as `httphealth`, but it's not the app's: `httpserver.ProvideMiddleware("httphealth", ...)` fails startup with `httpserver.ErrUnknownServer`, and neither the app's instrumentation nor a decoration of the app's Provider reaches it. It isn't instrumented even when the app has telemetry, so no kubelet probe on it gets a server span or the HTTP server metrics, and the `public_endpoint` key it inherits from httpserver's Config has no effect there.
 
 #### Probes on your own router
 
@@ -167,7 +168,8 @@ func(h *httphealth.Handler) httprouter.Handler {
 
 Every place the probes are served shares the one Checker, and a server the command runs is followed like any other, so its `/readyz` answers 503 through its own drain delay. The probes do take on what the app's server brings with it:
 
-- Its httpserver middleware runs on them: auth answers the kubelet with a 401, and otelhttp spans every probe.
+- Its httpserver middleware runs on them: auth answers the kubelet with a 401.
+- Its instrumentation covers them: when the app has telemetry, every probe mounted there gets a server span and the HTTP server metrics.
 - Its router middleware runs too.
 - The router's context timeout, 2.5s by default, cancels the checks through the request's context, which reads as a 503.
 - `/readyz` reports check errors and system information, so mount it on an internal server, never a public one.

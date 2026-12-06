@@ -454,3 +454,16 @@ Middleware a decoration adds runs innermost: after CORS, CSRF, the body limit an
 #### Logging
 
 A recovered panic is logged as `http handler panicked` at Error, through the app's `*slog.Logger` with the request's context, carrying the panic as `error`, the goroutine's stack as `stack`, and the server's name as `server`. The router logs nothing else per request; otelhttp's spans cover that.
+
+## Test Helpers
+
+[testing/httproutertest](../../testing/httproutertest/README.md) serves a server's production handler in-process for handler tests, built from the modules the app's main lists, the server's module among them: the router with the app's codecs, validators and problem rendering, wrapped in the server's httpserver middleware, with no socket bound. Requests and responses go through the app's own codecs, and problems and validation failures read back as the app renders them. [docs/http.md](../../docs/http.md#httproutertest-handler-tests-on-the-apps-own-wiring) says why it captures the handler rather than rebuilding it.
+
+```go
+env := httproutertest.New(t, "public",
+	httpserver.Module, httprouter.Module, httpnegotiation.Module, httpvalidation.Module,
+	public.Module, fx.Supply(public.Config{}), fx.Supply(fx.Annotate(&fakeStore{}, fx.As(new(sites.Store)))),
+)
+
+rec := env.Do(t, http.MethodPost, "/sites", CreateSite{Domain: "a.test"})
+```

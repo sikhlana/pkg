@@ -22,4 +22,10 @@ var (
 	// isn't an http or https URL with a host, which the SDK would drop for its localhost default. The error names the
 	// variable, never its value, since a URL can carry credentials.
 	ErrInvalidEndpointVariable = errors.New("invalid endpoint variable")
+
+	// ErrUnsupportedProtocol reports an OTEL_EXPORTER_OTLP_<signal>_PROTOCOL, such as
+	// OTEL_EXPORTER_OTLP_TRACES_PROTOCOL or OTEL_EXPORTER_OTLP_METRICS_PROTOCOL, or failing that an
+	// OTEL_EXPORTER_OTLP_PROTOCOL, naming a protocol the app's exporter doesn't speak. The error names the variable, its
+	// value and the protocols the exporter speaks.
+	ErrUnsupportedProtocol = errors.New("unsupported otlp protocol")
 )

@@ -1,6 +1,10 @@
 package trace
 
-import "errors"
+import (
+	"errors"
+
+	"go.saifmahmud.name/pkg/telemetry"
+)
 
 var (
 	// ErrInvalidSampler reports a sampler other than the Sampler constants.
@@ -18,5 +22,5 @@ var (
 )
 
 // ErrUnsupportedProtocol reports an OTEL_EXPORTER_OTLP_TRACES_PROTOCOL or OTEL_EXPORTER_OTLP_PROTOCOL naming a
-// protocol the app's exporter doesn't speak.
-var ErrUnsupportedProtocol = errors.New("unsupported otlp protocol")
+// protocol the app's exporter doesn't speak. It's telemetry.ErrUnsupportedProtocol, so errors.Is matches either name.
+var ErrUnsupportedProtocol = telemetry.ErrUnsupportedProtocol

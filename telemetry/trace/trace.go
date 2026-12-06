@@ -42,20 +42,20 @@ type Params struct {
 	Supplied oteltrace.TracerProvider `name:"telemetry/trace:provider::supplied" optional:"true"`
 }
 
-// New returns the app's tracer provider. With Supplied, it returns that, logging a warning when the endpoint or the
-// sampler is configured for traces too. Otherwise, when Telemetry doesn't enable traces, it returns a noop provider
-// that carries an incoming span context forward and exports nothing. Otherwise it returns an SDK provider with
-// Resource and the sampler Config names: on start it builds the span exporter and attaches it through a batch span
-// processor, and on stop it shuts the provider down, flushing buffered spans within the stop hook's deadline. Spans
-// ended before start are dropped, and nothing runs in the background before start. A failed export or shutdown is
-// logged at Warn, never returned.
+// New returns the app's tracer provider. With Supplied, it returns that, logging a warning when
+// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or a sampler is configured too. Otherwise, when Telemetry doesn't enable traces,
+// it returns a noop provider that carries an incoming span context forward and exports nothing. Otherwise it returns an
+// SDK provider with Resource and the sampler Config names: on start it builds the span exporter and attaches it through
+// a batch span processor, and on stop it shuts the provider down, flushing buffered spans within the stop hook's
+// deadline. Spans ended before start are dropped, and nothing runs in the background before start. A failed export or
+// shutdown is logged at Warn, never returned.
 //
 // New fails with telemetry.Config.Enabled's errors for a bad OTEL_TRACES_EXPORTER or endpoint variable, with
 // ErrUnsupportedProtocol when the environment's protocol isn't one Exporter speaks, and with Config's validation
 // errors for a sampler it can't build. Building the exporter, which reads the TLS files, fails start.
 func New(p Params) (oteltrace.TracerProvider, error) {
 	if p.Supplied != nil {
-		warnUnused(p.Logger, p.Telemetry, p.Config)
+		warnUnused(p.Logger, p.Config)
 
 		return p.Supplied, nil
 	}
@@ -75,7 +75,7 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 		exporter = httpExporter
 	}
 
-	if err := checkProtocol(exporter.Protocols); err != nil {
+	if err := telemetry.CheckProtocol("TRACES", exporter.Protocols); err != nil {
 		return nil, err
 	}
 
@@ -122,13 +122,14 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 	return tp, nil
 }
 
-// warnUnused logs a warning naming the settings a supplied provider leaves unused: the endpoint when the shared Config
-// or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT sets one, and the sampler when Config or OTEL_TRACES_SAMPLER names one. The
-// generic OTEL_EXPORTER_OTLP_ENDPOINT doesn't count, since other signals and components share it.
-func warnUnused(logger *slog.Logger, shared telemetry.Config, cfg Config) {
+// warnUnused logs a warning naming the settings a supplied provider leaves unused, counting only settings no other
+// signal reads: the endpoint when OTEL_EXPORTER_OTLP_TRACES_ENDPOINT sets one, and the sampler when Config or
+// OTEL_TRACES_SAMPLER names one. The shared Config's endpoint and OTEL_EXPORTER_OTLP_ENDPOINT don't count, since other
+// signals export through them.
+func warnUnused(logger *slog.Logger, cfg Config) {
 	var unused []string
 
-	if shared.Endpoint != "" || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
+	if os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
 		unused = append(unused, "endpoint")
 	}
 

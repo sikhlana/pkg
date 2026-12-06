@@ -4,10 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
-	"os"
-	"slices"
-	"strings"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -16,16 +12,17 @@ import (
 	"go.saifmahmud.name/pkg/telemetry"
 )
 
-// The OTLP protocols, as OTEL_EXPORTER_OTLP_PROTOCOL names them.
+// The OTLP protocols, as OTEL_EXPORTER_OTLP_PROTOCOL names them. Each is the telemetry package's constant of the same
+// name.
 const (
 	// ProtocolHTTPProtobuf is OTLP over HTTP with protobuf payloads, the HTTP exporter's default.
-	ProtocolHTTPProtobuf = "http/protobuf"
+	ProtocolHTTPProtobuf = telemetry.ProtocolHTTPProtobuf
 
 	// ProtocolHTTPJSON is OTLP over HTTP with JSON payloads.
-	ProtocolHTTPJSON = "http/json"
+	ProtocolHTTPJSON = telemetry.ProtocolHTTPJSON
 
 	// ProtocolGRPC is OTLP over gRPC.
-	ProtocolGRPC = "grpc"
+	ProtocolGRPC = telemetry.ProtocolGRPC
 )
 
 // ExporterProvider builds the span exporter from the operator's shared Config. A field that's set is passed to the
@@ -51,12 +48,12 @@ func NewHTTPExporter(ctx context.Context, cfg telemetry.Config, logger *slog.Log
 	var opts []otlptracehttp.Option
 
 	if cfg.Endpoint != "" {
-		u, err := url.Parse(cfg.Endpoint)
+		endpoint, err := cfg.EndpointURL("v1/traces")
 		if err != nil {
-			return nil, fmt.Errorf("parsing endpoint: %w", err)
+			return nil, err
 		}
 
-		opts = append(opts, otlptracehttp.WithEndpointURL(u.JoinPath("v1/traces").String()))
+		opts = append(opts, otlptracehttp.WithEndpointURL(endpoint))
 	}
 
 	if len(cfg.Headers) > 0 {
@@ -82,27 +79,6 @@ func NewHTTPExporter(ctx context.Context, cfg telemetry.Config, logger *slog.Log
 	}
 
 	return exporter, nil
-}
-
-// checkProtocol fails with ErrUnsupportedProtocol when OTEL_EXPORTER_OTLP_TRACES_PROTOCOL, or failing that
-// OTEL_EXPORTER_OTLP_PROTOCOL, names a protocol outside protocols, compared trimmed and case-insensitively.
-func checkProtocol(protocols []string) error {
-	for _, name := range []string{"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_EXPORTER_OTLP_PROTOCOL"} {
-		v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
-
-		if v == "" {
-			continue
-		}
-
-		if slices.Contains(protocols, v) {
-			return nil
-		}
-
-		return fmt.Errorf("%w: %s is %q, and the exporter speaks %s",
-			ErrUnsupportedProtocol, name, v, strings.Join(protocols, ", "))
-	}
-
-	return nil
 }
 
 // AsExporter annotates v, an Exporter or a constructor returning one, as the exporter New builds spans' exporter

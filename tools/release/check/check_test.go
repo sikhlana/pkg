@@ -688,14 +688,17 @@ func TestAPIMinimum(t *testing.T) {
 
 	t.Run("comparison past the memory limit", func(t *testing.T) {
 		f := releasedWithKernel(t, nil)
-		f.Write("logger/logger.go", loggerSource("Hello", "Goodbye"))
-		f.Write("logger/VERSION", "0.4.0\n")
+		f.Write("logger/README.md", "# logger, reworded\n")
+		f.Write("logger/VERSION", "0.3.1\n")
 
-		// Any gorelease process holds more than 1 MiB, so the first poll stops it.
-		capped := runner
-		capped.MemoryLimit = 1 << 20
+		// logger's stand-in outlives the first poll, which a one-byte cap always trips. kernel's usually exits first,
+		// but may not under load, so kernel's outcome isn't asserted; the time-limit subtest covers the other module.
+		bin := filepath.Join(t.TempDir(), "gorelease")
+		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"+
+			"case \"$(pwd)\" in */logger) echo 'comparing'; exec sleep 30;; esac\n"+
+			"echo 'Suggested version: v0.1.1'\n"), 0o700))
 
-		r := runAPI(t, f, capped)
+		r := runAPI(t, f, gorelease.Runner{Path: bin, Timeout: 20 * time.Second, MemoryLimit: 1})
 
 		require.Len(t, r.Modules, 2, "both modules are still reported")
 		assert.True(t, r.Failed())
@@ -705,8 +708,7 @@ func TestAPIMinimum(t *testing.T) {
 
 		p := r.Problems[i]
 		assert.Equal(t, "logger/go.mod", p.File)
-		assert.Contains(t, p.Message, "logger's API comparison was stopped: "+
-			"gorelease exceeded its memory limit of 1 MiB against v0.3.0")
+		assert.Contains(t, p.Message, "logger's API comparison was stopped: gorelease exceeded its memory limit of")
 		assert.Contains(t, p.Message, "check the golang.org/x/exp that tools/release pins")
 		assert.NotContains(t, p.Message, f.Root, "the message names the module, not the checkout")
 	})

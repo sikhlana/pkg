@@ -103,7 +103,7 @@ Alternatives (`a|b`) are left out whole, since a schema can't say "one of these 
 
 ### 6. Parameters come from the path template and the accepted struct
 
-Every `:name` in a route's path is a required path parameter, a string by default. When the route accepts a struct, the struct's fields are walked, embedded untagged structs flattened as Echo's binder flattens them. Each field bound from `param`, `query` or `header` is named and placed by `httpvalidation.Binding`, the newly exported lookup, so a parameter is named exactly as a validation entry for it would be. Its schema, validate keywords and description come from the same customiser as body fields, and requiredness from its `required` tag. A `param` field refines the path parameter of the same name.
+Every `:name` in a route's path is a required path parameter, a string by default. When the route accepts a struct, the struct's fields are walked, embedded untagged structs flattened as Echo's binder flattens them. Each field bound from `param`, `query` or `header` is named and placed by `httpvalidation.Binding`, the newly exported lookup, so a parameter is named exactly as a validation entry for it would be. Its schema, validate keywords and description come from the same customiser as body fields, and requiredness from its `required` tag. A `param` field refines the path parameter of the same name. httpopenapi reads the `param` tag itself for this, even when the field also has a `json` tag, since Echo fills it from the path; `Binding` takes the `json` tag first and would class such a field as body.
 
 The tags are the documentation, whatever the method. httprouter's `c.Bind` binds query values only on `GET`, `DELETE` and `HEAD` (and `QUERY`), and never binds headers (`http/httprouter/negotiation.go`). A handler that tags a query field on a `POST`, or any header field, binds it itself with `echo.BindQueryParams` or `echo.BindHeaders`, and tagging it states that it does. Documenting only what `c.Bind` binds would hide parameters such handlers really read. The README says so. `form` fields belong to a form body, which the document doesn't describe, so they appear nowhere; the README says that too.
 
@@ -188,3 +188,7 @@ New module plus an additive httpvalidation export, so nothing to migrate.
 ## Docs rollup at archive
 
 Decisions 1, 2, 3, 7 and 10 (the per-server private document instead of a registry or hook, route identity from Echo's `RouteInfo`, building at record time, the single `Spec` instead of per-name settings, and the proto subpackage with its reflection check) are cross-module rationale. At archive they move into a new `docs/openapi.md`, linked from httpopenapi's README.
+
+## Review fixes
+
+- **Part 1, round 1:** `Binding` returns `(string, string, bool)` rather than the named `(name, in string, ok bool)` the tasks gave, because the repo's `nonamedreturns` lint rule bans named returns; its godoc names each value. Its godoc and README row limit the "same as a validation entry" claim to a top-level field that isn't an untagged embedded struct. httpvalidation's protobuf validator uses `InBody` instead of the literal `"body"`. `TestBindingAgreesWithEntries` checks the entry count before indexing. Decision 6 now says httpopenapi reads the `param` tag itself to refine a path parameter.

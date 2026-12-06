@@ -4,13 +4,14 @@ Two pull requests in dependency order (design Migration Plan). httpvalidation ta
 
 ## 1. httpvalidation: export the binding lookup (first pull request)
 
-- [ ] 1.1 Branch `add-httpopenapi-binding` off `origin/main` after `git fetch` (`~/.ai/tools/branch_from_origin.py add-httpopenapi-binding`), carrying this change's artifacts over. Done when `git log origin/main..` shows only the artifacts commit.
-- [ ] 1.2 In `http/httpvalidation`, export the binding lookup as `Binding(f reflect.StructField) (name, in string, ok bool)`, with the location values as exported constants, and have the struct validator use it. Done when the existing httpvalidation tests pass unchanged and `go doc` shows the new exports with godoc.
-- [ ] 1.3 Add tests for the three scenarios in specs/httpvalidation/spec.md (query field, first tag wins, no binding tag). Done when `go test -run Binding -v ./...` shows them running and passing.
-- [ ] 1.4 Add `Binding` and the location constants to `http/httpvalidation/README.md`'s Exported Members. No backticks in table cells.
-- [ ] 1.5 Bump `http/httpvalidation/VERSION` from 0.3.0 to 0.4.0 (minor: new exports).
-- [ ] 1.6 Verify `http/httpvalidation`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`.
-- [ ] 1.7 Run `go test -short ./...` across every module in `go.work`. If it fails, fix it and repeat 1.6 and 1.7.
+- [x] 1.1 Branch `add-httpopenapi-binding` off `origin/main` after `git fetch` (`~/.ai/tools/branch_from_origin.py add-httpopenapi-binding`), carrying this change's artifacts over. Done when `git log origin/main..` shows only the artifacts commit.
+- [x] 1.2 In `http/httpvalidation`, export the binding lookup as `Binding(f reflect.StructField) (name, in string, ok bool)`, with the location values as exported constants, and have the struct validator use it. Done when the existing httpvalidation tests pass unchanged and `go doc` shows the new exports with godoc.
+- [x] 1.3 Add tests for the three scenarios in specs/httpvalidation/spec.md (query field, first tag wins, no binding tag). Done when `go test -run Binding -v ./...` shows them running and passing.
+- [x] 1.4 Add `Binding` and the location constants to `http/httpvalidation/README.md`'s Exported Members. No backticks in table cells.
+- [x] 1.5 Bump `http/httpvalidation/VERSION` from 0.3.0 to 0.4.0 (minor: new exports).
+- [x] 1.6 Verify `http/httpvalidation`: `modernize -fix ./...`, `golangci-lint run --fix ./...` (and again without `--fix` if it changed files), the full `go test ./...`, then `govulncheck ./...`.
+- [x] 1.7 Run `go test -short ./...` across every module in `go.work`. If it fails, fix it and repeat 1.6 and 1.7.
+- [x] 1.8 Review fixes (round 1): narrow `Binding`'s godoc and README row to top-level fields that aren't untagged embedded structs; use `httpvalidation.InBody` in the protobuf validator; `require.Len` before indexing in `TestBindingAgreesWithEntries`; record the `nonamedreturns` signature and Decision 6's `param` refinement in design.md. Then repeat 1.6 and 1.7.
 
 ## 2. httpopenapi core (second pull request)
 

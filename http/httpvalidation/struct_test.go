@@ -1,6 +1,7 @@
 package httpvalidation_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -308,4 +309,57 @@ func TestStructInterfaceField(t *testing.T) {
 
 func TestStructProtoOneofSkipped(t *testing.T) {
 	assert.False(t, newStructValidator(t).Supports(structpb.NewStringValue("a")))
+}
+
+func TestBindingAgreesWithEntries(t *testing.T) {
+	type request struct {
+		Page int    `query:"page,omitempty" validate:"required"`
+		ID   string `                       validate:"required" json:"id" param:"siteId"`
+	}
+
+	entries := fields(t, request{})
+	require.Len(t, entries, 2)
+
+	for i, goName := range []string{"Page", "ID"} {
+		t.Run(goName, func(t *testing.T) {
+			f, ok := reflect.TypeFor[request]().FieldByName(goName)
+			require.True(t, ok)
+
+			name, in, bound := httpvalidation.Binding(f)
+
+			require.True(t, bound)
+			assert.Equal(t, entries[i].Field, name)
+			assert.Equal(t, entries[i].In, in)
+		})
+	}
+}
+
+func TestBinding(t *testing.T) {
+	type request struct {
+		Page     int    `query:"page,omitempty"`
+		ID       string `                       json:"id" param:"siteId"`
+		Skipped  string `                       json:"-"`
+		Untagged string
+	}
+
+	for goName, want := range map[string]struct {
+		name, in string
+		ok       bool
+	}{
+		"Page":     {name: "page", in: httpvalidation.InQuery, ok: true},
+		"ID":       {name: "id", in: httpvalidation.InBody, ok: true},
+		"Skipped":  {},
+		"Untagged": {},
+	} {
+		t.Run(goName, func(t *testing.T) {
+			f, ok := reflect.TypeFor[request]().FieldByName(goName)
+			require.True(t, ok)
+
+			name, in, bound := httpvalidation.Binding(f)
+
+			assert.Equal(t, want.ok, bound)
+			assert.Equal(t, want.name, name)
+			assert.Equal(t, want.in, in)
+		})
+	}
 }

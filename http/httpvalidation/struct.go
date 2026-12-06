@@ -10,8 +10,19 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-// inBody is where a field without a binding tag, or with a json one, comes from.
-const inBody = "body"
+// Where a field's value comes from, as Binding and FieldError.In report it.
+const (
+	// InBody is the request body: a field with a json tag, or, in a validation entry, one with no binding tag.
+	InBody = "body"
+	// InPath is a path parameter: a field with a param tag.
+	InPath = "path"
+	// InQuery is the query string: a field with a query tag.
+	InQuery = "query"
+	// InForm is a form body: a field with a form tag.
+	InForm = "form"
+	// InHeader is a request header: a field with a header tag.
+	InHeader = "header"
+)
 
 // bindingTags are the struct tags a field binds from, in the order a field's name is taken from them, with where
 // each one's value comes from.
@@ -19,11 +30,11 @@ var bindingTags = []struct {
 	tag string
 	in  string
 }{
-	{tag: "json", in: inBody},
-	{tag: "param", in: "path"},
-	{tag: "query", in: "query"},
-	{tag: "form", in: "form"},
-	{tag: "header", in: "header"},
+	{tag: "json", in: InBody},
+	{tag: "param", in: InPath},
+	{tag: "query", in: InQuery},
+	{tag: "form", in: InForm},
+	{tag: "header", in: InHeader},
 }
 
 // StructValidator checks a struct's validate tags and the struct rules registered for its types, on
@@ -159,21 +170,25 @@ func (s *StructValidator) Validate(ctx context.Context, v any) error {
 
 // fieldName names a struct field by its first binding tag, or its Go name with none.
 func fieldName(f reflect.StructField) string {
-	if name, _, ok := binding(f); ok {
+	if name, _, ok := Binding(f); ok {
 		return name
 	}
 
 	return f.Name
 }
 
-// binding returns the name f binds from and where its value comes from, reporting false when no binding tag names
-// it. A tag whose name is empty or - doesn't count.
-func binding(f reflect.StructField) (string, string, bool) {
+// Binding returns the name f binds from and where its value comes from (InBody, InPath, InQuery, InForm or
+// InHeader), taken from the first of its json, param, query, form and header tags that names it. For a top-level
+// field that isn't an untagged embedded struct, that's the name and location a validation entry for f carries; a
+// nested field's entry carries its full path and the outermost field's location instead. It reports false when no binding tag names f, a tag whose name is empty
+// or - not counting, leaving the caller to apply its own fallback; a validation entry falls back to the Go name, in
+// the body.
+func Binding(f reflect.StructField) (string, string, bool) {
 	for _, b := range bindingTags {
-		name, _, _ := strings.Cut(f.Tag.Get(b.tag), ",")
+		tagged, _, _ := strings.Cut(f.Tag.Get(b.tag), ",")
 
-		if name != "" && name != "-" {
-			return name, b.in, true
+		if tagged != "" && tagged != "-" {
+			return tagged, b.in, true
 		}
 	}
 
@@ -182,7 +197,7 @@ func binding(f reflect.StructField) (string, string, bool) {
 
 // fieldError builds the entry for fe, raised validating a value of type root.
 func fieldError(root reflect.Type, fe validator.FieldError) FieldError {
-	entry := FieldError{In: inBody, Rule: fe.Tag(), Param: fe.Param()}
+	entry := FieldError{In: InBody, Rule: fe.Tag(), Param: fe.Param()}
 
 	if fe.Field() == "" {
 		return entry
@@ -254,7 +269,7 @@ func path(root reflect.Type, names, goNames []segment) (string, string) {
 			break
 		}
 
-		_, bound, tagged := binding(f)
+		_, bound, tagged := Binding(f)
 
 		if f.Anonymous && !tagged {
 			t = f.Type
@@ -263,7 +278,7 @@ func path(root reflect.Type, names, goNames []segment) (string, string) {
 		}
 
 		if in == "" {
-			in = inBody
+			in = InBody
 
 			if tagged {
 				in = bound
@@ -275,7 +290,7 @@ func path(root reflect.Type, names, goNames []segment) (string, string) {
 	}
 
 	if in == "" {
-		in = inBody
+		in = InBody
 	}
 
 	return strings.Join(parts, "."), in

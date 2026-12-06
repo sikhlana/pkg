@@ -35,6 +35,8 @@ httpvalidation has no Config. Which rules and validators an app runs is develope
 | Error.StatusCode | Returns 422. |
 | Error.Code | Returns validation_failed. |
 | Error.Extensions | Returns the errors member, holding Fields. |
+| Binding | Returns the name a struct field binds from and where its value comes from, taken from its first json, param, query, form or header tag that names it: what a validation entry carries for a top-level field that isn't an untagged embedded struct (a nested field's entry carries its full path and the outermost field's location). Reports false when no binding tag names it, a name of - or empty not counting, so the caller applies its own fallback. |
+| InBody, InPath, InQuery, InForm, InHeader | Where a field's value comes from, as Binding and FieldError.In report it: body (a json tag), path (param), query, form and header. |
 | FieldError | One failing rule: field, in, rule, param and message. |
 | FieldError.Field | The field's full path from the validated value, such as items[1].qty, each segment named as the client's encoding names it. Left out for a rule on the value as a whole. |
 | FieldError.In | Where the field came from: body, path, query, form or header. |

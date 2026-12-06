@@ -435,8 +435,12 @@ CI SHALL stop a module's API comparison once it uses more than its memory cap, 2
 
 ### Requirement: A memory-cap failure names its remedy
 
-A module's API comparison stopped by the memory cap SHALL fail with a problem that names the remedy: avoiding a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter, until the comparison tool handles it.
+A module's API comparison stopped by the memory cap SHALL fail with a problem that names the known cause, a comparison tool too old to handle a cycle of generic methods (such as a generic method returning its own type instantiated with the method's type parameter), and the remedy: checking the comparison tool's pinned version.
 
 #### Scenario: Remedy named
 - **WHEN** `logger`'s comparison is stopped by the memory cap
-- **THEN** its problem tells the author to avoid a cycle of generic methods, giving that shape as the example
+- **THEN** its problem names cycles of generic methods as the known cause and points the author at the comparison tool's pinned version
+
+#### Scenario: A cycle of generic methods compares normally
+- **WHEN** `logger` has a generic method returning its own type instantiated with the method's type parameter, in both its last release and the pull request
+- **THEN** its API comparison completes and is judged as usual, within the default memory cap

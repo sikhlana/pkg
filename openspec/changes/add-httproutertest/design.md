@@ -66,10 +66,12 @@ The `Env` collects `httpnegotiation.CodecGroup` from the same app, the same set 
 
 `Env.Problem` decodes into `httpproblem.Details`, through a new `Details.UnmarshalJSON`. That keeps one definition of the problem shape: encoding and decoding live together, and a round-trip test pins them to each other. `Env.ValidationErrors` re-decodes the `errors` extension into `[]httpvalidation.FieldError` through its `json` tags, after checking the code is `validation_failed`.
 
-`Details.UnmarshalJSON` reads the body as a JSON object of raw members, and replaces every field of the receiver:
-- the six defined names fill their fields, each decoded into its Go type, and a wrong type fails;
-- every other name goes into `Extensions`, decoded as `any`, as encoding/json does, so numbers are float64. The godoc says so;
-- with no other names, `Extensions` is nil.
+`Details.UnmarshalJSON` reads the body as a JSON object of raw members (shaped by review, see Review fixes):
+- an object replaces every field of the receiver. The six defined names fill their fields, each decoded into its Go type. A null one counts as absent, and one of the wrong JSON type is ignored, as RFC 9457 section 3.1 asks: dropped, left at its zero value, not moved into `Extensions`. Status takes any JSON number holding an integer that fits an int (409.0 included);
+- an absent, empty, null or ignored type is about:blank, as RFC 9457 section 3.1.1 defines it;
+- every other name goes into `Extensions`, decoded as `any`, as encoding/json does, so numbers are float64. The godoc says so. With no other names, `Extensions` is nil;
+- a null body leaves the receiver unchanged, as encoding/json does for its own types;
+- well-formed JSON that isn't an object or null fails with a `*json.UnmarshalTypeError` whose Type is `Details`, leaving the receiver unchanged.
 
 It's the inverse of `MarshalJSON`, which writes the defined members and then the extensions at the top level. Its second consumer is an httprestclient caller wanting a problem as an error result without a struct of its own.
 
@@ -97,3 +99,24 @@ New module plus an additive httpproblem export, so nothing to migrate.
 ## Docs rollup at archive
 
 Decision 1, capturing a server's handler by decorating `httpserver.Provider`, is cross-module rationale. At archive it moves into `docs/http.md`, under a testing heading, linked from httprouter's Test Helpers section.
+
+## Review fixes
+
+Round 1, on the httpproblem pull request:
+1. `Details.UnmarshalJSON` rejected a JSON null body, but encoding/json calls a non-pointer field's `UnmarshalJSON` with null, so a struct with an `Error httpproblem.Details` field failed to decode whenever `error` was null. It was decided in review that null is a no-op leaving the problem unchanged, as stdlib types do. The spec's failure clause now reads "a body that isn't a JSON object or null", with a Null error field scenario. Tests cover a null body and the envelope case.
+2. The godoc and README row now say that a defined member that's JSON null counts as absent; that any JSON object decodes, even one without title or status, so a caller checks Status; and that embedding Details in a struct takes over that struct's JSON encoding and decoding, so a problem goes in a named field. Tests pin the first two.
+
+Round 2:
+1. A defined member of the wrong JSON type failed the whole decode, losing the other members, but RFC 9457 section 3.1 says such a member must be ignored. Decided in review to follow the RFC: it's ignored, left at its zero value, and decoding carries on. The spec's Wrong type scenario now expects the other members to decode; to stay under the requirement length limit, the requirement is split into three (decoding members, only an object or null decodes, and defined members decoding as RFC 9457 asks).
+2. An absent type decoded as "", but RFC 9457 section 3.1.1 says it means about:blank. Decided in review: an absent, null or ignored type decodes as about:blank, using the package's existing constant. The round-trip clause now says an empty type comes back as about:blank, since MarshalJSON leaves an empty type out. An Absent type scenario and tests cover it.
+3. The only failure left is a body that isn't a JSON object or null. It's returned as a *json.UnmarshalTypeError whose Type is Details, so the error names the problem type and no sentinel is needed. Deviation from the review's expectation: encoding/json (Go 1.27's v2-backed implementation under v1 semantics) returns an Unmarshaler's error as it is, so inside an enclosing struct the error names Details but its Struct and Field stay empty; the method can't know its position. The enclosing-struct test asserts the type only.
+
+Round 3:
+1. A status written with a fraction or exponent (409.0, 4.09e2) is the right JSON type but failed to decode into an int, so it was ignored and the status came back 0. Status is now decoded as a JSON number and taken when it holds an integer that fits an int; a non-number or a fraction such as 409.5 is still ignored. A scenario under the RFC 9457 requirement and a test pin it.
+2. An explicit empty type decoded as "", while an absent one gave about:blank and the encoder leaves an empty type out. An empty type after decoding is now about:blank too.
+3. The godoc and README now limit the *json.UnmarshalTypeError claim to well-formed JSON that isn't an object or null (malformed JSON is a *json.SyntaxError), and say a wrong-typed defined member is dropped rather than moved into Extensions, a non-string code included. The wrong-type test checks the code is dropped.
+4. Decision 5's bullets now describe the code as it is, and task 1.2 points at this record.
+
+Round 4:
+1. Task 1.2's instruction still said a wrong type fails; it now describes the implemented behaviour and points at this record.
+2. The spec's round-trip sentence over-promised: MarshalJSON drops an extension named after a defined member, and extension values come back as encoding/json decodes them into any. It's now limited to a problem whose extensions use no defined member's name and hold such values, besides the about:blank exception.

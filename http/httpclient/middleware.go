@@ -35,11 +35,11 @@ func (f MiddlewareFunc) RoundTrip(r *http.Request, next http.RoundTripper) (*htt
 
 // Decorator adapts a function that wraps a round tripper, as most of the ecosystem's client middleware is written, to
 // a Middleware. Chain calls it once, with its position's next, and puts what it returns in the chain, so its setup
-// runs when the chain is built rather than per request. A constructor of another shape, such as otelhttp.NewTransport,
-// becomes one through a closure:
+// runs when the chain is built rather than per request. A wrapper of another shape, such as oauth2.Transport, becomes
+// one through a closure:
 //
 //	httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {
-//		return otelhttp.NewTransport(next, otelhttp.WithTracerProvider(tp))
+//		return &oauth2.Transport{Source: src, Base: next}
 //	})
 type Decorator func(next http.RoundTripper) http.RoundTripper
 

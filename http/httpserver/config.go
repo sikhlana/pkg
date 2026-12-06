@@ -60,6 +60,11 @@ type Config struct {
 	// TrustedProxies are the proxies whose X-Forwarded-For entries the server believes when it resolves a request's
 	// client IP. See clientip.FromRequest.
 	TrustedProxies clientip.TrustedProxies `mapstructure:"trusted_proxies"`
+
+	// PublicEndpoint marks a server facing clients you don't control. On an instrumented server, each request's span
+	// starts a new trace linked to the caller's instead of continuing it, and the caller's baggage is dropped, so a
+	// client can't force sampling or push baggage downstream. It does nothing on a server that isn't instrumented.
+	PublicEndpoint bool `mapstructure:"public_endpoint"`
 }
 
 // Validate returns every problem with the Config, joined, each under its config key: ErrNegativeTimeout for each

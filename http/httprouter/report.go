@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
@@ -14,8 +15,10 @@ import (
 
 // report returns the router's first middleware after routing. It names the request's span after the matched route
 // and records on it the error the rest of the chain returns, setting its status to error for a 5xx, then returns the
-// error unchanged for the error handler to render. A panic Recover turned into an error is logged at Error with its
-// stack. It starts no span: without a recording span in the request's context, only the panic log remains.
+// error unchanged for the error handler to render. It adds the matched route to otelhttp's labeler, when the request
+// carries one, so the server metrics carry it whether or not the span records. A panic Recover turned into an error is
+// logged at Error with its stack. It starts no span: without a recording span in the request's context, only the
+// panic log remains.
 func report(logger *slog.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -24,8 +27,14 @@ func report(logger *slog.Logger) echo.MiddlewareFunc {
 
 			// Before next, so a request whose handler aborts with http.ErrAbortHandler, which Recover re-panics,
 			// still carries its route.
-			if span.IsRecording() {
-				if route, ok := matchedRoute(c); ok {
+			if route, ok := matchedRoute(c); ok {
+				// The labeler lives in the context, so it reaches otelhttp even when middleware ahead of the router
+				// copied the request, hiding the req.Pattern Echo sets on its copy.
+				if labeler, labeled := otelhttp.LabelerFromContext(req.Context()); labeled {
+					labeler.Add(semconv.HTTPRoute(route))
+				}
+
+				if span.IsRecording() {
 					span.SetName(req.Method + " " + route)
 					span.SetAttributes(semconv.HTTPRoute(route))
 				}

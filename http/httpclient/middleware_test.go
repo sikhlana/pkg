@@ -352,8 +352,8 @@ func TestDecoratorRoundTripWorksOutsideChain(t *testing.T) {
 	assert.Equal(t, []string{"transport", "transport", "transport"}, tr.all())
 }
 
-// passThrough is a round tripper a Decorator returns, passing requests and CloseIdleConnections on to next, as
-// ecosystem wrappers such as otelhttp's do.
+// passThrough is a round tripper a Decorator returns, passing requests and CloseIdleConnections on to next, as a
+// well-behaved ecosystem wrapper does.
 type passThrough struct {
 	next http.RoundTripper
 }

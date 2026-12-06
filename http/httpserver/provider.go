@@ -5,6 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
@@ -26,10 +29,19 @@ type ProviderParams struct {
 	// Logger receives the servers' records, and net/http's own error reports at Debug. Nil, or none in the graph,
 	// discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// TracerProvider, MeterProvider and Propagator instrument every server the Provider builds when any is set: each
+	// request gets a server span and the HTTP server metrics, outside every middleware, and an incoming trace context
+	// is continued, or on a server whose Config sets PublicEndpoint, linked to. Each one absent is a no-op, never
+	// OpenTelemetry's global. With none set, servers aren't instrumented.
+	TracerProvider trace.TracerProvider          `optional:"true"`
+	MeterProvider  metric.MeterProvider          `optional:"true"`
+	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// NewProvider returns a Provider whose servers log through p.Logger.
+// NewProvider returns a Provider whose servers log through p.Logger and are instrumented through p's providers.
 func NewProvider(p ProviderParams) Provider {
+	instr := newInstrumentation(p.TracerProvider, p.MeterProvider, p.Propagator)
 	base := p.Logger
 
 	if base == nil {
@@ -75,7 +87,7 @@ func NewProvider(p ProviderParams) Provider {
 
 		return &Server{
 			cfg:        cfg,
-			handler:    handler,
+			handler:    instr.wrap(handler, o.name, cfg),
 			tlsConfig:  tlsConfig,
 			resolver:   resolver,
 			logger:     logger,

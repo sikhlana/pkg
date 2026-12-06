@@ -17,6 +17,7 @@ One Config per server. configloader validates it when it loads it; the Provider 
 | shutdown_timeout | duration | Bounds draining in-flight requests once the server is told to stop. Zero means 10s. See the note on shutdown below. |
 | tls | tlsconfig.ServerConfig | Serves HTTPS when enabled, offering HTTP/2 and HTTP/1.1 through ALPN, and re-reads the key pair and client CAs as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
 | trusted_proxies | clientip.TrustedProxies | The proxies whose X-Forwarded-For entries the server believes when it resolves a request's client IP. Trusts nothing by default. See below. |
+| public_endpoint | bool | Marks a server facing clients you don't control. On an instrumented server, each request's span starts a new trace linked to the caller's instead of continuing it, and the caller's baggage is dropped, so a client can't force sampling or push baggage downstream. Set it on any server that faces clients you don't control, such as a public API. Does nothing on a server that isn't instrumented. See Instrumentation below. |
 
 A negative timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only; cleartext HTTP/2 (h2c) isn't served.
 
@@ -64,9 +65,12 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
 | WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | WithDrainDelay | Sets how long the server keeps accepting connections once its runner's context ends, before it drains. Zero, the default, drains at once. A negative delay fails the build with ErrNegativeDrainDelay. The shutdown timeout starts once the delay has passed. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
-| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the servers. |
 | ProviderParams.Logger | Receives the servers' records, and net/http's own error reports, such as failed TLS handshakes, at Debug. Nil discards them. |
-| NewProvider | Returns a Provider whose servers log through ProviderParams.Logger. |
+| ProviderParams.TracerProvider | Starts a server span for every request, outside every middleware, when set. Under fx, the app's trace.TracerProvider, when there is one. |
+| ProviderParams.MeterProvider | Records the HTTP server metrics for every request when set. Under fx, the app's metric.MeterProvider, when there is one. |
+| ProviderParams.Propagator | Extracts an incoming trace context and baggage when set. Under fx, the app's propagation.TextMapPropagator, when there is one. With any of the three set the servers are instrumented, each absent one a no-op, never OpenTelemetry's global; with none set they aren't. |
+| NewProvider | Returns a Provider whose servers log through ProviderParams.Logger and are instrumented through its providers. |
 | Server | An HTTP server split into Listen, Serve and Close. Building one opens no socket. Used once; safe for concurrent use. |
 | Server.Listen | Binds the configured host and port and logs http server listening at Info with the bound address. Fails with ErrAlreadyListening once the server has bound, and with net.Listen's error, which names the address, when the bind fails. |
 | Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then keeps accepting for the drain delay, and drains for up to shutdown_timeout. A listener failure during the delay ends it. Requests' contexts carry its context's values, not its cancellation, and the server's client IP resolver for clientip.FromRequest. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
@@ -313,21 +317,26 @@ httpserver.ProvideMiddleware("api", func(logger *slog.Logger) recovery {
 })
 ```
 
-Middleware with equal orders run in an unspecified order, which can change between starts, so give one an order when its place matters. `Ordered` sets or overrides the order at wiring time, for middleware you didn't write. Middleware written as `func(http.Handler) http.Handler`, as most of the ecosystem's is, adapts through `MiddlewareFunc`. The adapter calls the wrapper on every request, so do its setup once, outside, as otelhttp's `NewMiddleware` does:
-
-```go
-httpserver.ProvideMiddleware("api", func(tp trace.TracerProvider, prop propagation.TextMapPropagator) httpserver.Middleware {
-	wrap := otelhttp.NewMiddleware("api", otelhttp.WithTracerProvider(tp), otelhttp.WithPropagators(prop))
-
-	return httpserver.Ordered(-900, httpserver.MiddlewareFunc(
-		func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-			wrap(next).ServeHTTP(w, r)
-		},
-	))
-})
-```
+Middleware with equal orders run in an unspecified order, which can change between starts, so give one an order when its place matters. `Ordered` sets or overrides the order at wiring time, for middleware you didn't write. Middleware written as `func(http.Handler) http.Handler`, as most of the ecosystem's is, adapts through `MiddlewareFunc`. The adapter calls the wrapper on every request, so do its setup once, outside. Tracing and HTTP metrics aren't middleware to add: servers are instrumented when the app has telemetry (see [Instrumentation](#instrumentation)).
 
 A `ProvideMiddleware` or `ProvideRunner` whose name matches no `ProvideServer` fails startup with `ErrUnknownServer`, without building anything.
+
+#### Instrumentation
+
+When the app provides a `trace.TracerProvider`, a `metric.MeterProvider` or a `propagation.TextMapPropagator`, as [telemetry](../../telemetry/README.md)'s modules do, the Provider wraps every server's handler in otelhttp. Each request gets a server span and the HTTP server metrics, such as `http.server.request.duration`, and an incoming W3C trace context is continued. There's nothing to list: an app that lists telemetry has instrumented servers, and one that doesn't has none. A provider the app doesn't have is a no-op, never OpenTelemetry's global, so an app that lists only the trace signal records no metrics, and one with only telemetry's propagator still continues the caller's trace context into its logs.
+
+The wrap sits around the server's whole middleware chain, so every middleware, whatever its order, runs inside the span, and the measured duration covers it. Spans are named by otelhttp's default, the method; [httprouter](../httprouter/README.md) renames them after the matched route. Spans and metrics carry the server's name as `server.address` (`http.server` when it has none), with its configured port as `server.port` (none when the port is 0), rather than the request's Host header, so a client can't add metric series by varying it. A span's `client.address` is the client IP the server resolves through its `trusted_proxies`, as `clientip.FromRequest` returns it, not otelhttp's unchecked first X-Forwarded-For entry. It's set once the span has started, so a sampler, or a span processor that reads start attributes, still sees otelhttp's unchecked value. A server built without fx is instrumented the same way when its `ProviderParams` sets any of the three.
+
+Set `public_endpoint` on a server facing clients you don't control. Its spans then start a new trace that links to the caller's span instead of continuing it, so a caller's sampled flag can't force sampling, and the caller's baggage is dropped before any middleware sees it, so the app's instrumented clients don't forward it downstream. With tracing off, or only a propagator, the caller's span context is dropped too, so its trace id doesn't reach the logs. Internal servers, called by the app's own services, leave it unset and continue their callers' traces. [docs/telemetry.md](../../docs/telemetry.md#http-servers-and-clients-instrument-themselves) says why it's shaped this way.
+
+```toml
+[api]
+port = 8080
+public_endpoint = true
+
+[admin]
+port = 8090
+```
 
 #### Decorating the Provider
 
@@ -354,7 +363,7 @@ fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
 })
 ```
 
-The handler a decoration wraps already runs the server's middleware, so its wrap runs outside every middleware, recovery and auth included: recovery doesn't catch a panic in the wrap, and the wrap sees the requests auth answered with a 401. Middleware that has to run inside recovery or auth belongs in `ProvideMiddleware` with an order, not in a decoration.
+The handler a decoration wraps already runs the server's middleware, so its wrap runs outside every middleware, recovery and auth included, though still inside the server span: recovery doesn't catch a panic in the wrap, and the wrap sees the requests auth answered with a 401. Middleware that has to run inside recovery or auth belongs in `ProvideMiddleware` with an order, not in a decoration.
 
 #### Client IP
 

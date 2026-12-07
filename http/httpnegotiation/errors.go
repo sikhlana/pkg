@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+
+	"go.saifmahmud.name/pkg/codec"
 )
 
 // statusError is a sentinel carrying the HTTP status a client should get for it.
@@ -38,13 +40,14 @@ var (
 	// carries no status, so it renders as a 500: it's the server's fault, not the client's.
 	ErrNoCodec = errors.New("no codec")
 
-	// ErrDuplicateMediaType is two codecs of equal order claiming overlapping media types. It carries the media type
-	// and both codecs.
-	ErrDuplicateMediaType = errors.New("duplicate media type")
+	// ErrDuplicateMediaType is codec.ErrDuplicateMediaType, the same value, so errors.Is matches either name: two
+	// codecs of equal order claiming overlapping media types. It carries the media type and both codecs.
+	ErrDuplicateMediaType = codec.ErrDuplicateMediaType
 
-	// ErrInvalidMediaType is a codec claiming a media type no body could match: one that doesn't parse as
-	// type/subtype, carries parameters, or has * as its type. It carries the claim and the codec.
-	ErrInvalidMediaType = errors.New("invalid media type")
+	// ErrInvalidMediaType is codec.ErrInvalidMediaType, the same value, so errors.Is matches either name: a codec
+	// claiming a media type no body could match, one that doesn't parse as type/subtype, carries parameters, or has *
+	// as its type. It carries the claim and the codec.
+	ErrInvalidMediaType = codec.ErrInvalidMediaType
 )
 
 // Error is a negotiation failure the client caused. It renders through http/httpproblem as a problem with the

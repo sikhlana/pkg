@@ -18,8 +18,11 @@ use (
 	./kernel
 	./kernelrun
 	./log
+	./mysql/mysqlclient
+	./postgres/postgresclient
 	./proto/protoenum
 	./proto/protoschema
+	./redis/redisclient
 	./telemetry
 	./testing/httproutertest
 	./tls/tlsconfig

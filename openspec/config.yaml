@@ -207,7 +207,9 @@ context: |
     exception: telemetry also honours OpenTelemetry's OTEL_*
     environment variables, below its Config, because operators and the
     OpenTelemetry ecosystem expect them to work. No other module reads
-    the environment itself.
+    the environment itself, but one checks it: postgresclient refuses
+    to build while PGSERVICE or PGSERVICEFILE is set, because pgx would
+    read the service file they name whatever its config says.
   - Developer wiring (loggers, HTTP clients, callbacks, component
     names) is a typed fx value with a pair of helpers: AsX annotates a
     value or a constructor, WithX(v) wraps fx.Supply(AsX(v)). Ship both
@@ -252,11 +254,15 @@ context: |
     OpenTelemetry's globals. Only telemetry.InstallGlobals sets the
     globals, for third-party code that can only read them.
   - A module wrapping a library that has OpenTelemetry instrumentation
-    takes trace.TracerProvider, metric.MeterProvider and
-    propagation.TextMapPropagator as optional dependencies in its
-    Params or ProviderParams; it instruments whenever any is present,
-    with a no-op for each absent one so the instrumentation never uses
-    the globals, and wraps nothing when none is. No flag turns it on.
+    takes, of trace.TracerProvider, metric.MeterProvider and
+    propagation.TextMapPropagator, the ones its instrumentation uses,
+    as optional dependencies in its Params or ProviderParams, or the
+    constructor of what it instruments (a named client's pool metrics
+    take metric.MeterProvider in ProvideClient's constructor, since
+    only named clients report them; a database client propagates no
+    context, so it takes no propagator); it instruments whenever any is present, with a no-op
+    for each absent one so the instrumentation never uses the
+    globals, and wraps nothing when none is. No flag turns it on.
     A layer over a sibling that already instruments the same request
     or call (httprouter over httpserver) takes no providers and
     enriches the sibling's span and labeler instead.

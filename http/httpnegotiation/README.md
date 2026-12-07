@@ -1,6 +1,6 @@
 # http/httpnegotiation
 
-HTTP content negotiation shared by an fx app's [http/httprouter](../httprouter/README.md) routers and [http/httprestclient](../httprestclient/README.md) REST clients: request bodies decode by their Content-Type, responses encode by the request's Accept header, and codecs plug in once for the whole app. Codecs claiming one media type form a chain by their order, and the first that can take a value handles it.
+HTTP content negotiation shared by an fx app's [http/httprouter](../httprouter/README.md) routers and [http/httprestclient](../httprestclient/README.md) REST clients: request bodies decode by their Content-Type, responses encode by the request's Accept header, and codecs plug in once for the whole app. Codecs claiming one media type form a chain by their order, and the first that can take a value handles it. The codec types, Ordered, JSON, the protobuf codecs and the chain-building sentinels are the [codec](../../codec/README.md) module's, under their httpnegotiation names, so a codec written against either package plugs in through either.
 
 ## Configuration
 
@@ -10,16 +10,16 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 
 | Name | Description |
 |------|-------------|
-| Codec | Encodes and decodes the media types it claims, on io.Reader and io.Writer, so one codec serves routers and REST clients alike. A Codec that isn't an OrderedCodec counts as order 0. |
+| Codec | codec.Codec, under its httpnegotiation name. Encodes and decodes the media types it claims, on io.Reader and io.Writer, so one codec serves routers and REST clients alike. A Codec that isn't an OrderedCodec counts as order 0. |
 | Codec.MediaTypes | The bare media types the codec decodes, each exact (application/json) or a type range (text/*), without parameters. The first is the one a REST client lists in Accept. A codec claiming none is left out. |
 | Codec.ContentType | The media type the codec writes, parameters included. Empty means decode-only: never offered for a response or used for a request body. |
 | Codec.CanDecode | Reports whether the codec can decode into a target, before the body is read, so a codec that declines leaves the body whole for the next. |
 | Codec.CanEncode | Reports whether the codec can encode a value. A codec that can't isn't offered for it. |
 | Codec.Decode | Decodes a body read from a reader into a target. |
 | Codec.Encode | Encodes a value to a writer. |
-| OrderedCodec | A Codec with Order() int, declaring its place in every chain it joins, lowest first. |
-| Ordered | Returns a codec at an order, replacing any order it declares, so an app can place a codec it didn't write. Given its own result, it replaces the order rather than nesting. |
-| JSON | The standard codec for application/json, on encoding/json, at order 100. Writes application/json; charset=utf-8, takes any value, and calls a type's json.Marshaler and json.Unmarshaler methods. |
+| OrderedCodec | codec.OrderedCodec, under its httpnegotiation name. A Codec with Order() int, declaring its place in every chain it joins, lowest first. |
+| Ordered | Forwards to codec.Ordered, so wrapping through either package gives the same result. Returns a codec at an order, replacing any order it declares, so an app can place a codec it didn't write. Given its own result, it replaces the order rather than nesting. |
+| JSON | codec.JSON, under its httpnegotiation name. The standard codec for application/json, on encoding/json, at order 100. Writes application/json; charset=utf-8, takes any value, and calls a type's json.Marshaler and json.Unmarshaler methods. |
 | JSON.MediaTypes | Returns application/json. |
 | JSON.ContentType | Returns application/json; charset=utf-8. |
 | JSON.Order | Returns 100. |
@@ -61,9 +61,9 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | ErrUnsupportedMediaType | A request body no claiming codec can decode into its target. Carries StatusCode 415. |
 | ErrNotAcceptable | A request whose Accept header matches no codec able to encode the response, or can't be parsed. Carries StatusCode 406. |
 | ErrNoCodec | Responding with no codec that writes, or without a Negotiator on the context. Carries no status, so it renders as a 500. |
-| ErrDuplicateMediaType | Two codecs of equal order claiming overlapping media types. Carries the media type and both codecs. |
-| ErrInvalidMediaType | A codec claiming a media type no body could match: one that doesn't parse as type/subtype, carries parameters, or has * as its type. Carries the claim and the codec. |
-| protobuf.Codec | The binary protobuf codec, at order 10. Decodes application/x-protobuf, application/protobuf and application/vnd.google.protobuf, writes application/x-protobuf, and takes proto.Message values only. |
+| ErrDuplicateMediaType | codec.ErrDuplicateMediaType, the same value, so errors.Is matches either name. Two codecs of equal order claiming overlapping media types. Carries the media type and both codecs. |
+| ErrInvalidMediaType | codec.ErrInvalidMediaType, the same value, so errors.Is matches either name. A codec claiming a media type no body could match: one that doesn't parse as type/subtype, carries parameters, or has * as its type. Carries the claim and the codec. |
+| protobuf.Codec | The codec module's protobuf.Codec, under its httpnegotiation name. The binary protobuf codec, at order 10. Decodes application/x-protobuf, application/protobuf and application/vnd.google.protobuf, writes application/x-protobuf, and takes proto.Message values only. |
 | protobuf.Codec.MediaTypes | Returns the three protobuf media types, application/x-protobuf first. |
 | protobuf.Codec.ContentType | Returns application/x-protobuf. |
 | protobuf.Codec.Order | Returns 10. |
@@ -71,7 +71,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | protobuf.Codec.CanEncode | Reports whether the value is a proto.Message. |
 | protobuf.Codec.Decode | Merges the decoded message into the target, keeping fields the body doesn't set. Fails with protobuf.ErrNotMessage for a target that isn't a proto.Message. |
 | protobuf.Codec.Encode | Writes the message's protobuf encoding. Fails with protobuf.ErrNotMessage for a value that isn't a proto.Message. |
-| protobuf.JSONCodec | The proto3 JSON codec for application/json, on protojson, at order 20. Takes proto messages that implement neither json.Marshaler nor json.Unmarshaler, and passes every other value on to JSON. |
+| protobuf.JSONCodec | The codec module's protobuf.JSONCodec, under its httpnegotiation name. The proto3 JSON codec for application/json, on protojson, at order 20. Takes proto messages that implement neither json.Marshaler nor json.Unmarshaler, and passes every other value on to JSON. |
 | protobuf.JSONCodec.MediaTypes | Returns application/json. |
 | protobuf.JSONCodec.ContentType | Returns application/json; charset=utf-8. |
 | protobuf.JSONCodec.Order | Returns 20. |
@@ -80,13 +80,13 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | protobuf.JSONCodec.Decode | Merges the decoded message into the target, keeping fields the body doesn't set and discarding fields the message doesn't define. |
 | protobuf.JSONCodec.Encode | Writes the message's proto3 JSON encoding. |
 | protobuf.Module | Plugs protobuf.Codec and protobuf.JSONCodec into CodecGroup. |
-| protobuf.ErrNotMessage | A value given to a protobuf codec's Decode or Encode that isn't a proto.Message, as when a REST client gets a protobuf response for a result that isn't one. Carries the value's type. |
+| protobuf.ErrNotMessage | The codec module's protobuf.ErrNotMessage, the same value, so errors.Is matches either name. A value given to a protobuf codec's Decode or Encode that isn't a proto.Message, as when a REST client gets a protobuf response for a result that isn't one. Carries the value's type. |
 
 ## Usage
 
 ### Orders
 
-A codec takes its place in every chain from its order, lowest first, 0 when it declares none. Ordered replaces a codec's order. Two codecs of equal order whose claims overlap, the same media type or a type range and a type within it, fail startup with ErrDuplicateMediaType naming both; equal orders on claims that don't overlap are placed by the media type each writes. So which codec decodes a body or answers an open Accept never depends on the order fx delivers the group.
+A codec takes its place in every chain from its order, lowest first, 0 when it declares none. Ordered replaces a codec's order. Two codecs of equal order whose claims overlap, the same media type or a type range and a type within it, fail startup with ErrDuplicateMediaType naming both; equal orders on claims that don't overlap are placed by the media type each writes, then by the first it claims. So which codec decodes a body or answers an open Accept never depends on the order fx delivers the group.
 
 | Codec | Order |
 |-------|-------|

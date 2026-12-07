@@ -99,3 +99,28 @@ Round 1 (2026-12-07), on the codec module:
 
 1. `NewChain` sorted by order, then by the written media type (or first claim), so two codecs of equal order writing the same media type with disjoint claims stayed in argument order, breaking "order never depends on the arguments". The sort now breaks that tie on the first claim, which always differs there, since overlapping claims at equal order already fail the chain. The codec spec's overlap requirement names the extra tie-break; `NewChain`'s and `Chain`'s godoc and the README do too, and `TestChainOrderIndependentOfArguments` covers two codecs at order 0 writing application/json.
 2. `protobuf.ErrNotMessage`'s godoc said a chain never hands a non-message to a codec, but a `Chain` only returns codecs and never calls Decode or Encode. It now says a caller using the codec `Chain.Decoder` or `Chain.Encoder` returned, with the same target or value it asked about, never sees it.
+
+Section 2, round 1 (2026-12-07), on httpnegotiation:
+
+- The codec chain's first-claim tie-break reaches httpnegotiation through `codec.Chain`, so the httpnegotiation delta gains a MODIFIED "Equal orders on an overlapping claim fail startup" requirement naming it, with the scenario "Two codecs writing one type". `NewNegotiator`'s godoc names it too.
+
+1. No negotiator test covered the new scenario. `TestOrderTiesSameWrittenTypeBrokenByFirstClaim` builds a negotiator from two codecs at order 0, both writing application/json and claiming application/merge-patch+json and application/problem+json, in both registration orders, and checks that the same codec answers no Accept and `*/*`. It fails with the tie-break removed.
+2. The httpnegotiation README's Orders section and docs/http.md's codec-order paragraph named only the written type as the tie-break; both now add "then by the first it claims".
+3. The protobuf aliases' godoc said "Prefer that name in new code" after mentioning httpnegotiation.JSON, which read as recommending it. Both now name codec/protobuf's type outright.
+4. docs/http.md said the core package imports only the standard library, contenttype and codec; it imports fx too, which the sentence now names.
+
+
+## Outcome
+
+Shipped in two pull requests, as the Migration Plan said: sikhlana/pkg#94 (`codec` 0.1.0, released 2026-12-07) and the httpnegotiation pull request (0.4.0) that archives this change.
+
+Deviations from the reviewed proposal:
+
+- The first-claim tie-break (Review fixes, round 1) is new behaviour for both `codec` and httpnegotiation, recorded as a codec spec sentence and a MODIFIED httpnegotiation requirement.
+- `http/httpnegotiation/protobuf` keeps its Bind, Respond and open-Accept tests, since they cover httpnegotiation's own protobuf requirements; only the five tests that called the codecs directly moved.
+
+Open follow-ups:
+
+- httprestclient's own chain lookup (`exactClaims`, `chainOf`) stays parked until a real codec needs an exported lookup (Non-Goals).
+- For broadcast and messagebus, where payloads are whole blobs and the content type travels with them: `JSON.Decode` ignores bytes after the first value, and `NewChain` doesn't check that a codec's written media type is one it claims. Both are unchanged behaviour here; their designs decide.
+- `codec/README.md` doesn't link docs/codec.md yet; it gets the link with the next `codec` release rather than a release of its own.

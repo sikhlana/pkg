@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
@@ -88,17 +87,6 @@ func respond(t *testing.T, n *httpnegotiation.Negotiator, accept string, v any) 
 	return rec, httpnegotiation.Respond(exchange{r: r, w: rec}, http.StatusOK, v)
 }
 
-func TestProtobufDeclares(t *testing.T) {
-	c := protobuf.Codec{}
-
-	assert.Equal(t, "application/x-protobuf", c.ContentType())
-	assert.Equal(t, 10, c.Order())
-	assert.True(t, c.CanDecode(&wrapperspb.StringValue{}))
-	assert.True(t, c.CanEncode(&wrapperspb.StringValue{}))
-	assert.False(t, c.CanDecode(&struct{}{}))
-	assert.False(t, c.CanEncode(struct{}{}))
-}
-
 func TestProtobufBindEachClaimedType(t *testing.T) {
 	for _, contentType := range []string{"application/x-protobuf", "application/protobuf", "application/vnd.google.protobuf"} {
 		t.Run(contentType, func(t *testing.T) {
@@ -114,14 +102,6 @@ func TestProtobufBindEachClaimedType(t *testing.T) {
 			assert.Equal(t, "a", got.GetValue())
 		})
 	}
-}
-
-func TestProtobufMergesIntoSetFields(t *testing.T) {
-	got := &durationpb.Duration{Nanos: 5}
-
-	require.NoError(t, protobuf.Codec{}.Decode(bytes.NewReader(encode(t, &durationpb.Duration{Seconds: 7})), got))
-	assert.Equal(t, int64(7), got.GetSeconds())
-	assert.Equal(t, int32(5), got.GetNanos())
 }
 
 func TestProtobufBindPlainStruct(t *testing.T) {
@@ -149,15 +129,6 @@ func TestProtobufMalformedBody(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, httpnegotiation.ErrMalformedBody)
-}
-
-func TestProtobufNotMessage(t *testing.T) {
-	for name, c := range map[string]httpnegotiation.Codec{"binary": protobuf.Codec{}, "JSON": protobuf.JSONCodec{}} {
-		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, c.Decode(bytes.NewReader(nil), &struct{}{}), protobuf.ErrNotMessage)
-			require.ErrorIs(t, c.Encode(&bytes.Buffer{}, struct{}{}), protobuf.ErrNotMessage)
-		})
-	}
 }
 
 func TestProtobufRespond(t *testing.T) {

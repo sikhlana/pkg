@@ -92,6 +92,34 @@ func TestOrderTiesBrokenByWrittenType(t *testing.T) {
 	}
 }
 
+func TestOrderTiesSameWrittenTypeBrokenByFirstClaim(t *testing.T) {
+	patch := claimingCodec{
+		name:        "patch",
+		claims:      []string{"application/merge-patch+json"},
+		contentType: "application/json",
+	}
+	problem := claimingCodec{
+		name:        "problem",
+		claims:      []string{"application/problem+json"},
+		contentType: "application/json",
+	}
+
+	for name, codecs := range map[string][]httpnegotiation.Codec{
+		"given in order": {patch, problem},
+		"given reversed": {problem, patch},
+	} {
+		for _, accept := range []string{"", "*/*"} {
+			t.Run(name+"/"+accept, func(t *testing.T) {
+				rec, err := respond(t, newNegotiator(t, codecs...), accept, http.StatusOK, struct{}{})
+
+				require.NoError(t, err)
+				assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+				assert.Equal(t, "patch", rec.Body.String())
+			})
+		}
+	}
+}
+
 func TestNegotiatorEqualOrdersOverlap(t *testing.T) {
 	for name, tt := range map[string]struct {
 		codecs    []httpnegotiation.Codec
@@ -104,7 +132,7 @@ func TestNegotiatorEqualOrdersOverlap(t *testing.T) {
 				httpnegotiation.Ordered(5, protoLike{}),
 			},
 			mediaType: "application/json",
-			names:     []string{"httpnegotiation.JSON", "httpnegotiation_test.protoLike"},
+			names:     []string{"codec.JSON", "httpnegotiation_test.protoLike"},
 		},
 		"cased": {
 			codecs: []httpnegotiation.Codec{
@@ -112,7 +140,7 @@ func TestNegotiatorEqualOrdersOverlap(t *testing.T) {
 				httpnegotiation.Ordered(100, claimingCodec{claims: []string{"Application/JSON"}}),
 			},
 			mediaType: "application/json",
-			names:     []string{"httpnegotiation.JSON", "httpnegotiation_test.claimingCodec"},
+			names:     []string{"codec.JSON", "httpnegotiation_test.claimingCodec"},
 		},
 		"wildcard and exact": {
 			codecs: []httpnegotiation.Codec{

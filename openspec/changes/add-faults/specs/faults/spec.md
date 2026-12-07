@@ -30,6 +30,10 @@ A failure that two or more stores report SHALL match the same shared sentinel wh
 - **WHEN** a Postgres unique violation and a MySQL duplicate entry are each translated by their store's module
 - **THEN** both faults match the shared unique violation sentinel
 
+#### Scenario: A lock that couldn't be taken in either database
+- **WHEN** a Postgres lock timeout (SQLSTATE 55P03) and a MySQL lock wait timeout (error 1205) are each translated by their store's module
+- **THEN** both faults match the shared lock not available sentinel, and their codes tell the stores apart
+
 #### Scenario: No rows in either database
 - **WHEN** a Postgres and a MySQL query each find no rows and the errors are translated
 - **THEN** both faults match the shared no rows sentinel, in the missing category

@@ -24,7 +24,7 @@ Translating an error whose chain holds a Postgres error with a mapped SQLSTATE S
 
 ### Requirement: Unmapped codes in a known class keep the class's category
 
-Translating a Postgres error with an unmapped SQLSTATE in class 08 (except 08P01), 22, 23, 28 or 53 SHALL give a fault in that class's category (unavailable, input, constraint, denied, capacity) that matches no code sentinel. Any other unmapped SQLSTATE, class 40's included, SHALL leave the error unchanged.
+Translating a Postgres error with an unmapped SQLSTATE in class 08 (except 08007 and 08P01), 22, 23, 28 or 53 (except 53400) SHALL give a fault in that class's category (unavailable, input, constraint, denied, capacity) that matches no code sentinel. Any other unmapped SQLSTATE, class 40's included, SHALL leave the error unchanged.
 
 #### Scenario: An unmapped integrity code
 - **WHEN** an error with SQLSTATE 23000 is translated
@@ -33,6 +33,10 @@ Translating a Postgres error with an unmapped SQLSTATE in class 08 (except 08P01
 #### Scenario: Statement completion unknown
 - **WHEN** an error with SQLSTATE 40003 is translated
 - **THEN** the same error is returned, since the statement may have committed
+
+#### Scenario: Transaction resolution unknown
+- **WHEN** an error with SQLSTATE 08007 is translated
+- **THEN** the same error is returned, since the transaction may have committed
 
 #### Scenario: A code outside the known classes
 - **WHEN** an error with SQLSTATE 42601 is translated

@@ -20,7 +20,7 @@ Translating an error whose chain holds a MySQL error with a mapped error number 
 
 #### Scenario: A lock wait timeout
 - **WHEN** a statement fails with error 1205 and the error is translated
-- **THEN** the fault matches the lock timeout sentinel and its category is transient
+- **THEN** the fault matches the shared lock not available sentinel, reports code `1205` and its category is transient
 
 #### Scenario: An unmapped number
 - **WHEN** an error with number 1064 is translated

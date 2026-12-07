@@ -6,6 +6,7 @@ use (
 	./config/configloader
 	./config/configvalidator
 	./config/configvalue
+	./faults
 	./http/httpclient
 	./http/httphealth
 	./http/httpnegotiation

@@ -138,7 +138,7 @@ defer lc.Stop(context.WithoutCancel(ctx))
 err = b.Broadcast(ctx, "cache.evict", key)
 ```
 
-`lc` is an `fx.Lifecycle` you start and stop yourself, such as `fxtest.NewLifecycle(t)` in a test: starting it opens the connector's publish half, and stopping it closes it once the publishes in flight have returned.
+`lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the connector's publish half, and stopping it closes it once the publishes in flight have returned. In a test, pass `fxtest.NewLifecycle(t)`. fxtest is for tests only, so outside one pass your own: fx.Lifecycle is just `Append(fx.Hook)`, so a type that keeps the hooks it's given, runs each OnStart in order to start and each OnStop in reverse to stop, will do.
 
 To receive too, as a second bus beside the app's does, build the Receiver first and hand it to the Broadcaster, which binds the process's origin and heartbeat to it. Then do what ProvideRunner does: Start opens the subscribe half, Serve serves it until its context ends, and Stop closes it once Serve has returned.
 
@@ -278,3 +278,19 @@ broadcast.ProvideConnector("nats", func(cfg natsbroadcast.Config) broadcast.Conn
 ```
 
 Every registered connector is built, so its constructor only keeps its inputs. OpenPublisher and OpenSubscriber do the work, building clients, reading files and binding ports, and validate the connector's section, reporting each problem under the connector's name (nats.url). OpenSubscriber returns once the subscription can serve; Serve hands each frame to deliver, which returns quickly, until its context ends.
+
+## Test Helpers
+
+[testing/broadcasttest](../testing/broadcasttest/README.md) holds two doubles. Spy is a Sender that records what the code under test broadcasts and fails broadcasts on demand; swap it in with fx.Decorate. Hub is an in-memory transport whose connector, registered with ProvideConnector and selected by mode, links several apps in one test as replicas through this module's real core, the drop of a sender's own echo included.
+
+```go
+spy := &broadcasttest.Spy{}
+
+fx.Decorate(func(broadcast.Sender) broadcast.Sender { return spy })
+```
+
+```go
+hub := broadcasttest.NewHub()
+
+broadcast.ProvideConnector("memory", hub.Connector) // with broadcast.Config{Mode: "memory"}
+```

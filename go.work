@@ -10,6 +10,7 @@ use (
 	./config/configvalidator
 	./config/configvalue
 	./faults
+	./http/httpbroadcast
 	./http/httpclient
 	./http/httphealth
 	./http/httpnegotiation
@@ -29,9 +30,11 @@ use (
 	./postgres/postgresfaults
 	./proto/protoenum
 	./proto/protoschema
+	./redis/redisbroadcast
 	./redis/redisclient
 	./redis/redisfaults
 	./telemetry
+	./testing/broadcasttest
 	./testing/httproutertest
 	./tls/tlsconfig
 	./url/urlmask

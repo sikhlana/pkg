@@ -1,6 +1,6 @@
-# Data clients
+# Data and messaging clients
 
-`postgres/postgresclient`, `mysql/mysqlclient` and `redis/redisclient` build pools for Postgres, MySQL and Redis. Each module's README lists its keys and shows how to use it: [postgresclient](../postgres/postgresclient/README.md), [mysqlclient](../mysql/mysqlclient/README.md) and [redisclient](../redis/redisclient/README.md). The [constitution](../openspec/config.yaml) owns the patterns they share with every other module. This page says why the three are shaped the way they are. The full discussion is in the [add-data-clients](../openspec/changes/add-data-clients/design.md) change.
+`postgres/postgresclient`, `mysql/mysqlclient` and `redis/redisclient` build pools for Postgres, MySQL and Redis, and `amqp/amqpclient` builds connections to RabbitMQ. Each module's README lists its keys and shows how to use it: [postgresclient](../postgres/postgresclient/README.md), [mysqlclient](../mysql/mysqlclient/README.md), [redisclient](../redis/redisclient/README.md) and [amqpclient](../amqp/amqpclient/README.md). The [constitution](../openspec/config.yaml) owns the patterns they share with every other module. This page says why they're shaped the way they are. The full discussions are in the [add-data-clients](../openspec/changes/archive/2026-12-07-add-data-clients/design.md) and [add-amqpclient](../openspec/changes/archive/2026-12-07-add-amqpclient/design.md) changes. The AMQP client shares the data clients' config, rotation, TLS and logging rules; the last section covers where it differs.
 
 ## One shape, one set of keys
 
@@ -52,3 +52,14 @@ go-redis takes its logger only process-wide, through `redis.SetLogger`. Routing 
 ## An unsampled ping for health checks
 
 Each README's health check wires `httphealth.ProvideCheck` with the client's own ping. A readiness probe runs every few seconds, and an instrumented ping with no parent would start a root span each time under the default parent-based sampler. The examples ping with a context carrying an unsampled span context, a valid trace and span id with the sampled flag cleared, so the sampler drops the ping's span. An invalid span context wouldn't do: it counts as no parent at all.
+
+## The AMQP client
+
+`amqp/amqpclient` hands out go-rabbitmq's `*rabbitmq.Conn` rather than a connection of its own. amqp091 connections never reconnect, and recovering channels, re-declaring topology and resetting publisher-confirm tags after a reconnect are fiddly, solved problems: go-rabbitmq solves them below the publishers and consumers that will come later. A pre-1.0 type in the API is the price; wrapping it would have been speculative while our own modules are its only consumers. The client is only a connection: no publishers, consumers, payloads, topology or telemetry, which come with the publisher and consumer modules.
+
+Credentials rotate through go-rabbitmq's `Resolver`, asked for broker URLs on every connect and reconnect. Ours builds `amqp://` URLs from the separate fields and the password as it is now. URLs carry the password, so validation runs amqp091's own parser on them, since an unparsable URL comes back inside an error. The logger adapter masks URLs in string and error arguments, and errors name the address, never the URL.
+
+TLS happens in the dial rather than through amqp091, because amqp091 writes the first host into a shared server name, so a second broker would be verified under the first broker's name. Each dial clones the TLS settings with the dialled host as the server name. The connect timeout's deadline stays on through the AMQP handshake, so a broker that accepts TCP and then stalls fails within `connect_timeout`.
+
+go-rabbitmq dials while building, so a named connection connects when something injects it, and an unreachable broker fails building the app rather than starting it. Closing waits on the lock a reconnect holds through a dial, so stop is bounded by its context and returns an error naming the client when a dial outlasts it.
+

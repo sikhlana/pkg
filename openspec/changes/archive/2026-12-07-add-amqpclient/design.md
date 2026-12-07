@@ -137,8 +137,62 @@ New module, one pull request; it requires only published siblings.
 
 ## Decided during implementation
 
-(Filled in by task 1.1 and the implementation.)
+Task 1.1 checked design.md's Context against the module cache sources of go-rabbitmq v0.16.1 and amqp091-go v1.12.0 on 2026-12-07. Every claim there holds:
+
+- `NewClusterConn` dials inside `NewConnectionManager` before returning; `Resolver` is `Resolve() ([]string, error)`, called by `dial` on the first connect and on every `reconnect`, trying the URLs in order and joining the errors.
+- `backoff.Delay` shifts the base by `min(attempt, 4)` and subtracts up to a quarter as jitter.
+- `Conn.Close` sends on the reconnect subscriber's close channel, which only one receive drains, so a second `Close` blocks forever. `ConnectionManager.Close` then takes the write lock that `reconnect` holds across `dial`, and returns the underlying `Connection.Close`, which is `amqp.ErrClosed` for a connection already dropped. `IsClosed` takes the same write lock.
+- The logger interface is `Fatalf`, `Errorf`, `Warnf`, `Infof`, `Debugf`, all printf-style; nothing outside the library's own `stdDebugLogger` calls `Fatalf`. Its default logger writes through the standard `log` package.
+- amqp091's `DialConfig` writes the URI host into `TLSClientConfig.ServerName` only for an `amqps://` URL; it prefers a non-empty `Config.Vhost` over the URI's, and keeps a non-empty `Config.Properties`.
+
+What was open:
+
+- A custom `Config.Dial` with an `amqp://` URL: amqp091 calls it with `("tcp", host:port)`, IPv6 hosts rejoined in brackets, and does no TLS of its own, since its TLS branch runs only for `amqps://`. `TLSClientConfig` stays nil and is never touched, so the TLS in the dial is the only TLS.
+- The deadline: amqp091's `openComplete` clears it through a `SetDeadline` type assertion on the connection it was given, which a `*tls.Conn` satisfies and passes to the TCP connection. So the deadline the dial sets covers the TLS handshake and the AMQP handshake, and is gone once the connection is open.
+- Where a URL reaches a log line or error: go-rabbitmq logs a failed dial with `url.Redacted()` (the password becomes `xxxxx`), and the adapter's masking runs on that string too. Its resolver error wraps whatever `Resolve` returns, and ours returns none. amqp091's `ParseURI` errors could carry a URL through `*url.Error`, but the URLs are built with `net/url`, which escapes spaces and every other character `ParseURI` rejects, so they always parse. amqp091's dial errors are the dialler's, which name `host:port`; a rejected login is `amqp.ErrCredentials`, which names nothing.
+- A heartbeat under 1s: `openTune` negotiates in whole seconds with `pick`, so it becomes 0, and `pick(0, server)` takes the server's interval; `DialConfig` turns a zero `Config.Heartbeat` into 10s. Hence the 1s floor, and no way to turn heartbeats off.
+- crypto/tls's `hostnameInSNI` drops an IP address, so `ConnectionState.ServerName` is empty for a dialled IP, and tlsconfig's verifier falls back to `server_name`, as Decision 3 says.
+
+Found while checking, recorded rather than acted on:
+
+- `openTune` writes a `capabilities` entry into the `Config.Properties` map it's given. Dials of one connection are serialised under go-rabbitmq's lock, and each build makes its own map, so nothing races.
+- With no password, amqp091's `ParseURI` keeps its default password, `guest`, for a URL that has a user and no password, so the login sends `guest` rather than an empty password. RabbitMQ's internal backend refuses any password login for a user without a password hash, so for such a user the result is the same refusal either way.
+
+Implementation, 2026-12-07:
+
+- The Config carries no validate tags; `Config.Validate` checks everything, `user` and the negative durations included, and the tls section through `configvalidator.ValidateField`. configvalidator skips a Validator when a tag failed on or beneath it, so with tags a negative heartbeat would have hidden a missing address, against "every problem at once". Required and negative values report as the `required` and `gte` rules would; the heartbeat floor reports as `min=1s`, so it needs no sentinel.
+- The server-name error is `ErrServerNameRequired`, reported under `tls.server_name`.
+- A single address's host goes into the TLS settings whether it's an IP address or a name, as redisclient does; for a name the dial would set the same server name anyway.
+- The dialler wraps a failed TLS handshake as `handshaking with <host:port>`, so it names the address like a failed TCP dial does. Errors after the transport is open, such as `amqp.ErrCredentials`, come from amqp091 and name nothing.
+- The unit tests drive the fx wiring and the bounded stop against a minimal fake broker in helpers_test.go that completes the AMQP handshake on 127.0.0.1, so they run under `-short`. The stop test closes the connection as its user first, so the app's close is the library's blocking second one; the error naming the client is read from fx's OnStopExecuted event, since fx returns the context's error once the stop context ends, as postgresclient's test does.
+- `TestDialVerifiesEachHostUnderItsOwnName` routes two host names to two TLS listeners through a dial function the test supplies, since the host can't resolve arbitrary names; export_test.go exposes the dialler with that seam.
+- go.mod requires amqp091-go v1.14.0 directly, above the v1.12.0 go-rabbitmq v0.16.1 requires: govulncheck reports GO-2026-6372, called through the module, and ten more in v1.12.0, fixed by v1.13.0 and v1.14.0. Every Context claim above was rechecked against v1.14.0's source and holds; v1.14.0 also zeroes the SASL password on the connection's own config copy once it opens, which touches nothing the resolver builds.
+
+Review fixes, round 1 (2026-12-07):
+
+1. An address that passed the host:port rule but not amqp091's `ParseURI`, such as `[127.0.0.1]:5672`, failed every connect with a `*url.Error` holding the whole URL, password included, which go-rabbitmq joined into the build error and logged with `%v`. Validation now runs `amqp.ParseURI` on the URL the resolver builds, through the same `amqpURL` function, with a placeholder user, and reports `ErrInvalidAddress` under `addrs[i]`. As defence in depth, the logger adapter walks an error argument's tree for `*url.Error`s and replaces each one's URL, raw and quoted, with its urlmask form, which is `***` for a URL that doesn't parse; it scans no other text. Task 1.1's claim that the URLs always parse was wrong for such addresses.
+2. The README says, beside "Building connects", that a named connection built before a failed build or a rolled-back start stays connected and reconnecting, as the Risks accept.
+3. `ErrServerNameRequired` applies only when tlsconfig installs its CA verifier: TLS enabled, a CA set and insecure_skip_verify off.
+4. The integration tests poll the management API with `require.EventuallyWithT`, and the request helpers take a `require.TestingT`, so a failing request reports its error rather than only timing out.
+5. The logger adapter's comments that restated their line are gone.
+
+Review fixes, final nits (2026-12-07):
+
+1. The Password godoc and the README say an unset password authenticates with amqp091's default password, guest.
+2. The tests' unreachable address is a listener held for the whole test that resets each connection as it's accepted, replacing a freed ephemeral port that a parallel test's :0 bind could reuse. A bound socket that never listens was tried first: macOS drops the SYN rather than resetting, so connects waited out connect_timeout.
+3. The stop hook's godoc and the README say a close can also wait on a half-open connection for a close-ok until heartbeats time out, about three heartbeat intervals, still bounded by the stop context.
+4. ErrServerNameRequired's godoc is rewrapped at 120 columns, and ErrInvalidAddress's names addresses amqp091 can't parse.
 
 ## Rollup at archive
 
 Widen docs/data-clients.md to cover data and messaging clients, keeping its file name so links stay valid (Saif's choice). Retitle it, adjust its introduction, and add an AMQP section: why the client builds on go-rabbitmq and hands out its connection, credentials through the Resolver, TLS verified per address, and building connects.
+
+## Outcome
+
+What happened against this design, recorded at archive (2026-12-07):
+
+- Shipped in one pull request: amqp/amqpclient at 0.1.0, registered in go.work with a root README row.
+- Deviations: amqp091-go bumped to v1.14.0 for govulncheck; Config validates without tags; an unset password sends amqp091's default, guest (see "Decided during implementation").
+- Review fixes: see the review-fix entries above (proposal review 23 findings; implementation review 2 rounds).
+- Rollup: docs/data-clients.md widened to "Data and messaging clients" with an AMQP section, as Saif chose. Its link to add-data-clients now points at the archive.
+- Follow-ups: publishers and consumers, with the ack policy parked in memory; TLS across two real brokers is unit-tested only.

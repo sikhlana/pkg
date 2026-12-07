@@ -8,6 +8,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 
 | Module | Description |
 |--------|-------------|
+| [amqp/amqpclient](./amqp/amqpclient) | AMQP 0-9-1 connections for fx apps on go-rabbitmq, named or built by hand: built only where injected and connected as they're built, configured from separate fields rather than a URL, tried across several brokers in turn, reconnecting on their own with backoff, with a password re-read on every connect and TLS verified per broker |
 | [cli](./cli) | Cobra scaffolding for a program's main: signal handling, exit codes, root and version commands, build info |
 | [config/configloader](./config/configloader) | Loads the app's config struct from typed defaults, a config file and the environment, then validates it |
 | [config/configvalidator](./config/configvalidator) | Validates a config struct with its validate tags and Validate methods, reporting every violation by config key |

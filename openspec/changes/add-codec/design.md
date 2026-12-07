@@ -92,3 +92,10 @@ Rolling back is reverting pull request 2; `codec` stays published, unused.
 ## Docs rollup at archive
 
 The reason codecs sit outside http, and the "each consumer owns its group" rule, belong in docs/: a short `docs/codec.md`, linked from the httpnegotiation section of `docs/http.md`, whose claim that the core package imports only the standard library and contenttype changes to name `codec` too, and whose claim that the protobuf codec lives in httpnegotiation's subpackage changes to say the codecs live in `codec/protobuf` and only their `Module` stays there.
+
+## Review fixes
+
+Round 1 (2026-12-07), on the codec module:
+
+1. `NewChain` sorted by order, then by the written media type (or first claim), so two codecs of equal order writing the same media type with disjoint claims stayed in argument order, breaking "order never depends on the arguments". The sort now breaks that tie on the first claim, which always differs there, since overlapping claims at equal order already fail the chain. The codec spec's overlap requirement names the extra tie-break; `NewChain`'s and `Chain`'s godoc and the README do too, and `TestChainOrderIndependentOfArguments` covers two codecs at order 0 writing application/json.
+2. `protobuf.ErrNotMessage`'s godoc said a chain never hands a non-message to a codec, but a `Chain` only returns codecs and never calls Decode or Encode. It now says a caller using the codec `Chain.Decoder` or `Chain.Encoder` returned, with the same target or value it asked about, never sees it.

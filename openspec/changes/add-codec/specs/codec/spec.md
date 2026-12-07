@@ -56,7 +56,7 @@ A codec SHALL take its place in a chain from the order it declares, 0 when it de
 
 ### Requirement: Equal orders on an overlapping claim fail the chain
 
-Building a chain from two codecs of equal order whose claims overlap, through the same media type or a `type/*` range covering the other's, SHALL fail with an error matching `ErrDuplicateMediaType` that names the media type and both codecs. Codecs of equal order with no overlapping claim SHALL be ordered by the media type they write, or their first claim when they write none.
+Building a chain from two codecs of equal order whose claims overlap, through the same media type or a `type/*` range covering the other's, SHALL fail with an error matching `ErrDuplicateMediaType` that names the media type and both codecs. Codecs of equal order with no overlapping claim SHALL be ordered by the media type they write, or their first claim when they write none, then by their first claim.
 
 #### Scenario: Two JSON codecs at one order
 - **WHEN** a chain is built from two codecs that both claim `application/json` at order 5

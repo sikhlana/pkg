@@ -1,10 +1,10 @@
-# Spec Delta
+# httpbroadcast Specification
 
 ## Purpose
 
 Carries broadcast frames over HTTP between a service's replicas, each running a server of its own, finding its peers through a headless service's DNS name and accepting frames only from peers that authenticate.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Registered as the http connector
 
@@ -16,11 +16,19 @@ The module SHALL register a broadcast connector named `http`, configured from th
 
 ### Requirement: Peers are found on every broadcast
 
-Each broadcast SHALL resolve `publish.service` afresh and send the frame to every address it resolves to, on `publish.port`, concurrently. A name that resolves to nothing SHALL fail the broadcast. The sender's own address SHALL NOT count towards success: a broadcast SHALL succeed when another peer accepts it or no other peer exists, and SHALL otherwise fail naming each peer that didn't. Every peer that didn't accept SHALL be logged and counted.
+Each broadcast SHALL resolve `publish.service` afresh and send the frame to every address it resolves to, on `publish.port`, concurrently. A name that resolves to nothing SHALL fail the broadcast.
 
 #### Scenario: Three replicas
 - **WHEN** the service name resolves to replicas A, B and C, and A broadcasts
 - **THEN** B and C each receive the frame once, and A's own copy, if it reaches A, is dropped by the core
+
+#### Scenario: A pod that went away
+- **WHEN** a replica stops, and the next broadcast resolves the name again
+- **THEN** the frame isn't sent to the stopped replica's address
+
+### Requirement: A broadcast succeeds when another peer accepts it
+
+The sender's own address SHALL NOT count towards success: a broadcast SHALL succeed when another peer accepts it or no other peer exists, and SHALL otherwise fail naming each peer that didn't. Every peer that didn't accept SHALL be counted, and the first failure of each peer's run of failures, ended by its next acceptance, SHALL be logged.
 
 #### Scenario: Only the sender accepts
 - **WHEN** the name resolves to A, B and C, A broadcasts, A's own server accepts and B and C refuse
@@ -30,9 +38,9 @@ Each broadcast SHALL resolve `publish.service` afresh and send the frame to ever
 - **WHEN** the name resolves only to the sender's own address
 - **THEN** the broadcast succeeds
 
-#### Scenario: A pod that went away
-- **WHEN** a replica stops, and the next broadcast resolves the name again
-- **THEN** the frame isn't sent to the stopped replica's address
+#### Scenario: A peer failing repeatedly
+- **WHEN** one peer refuses three broadcasts in a row, then accepts one, then refuses again
+- **THEN** four failures are counted and two are logged
 
 ### Requirement: Retries only what certainly wasn't delivered
 
@@ -48,7 +56,7 @@ Sending to a peer SHALL be retried, up to `publish.retry_attempts` attempts with
 
 ### Requirement: The server accepts frames and answers before handling them
 
-The subscribe half SHALL serve one endpoint on a server of its own, bound when the subscription opens. It SHALL answer 503 until the subscription serves, 401 to a peer that didn't authenticate, 415 to a body that isn't the frame's media type, 413 to a body over the size limit, 400 to a frame that doesn't decode, and 202 once a frame is queued, never a subscriber's result.
+The subscribe half SHALL serve one endpoint on a server of its own, bound and accepting when the subscription opens. It SHALL answer 503 whenever the subscription isn't serving, before it serves and through its drain, 401 to a peer that didn't authenticate, 415 to a body that isn't the frame's media type, 413 to a body over the size limit, 400 to a frame that doesn't decode, and 202 once a frame is queued, never a subscriber's result.
 
 #### Scenario: Queued
 - **WHEN** an authenticated peer posts a valid frame
@@ -60,7 +68,7 @@ The subscribe half SHALL serve one endpoint on a server of its own, bound when t
 
 ### Requirement: Peers authenticate by mutual TLS or a pre-shared key
 
-The subscribe half SHALL accept a frame only from a peer presenting a client certificate the server verifies, or a bearer key from `subscribe.pre_shared_keys`, and SHALL refuse to open with neither configured. The publish half SHALL send the first of `publish.pre_shared_keys` when it has keys. Keys SHALL be config values an operator may give from files, re-read as they rotate, and MAY travel over plain HTTP, in the clear.
+The subscribe half SHALL accept a frame only from a peer presenting a client certificate the server verifies and that names `subscribe.peer_name` among its DNS names, or a bearer key from `subscribe.pre_shared_keys`, and SHALL refuse to open with neither configured. The publish half SHALL send the first of `publish.pre_shared_keys` when it has keys. Keys SHALL be config values an operator may give from files, re-read as they rotate, and MAY travel over plain HTTP, in the clear.
 
 #### Scenario: Rotating a key
 - **WHEN** receivers accept keys `new` and `old`, and some senders still send `old`
@@ -69,6 +77,14 @@ The subscribe half SHALL accept a frame only from a peer presenting a client cer
 #### Scenario: Neither configured
 - **WHEN** the receiver runs with `mode` `http`, TLS without verified client certificates, and no keys
 - **THEN** startup fails, naming the missing authentication
+
+#### Scenario: Another workload's certificate
+- **WHEN** a client presents a certificate from the server's client CA that doesn't name `subscribe.peer_name`, with no key
+- **THEN** the server answers 401
+
+#### Scenario: mTLS without a peer name
+- **WHEN** the receiver relies on client certificates alone and `subscribe.peer_name` is empty
+- **THEN** startup fails, naming the missing peer name
 
 #### Scenario: A wrong key
 - **WHEN** a peer posts a frame with a key the receiver doesn't accept

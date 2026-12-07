@@ -1,0 +1,164 @@
+package httpbroadcast_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
+
+	"go.saifmahmud.name/pkg/broadcast"
+	"go.saifmahmud.name/pkg/http/httpbroadcast"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
+)
+
+// runnersParams collects a test app's kernelrun runners.
+type runnersParams struct {
+	fx.In
+
+	Runners []kernelrun.Runner `group:"kernelrun:runner"`
+}
+
+// app is a started test app, and its runners.
+type app struct {
+	sender   broadcast.Sender
+	receiver *broadcast.Receiver
+	runners  []kernelrun.Runner
+}
+
+// replicaConfig is broadcast's config and the http section for a replica, with a short heartbeat.
+func replicaConfig(mode string) (broadcast.Config, httpbroadcast.Config) {
+	return broadcast.Config{
+		Mode:              mode,
+		HeartbeatInterval: 20 * time.Millisecond,
+		HeartbeatTimeout:  300 * time.Millisecond,
+	}, httpbroadcast.Config{
+		Publish:   publishTo("key"),
+		Subscribe: subscribeOn("key"),
+	}
+}
+
+// buildApp builds and starts an app listing httpserver.Module, whose servers built records, httpbroadcast.Module
+// with the network's clients and res, and broadcast with its runner, and stops it when the test ends.
+func buildApp(t *testing.T, mode string, built *capture, n *network, res *resolver, opts ...fx.Option) *app {
+	t.Helper()
+
+	a := &app{}
+	bc, hc := replicaConfig(mode)
+	fxApp := fxtest.New(t,
+		fx.NopLogger,
+		httpserver.Module,
+		fx.Decorate(built.provider),
+		fx.Supply(n.clients()),
+		httpbroadcast.Module,
+		httpbroadcast.WithResolver(res),
+		broadcast.Module,
+		broadcast.ProvideRunner(),
+		fx.Supply(bc, hc),
+		fx.Options(opts...),
+		fx.Populate(&a.sender, &a.receiver),
+		fx.Invoke(func(p runnersParams) { a.runners = p.Runners }),
+	)
+
+	fxApp.RequireStart()
+	t.Cleanup(fxApp.RequireStop)
+
+	return a
+}
+
+// run runs the app's runners until the test ends, and waits for its receiver to serve.
+func (a *app) run(t *testing.T) {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+
+	var wg sync.WaitGroup
+
+	for _, r := range a.runners {
+		wg.Go(func() { _ = r.Func(ctx) })
+	}
+
+	t.Cleanup(func() {
+		cancel()
+		wg.Wait()
+	})
+
+	check := a.receiver.Check()
+
+	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+}
+
+// keys collects the strings a subscriber was called with.
+type collected struct {
+	mu  sync.Mutex
+	got []string
+}
+
+// subscribe registers c as a subscriber of cache.evict.
+func (c *collected) subscribe() fx.Option {
+	return broadcast.ProvideSubscriber[string]("cache.evict", func() func(context.Context, string) error {
+		return func(_ context.Context, v string) error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+
+			c.got = append(c.got, v)
+
+			return nil
+		}
+	})
+}
+
+// values returns what the subscriber was called with.
+func (c *collected) values() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return slices.Clone(c.got)
+}
+
+func TestTwoAppsExchangeBroadcastsAndHeartbeats(t *testing.T) {
+	t.Parallel()
+
+	var gotA, gotB collected
+
+	n, res := newNetwork(), &resolver{}
+	builtA, builtB := &capture{}, &capture{}
+	a := buildApp(t, "http", builtA, n, res, gotA.subscribe())
+	b := buildApp(t, "http", builtB, n, res, gotB.subscribe())
+
+	n.route("10.0.0.1", builtA.addrs()[0])
+	n.route("10.0.0.2", builtB.addrs()[0])
+	res.set("10.0.0.1", "10.0.0.2")
+	a.run(t)
+	b.run(t)
+
+	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "from a"))
+	require.Eventually(t, func() bool { return slices.Equal(gotB.values(), []string{"from a"}) }, 5*time.Second,
+		time.Millisecond)
+	require.Eventually(t, func() bool { return len(gotA.values()) > 0 }, 5*time.Second, time.Millisecond)
+
+	// Heartbeats every 20ms keep both checks passing well past their 300ms timeout, and the sender's own echo,
+	// posted to its own address, has long been dropped.
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, []string{"from a"}, gotA.values(), "the sender's own subscriber ran once")
+	require.NoError(t, a.receiver.HeartbeatCheck()(t.Context()))
+	require.NoError(t, b.receiver.HeartbeatCheck()(t.Context()))
+}
+
+func TestUnselectedConnectorBindsNothing(t *testing.T) {
+	t.Parallel()
+
+	built := &capture{}
+	a := buildApp(t, "local", built, newNetwork(), &resolver{})
+
+	a.run(t)
+
+	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "k"))
+	assert.Empty(t, built.addrs(), "no server was built")
+}

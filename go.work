@@ -4,6 +4,7 @@ use (
 	./amqp/amqpclient
 	./amqp/amqpfaults
 	./cli
+	./codec
 	./config/configloader
 	./config/configvalidator
 	./config/configvalue

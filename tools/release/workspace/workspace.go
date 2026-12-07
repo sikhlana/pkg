@@ -244,7 +244,38 @@ func loadModule(root, dir string) (Module, error) {
 		return Module{}, err
 	}
 
+	makefile, err := os.ReadFile(filepath.Join(modDir, MakefileFile))
+
+	switch {
+	case err == nil:
+		m.HasMakefile, m.IncludesModuleMk = true, includesModuleMk(makefile)
+	case !errors.Is(err, fs.ErrNotExist):
+		return Module{}, fmt.Errorf("reading %s: %w", m.File(MakefileFile), err)
+	}
+
 	return m, nil
+}
+
+// includesModuleMk reports whether a Makefile has the line ModuleIncludeLine as a directive: at the start of a line,
+// so not in a recipe, and outside any define block. Only that form reaches the repository's make/module.mk from any
+// depth; a relative path breaks in a nested module.
+func includesModuleMk(makefile []byte) bool {
+	inDefine := false
+
+	for line := range strings.Lines(string(makefile)) {
+		line = strings.TrimRight(line, " \t\r\n")
+
+		switch {
+		case strings.HasPrefix(line, "define ") || line == "define":
+			inDefine = true
+		case line == "endef":
+			inDefine = false
+		case !inDefine && line == ModuleIncludeLine:
+			return true
+		}
+	}
+
+	return false
 }
 
 // findGoModDirs walks the repository the way the go command does, skipping directories named testdata or starting with

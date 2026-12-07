@@ -12,7 +12,7 @@ import (
 const Label = "govulncheck"
 
 // Title is the title of the issue Reconcile opens.
-const Title = "Reachable vulnerabilities in dependencies"
+const Title = "Vulnerabilities in dependencies and tools"
 
 // Action is what Reconcile did to the issue.
 type Action string
@@ -120,7 +120,7 @@ func closeIssue(ctx context.Context, tracker Tracker, number int, runURL string)
 		return Outcome{}, err
 	}
 
-	if err := tracker.Comment(ctx, number, "No reachable vulnerabilities "+inRun(runURL)+"."); err != nil {
+	if err := tracker.Comment(ctx, number, "No vulnerabilities found "+inRun(runURL)+"."); err != nil {
 		return Outcome{}, err
 	}
 
@@ -130,7 +130,7 @@ func closeIssue(ctx context.Context, tracker Tracker, number int, runURL string)
 func changeComment(previous, current []string, results []Result, runURL string) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "The reachable advisories changed %s.\n", inRun(runURL))
+	fmt.Fprintf(&b, "The advisories found changed %s.\n", inRun(runURL))
 
 	// A digest says the findings changed, not how.
 	if isDigest(previous) || isDigest(current) {
@@ -193,7 +193,7 @@ func fixes(findings []string) map[string]bool {
 
 // fixedIn returns the fixed versions the advisories behind a dir:ID key name, joined.
 func fixedIn(results []Result, key string) string {
-	dir, id, _ := strings.Cut(key, ":")
+	dir, id := splitKey(key)
 
 	var versions []string
 
@@ -216,9 +216,16 @@ func fixedIn(results []Result, key string) string {
 
 // describe renders a dir:ID key as "ID in dir".
 func describe(key string) string {
-	dir, id, _ := strings.Cut(key, ":")
+	dir, id := splitKey(key)
 
 	return id + " in " + dir
+}
+
+// splitKey splits a dir:ID key at its last colon: an advisory ID has none, and a tool's dir, such as tool:buf, does.
+func splitKey(key string) (string, string) {
+	i := strings.LastIndex(key, ":")
+
+	return key[:i], key[i+1:]
 }
 
 func inRun(runURL string) string {

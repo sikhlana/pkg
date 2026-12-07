@@ -23,31 +23,20 @@ A skill's scaffold is verified by running it, not by reading it: scaffold each v
 
 ## Build and test
 
-There's no root `go.mod`, so `go test ./...` fails at the repo root; run Go commands from a module's directory. A change is done when the constitution's verification chain passes. On each module you touched:
+Every tool is pinned in `mise.toml` (Go in `.go-version`); run `mise install` once. There's no root `go.mod`, so `go test ./...` fails at the repo root; each module, and `tools/release`, has a Makefile including `make/module.mk`, whose targets run the pinned tools with `GOWORK=off`, as CI does; a `GOWORK` exported in your shell wins over that default, so unset it to match CI. A change is done when the constitution's verification chain passes. On each module you touched:
 
 ```bash
-go generate ./...              # only if a mocked interface changed
-modernize -fix ./...
-golangci-lint run --fix ./...  # re-run without --fix if it changed files
-go test ./...
-govulncheck ./...
+make -C <module> generate    # only if a mocked interface changed
+make -C <module> fix         # modernize -fix, then golangci-lint run --fix
+make -C <module> lint        # the no-fix run is the source of truth
+make -C <module> test
+make -C <module> vulncheck
 ```
 
-Use the govulncheck CI uses, pinned by `tools/release/go.mod`'s tool directive: `cd tools/release && GOWORK=off go install golang.org/x/vuln/cmd/govulncheck` installs that version.
-
-Then the short sweep across every module in `go.work`:
+Then the short sweep across every module in `go.work`, in workspace mode:
 
 ```bash
-go list -m -f '{{.Dir}}' | while IFS= read -r mod; do (cd "$mod" && go test -short ./...); done
+make sweep
 ```
 
-`tools/release` sits outside `go.work`, so the sweep skips it. When you touch it, run the same chain from its directory with `GOWORK=off`:
-
-```bash
-cd tools/release
-GOWORK=off go generate ./...              # only if publish.Releases or vulncheck.Tracker changed
-GOWORK=off modernize -fix ./...
-GOWORK=off golangci-lint run --fix ./...  # re-run without --fix if it changed files
-GOWORK=off go test ./...                  # -short skips the gorelease-backed tests
-GOWORK=off go tool govulncheck ./...
-```
+Touching a `.proto`, a `buf.gen.yaml` or generated code adds `make check-generated`; touching `.github/` or a shell script adds `make lint-ci`. `tools/release` sits outside `go.work`, so the sweep skips it; run the same targets with `make -C tools/release` (its gorelease-backed tests skip only under `-short`, and need mise's gorelease otherwise).

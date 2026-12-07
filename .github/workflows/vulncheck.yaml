@@ -17,7 +17,7 @@ env:
 
 jobs:
   scan:
-    name: Scan every module
+    name: Scan every module and pinned tool
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -28,23 +28,37 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Every tool: the scan covers each Go-built binary mise.toml pins, and govulncheck itself comes from it.
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: scan
+          tools: all
       - name: Get the release tool
         id: tool
         uses: ./.github/actions/release-tool
         with:
-          go: "true"
+          setup-mise: "false"
+          go-version: ${{ steps.tools.outputs.go-version }}
       # Findings go to the govulncheck issue rather than failing the run; only
       # a scan that can't run fails it, leaving the issue alone.
       - name: Scan and update the issue
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
-          GOVULNCHECK: ${{ steps.tool.outputs.govulncheck }}
           GITHUB_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         # The issue tracks the default branch, so a run dispatched on another
         # branch only reports.
         run: |
-          args=(vulncheck --govulncheck "${GOVULNCHECK}")
+          # release tools lists the Go-built tools mise.toml pins, as make tools-to-scan does.
+          tools=$("${RELEASE}" tools)
+          args=(vulncheck)
+          while IFS= read -r tool; do
+            if [[ -n "${tool}" ]]; then
+              args+=(--binary "${tool}")
+            fi
+          done <<< "${tools}"
           if [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
             args+=(--dry-run)
           fi

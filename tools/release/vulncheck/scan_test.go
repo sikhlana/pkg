@@ -35,8 +35,21 @@ func TestGovulncheckRunPassesJSONModeWithTheWorkspaceOff(t *testing.T) {
 	out, err := fake(t, `echo "$* GOWORK=$GOWORK PWD=$PWD"`+"\n").Run(t.Context(), dir)
 	require.NoError(t, err)
 
-	// PWD is the scanned directory as given, not the caller's, and the tool pattern covers pinned tools.
-	assert.Equal(t, "-format json ./... tool GOWORK=off PWD="+dir+"\n", string(out))
+	// PWD is the scanned directory as given, not the caller's.
+	assert.Equal(t, "-format json ./... GOWORK=off PWD="+dir+"\n", string(out))
+}
+
+func TestGovulncheckRunBinaryPassesBinaryMode(t *testing.T) {
+	out, err := fake(t, `echo "$*"`+"\n").RunBinary(t.Context(), "/bin/buf")
+	require.NoError(t, err)
+
+	assert.Equal(t, "-mode=binary -format json /bin/buf\n", string(out))
+}
+
+func TestGovulncheckRunBinaryFails(t *testing.T) {
+	_, err := fake(t, "echo 'not a Go binary' >&2\nexit 1\n").RunBinary(t.Context(), "/bin/sh")
+	require.ErrorContains(t, err, "running govulncheck on /bin/sh")
+	require.ErrorContains(t, err, "not a Go binary")
 }
 
 func TestGovulncheckRunFails(t *testing.T) {
@@ -182,4 +195,35 @@ func TestScanPanicKeepsTheOthers(t *testing.T) {
 	require.ErrorIs(t, err, parallel.ErrPanic)
 	require.ErrorContains(t, err, "scanning kernel: panicked: boom")
 	assert.Equal(t, []vulncheck.Result{{Dir: "logger"}, {Dir: "cli"}}, results)
+}
+
+func TestScanBinaries(t *testing.T) {
+	results, err := vulncheck.ScanBinaries(
+		t.Context(),
+		[]vulncheck.Binary{{Name: "buf", Path: "/tools/buf"}, {Name: "mockgen", Path: "/tools/mockgen"}},
+		2,
+		func(_ context.Context, path string) ([]byte, error) {
+			if path == "/tools/buf" {
+				return recordedBinary(t), nil
+			}
+
+			return nil, nil
+		},
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []vulncheck.Result{{Dir: "tool:buf", Advisories: bufAdvisories}, {Dir: "tool:mockgen"}}, results)
+}
+
+func TestScanBinariesFailureIsIncomplete(t *testing.T) {
+	results, err := vulncheck.ScanBinaries(
+		t.Context(),
+		[]vulncheck.Binary{{Name: "buf", Path: "/tools/buf"}, {Name: "mockgen", Path: "/tools/mockgen"}},
+		2,
+		runs(map[string][]byte{"mockgen": nil}),
+	)
+
+	require.ErrorIs(t, err, vulncheck.ErrIncomplete)
+	require.ErrorContains(t, err, "scanning tool:buf")
+	assert.Equal(t, []vulncheck.Result{{Dir: "tool:mockgen"}}, results)
 }

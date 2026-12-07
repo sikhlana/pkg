@@ -23,18 +23,22 @@ func TestLoad(t *testing.T) {
 	require.Len(t, ws.Modules, 2)
 
 	assert.Equal(t, workspace.Module{
-		Dir:       "http/server",
-		Path:      fixture.ModulePrefix + "/http/server",
-		GoVersion: fixture.GoVersion,
-		HasReadme: true,
+		Dir:              "http/server",
+		Path:             fixture.ModulePrefix + "/http/server",
+		GoVersion:        fixture.GoVersion,
+		HasReadme:        true,
+		HasMakefile:      true,
+		IncludesModuleMk: true,
 	}, ws.Modules[0])
 	assert.Equal(t, workspace.Module{
-		Dir:        "logger",
-		Path:       fixture.ModulePrefix + "/logger",
-		GoVersion:  fixture.GoVersion,
-		Version:    "0.3.0\n",
-		HasVersion: true,
-		HasReadme:  true,
+		Dir:              "logger",
+		Path:             fixture.ModulePrefix + "/logger",
+		GoVersion:        fixture.GoVersion,
+		Version:          "0.3.0\n",
+		HasVersion:       true,
+		HasReadme:        true,
+		HasMakefile:      true,
+		IncludesModuleMk: true,
 	}, ws.Modules[1])
 }
 

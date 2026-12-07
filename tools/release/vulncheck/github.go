@@ -12,7 +12,7 @@ import (
 
 const (
 	labelColor       = "b60205"
-	labelDescription = "Reachable vulnerabilities found by the weekly govulncheck scan"
+	labelDescription = "Vulnerabilities found by the weekly govulncheck scan"
 )
 
 // GitHub implements Tracker with the GitHub REST API.

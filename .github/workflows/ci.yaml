@@ -10,10 +10,10 @@ concurrency:
   group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Every tool comes from mise.toml, as it does locally; each job installs only what it runs and calls the same
+# make targets a developer does.
 env:
   GOTOOLCHAIN: local
-  # The version developers run locally.
-  GOLANGCI_LINT_VERSION: v2.15.0
 
 jobs:
   plan:
@@ -23,6 +23,7 @@ jobs:
     outputs:
       modules: ${{ steps.plan.outputs.modules }}
       empty: ${{ steps.plan.outputs.empty }}
+      tools: ${{ steps.plan.outputs.tools }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +33,7 @@ jobs:
       - name: Get the release tool
         id: tool
         uses: ./.github/actions/release-tool
-      - name: Select modules to lint and test
+      - name: Select modules to lint and test, and tools to scan
         id: plan
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
@@ -50,23 +51,35 @@ jobs:
       fail-fast: false
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
-    env:
-      GOWORK: "off"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Cache Go and golangci-lint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version-file: .go-version
-          cache-dependency-path: ${{ matrix.module }}/go.mod
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: lint-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
+          restore-keys: |
+            lint-${{ runner.os }}-${{ matrix.module }}-
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: lint
+          tools: golangci-lint
+      # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
+      - name: Register problem matchers
+        run: |
+          echo "::add-matcher::.github/matchers/golangci-lint.json"
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: ${{ env.GOLANGCI_LINT_VERSION }}
-          working-directory: ${{ matrix.module }}
+        run: make -C "${MODULE}" lint
+        env:
+          MODULE: ${{ matrix.module }}
 
   test:
     name: Test (${{ matrix.module }})
@@ -78,21 +91,33 @@ jobs:
       fail-fast: false
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
-    env:
-      GOWORK: "off"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Cache Go
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version-file: .go-version
-          cache-dependency-path: ${{ matrix.module }}/go.mod
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: test-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
+          restore-keys: |
+            test-${{ runner.os }}-${{ matrix.module }}-
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: test
+      # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
+      - name: Register problem matchers
+        run: |
+          echo "::add-matcher::.github/matchers/go-test.json"
       - name: Run tests
-        working-directory: ${{ matrix.module }}
-        run: go test ./...
+        run: make -C "${MODULE}" test
+        env:
+          MODULE: ${{ matrix.module }}
 
   vulncheck:
     name: Vulnerabilities (${{ matrix.module }})
@@ -104,33 +129,30 @@ jobs:
       fail-fast: false
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
-    env:
-      GOWORK: "off"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # With the module's dependency cache, as the test job has; the action
-      # below only sets Go up for itself when it has to build.
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Cache Go
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version-file: .go-version
-          cache-dependency-path: ${{ matrix.module }}/go.mod
-      # Brings the govulncheck tools/release/go.mod pins, without setting Go up
-      # a second time over the cache restored above.
-      - name: Get the release tool
-        id: tool
-        uses: ./.github/actions/release-tool
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: vulncheck-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
+          restore-keys: |
+            vulncheck-${{ runner.os }}-${{ matrix.module }}-
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
         with:
-          setup-go: "false"
+          job: vulncheck
+          tools: go:golang.org/x/vuln/cmd/govulncheck
       - name: Run govulncheck
-        working-directory: ${{ matrix.module }}
+        run: make -C "${MODULE}" vulncheck
         env:
-          GOVULNCHECK: ${{ steps.tool.outputs.govulncheck }}
-        run: |
-          "${GOVULNCHECK}" ./...
+          MODULE: ${{ matrix.module }}
 
   release-check:
     name: Release check
@@ -142,54 +164,136 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: release-check
+          tools: go:golang.org/x/exp/cmd/gorelease
       - name: Get the release tool
         id: tool
         uses: ./.github/actions/release-tool
         with:
-          go: "true"
+          setup-mise: "false"
+          go-version: ${{ steps.tools.outputs.go-version }}
+      # gorelease comes from PATH, the one mise.toml pins.
       - name: Check versions and repo invariants
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
-          GORELEASE: ${{ steps.tool.outputs.gorelease }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          "${RELEASE}" check --base "origin/${BASE_REF}" --gorelease "${GORELEASE}"
+          "${RELEASE}" check --base "origin/${BASE_REF}"
 
   tools-release:
     name: Lint, test and scan tools/release
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      GOWORK: "off"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Cache Go and golangci-lint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version-file: .go-version
-          cache-dependency-path: tools/release/go.sum
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: tools-release-${{ runner.os }}-${{ hashFiles('tools/release/go.sum', '.go-version', 'mise.toml') }}
+          restore-keys: |
+            tools-release-${{ runner.os }}-
+      # gorelease too: the gorelease-backed tests run in full here and fail, never skip, without it.
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
         with:
-          version: ${{ env.GOLANGCI_LINT_VERSION }}
-          working-directory: tools/release
-      - name: Run tests
-        working-directory: tools/release
-        run: go test ./...
-      - name: Run govulncheck
-        working-directory: tools/release
-        # tool covers gorelease and govulncheck, built from this go.mod too.
-        run: go tool govulncheck ./... tool
+          job: tools-release
+          tools: golangci-lint go:golang.org/x/vuln/cmd/govulncheck go:golang.org/x/exp/cmd/gorelease
+      # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
+      - name: Register problem matchers
+        run: |
+          echo "::add-matcher::.github/matchers/golangci-lint.json"
+          echo "::add-matcher::.github/matchers/go-test.json"
+      - name: Lint, test and scan
+        run: make -C tools/release lint test vulncheck
 
-  # The one check branch protection requires, by its name, CI OK. Skipped lint,
-  # test and vulnerability matrices count as passing.
+  generated:
+    name: Generated code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # buf's cache holds the registry dependencies the buf.lock files pin.
+      - name: Cache Go and buf
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/buf
+          key: generated-${{ runner.os }}-${{ hashFiles('**/buf.lock', '**/go.sum', '.go-version', 'mise.toml') }}
+          restore-keys: |
+            generated-${{ runner.os }}-
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: generated
+          tools: buf go:google.golang.org/protobuf/cmd/protoc-gen-go
+      - name: Check generated protobuf code
+        run: make check-generated
+
+  scan-tools:
+    name: Scan bumped tools
+    needs: plan
+    if: needs.plan.outputs.tools != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Every tool: make tools-to-scan resolves each pin's binary.
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: scan-tools
+          tools: all
+      - name: Scan the tools this pull request bumps
+        env:
+          TOOLS: ${{ needs.plan.outputs.tools }}
+        run: make scan-tools TOOLS="${TOOLS}"
+
+  lint-ci:
+    name: Lint workflows and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: lint-ci
+          tools: actionlint shellcheck
+          go: "false"
+      - name: Run actionlint and shellcheck
+        run: make lint-ci
+
+  # The one check branch protection requires, by its name, CI OK. Skipped jobs count as passing.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [plan, lint, test, vulncheck, release-check, tools-release]
+    needs: [plan, lint, test, vulncheck, release-check, tools-release, generated, scan-tools, lint-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

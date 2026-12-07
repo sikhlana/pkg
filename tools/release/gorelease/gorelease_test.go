@@ -159,7 +159,7 @@ func TestRunStopsPastTheMemoryLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "gorelease exceeded its memory limit of 64 MiB")
 	assert.Contains(t, err.Error(), "against v0.1.0")
 	assert.Contains(t, err.Error(), "cycle of generic methods")
-	assert.Contains(t, err.Error(), "check the golang.org/x/exp that tools/release pins")
+	assert.Contains(t, err.Error(), "check the gorelease that mise.toml pins")
 	assert.NotContains(t, err.Error(), "allocated", "the output is the Result's, not the error's")
 	assert.Contains(t, result.Output, "allocated 4 MiB", "the output so far shows how far it got")
 }

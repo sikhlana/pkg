@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -11,7 +12,6 @@ import (
 	"go.saifmahmud.name/pkg/tools/release/check"
 	"go.saifmahmud.name/pkg/tools/release/gorelease"
 	"go.saifmahmud.name/pkg/tools/release/report"
-	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 func newCheckCommand() *cobra.Command {
@@ -30,36 +30,12 @@ func newCheckCommand() *cobra.Command {
 				return err
 			}
 
-			// gorelease runs in each module's directory, so a relative path would break.
-			if goreleasePath != "" {
-				if goreleasePath, err = filepath.Abs(goreleasePath); err != nil {
-					return fmt.Errorf("resolving --gorelease: %w", err)
-				}
-			}
-
-			// Where check builds gorelease when it isn't given one. Made up front, so the build, which runs on a check
-			// worker, writes nothing this function reads.
-			var tmp string
-
-			if goreleasePath == "" {
-				if tmp, err = os.MkdirTemp("", "release-gorelease-"); err != nil {
-					return fmt.Errorf("creating temporary directory: %w", err)
-				}
-
-				defer func() { _ = os.RemoveAll(tmp) }()
-			}
-
 			r, err := check.Run(cmd.Context(), check.Options{
 				Repo:      repo,
 				Workspace: ws,
 				Base:      base,
 				Jobs:      *jobs,
-				Gorelease: goreleaseRunner(
-					goreleasePath,
-					filepath.Join(repo.Root, filepath.FromSlash(workspace.ToolModuleDir)),
-					tmp,
-					*goreleaseMiB,
-				),
+				Gorelease: goreleaseRunner(goreleasePath, *goreleaseMiB),
 			})
 			if err != nil {
 				return err
@@ -78,8 +54,8 @@ func newCheckCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&base, "base", "origin/main", "the pull request's base branch")
-	cmd.Flags().StringVar(&goreleasePath, "gorelease", "",
-		"a prebuilt gorelease binary; by default check builds the version go.mod pins")
+	cmd.Flags().StringVar(&goreleasePath, "gorelease", "gorelease",
+		"the gorelease binary, by default the one on PATH, which mise.toml pins")
 
 	jobs = jobsFlag(cmd, "how many modules to check at once")
 	goreleaseMiB = goreleaseMemoryFlag(cmd, "the resident memory, in MiB, past which a module's gorelease run is "+
@@ -88,23 +64,23 @@ func newCheckCommand() *cobra.Command {
 	return cmd
 }
 
-// goreleaseRunner returns check.Options.Gorelease: a Runner for the prebuilt binary at path, or for one built from
-// toolDir's go.mod into tmp when path is empty, capped at memoryMiB.
-func goreleaseRunner(path, toolDir, tmp string, memoryMiB int) func(context.Context) (gorelease.Runner, error) {
-	return func(ctx context.Context) (gorelease.Runner, error) {
-		runner := gorelease.Runner{Path: path}
-
-		if path == "" {
-			built, err := gorelease.Build(ctx, toolDir, tmp)
-			if err != nil {
-				return gorelease.Runner{}, err
-			}
-
-			runner = built
+// goreleaseRunner returns check.Options.Gorelease: a Runner for the gorelease executable named by path, a name looked
+// up on PATH or a path, capped at memoryMiB. The path is made absolute, since gorelease runs in each module's
+// directory.
+func goreleaseRunner(path string, memoryMiB int) func(context.Context) (gorelease.Runner, error) {
+	return func(context.Context) (gorelease.Runner, error) {
+		bin, err := exec.LookPath(path)
+		if err != nil {
+			return gorelease.Runner{}, fmt.Errorf("finding gorelease: %w", err)
 		}
 
-		runner.MemoryLimit = uint64(memoryMiB) << 20 //nolint:gosec // The flag only takes values from 1 up.
+		if bin, err = filepath.Abs(bin); err != nil {
+			return gorelease.Runner{}, fmt.Errorf("resolving gorelease: %w", err)
+		}
 
-		return runner, nil
+		return gorelease.Runner{
+			Path:        bin,
+			MemoryLimit: uint64(memoryMiB) << 20, //nolint:gosec // The flag only takes values from 1 up.
+		}, nil
 	}
 }

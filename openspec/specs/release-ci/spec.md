@@ -28,7 +28,7 @@ A module's tag for a version SHALL be `<dir>/v<version>`, except that a module i
 
 ### Requirement: Pull requests select the modules they change
 
-For a pull request, CI SHALL treat a library module as changed when its contents differ between the merge base and the pull request head. A file SHALL count for the module that owns it in each layout it exists in, so a file whose owner changes, because a go.mod was added or removed below a module, changes both owners. A change to root configuration (`.go-version`, `.golangci.yml` or `go.work`) SHALL select every library module for lint and test. Version rules SHALL apply only to modules whose own contents changed.
+For a pull request, CI SHALL treat a library module as changed when its files, other than the `Makefile` at its root, differ between merge base and head. A file counts for its owning module in each layout, so one whose owner changes, as a go.mod is added or removed below it, changes both. A change to root configuration (`.go-version`, `.golangci.yml`, `go.work`, `mise.toml`, `make/module.mk`) SHALL select every module, and one to a module's root `Makefile` that module, for lint and test with no version rules.
 
 #### Scenario: One module changed
 - **WHEN** a pull request edits only files under `logger/`
@@ -37,6 +37,18 @@ For a pull request, CI SHALL treat a library module as changed when its contents
 #### Scenario: Root configuration changed
 - **WHEN** a pull request edits only `.golangci.yml`
 - **THEN** every library module is linted and tested, and no module needs a VERSION bump
+
+#### Scenario: mise.toml changed
+- **WHEN** a pull request edits only `mise.toml`
+- **THEN** every library module is linted and tested, and no module needs a VERSION bump
+
+#### Scenario: Only a module's Makefile changed
+- **WHEN** a pull request edits only `logger/Makefile`
+- **THEN** `logger` is linted and tested, and needs no VERSION bump
+
+#### Scenario: A nested Makefile isn't exempt
+- **WHEN** a pull request edits only `logger/testdata/Makefile`
+- **THEN** `logger` is changed and needs a VERSION bump
 
 #### Scenario: No module changed
 - **WHEN** a pull request edits only files outside every library module and outside root configuration
@@ -84,7 +96,7 @@ A changed module's VERSION SHALL have a major version its module path takes: 0 o
 
 ### Requirement: A changed module's VERSION increases
 
-When a library module that exists on the base branch has changed contents, its VERSION SHALL be greater than its VERSION on the base branch. This applies whatever the change: code, tests, README or godoc.
+When a library module that exists on the base branch has changed contents, its VERSION SHALL be greater than its VERSION on the base branch. This applies whatever the change: code, tests, README or godoc. A change to only its root `Makefile` doesn't count.
 
 #### Scenario: Change without a bump
 - **WHEN** a pull request edits only `logger/README.md` and leaves `logger/VERSION` at `0.3.0`
@@ -97,6 +109,10 @@ When a library module that exists on the base branch has changed contents, its V
 #### Scenario: Version bumped
 - **WHEN** `logger/VERSION` goes from `0.3.0` to `0.3.1` and every other rule passes
 - **THEN** the check passes for `logger`
+
+#### Scenario: A Makefile beside a code change
+- **WHEN** a pull request edits `logger/Makefile` and `logger/logger.go`
+- **THEN** `logger`'s VERSION must increase, for its code
 
 ### Requirement: New modules start at their first version
 
@@ -168,10 +184,10 @@ For a changed module that has at least one release and hasn't been renamed since
 
 ### Requirement: Repo invariants hold on every pull request
 
-On every pull request, whatever it changes, CI SHALL verify all of the following:
+On every pull request, whatever it changes, CI SHALL verify:
 - go.work lists every directory outside `tools/` that contains a go.mod, and only those;
-- every library module has a README.md and a VERSION file;
-- every library module's module path is the repository's path followed by its directory, or the path it was last released under;
+- every library module has a README.md, a VERSION file and a root Makefile including `make/module.mk`;
+- every library module's path is the repository's path followed by its directory, or its last released path;
 - every library module's go directive, and go.work's, names the Go language version in `.go-version`, at any patch release.
 
 #### Scenario: Module missing from go.work
@@ -196,6 +212,10 @@ On every pull request, whatever it changes, CI SHALL verify all of the following
 
 #### Scenario: Missing README
 - **WHEN** a library module has no README.md
+- **THEN** the check fails, naming the module
+
+#### Scenario: Missing Makefile
+- **WHEN** a library module has no Makefile, or one that doesn't include `make/module.mk`
 - **THEN** the check fails, naming the module
 
 #### Scenario: Not yet renamed
@@ -260,7 +280,7 @@ Each failure SHALL be reported against the file to fix. The check summary SHALL 
 
 ### Requirement: Pull requests scan their modules for known vulnerabilities
 
-CI SHALL scan every library module it selects for lint and test, and `tools/release` together with the tools its go.mod pins, for known vulnerabilities in the code it builds, using a pinned scanner version, and SHALL fail that module's job when a vulnerability is reachable from the module's code. A vulnerability in a dependency the module never calls SHALL NOT fail it. The scan SHALL roll into the pull request's overall status like lint and test, and SHALL be skipped, counting as passing, when no module is selected.
+CI SHALL scan every library module it selects for lint and test, and `tools/release`, for known vulnerabilities in the code it builds, using the scanner `mise.toml` pins, and SHALL fail that module's job when a vulnerability is reachable from the module's code. A vulnerability in a dependency the module never calls SHALL NOT fail it. The scan SHALL roll into the pull request's overall status like lint and test, and SHALL be skipped, counting as passing, when no module is selected.
 
 #### Scenario: A reachable vulnerability in a changed module
 - **WHEN** a pull request changes `logger`, and `logger` calls a function in a dependency version with a known vulnerability
@@ -280,18 +300,22 @@ CI SHALL scan every library module it selects for lint and test, and `tools/rele
 
 ### Requirement: A weekly scan reports vulnerabilities in a single issue
 
-A scheduled workflow SHALL scan every library module in `go.work` and every tool under `tools/`, including the tools each one's go.mod pins, once a week, and SHALL also be runnable on demand. The issue tracks the default branch: a run on any other branch SHALL report its findings without touching the issue tracker. Its findings, counting only vulnerabilities reachable from each module's code, SHALL be reported in at most one open issue carrying the `govulncheck` label:
+A scheduled workflow SHALL scan every library module in `go.work`, every tool under `tools/`, and every Go-built tool `mise.toml` pins, once a week, and SHALL also be runnable on demand. The issue tracks the default branch: a run on any other branch SHALL report its findings without touching the issue tracker. Its findings, counting for a module only those reachable from its code, SHALL be reported in at most one open issue carrying the `govulncheck` label:
 
-- with findings and no such open issue, it SHALL open one listing, per affected module, each advisory's ID, summary, affected dependency and fixed version;
-- with findings and such an open issue, it SHALL replace the issue's body with the new report, and SHALL comment on the issue only when the advisories found in each module differ from the previous report's, so an advisory reaching another module, or an advisory gaining or losing a fixed version, counts as a change; when the issue's body no longer records a previous report, it SHALL replace the body without commenting;
+- with findings and no such open issue, it SHALL open one listing, per affected module or tool, each advisory's ID, summary, affected dependency and fixed version;
+- with findings and such an open issue, it SHALL replace the issue's body with the new report, and SHALL comment on the issue only when the advisories found in each module or tool differ from the previous report's, so an advisory reaching another module, or an advisory gaining or losing a fixed version, counts as a change; when the issue's body no longer records a previous report, it SHALL replace the body without commenting;
 - with no findings and such an open issue, it SHALL close the issue with a comment linking the run;
 - with no findings and no such issue, it SHALL leave the issue tracker untouched.
 
-When any module's scan fails to run, the workflow SHALL fail and SHALL leave the issue tracker untouched, and its report SHALL still show the other modules' findings, marked incomplete. A run that finds vulnerabilities and reports them SHALL succeed.
+When any scan fails to run, the workflow SHALL fail and SHALL leave the issue tracker untouched, and its report SHALL still show the other modules' findings, marked incomplete. A run that finds vulnerabilities and reports them SHALL succeed.
 
 #### Scenario: A new advisory
 - **WHEN** the weekly scan finds a reachable vulnerability in `kernel` and no open issue has the `govulncheck` label
 - **THEN** an issue labelled `govulncheck` is opened listing `kernel` with the advisory's ID, summary, affected dependency and fixed version, and the run succeeds
+
+#### Scenario: A pinned tool's advisory
+- **WHEN** the weekly scan finds a vulnerable symbol linked into the binary of a tool `mise.toml` pins
+- **THEN** the issue lists that tool with the advisory, as it lists a module
 
 #### Scenario: The same findings a week later
 - **WHEN** the next weekly scan finds the same advisories
@@ -444,3 +468,51 @@ A module's API comparison stopped by the memory cap SHALL fail with a problem th
 #### Scenario: A cycle of generic methods compares normally
 - **WHEN** `logger` has a generic method returning its own type instantiated with the method's type parameter, in both its last release and the pull request
 - **THEN** its API comparison completes and is judged as usual, within the default memory cap
+
+### Requirement: Generated protobuf code matches its sources
+
+On every pull request, and on every push to main before any release is created, CI SHALL run the buf generation directives in every library module holding a `buf.gen.yaml`, with the generator versions `mise.toml` pins, and SHALL fail when that changes or adds any file, naming each one and showing the difference. A failure on main SHALL stop that run from creating releases.
+
+#### Scenario: A source changed without regenerating
+- **WHEN** a pull request adds a field to `broadcast/framepb/frame.proto` and leaves `frame.pb.go` as it was
+- **THEN** the check fails, naming `broadcast/framepb/frame.pb.go`
+
+#### Scenario: Generated code edited by hand
+- **WHEN** a pull request edits a generated test fixture without changing its `.proto`
+- **THEN** the check fails, naming the fixture
+
+#### Scenario: Up to date
+- **WHEN** every generated file matches what its directive produces
+- **THEN** the check passes
+
+#### Scenario: A new generated package
+- **WHEN** a pull request adds a module directory with a `buf.gen.yaml` and its `go:generate` directive
+- **THEN** the check covers it without any change to CI
+
+#### Scenario: Drift on main
+- **WHEN** a push to main holds generated code that doesn't match its sources
+- **THEN** the check fails and no release is created in that run
+
+### Requirement: The tools mise pins are scanned for vulnerabilities
+
+CI SHALL scan the binary of every Go-built tool `mise.toml` pins with the scanner it pins, reporting the vulnerable symbols each binary links. A pull request SHALL scan, and fail on findings in, only the `go:`-backend tools, which build with `.go-version`: those whose pin it changes, or all of them when it changes `.go-version`. Prebuilt upstream tools SHALL be scanned only weekly. The weekly scan SHALL scan them all.
+
+#### Scenario: A bumped tool with a vulnerable build
+- **WHEN** a pull request bumps a `go:`-backend tool in `mise.toml` to a version whose binary links a vulnerable symbol
+- **THEN** that tool's scan fails, and the overall status fails
+
+#### Scenario: A prebuilt tool bumped
+- **WHEN** a pull request bumps golangci-lint, whose upstream binary links a vulnerable standard-library symbol
+- **THEN** golangci-lint isn't scanned on the pull request, and the weekly issue lists it
+
+#### Scenario: An advisory in a tool the pull request didn't touch
+- **WHEN** a pull request bumps shellcheck, and golangci-lint's pinned binary links a vulnerable standard-library symbol
+- **THEN** golangci-lint isn't scanned, and the pull request isn't blocked by it
+
+#### Scenario: Go bumped
+- **WHEN** a pull request changes `.go-version`
+- **THEN** every `go:`-backend tool is scanned, and prebuilt tools such as golangci-lint aren't
+
+#### Scenario: A pull request not touching the pins
+- **WHEN** a pull request changes only `logger`
+- **THEN** no pinned tool is scanned

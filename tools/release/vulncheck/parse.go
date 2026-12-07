@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Advisory is a known vulnerability reachable from a module's code.
+// Advisory is a known vulnerability a scan found: reachable from a module's code, or linked into a tool's binary.
 type Advisory struct {
 	// ID is the Go vulnerability database ID, such as GO-2026-4441.
 	ID string
@@ -26,11 +26,12 @@ type Advisory struct {
 	Fixed string
 }
 
-// Result is one module's scan.
+// Result is one module's or tool's scan.
 type Result struct {
-	// Dir is the module's slash-separated directory relative to the repository root.
+	// Dir is the module's or tool's slash-separated directory relative to the repository root, or, for a scanned
+	// binary, ToolPrefix and its Name (tool:buf).
 	Dir string
-	// Advisories are the reachable vulnerabilities, sorted by ID and then dependency.
+	// Advisories are the vulnerabilities found, sorted by ID and then dependency.
 	Advisories []Advisory
 }
 

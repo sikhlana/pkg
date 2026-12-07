@@ -1,0 +1,26 @@
+# Every tool a developer or CI runs, pinned in one place: run `mise install` once.
+# CI installs the same with jdx/mise-action, each job only what it runs.
+# Go comes from .go-version; [tools] pins what has no version-file convention.
+# Bumped by hand: Dependabot has no mise ecosystem.
+# The oldest mise to run, and the one CI installs (make ci-mise-version reads this line): bumping it moves CI too.
+min_version = "2026.12.3"
+
+[settings]
+idiomatic_version_file_enable_tools = ["go"]
+# Go comes from .go-version only: mise would otherwise take a toolchain or patch-level go line from go.mod or
+# go.work as an exact version and fetch it. Go itself (GOTOOLCHAIN=local) fails when go.mod needs newer.
+idiomatic_version_file_disable_files = ["go:go.mod", "go:go.work"]
+
+[tools]
+golangci-lint = "2.15.0"
+# go: tools build with the Go from .go-version, each in its own module graph, so buf's and
+# protoc-gen-go's protobuf versions never have to agree.
+"go:golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize" = "v0.53.0"
+"go:go.uber.org/mock/mockgen" = "v0.6.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "v1.10.0"
+"go:golang.org/x/exp/cmd/gorelease" = "v0.0.0-20261204235906-32bfc6760be1"
+# The committed generated code was made with these two; buf 1.74.0 writes the descriptor fixtures differently.
+buf = "1.75.0"
+"go:google.golang.org/protobuf/cmd/protoc-gen-go" = "v1.36.12"
+actionlint = "1.7.12"
+shellcheck = "0.12.0"

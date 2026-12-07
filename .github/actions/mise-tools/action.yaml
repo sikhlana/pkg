@@ -1,0 +1,79 @@
+name: mise tools
+description: >-
+  Install a job's tools from mise.toml: set up the mise its min_version names, resolve the Go patch mise picks for
+  .go-version, restore mise's data directory from a cache keyed on that patch, the job and its tools, and install
+  exactly that Go and the tools. The key, the installed Go and the go: tools built with it always agree. A job's own Go
+  module and build cache must be restored before this action, since installing go: tools fills the module cache.
+
+inputs:
+  job:
+    description: Names the job in the cache key, so jobs installing different tools don't share an entry.
+    required: true
+  tools:
+    description: >-
+      The mise.toml keys to install besides Go, space-separated, such as "golangci-lint
+      go:golang.org/x/vuln/cmd/govulncheck". "all" installs every pin.
+    default: ""
+  go:
+    description: Install Go, at the patch mise resolves for .go-version. "false" for jobs that run no Go.
+    default: "true"
+
+outputs:
+  go-version:
+    description: The Go patch installed, such as 1.27.4; empty when go is "false".
+    value: ${{ steps.go.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    # make ci-mise-version and ci-go-patch say how mise.toml's versions are read.
+    - name: Read the mise version
+      id: mise
+      shell: bash
+      run: make -s ci-mise-version >> "${GITHUB_OUTPUT}"
+
+    - name: Set up mise
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        version: ${{ steps.mise.outputs.version }}
+        install: "false"
+        cache: "false"
+
+    - name: Resolve the Go patch
+      id: go
+      if: inputs.go == 'true'
+      shell: bash
+      run: make -s ci-go-patch >> "${GITHUB_OUTPUT}"
+
+    # The tools input as given, hashed for the cache key, so no second key-to-name mapping lives here.
+    - name: Hash the tools
+      id: tools
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: echo "hash=$(printf '%s' "${TOOLS}" | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
+
+    # No restore-keys: a partial match would bring back another Go patch or another job's tools.
+    - name: Cache tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/share/mise
+        key: mise-${{ runner.os }}-${{ inputs.job }}-go${{ steps.go.outputs.version || 'none' }}-${{ steps.tools.outputs.hash }}-${{ hashFiles('mise.toml') }}
+
+    # Go first, at the resolved patch, so the go: tools build with it.
+    - name: Install tools
+      shell: bash
+      env:
+        GO_PATCH: ${{ steps.go.outputs.version }}
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        if [[ -n "${GO_PATCH}" ]]; then
+          mise install "go@${GO_PATCH}"
+        fi
+        if [[ "${TOOLS}" == "all" ]]; then
+          mise install
+        elif [[ -n "${TOOLS}" ]]; then
+          # Word splitting is the point: one argument per tool.
+          # shellcheck disable=SC2086
+          mise install ${TOOLS}
+        fi

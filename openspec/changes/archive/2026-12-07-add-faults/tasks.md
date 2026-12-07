@@ -47,9 +47,9 @@
 
 These tasks wait for the faults modules' releases: each go.mod requires the published version, which a workspace can't resolve before it exists, so the branch is verified with an uncommitted go.work that replaces the unpublished versions with their directories (design.md, Decided during implementation), and these tasks merge in their own pull request once the store modules are published.
 
-- [ ] 7.1 postgresclient: `spanerrors.go` takes the code from `postgresfaults.Code`; add an integration test (skipped under `-short`) where a duplicate key insert through a named client's pool translates to `ErrUniqueViolation`; add a line to the README pointing at postgresfaults for classifying errors. Bump `VERSION` by minor (0.1.0 to 0.2.0): gorelease asks for a minor whenever a requirement is added, and this adds postgresfaults (and faults). Verify the existing span tests pass unchanged and the new integration test runs with Docker.
-- [ ] 7.2 mysqlclient: as 7.1, with `mysqlfaults.Code` and a duplicate entry giving `ErrUniqueViolation`. Bump `VERSION` by minor (0.1.0 to 0.2.0), for the added requirements. Verify as 7.1.
-- [ ] 7.3 redisclient: as 7.1, with `redisfaults.Code` replacing `replyPrefix` and `isErrorCode`, and a GET on a hash key giving `ErrWrongType`. Bump `VERSION` by minor (0.1.0 to 0.2.0), for the added requirements. Verify as 7.1.
+- [x] 7.1 postgresclient: `spanerrors.go` takes the code from `postgresfaults.Code`; add an integration test (skipped under `-short`) where a duplicate key insert through a named client's pool translates to `ErrUniqueViolation`; add a line to the README pointing at postgresfaults for classifying errors. Bump `VERSION` by minor (0.1.0 to 0.2.0): gorelease asks for a minor whenever a requirement is added, and this adds postgresfaults (and faults). Verify the existing span tests pass unchanged and the new integration test runs with Docker.
+- [x] 7.2 mysqlclient: as 7.1, with `mysqlfaults.Code` and a duplicate entry giving `ErrUniqueViolation`. Bump `VERSION` by minor (0.1.0 to 0.2.0), for the added requirements. Verify as 7.1.
+- [x] 7.3 redisclient: as 7.1, with `redisfaults.Code` replacing `replyPrefix` and `isErrorCode`, and a GET on a hash key giving `ErrWrongType`. Bump `VERSION` by minor (0.1.0 to 0.2.0), for the added requirements. Verify as 7.1.
 
 ## 8. Verification
 
@@ -58,36 +58,36 @@ These tasks wait for the faults modules' releases: each go.mod requires the publ
 - [x] 8.3 In `mysql/mysqlfaults`: the chain as 8.1. Verify every step exits 0.
 - [x] 8.4 In `redis/redisfaults`: the chain as 8.1. Verify every step exits 0.
 - [x] 8.5 In `amqp/amqpfaults`: the chain as 8.1. Verify every step exits 0.
-- [ ] 8.6 In `postgres/postgresclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
-- [ ] 8.7 In `mysql/mysqlclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
-- [ ] 8.8 In `redis/redisclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
-- [ ] 8.9 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat the affected 8.x task and 8.9 until it passes.
+- [x] 8.6 In `postgres/postgresclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
+- [x] 8.7 In `mysql/mysqlclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
+- [x] 8.8 In `redis/redisclient`: the chain as 8.1, with Docker running. Verify every step exits 0.
+- [x] 8.9 Run `go test -short ./...` across every module in `go.work`. If it fails, fix and repeat the affected 8.x task and 8.9 until it passes.
 
 ## 9. Review fixes (round 1)
 
 - [x] 9.1 mysqlfaults: remove `ErrLockTimeout`; map 1205 and 3572 to `faults.ErrLockNotAvailable`, and 1216 and 1217 to `faults.ErrForeignKeyViolation`; match 1290's option token alone. Update `faults.ErrLockNotAvailable`'s godoc, both READMEs, the specs and design.md. Verify with table test rows for 1205, 1216, 1217, a German and an older-form 1290 message.
 - [x] 9.2 Docs: amqpfaults `ErrInvalidPath` (RabbitMQ sends 530 for a missing vhost), postgresfaults 25006 (also a client READ ONLY transaction, cap retries), faults README retry example (Timeout returns), redisfaults README retry prose (contention). Verify the README tables still pass the table check.
-- [ ] 9.3 Re-run the verification chain on faults, postgresfaults, mysqlfaults, redisfaults, amqpfaults and mysqlclient, then the short sweep across go.work.
+- [x] 9.3 Re-run the verification chain on faults, postgresfaults, mysqlfaults, redisfaults, amqpfaults and mysqlclient, then the short sweep across go.work.
 
 ## 10. Review fixes (round 2)
 
 - [x] 10.1 mysqlfaults: map 1364 to `faults.ErrNotNullViolation`, and 1292 and 1265 to `faults.ErrInvalidValue`. Verify with table-test rows and a test that each fault's message drops the value; update both READMEs and design.md.
-- [ ] 10.2 postgresclient and redisclient: make the integration tests' message checks able to fail (the raw error carries the value or reply text, the fault's message doesn't). Verify with Docker.
+- [x] 10.2 postgresclient and redisclient: make the integration tests' message checks able to fail (the raw error carries the value or reply text, the fault's message doesn't). Verify with Docker.
 - [x] 10.3 Docs: amqpfaults `ErrResourceError` (no channels example; `amqp.ErrChannelMax` passes through, with a test), postgresfaults `ErrQueryCanceled` (check `ctx.Err()` before retrying), design.md's 1290 finding, task 1.1's amqp091-go note.
-- [ ] 10.4 Re-run the verification chain on faults, postgresfaults, mysqlfaults, amqpfaults, postgresclient and redisclient, then the short sweep across go.work.
+- [x] 10.4 Re-run the verification chain on faults, postgresfaults, mysqlfaults, amqpfaults, postgresclient and redisclient, then the short sweep across go.work.
 
 ## 11. Review fixes (round 3)
 
-- [ ] 11.1 Bump postgresclient, mysqlclient and redisclient to 0.2.0 (minor: gorelease asks for one when a requirement is added) and correct tasks 7.1 to 7.3.
+- [x] 11.1 Bump postgresclient, mysqlclient and redisclient to 0.2.0 (minor: gorelease asks for one when a requirement is added) and correct tasks 7.1 to 7.3.
 - [x] 11.2 Map Postgres 28000 and MySQL 1143, 1227, 1698 and 3118 to `faults.ErrAccessDenied`; Postgres 57P05 and 25P03 to a new `postgresfaults.ErrIdleTimeout`; Redis NOREPLICAS to a new `redisfaults.ErrNoReplicas`. Verify with table-test rows; update the READMEs and design.md.
 - [x] 11.3 Docs: amqpfaults `ErrContentTooLarge` (RabbitMQ sends 406 for an oversized message).
-- [ ] 11.4 Re-run the verification chain on faults, postgresfaults, mysqlfaults, redisfaults, amqpfaults and the three clients, then the short sweep across go.work.
+- [x] 11.4 Re-run the verification chain on faults, postgresfaults, mysqlfaults, redisfaults, amqpfaults and the three clients, then the short sweep across go.work.
 
 ## 12. Review fixes (round 4)
 
 - [x] 12.1 postgresfaults: exclude 08007 and 53400 from the class fallbacks (they pass through). Verify with pass-through tests; update the README class table and design.md.
-- [ ] 12.2 mysqlclient: assert the raw driver error holds the value before checking the fault's message drops it. Verify with Docker.
-- [ ] 12.3 Re-run the verification chain on postgresfaults and mysqlclient, then the short sweep across go.work.
+- [x] 12.2 mysqlclient: assert the raw driver error holds the value before checking the fault's message drops it. Verify with Docker.
+- [x] 12.3 Re-run the verification chain on postgresfaults and mysqlclient, then the short sweep across go.work.
 
 ## 13. Review fixes (round 5)
 

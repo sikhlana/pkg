@@ -3,13 +3,13 @@ package mysqlclient
 import (
 	"context"
 	"errors"
-	"strconv"
 
-	"github.com/go-sql-driver/mysql"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.saifmahmud.name/pkg/mysql/mysqlfaults"
 )
 
 // codeError is what a failed span records in place of the error: the MySQL error number alone, since a MySQL error's
@@ -38,21 +38,12 @@ func spanError(err error) error {
 		return context.DeadlineExceeded
 	}
 
-	return &codeError{code: errorNumber(err)}
-}
-
-// errorNumber returns the MySQL error number err carries, or "" when it carries none.
-func errorNumber(err error) string {
-	if myErr, isMyErr := errors.AsType[*mysql.MySQLError](err); isMyErr {
-		return strconv.Itoa(int(myErr.Number))
-	}
-
-	return ""
+	return &codeError{code: mysqlfaults.Code(err)}
 }
 
 // errorAttributes returns the span attributes of a failed call: its MySQL error number, when it carries one.
 func errorAttributes(err error) []attribute.KeyValue {
-	if number := errorNumber(err); number != "" {
+	if number := mysqlfaults.Code(err); number != "" {
 		return []attribute.KeyValue{semconv.DBResponseStatusCode(number)}
 	}
 

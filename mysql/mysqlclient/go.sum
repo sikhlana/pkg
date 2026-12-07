@@ -136,6 +136,10 @@ go.saifmahmud.name/pkg/config/configvalidator v0.3.0 h1:o6YzJY61FmDb15J/8bT1HWgm
 go.saifmahmud.name/pkg/config/configvalidator v0.3.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
+go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
+go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
+go.saifmahmud.name/pkg/mysql/mysqlfaults v0.1.0 h1:gQ+nUwzF8iKzBPBw8i1zNfh3ldr/fTwKS6DG132CLaY=
+go.saifmahmud.name/pkg/mysql/mysqlfaults v0.1.0/go.mod h1:OxIkFlDYsqLzLnrSazEHod/riXC0UTef6L7lIszCGbc=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0/go.mod h1:RIjQziUUe72KUyEtIwYlqQKYrxpjhNTjo9Bj2+gortM=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=

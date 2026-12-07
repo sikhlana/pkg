@@ -3,6 +3,7 @@ package mysqlclient_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/faults"
 	"go.saifmahmud.name/pkg/mysql/mysqlclient"
+	"go.saifmahmud.name/pkg/mysql/mysqlfaults"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -297,6 +300,39 @@ func TestMySQL(t *testing.T) {
 
 		require.ErrorContains(t, err, "Duplicate entry")
 		assertCodeNotMessage(t, rec.spans.Ended(), "alice@example.com", "1062")
+	})
+
+	t.Run("duplicate entry classifies", func(t *testing.T) {
+		t.Parallel()
+
+		var got pools
+
+		app := fxtest.New(t,
+			mysqlclient.Module,
+			mysqlclient.ProvideClient("orders", srv.config),
+			fx.Populate(&got),
+		)
+		app.RequireStart()
+
+		exec(t, got.Orders, "CREATE TABLE accounts (email VARCHAR(255) NOT NULL UNIQUE)")
+		exec(t, got.Orders, "INSERT INTO accounts (email) VALUES (?)", "bob@example.com")
+
+		_, err := got.Orders.ExecContext(t.Context(), "INSERT INTO accounts (email) VALUES (?)", "bob@example.com")
+
+		app.RequireStop()
+
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "bob@example.com", "the driver's error carries the value")
+
+		err = mysqlfaults.From(err)
+
+		require.ErrorIs(t, err, faults.ErrUniqueViolation)
+		assert.NotContains(t, err.Error(), "bob@example.com")
+
+		fault, isFault := errors.AsType[*mysqlfaults.Error](err)
+
+		require.True(t, isFault)
+		assert.Equal(t, "1062", fault.FaultCode())
 	})
 
 	t.Run("named client", func(t *testing.T) {

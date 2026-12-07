@@ -324,3 +324,12 @@ Both codes checked against errcodes.txt; the README class table and the class-fa
 2. Contention's godoc and README row, `faults.ErrDeadlock`'s and `faults.ErrLockNotAvailable`'s godoc and README rows, and the README's retry example say the unit to retry is the whole transaction, not the failed statement, since the server may already have rolled it back (a MySQL 1213 has). Docs only.
 3. `amqpfaults.ErrResourceLocked`'s godoc and README row say 405 holds until the connection owning the exclusive queue closes, so a caller backs off rather than retrying straight away, despite the Contention category. Docs only, no mapping change.
 
+
+## What actually happened (archived 2026-12-07)
+
+- Released in three tiers as planned: #91 faults 0.1.0; #92 postgresfaults, mysqlfaults, redisfaults and amqpfaults 0.1.0; the third pull request moved postgresclient, mysqlclient and redisclient to 0.2.0 and archived this change.
+- #91's Release run failed on a GitHub 502 while creating the faults/v0.1.0 release; a re-run of the failed job published it.
+- Tidying the clients in the third tier hit sum.golang.org's cached "not found" for the store tags, looked up before they existed; the go.sum lines were computed with `GONOSUMDB=go.saifmahmud.name`, and the hashes don't depend on where a module is fetched from.
+- Deviations from the design, each recorded above: amqp091-go v1.14.0 rather than v1.12.0 (GO-2026-6372); clients at 0.2.0 rather than 0.1.1 (gorelease asks for a minor bump when a requirement is added); `mysqlfaults.ErrLockTimeout` removed in favour of the shared `faults.ErrLockNotAvailable`; MySQL 1290 read-only only for the two options; more codes mapped than the first tables (Review fixes, rounds 1 to 3); 08007 and 53400 excluded from the Postgres class fallback.
+- The docs/faults.md rollup is linked from the root README rather than from module READMEs, so no released module needed a bump for a link.
+- Open follow-ups: tools/release/README.md says the release floor rises only for a raised requirement minor or go directive, but gorelease also raises it for an added requirement (Review fixes, round 3, item 1); left for Saif.

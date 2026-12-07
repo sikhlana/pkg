@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.saifmahmud.name/pkg/postgres/postgresfaults"
 )
 
 // codeError is what a failed span records in place of the error: the SQLSTATE alone, since a Postgres error's
@@ -35,11 +36,7 @@ func spanError(err error) error {
 		return context.DeadlineExceeded
 	}
 
-	if pgErr, isPgErr := errors.AsType[*pgconn.PgError](err); isPgErr {
-		return &codeError{code: pgErr.Code}
-	}
-
-	return &codeError{}
+	return &codeError{code: postgresfaults.Code(err)}
 }
 
 // codeOnlyTracerProvider hands out tracers whose spans record an error's code and never its message: otelpgx records

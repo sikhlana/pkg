@@ -76,11 +76,15 @@ A pool built through the Provider SHALL NOT be pinged or closed by the module, a
 
 ### Requirement: Clients are instrumented when the app has telemetry
 
-When a tracer provider or meter provider is given to the Provider, through the fx graph or by hand, queries SHALL get spans and duration metrics from them, never from OpenTelemetry's globals, with a no-op for an absent one. Spans SHALL carry the SQL text and never the query parameters. With neither given, nothing SHALL be instrumented.
+When a tracer provider or meter provider is given to the Provider, through the fx graph or by hand, queries SHALL get spans and duration metrics from them, never from OpenTelemetry's globals, with a no-op for an absent one. Spans SHALL carry the SQL text and never the query parameters. A failed query's span SHALL record the MySQL error number and an error status, never the error's message, which can repeat a parameter's value. With neither given, nothing SHALL be instrumented.
 
 #### Scenario: A traced query
 - **WHEN** a recording tracer provider is in the app and a query with a parameter runs
 - **THEN** the provider records a span carrying the SQL text and not the parameter's value
+
+#### Scenario: A failed query
+- **WHEN** a recording tracer provider is in the app and an insert fails on a duplicate unique value given as a parameter
+- **THEN** the span records the MySQL error number, and the value appears in none of its attributes, events or status
 
 #### Scenario: Nothing given
 - **WHEN** no tracer or meter provider is given, and OpenTelemetry's globals record

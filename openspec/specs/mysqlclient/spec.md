@@ -1,18 +1,18 @@
-# Spec Delta
+# mysqlclient Specification
 
 ## Purpose
 
-Builds Postgres connection pools for an fx app, or by hand for one pool per tenant, from operator config with rotating credentials and TLS, and instruments them when the app has telemetry.
+Builds MySQL connection pools through database/sql for an fx app, or by hand for one pool per tenant, from operator config with rotating credentials and TLS, and instruments them when the app has telemetry.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Config defaults and validation
 
-The config SHALL take a host, port, user, password, database, runtime parameters, TLS settings, a connect timeout and pool settings as separate fields, with no DSN. Zero SHALL mean the default: port 5432, `max_conns` 10, `min_idle_conns` 0, `conn_max_lifetime` 30m, `conn_max_idle_time` 5m, `health_check_period` 1m and `connect_timeout` 10s. Validation SHALL fail under each key for a missing host or user, a port out of range, or a negative timeout or limit, reporting every problem at once.
+The config SHALL take a host, port, user, password, database, runtime parameters, TLS settings, connect, read and write timeouts and pool settings as separate fields, with no DSN. Zero SHALL mean the default: port 3306, `max_conns` 10, `max_idle_conns` 10, `conn_max_lifetime` 30m, `conn_max_idle_time` 5m and `connect_timeout` 10s. Validation SHALL fail under each key for a missing host, a port out of range, or a negative timeout or limit, reporting every problem at once.
 
 #### Scenario: Defaults
-- **WHEN** a pool is built from a config that sets only the host and user
-- **THEN** it connects to port 5432 and allows at most 10 connections
+- **WHEN** a pool is built from a config that sets only the host
+- **THEN** it connects to port 3306, allows at most 10 connections, and sets no read or write timeout
 
 #### Scenario: Every problem at once
 - **WHEN** a config has no host and `max_conns` -1
@@ -39,24 +39,16 @@ The password SHALL be read from its config value each time the pool opens a conn
 When the TLS settings are enabled, the pool SHALL verify the server against the configured CA and present the configured key pair, re-reading both as they rotate.
 
 #### Scenario: A private CA
-- **WHEN** TLS is enabled with the CA that issued the server's certificate
-- **THEN** the pool connects over TLS
+- **WHEN** TLS is enabled with the CA that issued the server's certificate and no server name is set
+- **THEN** the pool connects over TLS, verifying the certificate against the host
 
-#### Scenario: No plaintext fallback
-- **WHEN** TLS is enabled with a CA that didn't issue the server's certificate, and the server also accepts plaintext
-- **THEN** connecting fails, and no plaintext connection is made
+### Requirement: Times scan in UTC
 
-### Requirement: The environment doesn't change a client
+DATETIME and TIMESTAMP columns SHALL scan into `time.Time`, in UTC, without any setting.
 
-A pool SHALL connect as its config says whatever `PG*` environment variables, `.pgpass` or `pg_service.conf` hold.
-
-#### Scenario: Environment set
-- **WHEN** `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGOPTIONS` and `PGSSLMODE` are set to other values and a pool is built from a config
-- **THEN** it connects to the config's host as the config's user, with the config's TLS settings and runtime parameters
-
-#### Scenario: Environment naming missing certificates
-- **WHEN** `PGSSLMODE` is `verify-full` and `PGSSLROOTCERT` names a missing file, and a pool is built from a config with TLS disabled
-- **THEN** the pool builds and connects
+#### Scenario: A DATETIME column
+- **WHEN** a query selects a DATETIME value
+- **THEN** it scans into a `time.Time` whose location is UTC
 
 ### Requirement: Named clients are built where injected and checked at start
 
@@ -84,11 +76,15 @@ A pool built through the Provider SHALL NOT be pinged or closed by the module, a
 
 ### Requirement: Clients are instrumented when the app has telemetry
 
-When a tracer provider or meter provider is given to the Provider, through the fx graph or by hand, queries SHALL get spans and duration metrics from them, never from OpenTelemetry's globals, with a no-op for an absent one. Spans SHALL carry the SQL text and never the query parameters. With neither given, nothing SHALL be instrumented.
+When a tracer provider or meter provider is given to the Provider, through the fx graph or by hand, queries SHALL get spans and duration metrics from them, never from OpenTelemetry's globals, with a no-op for an absent one. Spans SHALL carry the SQL text and never the query parameters. A failed query's span SHALL record the MySQL error number and an error status, never the error's message, which can repeat a parameter's value. With neither given, nothing SHALL be instrumented.
 
 #### Scenario: A traced query
 - **WHEN** a recording tracer provider is in the app and a query with a parameter runs
 - **THEN** the provider records a span carrying the SQL text and not the parameter's value
+
+#### Scenario: A failed query
+- **WHEN** a recording tracer provider is in the app and an insert fails on a duplicate unique value given as a parameter
+- **THEN** the span records the MySQL error number, and the value appears in none of its attributes, events or status
 
 #### Scenario: Nothing given
 - **WHEN** no tracer or meter provider is given, and OpenTelemetry's globals record

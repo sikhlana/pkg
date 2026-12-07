@@ -1,22 +1,30 @@
-# Spec Delta
+# redisclient Specification
 
 ## Purpose
 
 Builds Redis clients for an fx app, or by hand, single, cluster or Sentinel from operator config, with rotating credentials and TLS, and instruments them when the app has telemetry.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Config defaults and validation
 
-The config SHALL take its endpoint, credentials, topology, TLS, timeout and pool settings as separate fields, with no URL. Zero SHALL mean the default: `max_conns` 10, `min_idle_conns` 0, `max_idle_conns` 10, `conn_max_lifetime` 30m, `conn_max_idle_time` 5m and `connect_timeout` 10s; read and write timeouts default to none. Validation SHALL fail under each key, reporting every problem at once.
+The config SHALL take its endpoint, credentials, topology, TLS, timeout and pool settings as separate fields, with no URL. Zero SHALL mean the default: `max_conns` 10, `min_idle_conns` 0, `max_idle_conns` 10, `conn_max_lifetime` 30m, `conn_max_idle_time` 5m and `connect_timeout` 10s. Read and write timeouts SHALL default to none for a single node and to 30s for a cluster or Sentinel. Validation SHALL fail under each key, reporting every problem at once.
 
 #### Scenario: Defaults
 - **WHEN** a client is built from a config that sets one address
 - **THEN** it allows at most 10 connections and no command is cut off by a read timeout
 
+#### Scenario: Defaults on a cluster or Sentinel
+- **WHEN** a client is built from a config with several addresses, the cluster flag or a master name, and no read or write timeout
+- **THEN** each read and write is bounded by 30s, so go-redis's own background work can't hang on a half-open connection
+
 #### Scenario: A context deadline bounds a command
 - **WHEN** a blocking command runs under a context with a 100ms deadline and nothing arrives
 - **THEN** the command returns when the deadline passes
+
+#### Scenario: Too many idle connections
+- **WHEN** a config sets `min_idle_conns` 11 and leaves `max_conns` or `max_idle_conns` at its default
+- **THEN** validating it fails under `pool.min_idle_conns`
 
 #### Scenario: Every problem at once
 - **WHEN** a config has no addresses and `connect_timeout` -1s
@@ -96,18 +104,22 @@ A client built through the Provider SHALL NOT be pinged or closed by the module,
 
 ### Requirement: Clients are instrumented when the app has telemetry
 
-When a tracer provider or meter provider is given to the Provider, through the fx graph or by hand, commands SHALL get spans from them, never from OpenTelemetry's globals, with a no-op for an absent one, and named clients SHALL also get per-command duration metrics. Spans SHALL carry the command's name and never its arguments. With neither given, nothing SHALL be instrumented.
+When a tracer provider is given to the Provider, by fx or by hand, commands SHALL get spans from it, never from OpenTelemetry's globals; with none given, the Provider SHALL install no tracing. With a meter provider in the app, named clients SHALL also get per-command duration metrics. Spans SHALL carry the command's name, never its arguments, and a failed command's span its error reply's prefix, never the reply.
 
 #### Scenario: A traced command
 - **WHEN** a recording tracer provider is in the app and `SET session:42 secret` runs
 - **THEN** the provider records a span naming the command, with neither the key nor the value in its attributes
+
+#### Scenario: A failed command
+- **WHEN** a recording tracer provider is in the app and an unknown command runs with a secret argument
+- **THEN** the span records the reply's prefix, ERR, and the argument appears in none of its attributes, events or status
 
 #### Scenario: Command metrics for a named client
 - **WHEN** a named client runs with a recording meter provider and a command runs
 - **THEN** the provider records the command's duration for that client
 
 #### Scenario: Nothing given
-- **WHEN** no tracer or meter provider is given, and OpenTelemetry's globals record
+- **WHEN** no tracer provider is given, and OpenTelemetry's globals record
 - **THEN** a command records nothing in the globals
 
 ### Requirement: Named clients report pool metrics

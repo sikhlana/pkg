@@ -1,0 +1,196 @@
+# mysql/mysqlclient
+
+MySQL connection pools for an fx app, as database/sql's `*sql.DB` over go-sql-driver/mysql, which sqlc's database/sql mode takes. An app declares its pools once, by name, and each is built only where it's injected, pinged when the app starts and closed when it stops; a pool built by hand through the Provider, such as one per tenant, belongs to its caller. Settings come from separate config fields rather than a DSN, the password is re-read for every new connection, TLS rotates through [tls/tlsconfig](../../tls/tlsconfig/README.md), times scan in UTC, and pools are instrumented when the app has telemetry.
+
+## Configuration
+
+One Config per pool, as separate fields: there's no DSN. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| host | string | The server's host name or IP address. Required. |
+| port | int | The server's port, 0 to 65535. Zero means 3306. |
+| user | string | The account the pool connects as. |
+| password | configvalue.String | The user's password, or a file: URI. Re-read for every new connection, so a rotated file is picked up without a restart. Unset sends none. |
+| database | string | The default database of every connection. Empty selects none. |
+| params | map of strings | Session variables set as each connection opens, such as time_zone or sql_mode, with values as MySQL's SET takes them: a string quoted, such as "'+00:00'". time_zone, matched in any case, defaults to '+00:00'; see Times scan in UTC. |
+| tls | tlsconfig.ClientConfig | Sets the pool's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
+| connect_timeout | duration | Bounds dialling a connection. Zero means 10s. |
+| read_timeout | duration | Bounds each read from a connection. Zero means none. |
+| write_timeout | duration | Bounds each write to a connection. Zero means none. |
+| pool | PoolConfig | The pool's limits. See below. |
+
+A missing host, a port out of range, and a negative timeout or limit each fail validation under their own key. Every problem is reported at once: a failing key never hides the tls section's.
+
+**No read or write timeout by default.** A query is bounded by its own context, which the driver honours. Pass one with a deadline.
+
+**TLS.** With tls enabled, a handshake that fails fails the connection; there's no fallback to plaintext. The server is verified against host unless server_name is set, so a host given as an IP address needs a certificate carrying that address, or a server_name the certificate carries. The TLS settings go on the pool's own driver config: the driver's global registry of named TLS configs is never used.
+
+**Times scan in UTC.** DATETIME and TIMESTAMP columns scan into `time.Time` in UTC, as sqlc's generated code expects. That's how the code scans rather than operator config, so it can't be changed. The server hands a TIMESTAMP over in the session's time zone, so each connection sets time_zone to '+00:00' and TIMESTAMPs scan as the instants they hold whatever the server's own zone. An operator can set params.time_zone to override it, but TIMESTAMPs then scan shifted by that zone's offset, labelled UTC. DATETIME columns hold no zone and scan as written.
+
+### pool
+
+| Field | Type | Description |
+|-------|------|-------------|
+| max_conns | int | The most open connections the pool holds, in use and idle; a query over the limit waits. Zero means 10. |
+| max_idle_conns | int | The most idle connections the pool keeps, never more than max_conns. Zero means 10. |
+| conn_max_lifetime | duration | How long a connection is kept after it opens. Zero means 30m. |
+| conn_max_idle_time | duration | How long an idle connection is kept. Zero means 5m. |
+
+**The defaults are flat.** database/sql opens connections without limit by default; this pool holds 10 on every machine. Raise it for a busy service.
+
+**Zero always means the default.** database/sql reads zero as no idle connections, or no limit on a lifetime, but here zero means the default, so every setting reads the same way. There's no way to keep no idle connections: max_idle_conns 1 is the fewest. Nor to turn conn_max_lifetime or conn_max_idle_time off: set a long duration, such as 8760h, instead. [docs/data-clients.md](../../docs/data-clients.md#one-shape-one-set-of-keys) says why.
+
+## Exported Members
+
+| Name | Description |
+|------|-------------|
+| Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, trace.TracerProvider and metric.MeterProvider when it has them. |
+| ProvideClient | Provides a pool under a name, built through the app's Provider with WithName from the Config a constructor returns, optionally with an error. Nothing is built, and no file read, unless something injects the pool. Pings it when the app starts, so an unreachable server or rejected credentials fail startup, closing it again when the start fails, and closes it when the app stops. With a metric.MeterProvider in the graph, the pool reports its connections from start to stop. Every failure names the pool. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
+| NameTag | Returns the name tag a pool is provided under: name:"mysqlclient:client:NAME". |
+| Provider | Builds a *sql.DB from a Config and any Options. Validates the Config, reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded. Pings nothing and registers nothing: the caller closes the pool. A failure to connect names the server's address. Skips a nil Option. |
+| Option | A per-build setting of a Provider. |
+| WithName | Names the pool: every record it logs, the password's and tlsconfig's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every pool. |
+| WithReloadInterval | Sets the least time between checks of the pool's password and TLS files for changes. Zero means 30s. A negative interval fails the build of a pool with a password or TLS enabled. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
+| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the pools. |
+| ProviderParams.Logger | Receives the pools' records: the password's and tlsconfig's, as they load and rotate, and the driver's own log output. Nil discards them. |
+| ProviderParams.TracerProvider | Starts a client span for every query, statement, transaction and connection when set. Under fx, the app's trace.TracerProvider, when there is one. |
+| ProviderParams.MeterProvider | Records the database client operation duration for every call when set. Under fx, the app's metric.MeterProvider, when there is one. With either set the pools are instrumented, the absent one a no-op, never OpenTelemetry's global; with neither set they aren't. |
+| NewProvider | Returns a Provider whose pools log through ProviderParams.Logger and are instrumented through its providers. |
+| Config | A pool's operator settings. Its fields are checked by validate tags and its tls section by its own Validate, so every problem is reported together. |
+| PoolConfig | The pool section: the max_conns, max_idle_conns, conn_max_lifetime and conn_max_idle_time keys above. |
+| DefaultPort | 3306, used when port is zero. |
+| DefaultConnectTimeout | 10s, used when connect_timeout is zero. |
+| DefaultMaxConns | 10, used when max_conns is zero. |
+| DefaultMaxIdleConns | 10, used when max_idle_conns is zero. |
+| DefaultConnMaxLifetime | 30m, used when conn_max_lifetime is zero. |
+| DefaultConnMaxIdleTime | 5m, used when conn_max_idle_time is zero. |
+| ErrInvalidName | A ProvideClient name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+
+## Usage
+
+### Standalone
+
+Build a pool through a Provider and close it when you're done with it. Nothing connects until the first query:
+
+```go
+p := mysqlclient.NewProvider(mysqlclient.ProviderParams{Logger: logger})
+
+db, err := p(mysqlclient.Config{
+	Host:     "orders-db.internal",
+	User:     "orders",
+	Password: configvalue.Literal(password),
+	Database: "orders",
+}, mysqlclient.WithName("orders"))
+if err != nil {
+	return err
+}
+defer db.Close()
+
+queries := store.New(db) // sqlc's generated code takes the *sql.DB as it is
+```
+
+The Provider is how an app holds one pool per tenant: build each as its tenant is first seen and close it when the tenant goes. The module keeps nothing for a pool it didn't provide, so closing it is all the clean-up there is. A pool built by hand reports no pool metrics, since the module can't tell when it's closed.
+
+### With fx
+
+A module that owns a database owns its pool. Its `Module` provides the pool with `ProvideClient` and a constructor that returns the pool's Config, usually embedded in the module's own:
+
+```go
+package orders
+
+// Config is the orders module's operator config: its pool's settings.
+type Config struct {
+	DB mysqlclient.Config `mapstructure:"db"`
+}
+
+var Module = fx.Module("orders",
+	mysqlclient.ProvideClient("orders", func(c Config) mysqlclient.Config {
+		return c.DB
+	}),
+	fx.Provide(fx.Annotate(NewRepository, fx.ParamTags(mysqlclient.NameTag("orders")))),
+)
+
+func NewRepository(db *sql.DB) *Repository {
+	return &Repository{queries: store.New(db)}
+}
+```
+
+The app lists `mysqlclient.Module` once. A command that never injects the pool never builds it, never reads its files and never connects:
+
+```toml
+[orders.db]
+host = "orders-db.internal"
+user = "orders"
+password = "file:///var/run/secrets/orders-db/password"
+database = "orders"
+
+[orders.db.params]
+time_zone = "'+00:00'"
+
+[orders.db.tls]
+enabled = true
+ca = "file:///etc/orders-db/ca.pem"
+
+[orders.db.pool]
+max_conns = 25
+```
+
+#### Health checks
+
+The module adds no check of its own. Wire one with [httphealth](../../http/httphealth/README.md)'s `ProvideCheck` and the pool's ping. Ping with an unsampled span context, so readiness probes every few seconds don't each start a trace under a parent-based sampler; an invalid span context wouldn't do, since it counts as no parent:
+
+```go
+httphealth.ProvideCheck("orders-db", func(p struct {
+	fx.In
+
+	DB *sql.DB `name:"mysqlclient:client:orders"`
+}) httphealth.CheckFunc {
+	return func(ctx context.Context) error {
+		return p.DB.PingContext(unsampled(ctx))
+	}
+})
+
+// unsampled returns ctx carrying a valid span context with the sampled flag cleared.
+func unsampled(ctx context.Context) context.Context {
+	var traceID trace.TraceID
+
+	var spanID trace.SpanID
+
+	_, _ = rand.Read(traceID[:])
+	_, _ = rand.Read(spanID[:])
+
+	return trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: traceID,
+		SpanID:  spanID,
+	}))
+}
+```
+
+#### Goroutines start when a pool is built
+
+database/sql starts its connection opener as the pool is built. A named pool is built when something injects it, before the app starts, so an app that fails between the build and its start leaves that goroutine running until the process exits. [docs/data-clients.md](../../docs/data-clients.md#goroutines-start-when-a-pool-is-built) says why the build isn't deferred.
+
+#### Instrumentation
+
+When the app provides a `trace.TracerProvider` or a `metric.MeterProvider`, as [telemetry](../../telemetry/README.md)'s modules do, every pool the Provider builds is instrumented through otelsql: each query, statement, transaction and connection gets a client span, a child of the span in the call's context, and the `db.client.operation.duration` metric. A pool built by hand is instrumented the same way when its `ProviderParams` sets either. Pools propagate no trace context to the server, so the module takes no propagator.
+
+Spans carry the SQL text, never the query's arguments, which carry the data. A failed call's span records the MySQL error number, as db.response.status_code and as the recorded exception, with an error status, never the error's message: a MySQL error often repeats the offending value, such as a duplicate entry. A failure with no error number records as a plain mysql error, and a cancelled or expired context as itself.
+
+A named pool also reports its connections while the app runs, through the app's `metric.MeterProvider`, with `db.client.connection.pool.name` set to its name: otelsql's `db.sql.connection.open` by status (inuse and idle), `db.sql.connection.max_open`, the cumulative waits, `db.sql.connection.wait` and `db.sql.connection.wait_duration`, and the connections closed by each limit. They're unregistered when the pool closes. [docs/data-clients.md](../../docs/data-clients.md#pool-metrics-are-for-named-clients-only) says why a pool built by hand has none.
+
+#### Decorating the Provider
+
+Every pool `ProvideClient` provides is built through the Provider, so an `fx.Decorate` of the Provider at the app's root applies to every pool. It's how fx-built pools get per-build options, such as a shorter reload interval:
+
+```go
+fx.Decorate(func(p mysqlclient.Provider) mysqlclient.Provider {
+	return func(cfg mysqlclient.Config, opts ...mysqlclient.Option) (*sql.DB, error) {
+		return p(cfg, append(opts, mysqlclient.WithReloadInterval(10*time.Second))...)
+	}
+})
+```
+
+#### Logging
+
+Records go through the app's `*slog.Logger`, each carrying the pool's name as `client`: `mysql password loaded` and `mysql password reloaded` at Info as a file-backed password loads and rotates, and `reading mysql password failed, keeping the last good one` at Warn, naming the file and never the password, and tlsconfig's as the TLS material does. go-sql-driver's own log output, the connection errors it reports beside the ones it returns, comes as `mysql driver` at Warn, with the driver's line as `text`, through each pool's own logger rather than the driver's default on standard error; nothing process-wide is set. The pool logs nothing per query; tracing and metrics need none.

@@ -8,11 +8,18 @@ import (
 	"slices"
 
 	"go.saifmahmud.name/pkg/tools/release/git"
+	"go.saifmahmud.name/pkg/tools/release/mise"
 	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
 
 // rootConfig lists the root files that shape how every module is linted and tested.
-var rootConfig = []string{workspace.GoVersionFile, ".golangci.yml", workspace.GoWorkFile}
+var rootConfig = []string{
+	workspace.GoVersionFile,
+	".golangci.yml",
+	workspace.GoWorkFile,
+	mise.File,
+	workspace.ModuleInclude,
+}
 
 // Change is what a pull request changes between the merge base of its base branch and HEAD.
 type Change struct {
@@ -21,8 +28,9 @@ type Change struct {
 	// BaseDirs are the library module directories at the merge base.
 	BaseDirs []string
 
-	base map[string]bool
-	head map[string]bool
+	base      map[string]bool
+	head      map[string]bool
+	mergeBase string
 }
 
 // Diff works out the Change between the merge base of base and HEAD.
@@ -47,7 +55,7 @@ func Diff(ctx context.Context, repo git.Repo, base string) (Change, error) {
 		return Change{}, err
 	}
 
-	c := Change{Files: files, base: set(baseFiles), head: set(headFiles)}
+	c := Change{Files: files, base: set(baseFiles), head: set(headFiles), mergeBase: mergeBase}
 
 	if c.BaseDirs, err = baseDirs(ctx, repo, mergeBase, c.base); err != nil {
 		return Change{}, err
@@ -61,14 +69,15 @@ func Diff(ctx context.Context, repo git.Repo, base string) (Change, error) {
 //
 // A file counts for the module that owns it in each layout it exists in: an added file for its owner at HEAD, a deleted
 // one for its owner at the merge base, a modified one for both. A file that didn't change but now belongs to another
-// module, because a go.mod was added or removed below a module's root, counts for both owners. Only modules that exist
-// at HEAD are returned.
+// module, because a go.mod was added or removed below a module's root, counts for both owners. The Makefile at a
+// module's root doesn't count: it only runs the shared targets, so it needs no release. Only modules that exist at HEAD
+// are returned.
 func Changed(ws workspace.Workspace, c Change) []workspace.Module {
 	headDirs := ws.Dirs()
 	marked := map[string]bool{}
 
 	mark := func(dirs []string, file string) {
-		if dir, ok := workspace.OwnerDir(dirs, file); ok {
+		if dir, ok := workspace.OwnerDir(dirs, file); ok && !isRootMakefile(dir, file) {
 			marked[dir] = true
 		}
 	}
@@ -105,15 +114,34 @@ func Changed(ws workspace.Workspace, c Change) []workspace.Module {
 }
 
 // Select returns the library modules to lint and test: every module when the change includes root configuration
-// (.go-version, .golangci.yml or go.work), otherwise the Changed ones.
+// (.go-version, .golangci.yml, go.work, mise.toml or make/module.mk), otherwise the Changed ones and those whose root
+// Makefile changed.
 func Select(ws workspace.Workspace, c Change) []workspace.Module {
+	selected := map[string]bool{}
+	headDirs := ws.Dirs()
+
 	for _, file := range c.Files {
 		if slices.Contains(rootConfig, file) {
 			return ws.Modules
 		}
+
+		if dir, ok := workspace.OwnerDir(headDirs, file); ok && isRootMakefile(dir, file) {
+			selected[dir] = true
+		}
 	}
 
-	return Changed(ws, c)
+	for _, m := range Changed(ws, c) {
+		selected[m.Dir] = true
+	}
+
+	return slices.DeleteFunc(slices.Clone(ws.Modules), func(m workspace.Module) bool {
+		return !selected[m.Dir]
+	})
+}
+
+// isRootMakefile reports whether file is the Makefile at the root of the module in dir.
+func isRootMakefile(dir, file string) bool {
+	return file == dir+"/"+workspace.MakefileFile
 }
 
 // Matrix encodes modules' directories as a JSON array for a GitHub Actions matrix.

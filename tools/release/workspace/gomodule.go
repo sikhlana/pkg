@@ -9,10 +9,17 @@ import (
 
 // Files every library module carries.
 const (
-	GoModFile   = "go.mod"
-	VersionFile = "VERSION"
-	ReadmeFile  = "README.md"
+	GoModFile    = "go.mod"
+	VersionFile  = "VERSION"
+	ReadmeFile   = "README.md"
+	MakefileFile = "Makefile"
 )
+
+// ModuleInclude is the shared make include every library module's Makefile must include.
+const ModuleInclude = "make/module.mk"
+
+// ModuleIncludeLine is the line that includes ModuleInclude, the same at any depth.
+const ModuleIncludeLine = "include $(REPO_ROOT)/" + ModuleInclude
 
 // Module is a library module: a go.work entry outside ToolsDir with a go.mod.
 type Module struct {
@@ -28,6 +35,10 @@ type Module struct {
 	HasVersion bool
 	// HasReadme reports whether the module has a README.md.
 	HasReadme bool
+	// HasMakefile reports whether the module has a Makefile at its root.
+	HasMakefile bool
+	// IncludesModuleMk reports whether that Makefile has ModuleIncludeLine.
+	IncludesModuleMk bool
 }
 
 // Tag returns the module's tag for v, such as http/server/v0.2.0. v may carry a v prefix or not. A module in a major

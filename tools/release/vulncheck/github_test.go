@@ -148,7 +148,7 @@ func TestGitHubEnsureLabel(t *testing.T) {
 	assert.Equal(t, []map[string]any{{
 		"name":        "missing",
 		"color":       "b60205",
-		"description": "Reachable vulnerabilities found by the weekly govulncheck scan",
+		"description": "Vulnerabilities found by the weekly govulncheck scan",
 	}}, created)
 
 	require.ErrorContains(t, g.EnsureLabel(t.Context(), "broken"), "looking up label broken")

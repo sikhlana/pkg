@@ -11,9 +11,9 @@ import (
 )
 
 // Check reports every broken repository invariant: go.work must list exactly the go.mod directories outside ToolsDir;
-// every library module needs a README.md, a VERSION and the module path RepoPath/Dir, or the path released maps its
-// directory to, the one it was last released under; and go.work's and every module's go directive must be the Go
-// language version in .go-version, at any patch release.
+// every library module needs a README.md, a VERSION, a root Makefile with ModuleIncludeLine, and the module path
+// RepoPath/Dir, or the path released maps its directory to, the one it was last released under; and go.work's and every
+// module's go directive must be the Go language version in .go-version, at any patch release.
 func (w Workspace) Check(released map[string]string) []report.Problem {
 	var problems []report.Problem
 
@@ -80,6 +80,22 @@ func (w Workspace) checkModule(m Module, released string) []report.Problem {
 			File:    m.File(VersionFile),
 			Module:  m.Dir,
 			Message: fmt.Sprintf("%s has no %s file", m.Dir, VersionFile),
+		})
+	}
+
+	switch {
+	case !m.HasMakefile:
+		problems = append(problems, report.Problem{
+			File:    m.File(MakefileFile),
+			Module:  m.Dir,
+			Message: fmt.Sprintf("%s has no %s", m.Dir, MakefileFile),
+		})
+	case !m.IncludesModuleMk:
+		problems = append(problems, report.Problem{
+			File:   m.File(MakefileFile),
+			Module: m.Dir,
+			Message: fmt.Sprintf("%s doesn't include %s: it needs the line %s", m.File(MakefileFile), ModuleInclude,
+				ModuleIncludeLine),
 		})
 	}
 

@@ -18,6 +18,13 @@ func TestParseKeepsOnlyReachableFindings(t *testing.T) {
 	assert.Equal(t, []vulncheck.Advisory{reachable}, advisories)
 }
 
+func TestParseBinaryModeKeepsLinkedSymbols(t *testing.T) {
+	advisories, err := vulncheck.Parse(bytes.NewReader(recordedBinary(t)))
+	require.NoError(t, err)
+
+	assert.Equal(t, bufAdvisories, advisories)
+}
+
 func TestParseMergesCallPaths(t *testing.T) {
 	stream := `{"osv":{"id":"GO-1","summary":"S"}}
 {"finding":{"osv":"GO-1","fixed_version":"v1.1.0","trace":[{"module":"m","version":"v1.0.0","function":"F"},{"function":"a"}]}}

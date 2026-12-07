@@ -134,6 +134,65 @@ func TestMissingReadmeAndVersion(t *testing.T) {
 	}, ws.Check(nil))
 }
 
+func TestMissingMakefile(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.1.0")
+	f.Remove("logger/Makefile")
+
+	ws := load(t, f)
+
+	assert.Equal(t, []report.Problem{
+		{File: "logger/Makefile", Module: "logger", Message: "logger has no Makefile"},
+	}, ws.Check(nil))
+}
+
+func TestMakefileWithoutTheModuleInclude(t *testing.T) {
+	for name, content := range map[string]string{
+		"own targets":       "test:\n\tgo test ./...\n",
+		"optional include":  "-include $(REPO_ROOT)/make/module.mk\n",
+		"commented out":     "# include $(REPO_ROOT)/make/module.mk\n",
+		"relative path":     "include ../make/module.mk\n",
+		"bare path":         "include make/module.mk\n",
+		"in a recipe":       "all:\n\tinclude $(REPO_ROOT)/make/module.mk\n",
+		"indented":          "  include $(REPO_ROOT)/make/module.mk\n",
+		"in a define block": "define INCLUDE\ninclude $(REPO_ROOT)/make/module.mk\nendef\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fixture.New(t)
+			f.AddModule("logger", "0.1.0")
+			f.Write("logger/Makefile", content)
+
+			ws := load(t, f)
+
+			assert.Equal(t, []report.Problem{{
+				File:   "logger/Makefile",
+				Module: "logger",
+				Message: "logger/Makefile doesn't include make/module.mk: it needs the line " +
+					"include $(REPO_ROOT)/make/module.mk",
+			}}, ws.Check(nil))
+		})
+	}
+}
+
+func TestNestedModuleWithARelativeInclude(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("http/server", "0.1.0")
+	f.Write("http/server/Makefile", "include ../make/module.mk\n")
+
+	problems := load(t, f).Check(nil)
+
+	require.Len(t, problems, 1)
+	assert.Equal(t, "http/server/Makefile", problems[0].File)
+}
+
+func TestMakefileWithTheModuleIncludeAndMore(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.1.0")
+	f.Write("logger/Makefile", fixture.Makefile+"\nextra:\n\ttrue\n")
+
+	assert.Empty(t, load(t, f).Check(nil))
+}
+
 // oldPrefix is the repository path fixture modules were released under before a rename.
 const oldPrefix = "github.com/release-fixture/old"
 

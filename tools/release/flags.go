@@ -3,11 +3,14 @@ package main
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"go.saifmahmud.name/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
 )
 
 // jobsFlag adds --jobs to cmd, defaulting to GOMAXPROCS, and returns where its value lands. A value below 1 fails as
@@ -82,4 +85,45 @@ func (v goreleaseMemoryValue) String() string {
 
 func (goreleaseMemoryValue) Type() string {
 	return "int"
+}
+
+// binaryFlag adds the repeatable --binary name=path to cmd and returns where its values land. A malformed or repeated
+// name fails as the flag is parsed.
+func binaryFlag(cmd *cobra.Command, usage string) *[]vulncheck.Binary {
+	var binaries []vulncheck.Binary
+	cmd.Flags().Var(binariesValue{binaries: &binaries}, "binary", usage)
+
+	return &binaries
+}
+
+// binariesValue is --binary: name=path pairs, each name once.
+type binariesValue struct {
+	binaries *[]vulncheck.Binary
+}
+
+func (v binariesValue) Set(s string) error {
+	name, path, ok := strings.Cut(s, "=")
+
+	if !ok || name == "" || path == "" ||
+		slices.ContainsFunc(*v.binaries, func(b vulncheck.Binary) bool { return b.Name == name }) {
+		return fmt.Errorf("%w, not %q", errBinary, s)
+	}
+
+	*v.binaries = append(*v.binaries, vulncheck.Binary{Name: name, Path: path})
+
+	return nil
+}
+
+func (v binariesValue) String() string {
+	pairs := make([]string, 0, len(*v.binaries))
+
+	for _, b := range *v.binaries {
+		pairs = append(pairs, b.Name+"="+b.Path)
+	}
+
+	return strings.Join(pairs, ",")
+}
+
+func (binariesValue) Type() string {
+	return "name=path"
 }

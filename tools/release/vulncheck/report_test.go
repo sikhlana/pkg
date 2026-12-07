@@ -28,9 +28,9 @@ func TestMarkdownWithFindings(t *testing.T) {
 
 	assert.Equal(t, `## Vulnerabilities
 
-govulncheck scanned 2 modules: cli, kernel.
+govulncheck scanned 2 modules and tools: cli, kernel.
 
-2 reachable vulnerabilities in 1 module.
+2 vulnerabilities found in 1 module or tool.
 
 ### kernel
 
@@ -48,9 +48,9 @@ func TestMarkdownWithoutFindings(t *testing.T) {
 
 	assert.Equal(t, `## Vulnerabilities
 
-govulncheck scanned 1 module: cli.
+govulncheck scanned 1 module or tool: cli.
 
-No reachable vulnerabilities.
+No vulnerabilities found.
 
 <!-- govulncheck-findings:  -->
 `, md)
@@ -78,6 +78,12 @@ func TestParseMarkerWithoutAMarker(t *testing.T) {
 
 	assert.False(t, ok)
 	assert.Nil(t, ids)
+}
+
+func TestParseMarkerRejectsAnEntryWithoutADir(t *testing.T) {
+	_, ok := vulncheck.ParseMarker("Report.\n<!-- govulncheck-findings: kernel:GO-1,GO-2 -->\n")
+
+	assert.False(t, ok, "an entry a hand edit left without its dir can't be compared")
 }
 
 func TestParseMarkerReadsTheLastMarker(t *testing.T) {

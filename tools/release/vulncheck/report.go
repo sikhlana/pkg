@@ -48,14 +48,14 @@ func Markdown(results []Result) string {
 	ids := IDs(results)
 
 	fmt.Fprintf(&b, "govulncheck scanned %d %s: %s.\n\n",
-		len(results), plural(len(results), "module", "modules"), strings.Join(dirs, ", "))
+		len(results), plural(len(results), "module or tool", "modules and tools"), strings.Join(dirs, ", "))
 
 	if len(ids) == 0 {
-		b.WriteString("No reachable vulnerabilities.\n\n")
+		b.WriteString("No vulnerabilities found.\n\n")
 	} else {
-		fmt.Fprintf(&b, "%d reachable %s in %d %s.\n\n",
+		fmt.Fprintf(&b, "%d %s found in %d %s.\n\n",
 			len(ids), plural(len(ids), "vulnerability", "vulnerabilities"),
-			affected, plural(affected, "module", "modules"))
+			affected, plural(affected, "module or tool", "modules and tools"))
 	}
 
 	for _, r := range results {
@@ -64,6 +64,11 @@ func Markdown(results []Result) string {
 		}
 
 		fmt.Fprintf(&b, "### %s\n\n", r.Dir)
+
+		if strings.HasPrefix(r.Dir, ToolPrefix) {
+			b.WriteString("Vulnerable symbols the binary links, reachable or not: a binary scan can't tell.\n\n")
+		}
+
 		b.WriteString("| Advisory | Summary | Dependency | Fixed in |\n")
 		b.WriteString("|---|---|---|---|\n")
 
@@ -120,7 +125,7 @@ func Body(results []Result, runURL string) string {
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "## Vulnerabilities\n\n%d reachable %s. The full report is too long for an issue; see the step "+
+	fmt.Fprintf(&b, "## Vulnerabilities\n\n%d %s found. The full report is too long for an issue; see the step "+
 		"summary %s.\n\n", len(ids), plural(len(ids), "vulnerability", "vulnerabilities"), inRun(runURL))
 
 	// cut ends a list that didn't fit.
@@ -160,8 +165,9 @@ func markerLine(entries []string) string {
 }
 
 // ParseMarker returns the sorted entries in the marker Markdown wrote into body, as MarkerEntries returns them, and
-// false when body has no marker. The marker is the body's last line, so ParseMarker reads the last one, ignoring any
-// older report or note pasted above it.
+// false when body has no marker, or one holding an entry that's neither a digest nor a dir:ID finding, as a hand edit
+// can leave: either way there's no history to compare against. The marker is the body's last line, so ParseMarker
+// reads the last one, ignoring any older report or note pasted above it.
 func ParseMarker(body string) ([]string, bool) {
 	matches := marker.FindAllStringSubmatch(body, -1)
 
@@ -177,6 +183,10 @@ func ParseMarker(body string) ([]string, bool) {
 		if id = strings.TrimSpace(id); id != "" {
 			ids = append(ids, id)
 		}
+	}
+
+	if !isDigest(ids) && slices.ContainsFunc(ids, func(id string) bool { return !strings.Contains(id, ":") }) {
+		return nil, false
 	}
 
 	slices.Sort(ids)

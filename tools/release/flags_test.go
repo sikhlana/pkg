@@ -9,6 +9,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.saifmahmud.name/pkg/tools/release/vulncheck"
 )
 
 func TestJobsBelowOneIsRejectedBeforeAnyWork(t *testing.T) {
@@ -74,4 +76,33 @@ func TestGoreleaseMemoryHelpShowsTheDefault(t *testing.T) {
 
 	require.NoError(t, root.ExecuteContext(t.Context()))
 	assert.Regexp(t, `--gorelease-memory-mib int +.*\(default 2048\)`, out.String())
+}
+
+func TestBinaryMalformedIsRejectedBeforeAnyWork(t *testing.T) {
+	for _, args := range [][]string{
+		{"--binary=buf"},
+		{"--binary==/bin/buf"},
+		{"--binary=buf="},
+		{"--binary=buf=/a", "--binary=buf=/b"},
+	} {
+		t.Run(args[len(args)-1], func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			root := newRootCommand()
+			root.SetArgs(append([]string{"vulncheck", "--dry-run"}, args...))
+
+			err := root.ExecuteContext(t.Context())
+			require.ErrorIs(t, err, errBinary)
+		})
+	}
+}
+
+func TestBinaryCollectsEachPair(t *testing.T) {
+	cmd := &cobra.Command{}
+	binaries := binaryFlag(cmd, "")
+
+	require.NoError(t, cmd.ParseFlags([]string{"--binary=buf=/bin/buf", "--binary", "mockgen=/bin/mockgen"}))
+
+	assert.Equal(t, []vulncheck.Binary{{Name: "buf", Path: "/bin/buf"}, {Name: "mockgen", Path: "/bin/mockgen"}},
+		*binaries)
 }

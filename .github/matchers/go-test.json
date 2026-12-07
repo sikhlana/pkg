@@ -1,0 +1,35 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "go-test-testify",
+      "pattern": [
+        {
+          "regexp": "^\\s*Error Trace:\\s+(\\S+\\.go):(\\d+)\\s*$",
+          "file": 1,
+          "line": 2
+        },
+        {
+          "regexp": "^\\s*Error:\\s+(.*\\S)\\s*$",
+          "message": 1
+        }
+      ]
+    },
+    {
+      "owner": "go-test-testify-helper",
+      "pattern": [
+        {
+          "regexp": "^\\s*Error Trace:\\s+(\\S+\\.go):(\\d+)\\s*$",
+          "file": 1,
+          "line": 2
+        },
+        {
+          "regexp": "^\\s+\\S+\\.go:\\d+\\s*$"
+        },
+        {
+          "regexp": "^\\s*Error:\\s+(.*\\S)\\s*$",
+          "message": 1
+        }
+      ]
+    }
+  ]
+}

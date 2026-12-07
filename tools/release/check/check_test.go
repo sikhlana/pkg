@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -166,6 +167,26 @@ func TestRootConfigurationNeedsNoBump(t *testing.T) {
 	assert.False(t, r.Failed())
 	assert.Empty(t, r.Modules)
 	assert.Contains(t, r.Markdown(), "No library module changed.")
+}
+
+func TestMakefileOnlyNeedsNoBump(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/Makefile", fixture.Makefile+"\nextra:\n\ttrue\n")
+
+	r := run(t, f)
+
+	assert.False(t, r.Failed())
+	assert.Empty(t, r.Modules)
+}
+
+func TestMakefileBesideACodeChangeNeedsABump(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/Makefile", fixture.Makefile+"\nextra:\n\ttrue\n")
+	f.Write("logger/logger.go", "package logger\n\n// Hello says hi.\nfunc Hello() string { return \"hi\" }\n")
+
+	r := run(t, f)
+
+	assert.Equal(t, []string{"logger changed without a VERSION bump: still 0.3.0, as on main"}, messages(r))
 }
 
 func TestInvariantsRunWhateverChanged(t *testing.T) {
@@ -513,14 +534,14 @@ func loggerSource(exports ...string) string {
 
 func TestAPIMinimum(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds and runs gorelease")
+		t.Skip("runs gorelease")
 	}
 
-	toolDir, err := filepath.Abs("..")
-	require.NoError(t, err)
+	// The gorelease mise.toml pins. Missing, the test fails rather than skips, so CI can't lose it unnoticed.
+	goreleasePath, err := exec.LookPath("gorelease")
+	require.NoError(t, err, "install mise.toml's tools: mise install")
 
-	runner, err := gorelease.Build(t.Context(), toolDir, t.TempDir())
-	require.NoError(t, err)
+	runner := gorelease.Runner{Path: goreleasePath}
 
 	t.Run("no API change", func(t *testing.T) {
 		f := released(t, "0.3.0")
@@ -709,7 +730,7 @@ func TestAPIMinimum(t *testing.T) {
 		p := r.Problems[i]
 		assert.Equal(t, "logger/go.mod", p.File)
 		assert.Contains(t, p.Message, "logger's API comparison was stopped: gorelease exceeded its memory limit of")
-		assert.Contains(t, p.Message, "check the golang.org/x/exp that tools/release pins")
+		assert.Contains(t, p.Message, "check the gorelease that mise.toml pins")
 		assert.NotContains(t, p.Message, f.Root, "the message names the module, not the checkout")
 	})
 

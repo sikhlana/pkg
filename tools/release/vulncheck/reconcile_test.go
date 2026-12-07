@@ -1,6 +1,7 @@
 package vulncheck_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -55,7 +56,7 @@ func TestReconcileChangedFindingsCommentsThenReplacesTheBody(t *testing.T) {
 		tracker.EXPECT().
 			Find(gomock.Any(), vulncheck.Label).
 			Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(findings("GO-1", "GO-2"))}, true, nil),
-		tracker.EXPECT().Comment(gomock.Any(), 7, "The reachable advisories changed in [this run]("+runURL+").\n"+
+		tracker.EXPECT().Comment(gomock.Any(), 7, "The advisories found changed in [this run]("+runURL+").\n"+
 			"\nNew: GO-3 in kernel\n"+
 			"\nNo longer found: GO-1 in kernel\n").Return(nil),
 		tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, runURL)).Return(nil),
@@ -81,6 +82,21 @@ func TestReconcileIssueWithoutAMarkerIsReplacedWithoutAComment(t *testing.T) {
 	assert.Equal(t, vulncheck.ActionUpdated, outcome.Action)
 }
 
+func TestReconcileMarkerEntryWithoutADirIsReplacedWithoutAComment(t *testing.T) {
+	results := findings("GO-1")
+	tracker := NewMockTracker(gomock.NewController(t))
+
+	// No Comment expected, and no panic: the marker's history can't be read.
+	tracker.EXPECT().Find(gomock.Any(), vulncheck.Label).
+		Return(vulncheck.Issue{Number: 7, Body: "<!-- govulncheck-findings: GO-1 -->"}, true, nil)
+	tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, "")).Return(nil)
+
+	outcome, err := vulncheck.Reconcile(t.Context(), tracker, results, "")
+	require.NoError(t, err)
+
+	assert.Equal(t, vulncheck.ActionUpdated, outcome.Action)
+}
+
 func TestReconcileAdvisorySpreadingToAnotherModuleComments(t *testing.T) {
 	previous := findings("GO-1")
 	results := append(findings("GO-1"), vulncheck.Result{
@@ -94,7 +110,7 @@ func TestReconcileAdvisorySpreadingToAnotherModuleComments(t *testing.T) {
 			Find(gomock.Any(), vulncheck.Label).
 			Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(previous)}, true, nil),
 		tracker.EXPECT().
-			Comment(gomock.Any(), 7, "The reachable advisories changed in [this run]("+runURL+").\n\nNew: GO-1 in log\n").
+			Comment(gomock.Any(), 7, "The advisories found changed in [this run]("+runURL+").\n\nNew: GO-1 in log\n").
 			Return(nil),
 		tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, runURL)).Return(nil),
 	)
@@ -114,7 +130,7 @@ func TestReconcileNoFindingsClosesThenComments(t *testing.T) {
 			Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(findings("GO-1"))}, true, nil),
 		tracker.EXPECT().Close(gomock.Any(), 7).Return(nil),
 		tracker.EXPECT().
-			Comment(gomock.Any(), 7, "No reachable vulnerabilities in [this run]("+runURL+").").
+			Comment(gomock.Any(), 7, "No vulnerabilities found in [this run]("+runURL+").").
 			Return(nil),
 	)
 
@@ -186,7 +202,7 @@ func TestReconcileDigestMarkerDetectsAChangeWithoutListingIt(t *testing.T) {
 			Find(gomock.Any(), vulncheck.Label).
 			Return(vulncheck.Issue{Number: 7, Body: vulncheck.Body(previous, runURL)}, true, nil),
 		tracker.EXPECT().
-			Comment(gomock.Any(), 7, "The reachable advisories changed in [this run]("+runURL+").\n"+
+			Comment(gomock.Any(), 7, "The advisories found changed in [this run]("+runURL+").\n"+
 				"\nThere are too many findings to list here; the step summary in [this run]("+runURL+") has them.\n").
 			Return(nil),
 		tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, runURL)).Return(nil),
@@ -242,7 +258,7 @@ func TestReconcileFixLandingComments(t *testing.T) {
 			Find(gomock.Any(), vulncheck.Label).
 			Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(previous)}, true, nil),
 		tracker.EXPECT().
-			Comment(gomock.Any(), 7, "The reachable advisories changed in [this run]("+runURL+").\n"+
+			Comment(gomock.Any(), 7, "The advisories found changed in [this run]("+runURL+").\n"+
 				"\nFix available: GO-1 in kernel (fixed in golang.org/x/net v0.61.0)\n").
 			Return(nil),
 		tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, runURL)).Return(nil),
@@ -264,7 +280,7 @@ func TestReconcileFixWithdrawnComments(t *testing.T) {
 		Find(gomock.Any(), vulncheck.Label).
 		Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(previous)}, true, nil)
 	tracker.EXPECT().
-		Comment(gomock.Any(), 7, "The reachable advisories changed in [this run]("+runURL+").\n"+
+		Comment(gomock.Any(), 7, "The advisories found changed in [this run]("+runURL+").\n"+
 			"\nFix no longer listed: GO-1 in kernel\n").
 		Return(nil)
 	tracker.EXPECT().Edit(gomock.Any(), 7, vulncheck.Body(results, runURL)).Return(nil)
@@ -282,4 +298,33 @@ func TestRunURL(t *testing.T) {
 
 	assert.Equal(t, runURL, vulncheck.RunURL(func(k string) string { return env[k] }))
 	assert.Empty(t, vulncheck.RunURL(func(string) string { return "" }))
+}
+
+func TestReconcileKeepsAToolApartFromAModuleOfTheSameName(t *testing.T) {
+	tracker := NewMockTracker(gomock.NewController(t))
+
+	advisory := vulncheck.Advisory{ID: "GO-2026-1", Dependency: "stdlib", Version: "v1.27.0", Fixed: "v1.27.1"}
+	previous := []vulncheck.Result{{Dir: "buf", Advisories: []vulncheck.Advisory{advisory}}}
+	current := []vulncheck.Result{
+		{Dir: "buf", Advisories: []vulncheck.Advisory{advisory}},
+		{Dir: vulncheck.ToolPrefix + "buf", Advisories: []vulncheck.Advisory{advisory}},
+	}
+
+	var comment string
+
+	tracker.EXPECT().Find(gomock.Any(), vulncheck.Label).
+		Return(vulncheck.Issue{Number: 7, Body: vulncheck.Markdown(previous)}, true, nil)
+	tracker.EXPECT().Comment(gomock.Any(), 7, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, body string) error {
+			comment = body
+
+			return nil
+		})
+	tracker.EXPECT().Edit(gomock.Any(), 7, gomock.Any()).Return(nil)
+
+	_, err := vulncheck.Reconcile(t.Context(), tracker, current, runURL)
+	require.NoError(t, err)
+
+	assert.Contains(t, comment, "GO-2026-1 in tool:buf", "the tool's advisory is new, though module buf had it")
+	assert.NotContains(t, comment, "GO-2026-1 in buf\n")
 }

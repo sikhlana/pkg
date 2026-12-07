@@ -1,12 +1,16 @@
 # release
 
-The repository's release CI. Pull requests run `plan` and `check`; every push to `main` runs `publish`; a weekly workflow runs `vulncheck`. It's repo tooling under `tools/`, so it sits outside `go.work`, runs with `GOWORK=off`, has no `VERSION` and is never released. [docs/release.md](../../docs/release.md) explains why it's shaped this way.
+The repository's release CI. Pull requests run `plan` and `check`; every push to `main` runs `publish`; a weekly workflow runs `tools` and `vulncheck`. It's repo tooling under `tools/`, so it sits outside `go.work`, runs with `GOWORK=off`, has no `VERSION` and is never released. [docs/release.md](../../docs/release.md) explains why it's shaped this way.
 
 ## Commands
 
 ### plan
 
-Lists the library modules a pull request lints and tests: those whose contents changed between the merge base with `--base` and `HEAD`, or every module when `.go-version`, `.golangci.yml` or `go.work` changed. It prints, and in GitHub Actions sets as step outputs, `modules` (a JSON array of module directories, for a matrix) and `empty`.
+Lists the library modules a pull request lints and tests: those whose contents changed between the merge base with `--base` and `HEAD`, those whose root `Makefile` changed, or every module when `.go-version`, `.golangci.yml`, `go.work`, `mise.toml` or `make/module.mk` changed. A module's root `Makefile` doesn't count as its contents, so changing only it needs no `VERSION` bump; a `Makefile` deeper in the module does.
+
+It also lists the tools the pull request must scan, by binary name: each `go:` tool whose pin in `mise.toml` it adds or changes against the merge base (a removed pin names nothing), or every `go:` tool when `.go-version` changes, since those build with it. Prebuilt tools (golangci-lint, buf, actionlint, shellcheck) are never named: their upstream binaries link whatever standard library upstream built them with, which a pull request here can't fix, so only the weekly scan covers them. A tool is named by the last path element of its key after the backend (`go:go.uber.org/mock/mockgen` is `mockgen`), or by its key (`buf`).
+
+It prints, and in GitHub Actions sets as step outputs, `modules` (a JSON array of module directories, for a matrix), `empty`, and `tools` (space-separated binary names, empty when none).
 
 A file counts for the module that owns it in each layout it exists in, so moving a package into its own nested module changes the parent too, while deleting a nested module outright doesn't.
 
@@ -21,16 +25,16 @@ Fails a pull request when any of these breaks:
 - A renamed module, one whose `go.mod` at its last release declares a different module path, is validated by gorelease against nothing, since gorelease suggests no version across module paths. A failed validation still fails it, and its `VERSION` only has to be greater than on `--base`. Its report row names its last release and the path it was renamed from.
 - Whatever changed:
   - `go.work` lists exactly the directories outside `tools/` with a `go.mod`;
-  - every library module has a `README.md`, a `VERSION`, and the module path `<repository path>/<dir>`, the repository path coming from this tool's own `go.mod`, or the path its `go.mod` declared at its last release, so modules can move to a new repository path one pull request at a time. A module with no release needs `<repository path>/<dir>`;
+  - every library module has a `README.md`, a `VERSION`, a root `Makefile` with the line `include $(REPO_ROOT)/make/module.mk` (at the start of a line, outside recipes and define blocks; a relative path would break in a nested module), and the module path `<repository path>/<dir>`, the repository path coming from this tool's own `go.mod`, or the path its `go.mod` declared at its last release, so modules can move to a new repository path one pull request at a time. A module with no release needs `<repository path>/<dir>`;
   - `go.work`'s and every module's go directive names the Go language version in `.go-version`, at any patch release.
 
 Once a module fails a `VERSION` rule, its tag check and gorelease are skipped: they'd only repeat the same mistake.
 
 It prints a markdown report, one row per changed module plus each gorelease report. In GitHub Actions it also writes the job summary and attaches an error annotation to the file to fix.
 
-By default it builds the gorelease version `go.mod` pins, the first time a module needs it; `--gorelease <path>` uses a prebuilt binary instead.
+It runs the gorelease on `PATH`, the one `mise.toml` pins, looked up the first time a module needs it; `--gorelease <path>` names another.
 
-Each gorelease run is bounded in time (10 minutes) and in resident memory: `--gorelease-memory-mib` sets the cap, by default 2048, and must be at least 1. A run past either bound is stopped, and the module fails with a problem on its `go.mod` in the summary and annotations, beside the other modules' rows, naming the bound and its known cause, with gorelease's output so far as the detail. The memory cap's known cause is an x/exp/apidiff older than v0.0.0-20261204235906-32bfc6760be1 recursing without end on a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter (golang/go#83666); the message points at the golang.org/x/exp this module pins, which carries the fix. A timeout names a stalled download of the base version or a runaway comparison growing slowly. [docs/release.md](../../docs/release.md#the-comparison-is-bounded-in-memory-not-only-time) says why memory is capped and not only time.
+Each gorelease run is bounded in time (10 minutes) and in resident memory: `--gorelease-memory-mib` sets the cap, by default 2048, and must be at least 1. A run past either bound is stopped, and the module fails with a problem on its `go.mod` in the summary and annotations, beside the other modules' rows, naming the bound and its known cause, with gorelease's output so far as the detail. The memory cap's known cause is an x/exp/apidiff older than v0.0.0-20261204235906-32bfc6760be1 recursing without end on a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter (golang/go#83666); the message points at the gorelease `mise.toml` pins, whose x/exp carries the fix. A timeout names a stalled download of the base version or a runaway comparison growing slowly. [docs/release.md](../../docs/release.md#the-comparison-is-bounded-in-memory-not-only-time) says why memory is capped and not only time.
 
 It checks up to `--jobs` modules at once, by default `GOMAXPROCS`. When a module can't be checked at all (git or gorelease failing to run, not a broken rule), the others are still checked, and the command fails with every such module's error.
 
@@ -44,7 +48,7 @@ Every request to GitHub, looking up a release or creating one, runs one at a tim
 
 ### vulncheck
 
-Runs govulncheck, with `GOWORK=off`, over every library module in `go.work` and every directory directly under `tools/` with a `go.mod` (skipping, as the go command does, names starting with `.` or `_` and `testdata`), scanning each module's packages and the tools its `go.mod` pins. It keeps only the vulnerabilities reachable from that code, which is what govulncheck's text output reports as affecting it. It prints a markdown report, one table per affected module listing each advisory's ID, summary, affected dependency, fixed version and link, and writes it to the job summary in GitHub Actions. The report ends with a hidden `<!-- govulncheck-findings: ... -->` marker listing each module's advisories as `module:ID` pairs, with `+fix` on those that have a fixed version, or a `sha256:` digest of them when the list would crowd the issue body.
+Runs govulncheck, with `GOWORK=off`, over every library module in `go.work` and every directory directly under `tools/` with a `go.mod` (skipping, as the go command does, names starting with `.` or `_` and `testdata`), scanning each module's packages. It keeps only the vulnerabilities reachable from that code, which is what govulncheck's text output reports as affecting it. Each `--binary <name>=<path>` (repeatable) adds a tool's Go executable, scanned with `govulncheck -mode=binary` and reported beside the modules as `tool:<name>` (`tool:buf`), so a tool never shares a heading or marker key with a module directory; without the source, every vulnerable symbol it links counts. The weekly workflow passes every Go-built tool `mise.toml` pins, as `tools` lists them. A binary that can't be scanned fails the run like a module that can't. It prints a markdown report, one table per affected module listing each advisory's ID, summary, affected dependency, fixed version and link, and writes it to the job summary in GitHub Actions. The report ends with a hidden `<!-- govulncheck-findings: ... -->` marker listing each module's advisories as `module:ID` pairs, with `+fix` on those that have a fixed version, or a `sha256:` digest of them when the list would crowd the issue body.
 
 It then keeps one open issue labelled `govulncheck` in step with the findings:
 
@@ -59,9 +63,13 @@ Finding vulnerabilities doesn't fail the command; the issue is the alert. A scan
 
 `--govulncheck <path>` names the binary, by default the one on `PATH`. `--dry-run` prints the report and leaves the issue alone, so it needs no token. `--jobs` bounds how many modules and tools are scanned at once, by default `GOMAXPROCS`.
 
+### tools
+
+Prints `name=path`, one per line and sorted by name, for every tool `mise.toml` pins whose installed binary was built by Go, so govulncheck can scan it; an executable without Go's build info, such as shellcheck, is left out, and a binary that can't be read or parsed fails the command. Names follow the same rule as `plan`'s, and paths come from `mise which`, which fails the command for a tool that isn't installed. `make tools-to-scan` runs it, and the weekly workflow passes its lines to `vulncheck --binary`.
+
 ## In CI
 
-The workflows don't `go run` the tool. The local action [.github/actions/release-tool](../../.github/actions/release-tool/action.yaml) restores the tool, and the gorelease and govulncheck its `go.mod` pins with `tool` directives, from the Actions cache, or builds and caches all three on a miss. The cache key hashes `.go-version`, the action itself, this module's `go.mod` and `go.sum`, and its non-test Go files, so a hit is always current. On a hit, `plan` and `publish` skip setting up Go entirely; `release-check` and the weekly scan still set it up, without the dependency cache, because gorelease and govulncheck run the go command. The pull request scan uses the same action for its govulncheck, so every scan runs the one version this module pins. GitHub evicts a cache after 7 days unused.
+The workflows don't `go run` the tool. The local action [.github/actions/release-tool](../../.github/actions/release-tool/action.yaml) restores the tool from the Actions cache, or builds it with the Go `mise.toml` pins and caches it on a miss. The cache key names the Go patch mise resolves for `.go-version` (`make ci-go-patch`), so a new patch rebuilds it, and hashes the action itself, this module's `go.mod` and `go.sum`, and its non-test Go files, so a hit is always current. It installs Go with the [mise-tools](../../.github/actions/mise-tools/action.yaml) action, every job's tool setup, unless the job already ran it and passes its `go-version`. gorelease and govulncheck aren't built here: `release-check`, the pull request scans and the weekly scan install them from `mise.toml` with mise, so every scan runs the one version it pins. GitHub evicts a cache after 7 days unused.
 
 ## Running check locally
 
@@ -78,14 +86,13 @@ cd tools/release
 GOWORK=off go run . vulncheck --dry-run
 ```
 
-scans the working tree as it is, with the govulncheck on `PATH`.
+scans the working tree as it is, with the govulncheck on `PATH`; add `--binary <name>=<path>` for each tool to scan, as `make tools-to-scan` prints them.
 
 ## Testing
 
 ```bash
-cd tools/release
-GOWORK=off go test -short ./...  # skips the tests that build and run gorelease
-GOWORK=off go test ./...
+make -C tools/release test-short  # skips the tests that run gorelease
+make -C tools/release test        # runs them with mise's gorelease, failing without it
 ```
 
 Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease, and the test binary itself where a stand-in has to allocate memory. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule.

@@ -40,6 +40,38 @@ func recorded(t *testing.T) []byte {
 	return data
 }
 
+// recordedBinary is govulncheck v1.10.0's -mode=binary -format json output for buf 1.75.0, which links vulnerable
+// symbols of golang.org/x/net/html at v0.61.0 (GO-2026-6860) and net/http at go1.27.3 (GO-2026-6859), trimmed to those
+// two advisories and a few of their findings, module- and package-level ones included.
+func recordedBinary(t *testing.T) []byte {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join("testdata", "govulncheck-binary.json"))
+	require.NoError(t, err)
+
+	return data
+}
+
+// bufAdvisories are the advisories in recordedBinary.
+var bufAdvisories = []vulncheck.Advisory{
+	{
+		ID:         "GO-2026-6859",
+		Summary:    "HTTP/1 server crash due to MaxBytesReader header race in net/http",
+		URL:        "https://pkg.go.dev/vuln/GO-2026-6859",
+		Dependency: "stdlib",
+		Version:    "v1.27.3",
+		Fixed:      "v1.27.4",
+	},
+	{
+		ID:         "GO-2026-6860",
+		Summary:    "Avoid quadratic complexity when coalescing text nodes in html in golang.org/x/net",
+		URL:        "https://pkg.go.dev/vuln/GO-2026-6860",
+		Dependency: "golang.org/x/net",
+		Version:    "v0.61.0",
+		Fixed:      "v0.62.0",
+	},
+}
+
 var reachable = vulncheck.Advisory{
 	ID:         "GO-2026-4441",
 	Summary:    "Infinite parsing loop in golang.org/x/net",

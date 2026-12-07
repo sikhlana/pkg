@@ -87,6 +87,50 @@ func TestRootConfigurationAndModuleChanged(t *testing.T) {
 	assert.Equal(t, []string{"metrics"}, dirs(plan.Changed(ws, change)))
 }
 
+func TestMiseConfigurationChanged(t *testing.T) {
+	for _, file := range []string{"mise.toml", "make/module.mk"} {
+		t.Run(file, func(t *testing.T) {
+			f := setup(t)
+			f.Write(file, "# changed\n")
+
+			ws, change := diff(t, f)
+
+			assert.Len(t, plan.Select(ws, change), 4)
+			assert.Empty(t, plan.Changed(ws, change), "root configuration needs no VERSION bump")
+		})
+	}
+}
+
+func TestOnlyAModuleMakefileChanged(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/Makefile", fixture.Makefile+"\nextra:\n\ttrue\n")
+
+	ws, change := diff(t, f)
+
+	assert.Equal(t, []string{"logger"}, dirs(plan.Select(ws, change)))
+	assert.Empty(t, plan.Changed(ws, change), "a module's root Makefile needs no VERSION bump")
+}
+
+func TestNestedMakefileIsNotExempt(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/testdata/Makefile", "all:\n")
+
+	ws, change := diff(t, f)
+
+	assert.Equal(t, []string{"logger"}, dirs(plan.Select(ws, change)))
+	assert.Equal(t, []string{"logger"}, dirs(plan.Changed(ws, change)))
+}
+
+func TestNestedModuleMakefileSelectsOnlyIt(t *testing.T) {
+	f := setup(t)
+	f.Write("http/server/Makefile", fixture.Makefile+"\n")
+
+	ws, change := diff(t, f)
+
+	assert.Equal(t, []string{"http/server"}, dirs(plan.Select(ws, change)))
+	assert.Empty(t, plan.Changed(ws, change))
+}
+
 func TestNoModuleChanged(t *testing.T) {
 	f := setup(t)
 	f.Write("docs/release.md", "# Release\n")

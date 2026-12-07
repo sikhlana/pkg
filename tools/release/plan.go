@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,7 +16,7 @@ func newPlanCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "plan",
-		Short: "List the library modules a pull request lints and tests",
+		Short: "List the library modules a pull request lints and tests, and the pinned tools it scans",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, ws, err := open(cmd.Context())
@@ -30,6 +31,11 @@ func newPlanCommand() *cobra.Command {
 
 			selected := plan.Select(ws, files)
 
+			tools, err := plan.Tools(cmd.Context(), repo, files)
+			if err != nil {
+				return err
+			}
+
 			matrix, err := plan.Matrix(selected)
 			if err != nil {
 				return err
@@ -38,6 +44,7 @@ func newPlanCommand() *cobra.Command {
 			w := report.New(cmd.OutOrStdout(), os.Getenv)
 			w.Output("modules", matrix)
 			w.Output("empty", strconv.FormatBool(len(selected) == 0))
+			w.Output("tools", strings.Join(tools, " "))
 
 			return nil
 		},

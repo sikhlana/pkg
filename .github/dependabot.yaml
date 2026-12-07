@@ -17,13 +17,10 @@ updates:
 
   - package-ecosystem: gomod
     directory: /tools/release
-    # Direct dependencies only, plus gorelease's module: it's required
-    # only by a tool directive, so go.mod marks it // indirect. Its entry
-    # names the type too, since GitHub defaults a missing one to direct.
+    # Direct dependencies only. The tools it runs are pinned in mise.toml,
+    # which Dependabot can't bump.
     allow:
       - dependency-type: direct
-      - dependency-name: golang.org/x/exp
-        dependency-type: all
     schedule:
       interval: weekly
     # Conventional Commits titles (openspec/config.yaml): build(deps): bump ...

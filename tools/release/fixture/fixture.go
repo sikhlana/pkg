@@ -94,14 +94,18 @@ func (r Repo) Remove(name string) {
 	require.NoError(r.t, r.dir.RemoveAll(filepath.FromSlash(name)))
 }
 
-// AddModule creates a library module in dir with a go.mod for ModulePrefix/dir, a README.md, a Go file exporting Hello,
-// and a VERSION holding version unless version is empty, and registers it in go.work.
+// Makefile is the two-line Makefile every fixture module carries.
+const Makefile = "REPO_ROOT := $(shell git rev-parse --show-toplevel)\ninclude $(REPO_ROOT)/make/module.mk\n"
+
+// AddModule creates a library module in dir with a go.mod for ModulePrefix/dir, a README.md, a Makefile, a Go file
+// exporting Hello, and a VERSION holding version unless version is empty, and registers it in go.work.
 func (r Repo) AddModule(dir, version string) {
 	r.t.Helper()
 
 	name := path.Base(dir)
 	r.Write(dir+"/go.mod", fmt.Sprintf("module %s/%s\n\ngo %s\n", ModulePrefix, dir, GoVersion))
 	r.Write(dir+"/README.md", "# "+name+"\n")
+	r.Write(dir+"/Makefile", Makefile)
 	r.Write(
 		dir+"/"+name+".go",
 		fmt.Sprintf("package %s\n\n// Hello says hello.\nfunc Hello() string { return \"hello\" }\n", name),
@@ -181,4 +185,24 @@ func (r Repo) ServeModules() {
 	r.t.Setenv("GOMODCACHE", r.t.TempDir())
 	r.t.Setenv("GOFLAGS", "-modcacherw")
 	r.t.Setenv("GOTOOLCHAIN", "local")
+}
+
+// NotGoExecutable writes a copy of the running test binary with Go's build info marker overwritten, an executable
+// debug/buildinfo reports as not built by Go, and returns its path.
+func NotGoExecutable(t testing.TB) string {
+	t.Helper()
+
+	self, err := os.Executable()
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(self)
+	require.NoError(t, err)
+
+	stripped := bytes.ReplaceAll(data, []byte("\xff Go buildinf:"), []byte("\xff No buildinf:"))
+	require.NotEqual(t, data, stripped, "the test binary carries Go's build info marker")
+
+	p := filepath.Join(t.TempDir(), "not-go")
+	require.NoError(t, os.WriteFile(p, stripped, 0o700)) //nolint:gosec // An executable, so 0o700.
+
+	return p
 }

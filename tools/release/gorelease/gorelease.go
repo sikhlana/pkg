@@ -1,4 +1,4 @@
-// Package gorelease builds and runs gorelease, which compares a module's exported API with a released version and
+// Package gorelease runs gorelease, which compares a module's exported API with a released version and
 // suggests the next version.
 package gorelease
 
@@ -8,14 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 )
-
-// Package is the gorelease command the tool's go.mod pins.
-const Package = "golang.org/x/exp/cmd/gorelease"
 
 // BaseNone compares against nothing, for a module with no release yet.
 const BaseNone = "none"
@@ -52,26 +48,6 @@ type Result struct {
 	Incompatible bool
 }
 
-// Build compiles the gorelease version pinned by toolDir's go.mod into outDir, with GOWORK=off.
-func Build(ctx context.Context, toolDir, outDir string) (Runner, error) {
-	bin := filepath.Join(outDir, "gorelease")
-
-	var output bytes.Buffer
-
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, Package)
-	cmd.Dir = toolDir
-
-	cmd.Env = append(cmd.Environ(), "GOWORK=off")
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-
-	if err := cmd.Run(); err != nil {
-		return Runner{}, fmt.Errorf("building gorelease: %w: %s", err, strings.TrimSpace(output.String()))
-	}
-
-	return Runner{Path: bin}, nil
-}
-
 // Run compares the module in dir against base, a version such as v0.3.0 or BaseNone, with GOWORK=off so sibling modules
 // resolve as a consumer sees them. gorelease exiting non-zero sets Result.Failed rather than returning an error.
 //
@@ -100,7 +76,7 @@ func (r Runner) Run(ctx context.Context, dir, base string) (Result, error) {
 
 	var output bytes.Buffer
 
-	cmd := exec.CommandContext(ctx, r.Path, "-base="+base) //nolint:gosec // The tool's own gorelease, not user input.
+	cmd := exec.CommandContext(ctx, r.Path, "-base="+base) //nolint:gosec // mise.toml's gorelease, not user input.
 	cmd.Dir = dir
 
 	cmd.Env = append(cmd.Environ(), "GOWORK=off")

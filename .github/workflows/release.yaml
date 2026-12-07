@@ -17,8 +17,41 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
+  # Generated code that doesn't match its sources stops this run before any release is created.
+  generated:
+    name: Generated code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # buf's cache holds the registry dependencies the buf.lock files pin.
+      - name: Cache Go and buf
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/buf
+          key: generated-${{ runner.os }}-${{ hashFiles('**/buf.lock', '**/go.sum', '.go-version', 'mise.toml') }}
+          restore-keys: |
+            generated-${{ runner.os }}-
+      - name: Install tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: generated
+          tools: buf go:google.golang.org/protobuf/cmd/protoc-gen-go
+      - name: Check generated protobuf code
+        run: make check-generated
+
   publish:
     name: Publish releases
+    needs: generated
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

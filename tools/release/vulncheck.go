@@ -18,11 +18,12 @@ func newVulncheckCommand() *cobra.Command {
 		govulncheckPath string
 		dryRun          bool
 		jobs            *int
+		binaries        *[]vulncheck.Binary
 	)
 
 	cmd := &cobra.Command{
 		Use:   "vulncheck",
-		Short: "Scan every library module and tool, and keep the govulncheck issue in step",
+		Short: "Scan every library module, tool and given binary, and keep the govulncheck issue in step",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, ws, err := open(cmd.Context())
@@ -39,6 +40,8 @@ func newVulncheckCommand() *cobra.Command {
 			opts := vulncheck.Options{
 				Workspace: ws,
 				Run:       scanner.Run,
+				Binaries:  *binaries,
+				RunBinary: scanner.RunBinary,
 				RunURL:    vulncheck.RunURL(os.Getenv),
 				Jobs:      *jobs,
 			}
@@ -55,8 +58,10 @@ func newVulncheckCommand() *cobra.Command {
 
 			switch {
 			case errors.Is(err, vulncheck.ErrIncomplete):
-				w.Summary("> [!WARNING]\n> Some modules couldn't be scanned (see the log), so this report is " +
-					"incomplete and the issue was left alone.\n\n" + vulncheck.Markdown(results))
+				w.Summary(
+					"> [!WARNING]\n> Some modules or tools couldn't be scanned (see the log), so this report is " +
+						"incomplete and the issue was left alone.\n\n" + vulncheck.Markdown(results),
+				)
 			case results != nil:
 				w.Summary(vulncheck.Markdown(results))
 			}
@@ -78,6 +83,8 @@ func newVulncheckCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "write the report but leave the issue alone; needs no token")
 
 	jobs = jobsFlag(cmd, "how many modules and tools to scan at once")
+	binaries = binaryFlag(cmd, "a tool's Go executable to scan for linked vulnerable symbols, reported by name; "+
+		"repeatable")
 
 	return cmd
 }

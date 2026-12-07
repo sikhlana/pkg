@@ -15,6 +15,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/redis/redisfaults v0.1.0
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/fx v1.24.0
 )
@@ -69,6 +70,7 @@ require (
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
+	go.saifmahmud.name/pkg/faults v0.1.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/multierr v1.10.0 // indirect

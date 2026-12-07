@@ -2,11 +2,13 @@ package postgresclient_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +21,9 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/faults"
 	"go.saifmahmud.name/pkg/postgres/postgresclient"
+	"go.saifmahmud.name/pkg/postgres/postgresfaults"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -265,6 +269,40 @@ func TestPostgres(t *testing.T) {
 		parent.End()
 
 		assertCodeNotMessage(t, rec.spans.Ended(), "tenant-42-secret", "22P02")
+	})
+
+	t.Run("duplicate key classifies", func(t *testing.T) {
+		var got pools
+
+		app := fxtest.New(t,
+			postgresclient.Module,
+			postgresclient.ProvideClient("orders", srv.config),
+			fx.Populate(&got),
+		)
+		app.RequireStart()
+
+		exec(t, got.Orders, "CREATE TABLE users (email text CONSTRAINT users_email_key UNIQUE)")
+		exec(t, got.Orders, "INSERT INTO users (email) VALUES ($1)", "alice@example.com")
+
+		_, err := got.Orders.Exec(t.Context(), "INSERT INTO users (email) VALUES ($1)", "alice@example.com")
+
+		app.RequireStop()
+
+		pgErr, isPgErr := errors.AsType[*pgconn.PgError](err)
+
+		require.True(t, isPgErr)
+		require.Contains(t, pgErr.Detail, "alice@example.com", "the driver's error carries the value")
+
+		err = postgresfaults.From(err)
+
+		require.ErrorIs(t, err, faults.ErrUniqueViolation)
+		assert.NotContains(t, err.Error(), pgErr.Detail)
+		assert.NotContains(t, err.Error(), pgErr.Message)
+
+		fault, isFault := errors.AsType[*postgresfaults.Error](err)
+
+		require.True(t, isFault)
+		assert.Equal(t, "users_email_key", fault.Constraint())
 	})
 
 	t.Run("named client", func(t *testing.T) {

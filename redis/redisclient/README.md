@@ -103,6 +103,8 @@ defer rdb.Close()
 
 The module keeps nothing for a client it didn't provide, so closing it is all the clean-up there is. A client built by hand reports no pool or per-command metrics, since the module can't tell when it's closed.
 
+The client returns go-redis's errors as they are. To match a failure by name, such as a wrong type or a cache miss, and see whether it's worth retrying, pass them through [redis/redisfaults](../redisfaults/README.md) where the command is run.
+
 Without fx nothing routes go-redis's own log output, which goes to standard error. Install the app's logger for as long as it should receive it:
 
 ```go

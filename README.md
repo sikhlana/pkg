@@ -42,6 +42,8 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [tls/tlsconfig](./tls/tlsconfig) | Turns client and server TLS settings into a tls.Config that re-reads rotating key pairs and CA files during handshakes, with client certificate policies |
 | [url/urlmask](./url/urlmask) | Turns a URL into a string that's safe to log, masking query and path parameter values, passwords and fragments while keeping its shape |
 
+[docs/faults.md](./docs/faults.md) says why the faults modules match and classify store errors the way they do.
+
 ## Installation
 
 Import only what you need:

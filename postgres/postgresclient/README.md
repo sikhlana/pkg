@@ -94,6 +94,8 @@ queries := db.New(pool) // sqlc's generated code takes the pool as it is
 
 The Provider is how an app holds one pool per tenant: build each as its tenant is first seen and close it when the tenant goes. The module keeps nothing for a pool it didn't provide, so closing it is all the clean-up there is. A pool built by hand reports no pool metrics, since the module can't tell when it's closed.
 
+The pool returns pgx's errors as they are. To match a failure by name, such as a unique violation, and see whether it's worth retrying, pass them through [postgres/postgresfaults](../postgresfaults/README.md) where the query is made.
+
 ### With fx
 
 A module that owns a database owns its pool. Its `Module` provides the pool with `ProvideClient` and a constructor that returns the pool's Config, usually embedded in the module's own:

@@ -3,12 +3,12 @@ package redisclient
 import (
 	"context"
 	"errors"
-	"strings"
 
-	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/codes"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.saifmahmud.name/pkg/redis/redisfaults"
 )
 
 // codeError is what a failed span records in place of the error: the reply's prefix alone, such as ERR or WRONGTYPE,
@@ -37,43 +37,7 @@ func spanError(err error) error {
 		return context.DeadlineExceeded
 	}
 
-	return &codeError{code: replyPrefix(err)}
-}
-
-// replyPrefix returns the error code the Redis error reply err carries, the word before the first space, or "" when
-// it carries none. A word that isn't shaped like a code, upper-case letters, digits and underscores starting with a
-// letter, isn't one: a Lua script's or a module's reply can start with data.
-func replyPrefix(err error) string {
-	replyErr, isReply := errors.AsType[redis.Error](err)
-
-	if !isReply {
-		return ""
-	}
-
-	prefix, _, _ := strings.Cut(replyErr.Error(), " ")
-
-	if !isErrorCode(prefix) {
-		return ""
-	}
-
-	return prefix
-}
-
-// isErrorCode reports whether s is shaped like a Redis error code, such as ERR, WRONGTYPE or NOPERM.
-func isErrorCode(s string) bool {
-	if s == "" || s[0] < 'A' || s[0] > 'Z' {
-		return false
-	}
-
-	for _, r := range s {
-		switch {
-		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
-		default:
-			return false
-		}
-	}
-
-	return true
+	return &codeError{code: redisfaults.Code(err)}
 }
 
 // codeOnlyTracerProvider hands out tracers whose spans record an error's code and never its message: redisotel records
@@ -117,7 +81,7 @@ func (s codeOnlySpan) RecordError(err error, opts ...trace.EventOption) {
 		return
 	}
 
-	if prefix := replyPrefix(err); prefix != "" {
+	if prefix := redisfaults.Code(err); prefix != "" {
 		s.SetAttributes(semconv.DBResponseStatusCode(prefix))
 	}
 

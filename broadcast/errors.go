@@ -1,0 +1,84 @@
+package broadcast
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	// ErrUnknownMode fails startup when Config.Mode names no registered connector, or is empty. The error carries the
+	// mode and the registered names.
+	ErrUnknownMode = errors.New("unknown broadcast mode")
+
+	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
+	// name.
+	ErrDuplicateConnector = errors.New("duplicate connector name")
+
+	// ErrInvalidName fails startup for a ProvideConnector given an empty name, or one with a character other than a
+	// letter, a digit, "-", "_" or ".". The error carries the name.
+	ErrInvalidName = errors.New("invalid connector name")
+
+	// ErrInvalidTopic is returned by Broadcaster.Broadcast, and fails startup for a subscriber, for a topic that is
+	// empty or holds a character other than a letter, a digit, "-", "_" or ".". The error carries the topic.
+	ErrInvalidTopic = errors.New("invalid topic")
+
+	// ErrReservedTopic is returned by Broadcaster.Broadcast, and fails startup for a subscriber, for a topic starting
+	// "broadcast.", which the module keeps for its own use, the heartbeat's among them. The error carries the topic.
+	ErrReservedTopic = errors.New("reserved topic")
+
+	// ErrUnreadableCodec fails startup when a codec in the broadcast codec chain writes a media type that no codec in
+	// the chain claims, since no replica could decode its messages. The error carries the codec and the media type.
+	ErrUnreadableCodec = errors.New("codec writes a media type no codec reads")
+
+	// ErrHeartbeatTimeout fails building a Receiver whose resolved heartbeat timeout isn't longer than its resolved
+	// heartbeat interval. The error carries both.
+	ErrHeartbeatTimeout = errors.New("heartbeat timeout not longer than heartbeat interval")
+
+	// ErrNotStarted is returned by Broadcaster.Broadcast while the connector's publish half isn't open: before the
+	// app has started, or once it has stopped.
+	ErrNotStarted = errors.New("broadcaster not started")
+
+	// ErrNotServing is returned by the Receiver's checks while its subscription isn't serving: the runner hasn't
+	// started serving it, or has stopped.
+	ErrNotServing = errors.New("receiver not serving")
+
+	// ErrNoHeartbeat is returned by the heartbeat check when no heartbeat has arrived through the connector within the
+	// heartbeat timeout. The error carries how long ago the last one arrived.
+	ErrNoHeartbeat = errors.New("no heartbeat received")
+
+	// ErrNoDecoder is a subscriber's failure when no codec in the broadcast codec chain decodes the message's media
+	// type into the subscriber's type. It's logged and counted, never returned to the sender. The error carries the
+	// media type and the type.
+	ErrNoDecoder = errors.New("no codec decodes the message")
+
+	// ErrInvalidJSON is a subscriber's failure when a message whose media type is application/json, or ends in +json,
+	// isn't exactly one JSON value, such as one followed by a second. It's logged and counted, never returned to the
+	// sender.
+	ErrInvalidJSON = errors.New("body is not a single json value")
+
+	// ErrSubscriberPanic is a subscriber's failure when decoding its copy of a message, or its handler, panicked. The
+	// panic is recovered, logged with its stack and counted like a returned error, never returned to the sender, and
+	// the topic's other subscribers still run. The error carries the panic value.
+	ErrSubscriberPanic = errors.New("subscriber panicked")
+
+	// ErrEncodeFailed is returned by Broadcaster.Broadcast when the codec chosen for the value fails to encode it. It's
+	// recorded as a failed send. The error carries the value's type and the codec's error.
+	ErrEncodeFailed = errors.New("value not encodable")
+)
+
+// panicError is the failure a subscriber's recovered panic becomes. It matches ErrSubscriberPanic, and keeps the
+// stack for the log record.
+type panicError struct {
+	value any
+	stack []byte
+}
+
+// Error returns ErrSubscriberPanic's message followed by the panic's value.
+func (e *panicError) Error() string {
+	return fmt.Sprintf("%s: %v", ErrSubscriberPanic, e.value)
+}
+
+// Unwrap returns ErrSubscriberPanic.
+func (*panicError) Unwrap() error {
+	return ErrSubscriberPanic
+}

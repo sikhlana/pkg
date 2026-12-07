@@ -2,6 +2,7 @@ package redisclient_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/redis/redisclient"
+	"go.saifmahmud.name/pkg/redis/redisfaults"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -222,6 +224,38 @@ func TestRedis(t *testing.T) {
 
 		require.ErrorContains(t, err, "session:42-secret", "the caller still gets the whole reply")
 		assertCodeNotMessage(t, rec.spans.Ended(), "secret", "ERR")
+	})
+
+	t.Run("wrong type classifies", func(t *testing.T) {
+		t.Parallel()
+
+		var got pools
+
+		app := fxtest.New(t,
+			redisclient.Module,
+			redisclient.ProvideClient("orders", srv.config),
+			fx.Populate(&got),
+		)
+		app.RequireStart()
+
+		require.NoError(t, got.Orders.HSet(t.Context(), "cart:42", "item", "book").Err())
+
+		reply := got.Orders.Get(t.Context(), "cart:42").Err()
+
+		app.RequireStop()
+
+		require.Error(t, reply)
+		require.Greater(t, len(reply.Error()), len("WRONGTYPE"), "the reply carries text beyond its code")
+
+		err := redisfaults.From(reply)
+
+		require.ErrorIs(t, err, redisfaults.ErrWrongType)
+		assert.NotContains(t, err.Error(), reply.Error())
+
+		fault, isFault := errors.AsType[*redisfaults.Error](err)
+
+		require.True(t, isFault)
+		assert.Equal(t, "WRONGTYPE", fault.FaultCode())
 	})
 
 	t.Run("named client", func(t *testing.T) {

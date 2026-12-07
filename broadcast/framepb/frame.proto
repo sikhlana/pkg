@@ -1,0 +1,24 @@
+// The frame every broadcast travels in, whatever the connector. The broadcast core frames and unframes messages itself,
+// so a connector carries a frame's bytes unchanged beside its topic. go generate in the framepb package compiles it
+// into frame.pb.go.
+syntax = "proto3";
+
+// The frame stays beside the package that uses it rather than in a directory named for its proto package.
+// buf:lint:ignore PACKAGE_DIRECTORY_MATCH
+package saifmahmud.pkg.broadcast.v1;
+
+option go_package = "go.saifmahmud.name/pkg/broadcast/framepb";
+
+// One broadcast message.
+message Frame {
+  // The topic the message was broadcast on.
+  string topic = 1;
+  // The sending process's random identifier, drawn once per process, so a sender recognises its own message.
+  string origin = 2;
+  // The media type the body was encoded as, parameters included. Empty for a frame without a body.
+  string content_type = 3;
+  // Context carried beside the body, such as the sender's trace context.
+  map<string, string> metadata = 4;
+  // The encoded message.
+  bytes body = 5;
+}

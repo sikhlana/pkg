@@ -171,6 +171,54 @@ broadcast's own tests use a fake connector inside its test files, since they can
 
 A `docs/broadcast.md`: why the contract is at-most-once and ordered per topic, why connectors carry opaque frames, why the heartbeat stays out of readiness, why httpbroadcast retries only what certainly wasn't delivered, and that ordering is per topic per replica only: concurrent broadcasts from different senders may reach different replicas in different orders.
 
+## Review-fix record
+
+### Decided during implementation
+
+Accepted by the reviewing session in round 1:
+
+- Five sentinels beyond those Decision 1-12 name, since the constitution wants an exported `Err*` for every failure: `ErrNotStarted` (a broadcast while the publish half isn't open), `ErrNotServing` (both checks while the receiver doesn't serve), `ErrNoHeartbeat`, and the subscriber decode failures `ErrNoDecoder` and `ErrInvalidJSON`.
+- Exports so the constructors work without fx: `NewBroadcaster`, `NewReceiver`, `BroadcasterParams`, `ReceiverParams`, `Subscriber`, `NewSubscriber`, `SubscriberOption` and `DefaultHeartbeatTimeoutIntervals`. The local connector stayed unexported until round 3 exported it as `Local`.
+- `frame.proto` stays at `broadcast/framepb/frame.proto`, as task 1.3 names, with buf's `PACKAGE_DIRECTORY_MATCH` ignored by a comment on its `package` line giving the reason.
+- `broadcast.dropped.messages` carries `broadcast.drop.reason` (`queue_full` or `undecodable_frame`).
+- Heartbeats record no spans and no sent counts, and none is sent under `local`, where the heartbeat check passes while the receiver serves.
+- Test-only dependencies: `config/configvalidator`, OpenTelemetry's SDK, and `codec/protobuf`.
+- A subscriber that ignores its context holds up the runner's stop, as any kernelrun runner ignoring its context does.
+- The origin is drawn by `NewBroadcaster` and handed to the Receiver it's given, before the app starts.
+- Only `ProvideConnector` takes `anns ...fx.Annotation` (decided in round 2). `ProvideSubscriber`'s variadic is already `...SubscriberOption`, so it can't take them too, and it registers into broadcast's own group the way `httphealth.ProvideCheck` takes options; `ProvideCodec` matches `httpnegotiation.ProvideCodec`.
+
+### Round 1
+
+1. A panicking subscriber crashed the process from its topic's worker goroutine, which kernelrun doesn't recover, and every replica gets the same message, so every replica would crash at once. `Receiver.call` now recovers a panic in decoding or the handler as that subscriber's failure, `ErrSubscriberPanic` carrying the panic value, logged and counted like a returned error; the topic's other subscribers still run.
+2. `Broadcaster.publish` read the publisher under the read lock and released it before `Publish`, so a stop could close the publisher under a publish in flight. It now holds the read lock across `Publish`: closing waits for publishes in flight, and later broadcasts fail with `ErrNotStarted`. A `-race` test overlapping broadcasts and the stop fails on the old code.
+3. Two ticked scenarios lacked tests. The `ErrNoDecoder` scenario now has one: a frame no codec decodes for one subscriber's type fails that subscriber, logged and counted, while a subscriber a codec decodes for still runs. "Not in readiness by default" can only be approximated in broadcast's own tests: the constitution keeps a module from importing a sibling just to integrate with it, so broadcast never imports httphealth and has no way to add a check to readiness; an app adds one only by wiring `Receiver.HeartbeatCheck` itself. The tests, named `TestNotInReadinessByDefault...`, assert that whole guarantee: no httphealth module is linked into broadcast, and a failing heartbeat fails only `HeartbeatCheck`, leaving `Receiver.Check` passing and the app broadcasting.
+4. The README's Standalone section built a Receiver for local copies, but a hand-built Receiver never serves, since only `ProvideRunner` runs it. A standalone process now builds a Broadcaster alone.
+5. `ProvideConnector` registers a caller's constructor into broadcast's machinery, so per the constitution it takes `anns ...fx.Annotation` after the constructor, applied after its own `fx.As` and result tag; one that repeats them fails startup with fx's error.
+
+### Round 2
+
+1. Heartbeat ages were measured by rebuilding a stored `UnixNano` with `time.Unix`, which has no monotonic reading, so a wall-clock step forward failed a healthy check and a step back hid an outage. The Receiver now keeps a monotonic clock, elapsed time since it was built from a `time.Now` base, and stores each heartbeat's reading of it; ages are differences of readings, so the wall clock never enters. The clock and the heartbeat ticker are unexported fields tests replace through `export_test.go`.
+2. A topic's worker could keep taking queued messages after its context ended, since `select` picks at random among ready cases, so subscribers ran on a cancelled context and stopping waited on them. The worker now drops a message taken once its context has ended. A test that stops a receiver with a full queue failed in 17 of 30 runs on the old loop.
+3. Every broadcast failure reported `error.type` `*errors.errorString`, `semconv.ErrorType`'s reading of a sentinel. Broadcast's own failures now report a short stable name, `not_started`, `no_decoder`, `invalid_json` or `subscriber_panic`, and anything else, a connector's or handler's own error, keeps `semconv.ErrorType`'s reading.
+4. Every queue-full drop, undecodable frame and subscriber failure logged at Warn, so a stuck subscriber on a busy topic flooded the log. Each now logs only the first of its episode: a topic's drops until it next queues a message, undecodable frames until a frame decodes, and each subscriber's failures until it next succeeds. The counters carry the volume, as the heartbeat's once-per-outage log already did.
+5. A hand-built Receiver could never serve, since only `ProvideRunner`'s hooks reached its unexported open, serve and close, so Decision 2's second bus built by hand couldn't receive. They're now `Receiver.Start`, `Receiver.Serve` and `Receiver.Stop`, which `ProvideRunner` calls; `NewBroadcaster` binds the Receiver's heartbeat to itself along with the origin, and `Serve` before `Start` fails with `ErrNotServing`. The README's Standalone section shows a hand-built Receiver receiving, and a test does it.
+6. The heartbeat tests ran on 10ms ticks and a 50ms timeout under `-race`, asserted exactly one warning per outage, and indexed the published frames unchecked. They now drive the heartbeat through the injected clock and ticker, assert at least one warning per outage, and require a published frame before reading one.
+7. Round 1's build-list test, asserting no httphealth module is linked into broadcast, checked the build rather than behaviour, and is deleted. The behavioural test, a failing heartbeat failing only `HeartbeatCheck`, and round 1's explanation (finding 3) are the guarantee.
+
+### Round 3
+
+Nits, with no further review round.
+
+1. A failing subscriber was logged by its index in the subscriber group, which dig orders differently per start and per replica. It's now named by the type it decodes into, captured in `NewSubscriber`, beside the topic.
+2. A recovered panic kept only its value. It now becomes an unexported `panicError`, as kernelrun's is, holding the value and `debug.Stack()` and unwrapping to `ErrSubscriberPanic`; the Warn record carries the stack.
+3. A Config built by hand skips configloader's validation, and a negative queue size or heartbeat interval panics when the receiver serves. The README's Standalone section now says to pass it through `configvalidator.Validate` first; the constructors still trust their input, per the constitution.
+4. `Serve` said queued messages were dropped when it stopped, but left them in the topic channels, so a later `Serve` on the same Receiver handed them out. It now drains each queue once the workers have stopped; a test serving again after stopping with messages queued failed every run without the drain.
+5. A broadcast's local copy skipped because the receiver wasn't serving went uncounted. It's now counted on `broadcast.dropped.messages` with reason `not_serving`, for a topic the process subscribes to.
+6. An encode failure returned before the producer span and the sent count. Encoding now runs inside the span, and its failure, a new `ErrEncodeFailed` carrying the value's type and the codec's error, counts as a failed send with `error.type` `encode_failed`.
+7. Stopping the Broadcaster waits for publishes in flight whatever its context says. `Publisher.Publish`'s godoc now requires it to return when its context ends, and the Broadcaster's close says it waits; the locking is unchanged.
+8. The Standalone receive example deferred `Stop` while `Serve` ran on, discarded `Serve`'s error and never stopped the lifecycle. It now cancels `Serve`, waits for its result, then stops the subscribe half and the lifecycle, joining their errors.
+9. The constitution keeps mode-dispatched implementations exported and directly constructible, so the local connector is now `broadcast.Local`, which `Module` registers, with README rows, and the Standalone examples use it.
+
 ## Open Questions
 
 - CI runs golangci-lint but no buf. The frame's `buf lint` runs locally in task 2.8; wiring `buf lint` and `buf breaking` into `.github/workflows/ci.yaml` is a workflow change for Saif to decide on separately, since it adds a linter the repo's CI doesn't run today.

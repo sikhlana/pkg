@@ -20,7 +20,7 @@ A send SHALL return only after RabbitMQ confirms it, and SHALL fail with an erro
 
 ### Requirement: The connector declares its topology unless told not to
 
-Opening a queue's receiving SHALL declare the queue as durable and replicated, and its dead-letter queue `<queue>.dlq`, which also takes messages the broker's own delivery limit gives up on, without losing them on the way. With `skip_declare` set, it SHALL declare neither. Retry queues SHALL be declared as they're first needed in both cases. Sending SHALL declare nothing. Queue names that would collide with a generated name SHALL be refused.
+Opening a queue's receiving SHALL declare the queue as durable and replicated, and its dead-letter queue `<queue>.dlq`, which also takes messages the broker's own delivery limit gives up on, without losing them on the way. With `skip_declare` set, it SHALL declare neither. Retry queues SHALL be declared as they're first needed in both cases. Sending SHALL declare nothing.
 
 #### Scenario: A first start
 - **WHEN** a process with a handler on `orders` starts against a broker with no `orders` queue
@@ -29,10 +29,6 @@ Opening a queue's receiving SHALL declare the queue as durable and replicated, a
 #### Scenario: Operator-provisioned topology
 - **WHEN** `skip_declare` is set
 - **THEN** opening declares neither the queue nor its dead-letter queue
-
-#### Scenario: A colliding name
-- **WHEN** a handler is registered on `orders.dlq`
-- **THEN** opening its receiving fails with the invalid-queue error
 
 ### Requirement: Retries wait on the broker
 

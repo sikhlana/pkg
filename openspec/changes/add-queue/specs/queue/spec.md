@@ -40,7 +40,7 @@ A message SHALL be handled at least once and MAY be handled more than once, afte
 
 ### Requirement: One handler per queue
 
-A process SHALL allow at most one handler per queue, and SHALL fail startup when a second is registered for a queue already taken. A queue name SHALL be non-empty and limited to letters, digits, `-`, `_` and `.`; any other SHALL fail startup or the send.
+A process SHALL allow at most one handler per queue, and SHALL fail startup when a second is registered for a queue already taken. A queue name SHALL be non-empty and limited to lowercase letters, digits, `-` and `_`, the names a per-queue config entry can reach; any other SHALL fail startup or the send.
 
 #### Scenario: Two handlers on one queue
 - **WHEN** two modules each register a handler on `orders`
@@ -49,6 +49,10 @@ A process SHALL allow at most one handler per queue, and SHALL fail startup when
 #### Scenario: An invalid queue name
 - **WHEN** a process sends to `orders/eu`
 - **THEN** the send fails with the invalid-queue error
+
+#### Scenario: An uppercase queue name
+- **WHEN** a module registers a handler on `OrderEvents`
+- **THEN** startup fails with the invalid-queue error
 
 ### Requirement: An attempt's result decides how the message is settled
 
@@ -144,7 +148,7 @@ Opening a queue's receiving SHALL fail startup when the selected connector repor
 
 ### Requirement: The broker's lock is renewed while a handler runs
 
-For a connector whose broker locks a delivered message for a while, the worker SHALL renew the lock before it lapses for as long as the attempt runs, and stop when it settles. When the lock is lost to another consumer, the worker SHALL cancel the attempt with the lost lease as its cause, log it once and count it, and leave the message unsettled.
+For a connector whose broker locks a delivered message, the worker SHALL renew the lock before it lapses while the attempt runs, and for a short grace after its timeout or the stop cut-off, then stop. When the lock is lost, or lapses under a handler still running, the worker SHALL cancel the attempt with the lost lease as its cause, log and count it once, and leave the message unsettled.
 
 #### Scenario: A long handler
 - **WHEN** a connector's lock lasts 60s and a handler runs for 5 minutes
@@ -153,6 +157,10 @@ For a connector whose broker locks a delivered message for a while, the worker S
 #### Scenario: A lost lock
 - **WHEN** a renewal reports the message is now another consumer's
 - **THEN** the attempt's context is cancelled with the lost lease as the cause, and no settlement is attempted
+
+#### Scenario: A handler stuck past its timeout
+- **WHEN** a handler keeps running long after its timeout, ignoring its context
+- **THEN** renewal stops shortly after the timeout, the lock lapses, and the message is left unsettled for the broker to redeliver
 
 ### Requirement: Concurrency and policy are set per queue
 
@@ -187,7 +195,7 @@ When the worker stops, it SHALL stop taking messages, let attempts in flight fin
 A process that doesn't run the worker SHALL still send, but SHALL open no queue's receiving and call no handler.
 
 #### Scenario: A send-only command
-- **WHEN** an app lists the module and registers handlers, but not the runner
+- **WHEN** an app on a broker connector, such as amqp, lists the module and registers handlers, but not the runner
 - **THEN** it can send, and no receiving is opened
 
 ### Requirement: Connectors are selected by name
@@ -220,7 +228,7 @@ A handler SHALL receive its typed value from a body encoded as protobuf binary, 
 
 ### Requirement: A built-in local mode delivers within the process
 
-The `local` mode SHALL queue a message in memory for the process's own handler of that queue, applying the same policy, and SHALL fail a send to a queue the process doesn't handle with the no-route error. Its messages SHALL NOT survive a restart.
+The `local` mode SHALL queue a message in memory for the process's own handler of that queue, applying the same policy, and SHALL fail with the no-route error a send to a queue the process's worker isn't receiving, so a process sends to its own queues only while its worker receives them. Its messages SHALL NOT survive a restart.
 
 #### Scenario: A single process
 - **WHEN** a process in `local` mode with a running worker and a handler on `orders` sends to `orders`

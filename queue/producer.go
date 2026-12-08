@@ -1,0 +1,226 @@
+package queue
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/codec"
+)
+
+// Sender sends values to named queues. *Producer implements it; consumers inject Sender so a test can swap in a spy.
+type Sender interface {
+	// Send sends v to the queue name, as Producer.Send does.
+	Send(ctx context.Context, name string, v any, opts ...SendOption) error
+}
+
+// SendOption sets an optional property of a sent message.
+type SendOption func(*sendOptions)
+
+// sendOptions are a send's optional properties.
+type sendOptions struct {
+	id string
+}
+
+// ProducerParams is NewProducer's input.
+type ProducerParams struct {
+	fx.In
+
+	// Lifecycle opens the connector's send half when the app starts and closes it when the app stops.
+	Lifecycle fx.Lifecycle
+
+	// Config names the connector's mode, which labels the producer's spans and metrics.
+	Config Config
+
+	// Connector is the connector Config.Mode selects. Module selects it from the registered connectors.
+	Connector Connector `name:"queue:connector::selected"`
+
+	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that encodes messages.
+	Codecs []codec.Codec `group:"queue:codec"`
+
+	// TracerProvider, MeterProvider and Propagator record a producer span per send, carrying its context in the
+	// message's metadata, and count messages sent, when any is set. Each one absent is a no-op, never OpenTelemetry's
+	// global.
+	TracerProvider trace.TracerProvider          `optional:"true"`
+	MeterProvider  metric.MeterProvider          `optional:"true"`
+	Propagator     propagation.TextMapPropagator `optional:"true"`
+}
+
+// Producer sends values to named queues through the selected connector. It's safe for concurrent use.
+type Producer struct {
+	connector Connector
+	chain     codec.Chain
+	instr     *instruments
+
+	mu     sync.Mutex
+	sender SendCloser
+
+	// sends is the parent of every send's context while the send half is open, and cancelSends cuts the sends in
+	// flight off when close gives up waiting for them. inflight counts them.
+	sends       context.Context
+	cancelSends context.CancelFunc
+	inflight    sync.WaitGroup
+}
+
+// WithID sets the message's ID, which every attempt at it sees, in place of a fresh UUIDv7. A deterministic ID lets a
+// broker with duplicate detection drop a re-send, and a handler key its idempotency on the producer's own identity
+// for the work. Empty leaves the ID generated.
+func WithID(id string) SendOption {
+	return func(o *sendOptions) {
+		o.id = id
+	}
+}
+
+// NewProducer returns a Producer that opens p.Connector's send half when the app starts and closes it when the app
+// stops. It fails when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
+func NewProducer(p ProducerParams) (*Producer, error) {
+	chain, err := newChain(p.Codecs)
+	if err != nil {
+		return nil, err
+	}
+
+	instr, err := newInstruments(p.Config.Mode, p.TracerProvider, p.MeterProvider, p.Propagator)
+	if err != nil {
+		return nil, err
+	}
+
+	pr := &Producer{connector: p.Connector, chain: chain, instr: instr}
+
+	p.Lifecycle.Append(fx.Hook{OnStart: pr.open, OnStop: pr.close})
+
+	return pr, nil
+}
+
+// Send encodes v through the first codec in the chain that can encode it, a proto message as binary protobuf and any
+// other value as JSON, and sends it to the queue name, returning once the connector reports the broker has it. The
+// message carries a fresh UUIDv7 as its ID unless WithID sets one. Every send is traced and counted, a failed one
+// with its error's type. It fails with ErrInvalidQueue for an invalid name,
+// ErrEncodeFailed when the codec can't encode v, ErrNotStarted while the send half isn't open, and the connector's
+// error, which wraps ErrNoRoute when the broker has no such queue. A nil option is skipped.
+func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOption) error {
+	var o sendOptions
+
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+
+	m := Message{ID: o.id, Metadata: map[string]string{}}
+
+	// An invalid name, perhaps built from input, is traced and counted under a fixed destination, so it can't inflate
+	// the span names and the metric's cardinality.
+	if err := checkQueue(name); err != nil {
+		return p.instr.send(ctx, invalidDestination, m.Metadata, func(context.Context) error { return err })
+	}
+
+	return p.instr.send(ctx, name, m.Metadata, func(ctx context.Context) error {
+		if m.ID == "" {
+			id, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generating message id: %w", err)
+			}
+
+			m.ID = id.String()
+		}
+
+		trace.SpanFromContext(ctx).SetAttributes(semconv.MessagingMessageID(m.ID))
+
+		ct, body, err := encode(p.chain, v)
+		if err != nil {
+			return err
+		}
+
+		m.ContentType, m.Body = ct, body
+
+		return p.send(ctx, name, m)
+	})
+}
+
+// send hands m to the send half, on a context close cancels once it gives up waiting for sends in flight.
+func (p *Producer) send(ctx context.Context, name string, m Message) error {
+	p.mu.Lock()
+
+	s, sends := p.sender, p.sends
+
+	if s == nil {
+		p.mu.Unlock()
+
+		return ErrNotStarted
+	}
+
+	p.inflight.Add(1)
+	p.mu.Unlock()
+
+	defer p.inflight.Done()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	stop := context.AfterFunc(sends, cancel)
+	defer stop()
+
+	if err := s.Send(ctx, name, m); err != nil {
+		return fmt.Errorf("sending: %w", err)
+	}
+
+	return nil
+}
+
+// open opens the connector's send half.
+func (p *Producer) open(ctx context.Context) error {
+	s, err := p.connector.OpenSender(ctx)
+	if err != nil {
+		return fmt.Errorf("opening sender: %w", err)
+	}
+
+	sends, cancelSends := context.WithCancel(context.Background())
+
+	p.mu.Lock()
+	p.sender, p.sends, p.cancelSends = s, sends, cancelSends
+	p.mu.Unlock()
+
+	return nil
+}
+
+// close closes the connector's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
+// the sends in flight until ctx ends, then cancels their contexts, so a send blocked on the broker can't hold the app's
+// stop past its deadline, and closes the send half on what's left of ctx.
+func (p *Producer) close(ctx context.Context) error {
+	p.mu.Lock()
+	s, cancelSends := p.sender, p.cancelSends
+	p.sender, p.sends, p.cancelSends = nil, nil, nil
+	p.mu.Unlock()
+
+	if s == nil {
+		return nil
+	}
+
+	defer cancelSends()
+
+	done := make(chan struct{})
+
+	go func() {
+		p.inflight.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		cancelSends()
+	}
+
+	if err := s.Close(ctx); err != nil {
+		return fmt.Errorf("closing sender: %w", err)
+	}
+
+	return nil
+}

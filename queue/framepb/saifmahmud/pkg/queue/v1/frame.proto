@@ -1,0 +1,20 @@
+// The frame a queue message travels in on a broker with no properties of its own, or too few for its metadata.
+// Connectors that need it call queue.MarshalFrame and queue.UnmarshalFrame. go generate in the framepb package compiles
+// it into frame.pb.go.
+syntax = "proto3";
+
+package saifmahmud.pkg.queue.v1;
+
+option go_package = "go.saifmahmud.name/pkg/queue/framepb";
+
+// One queue message.
+message Frame {
+  // The message's ID, the same on every attempt.
+  string id = 1;
+  // The media type the body was encoded as, parameters included.
+  string content_type = 2;
+  // Context carried beside the body, such as the sender's trace context.
+  map<string, string> metadata = 3;
+  // The encoded message.
+  bytes body = 4;
+}

@@ -1,0 +1,104 @@
+package queue
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	// ErrUnknownMode fails startup when Config.Mode names no registered connector, or is empty. The error carries the
+	// mode and the registered names.
+	ErrUnknownMode = errors.New("unknown queue mode")
+
+	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
+	// name.
+	ErrDuplicateConnector = errors.New("duplicate connector name")
+
+	// ErrInvalidName fails startup for a ProvideConnector given an empty name, or one with a character other than a
+	// letter, a digit, "-", "_" or ".". The error carries the name.
+	ErrInvalidName = errors.New("invalid connector name")
+
+	// ErrInvalidQueue is returned by Producer.Send, and fails startup for a handler, for a queue name that is empty or
+	// holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry in Config.Queues can
+	// reach. A connector returns it from OpenReceiver for a name its broker can't take. The error carries the name.
+	ErrInvalidQueue = errors.New("invalid queue name")
+
+	// ErrDuplicateHandler fails startup when two handlers are registered on one queue, since they would compete for
+	// its messages rather than each getting every one. The error carries the queue.
+	ErrDuplicateHandler = errors.New("duplicate handler")
+
+	// ErrUnknownQueue fails starting the worker's runner when Config.Queues has an entry for a queue no handler is
+	// registered on, which is usually a typo. The error carries the names.
+	ErrUnknownQueue = errors.New("policy for a queue with no handler")
+
+	// ErrNoRoute is what a connector's send fails with, wrapped, when its broker has no destination for the queue, so
+	// the message would be discarded. The local connector returns it for a queue no receiver has opened.
+	ErrNoRoute = errors.New("no route to queue")
+
+	// ErrPolicyUnsupported is what a connector's OpenReceiver fails with, wrapped, when its broker can't carry out the
+	// queue's policy: hold a message for its handler timeout, or reach its max attempts before the broker dead-letters
+	// it natively. Starting the runner then fails, naming the queue.
+	ErrPolicyUnsupported = errors.New("queue policy unsupported by the broker")
+
+	// ErrLeaseLost is what a connector's settlement or renewal fails with, wrapped, when the delivery is no longer
+	// this consumer's, so the broker has handed it back or to another. The worker cancels the attempt with it as the
+	// context's cause and settles nothing.
+	ErrLeaseLost = errors.New("delivery lease lost")
+
+	// ErrHandlerTimeout is an attempt's context's cause when it outlasts its handler timeout. The message is retried.
+	ErrHandlerTimeout = errors.New("handler timed out")
+
+	// ErrHandlerPanic is an attempt's failure when decoding the message or its handler panicked. The panic is
+	// recovered, logged with its stack, and the message retried. The error carries the panic value.
+	ErrHandlerPanic = errors.New("handler panicked")
+
+	// ErrDrop is what a handler returns, wrapped or not, to discard a message: it's acknowledged, logged and counted
+	// as dropped.
+	ErrDrop = errors.New("message dropped")
+
+	// ErrDeadLetter is what a handler returns, wrapped or not, to dead-letter a message on this attempt.
+	ErrDeadLetter = errors.New("message dead-lettered")
+
+	// ErrNoDecoder is an attempt's failure when no codec in the queue codec chain decodes the message's media type
+	// into the handler's type. The handler isn't called and the message is dead-lettered. The error carries the media
+	// type and the type.
+	ErrNoDecoder = errors.New("no codec decodes the message")
+
+	// ErrInvalidJSON is an attempt's failure when a message whose media type is application/json, or ends in +json,
+	// isn't exactly one JSON value, such as one followed by a second. The handler isn't called and the message is
+	// dead-lettered.
+	ErrInvalidJSON = errors.New("body is not a single json value")
+
+	// ErrUnreadableCodec fails startup when a codec in the queue codec chain writes a media type that no codec in the
+	// chain claims, since no consumer could decode its messages. The error carries the codec and the media type.
+	ErrUnreadableCodec = errors.New("codec writes a media type no codec reads")
+
+	// ErrEncodeFailed is returned by Producer.Send when the codec chosen for the value fails to encode it. The error
+	// carries the value's type and the codec's error.
+	ErrEncodeFailed = errors.New("value not encodable")
+
+	// ErrNotStarted is returned by Producer.Send while the connector's send half isn't open, before the app has
+	// started or once it has stopped.
+	ErrNotStarted = errors.New("producer not started")
+
+	// ErrNotServing is returned by the Worker's check while it isn't receiving every queue with a handler, before the
+	// runner serves or once it has stopped, and by Worker.Serve before Worker.Start has opened every queue.
+	ErrNotServing = errors.New("worker not serving")
+)
+
+// panicError is the failure a recovered panic becomes. It matches ErrHandlerPanic, and keeps the stack for the log
+// record.
+type panicError struct {
+	value any
+	stack []byte
+}
+
+// Error returns ErrHandlerPanic's message followed by the panic's value.
+func (e *panicError) Error() string {
+	return fmt.Sprintf("%s: %v", ErrHandlerPanic, e.value)
+}
+
+// Unwrap returns ErrHandlerPanic.
+func (*panicError) Unwrap() error {
+	return ErrHandlerPanic
+}

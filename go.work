@@ -30,6 +30,7 @@ use (
 	./postgres/postgresfaults
 	./proto/protoenum
 	./proto/protoschema
+	./queue
 	./redis/redisbroadcast
 	./redis/redisclient
 	./redis/redisfaults

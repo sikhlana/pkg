@@ -1,38 +1,46 @@
-# Spec Delta
+# amqpqueue Specification
 
 ## Purpose
 
-Carries queue messages over RabbitMQ, keeping retry delays and dead letters on the broker, so a service's queue survives restarts and its failures stay inspectable.
+Carries queue messages over RabbitMQ, on queues the operator provisions, keeping retry delays and dead letters on the broker, so a service's queue survives restarts and its failures stay inspectable.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: A send is confirmed by the broker
 
-A send SHALL return only after RabbitMQ confirms it, and SHALL fail with an error matching the queue module's no-route error when no queue takes it. A sent message SHALL be persistent and carry its ID, content type and metadata as RabbitMQ properties and headers, readable by any consumer.
+A send SHALL return only after RabbitMQ confirms it. A sent message SHALL be persistent and carry its ID, content type and metadata as RabbitMQ properties and headers, readable by any consumer. A send to a queue that doesn't exist SHALL NOT be detected: the broker confirms and drops it, and the connector's documentation SHALL say so.
 
 #### Scenario: A confirmed send
 - **WHEN** a process sends to `orders`, which exists
 - **THEN** the send returns after the broker's confirm, and the message on `orders` carries the ID, content type and metadata
 
+### Requirement: The connector declares nothing
+
+Neither half SHALL declare a queue: the operator provisions each queue, its dead-letter queue `<queue>.dlq` and one retry queue per retry tier, with the arguments the connector's documentation lists. Opening a queue's receiving SHALL fail startup, naming the queue, when the queue doesn't exist.
+
+#### Scenario: A provisioned queue
+- **WHEN** a process with a handler on `orders` starts against a broker where `orders`, `orders.dlq` and every `orders.retry.<seconds>` exist
+- **THEN** startup succeeds and the broker's queues and their arguments are unchanged
+
 #### Scenario: A missing queue
-- **WHEN** a process sends to `invoices`, which doesn't exist
-- **THEN** the send fails with the no-route error
-
-### Requirement: The connector declares its topology unless told not to
-
-Opening a queue's receiving SHALL declare the queue as durable and replicated, and its dead-letter queue `<queue>.dlq`, which also takes messages the broker's own delivery limit gives up on, without losing them on the way. With `skip_declare` set, it SHALL declare neither. Retry queues SHALL be declared as they're first needed in both cases. Sending SHALL declare nothing.
-
-#### Scenario: A first start
 - **WHEN** a process with a handler on `orders` starts against a broker with no `orders` queue
-- **THEN** `orders` and `orders.dlq` exist after startup
+- **THEN** startup fails naming `orders`, and no queue is created
 
-#### Scenario: Operator-provisioned topology
-- **WHEN** `skip_declare` is set
-- **THEN** opening declares neither the queue nor its dead-letter queue
+### Requirement: Retry delays come from the configured tiers
+
+The connector SHALL take its retry tiers, a list of delays, from its config, defaulting to the powers of two from 1s to 512s. A retry delay, whether the policy's backoff or one a handler asks for, beyond the longest tier SHALL use the longest tier, logged once per queue.
+
+#### Scenario: The default tiers
+- **WHEN** `retry_tiers` is unset and a message is retried after the default 5m `retry_max_delay`
+- **THEN** it waits on the 512s tier
+
+#### Scenario: A backoff beyond the tiers
+- **WHEN** the tiers are 1s and 2s and the policy's backoff for a retry is 4s
+- **THEN** the message waits on the 2s tier, and the queue logs the capped delay once
 
 ### Requirement: Retries wait on the broker
 
-A retry SHALL keep the message on RabbitMQ until its delay has passed, rounded up to the next power of two in seconds, then return it to its queue with its attempt count, without holding a consumer, blocking messages with shorter delays, or losing the message on the way back.
+A retry SHALL keep the message on RabbitMQ until its delay has passed, rounded up to the shortest tier at or above it, then return it to its queue with its attempt count, without holding a consumer, blocking messages with shorter delays, or losing the message on the way back.
 
 #### Scenario: A delayed retry
 - **WHEN** a handler's attempt fails and the policy's delay is 3s
@@ -41,6 +49,10 @@ A retry SHALL keep the message on RabbitMQ until its delay has passed, rounded u
 #### Scenario: Different delays
 - **WHEN** one message is retried after 60s and then another after 1s
 - **THEN** the second returns after about 1s, without waiting for the first
+
+#### Scenario: A requested delay beyond the tiers
+- **WHEN** the tiers are 1s and 2s and a handler asks for a retry after 10s
+- **THEN** the message returns after at least 2s, and the queue logs the capped delay once
 
 ### Requirement: Dead letters land in the queue's DLQ
 

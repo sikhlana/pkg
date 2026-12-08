@@ -18,12 +18,12 @@ A message sent to a named queue SHALL be handed, decoded into the handler's type
 - **WHEN** the connector fails to hand a message to its broker
 - **THEN** the send returns an error and the message isn't handled
 
-### Requirement: A send to a queue the broker doesn't know fails
+### Requirement: A send to a queue the broker doesn't know fails where the connector can tell
 
-A send to a queue the broker has no destination for SHALL fail with an error matching the module's no-route error, whatever the connector, rather than being silently discarded.
+A send to a queue the broker has no destination for SHALL fail with an error matching the module's no-route error when the selected connector can tell, as the local connector can, rather than being silently discarded. A connector that can't tell SHALL say so in its documentation.
 
-#### Scenario: An unknown queue
-- **WHEN** a process sends to `invoices`, and the broker has no `invoices` queue
+#### Scenario: An unknown queue in local mode
+- **WHEN** a process in `local` mode sends to `invoices`, and its worker isn't receiving `invoices`
 - **THEN** the send fails with the no-route error
 
 ### Requirement: Delivery is at least once, in no guaranteed order

@@ -66,7 +66,7 @@ Forgetting `validate:"-"` on a connector section makes configloader check it wha
 | Producer | Sends values to named queues through the selected connector. Safe for concurrent use. |
 | NewProducer | Returns a Producer that opens the connector's send half when the app starts and closes it when the app stops. Fails when the codec chain can't be built. |
 | ProducerParams | NewProducer's input: Lifecycle, Config, the selected Connector, the Codecs group, and optional TracerProvider, MeterProvider and Propagator. |
-| Producer.Send | Encodes a value, a proto message as binary protobuf and anything else as JSON, and sends it, returning once the broker has it. Fails with ErrInvalidQueue, ErrEncodeFailed, ErrNotStarted or the connector's error, which wraps ErrNoRoute for a queue the broker doesn't have. |
+| Producer.Send | Encodes a value, a proto message as binary protobuf and anything else as JSON, and sends it, returning once the broker has it. Fails with ErrInvalidQueue, ErrEncodeFailed, ErrNotStarted or the connector's error, which wraps ErrNoRoute for a queue the broker doesn't have, where the connector can tell. |
 | Worker | Pulls each queue's messages and runs its handler on them, settling each attempt by the queue's policy. Building it opens nothing. |
 | NewWorker | Returns a Worker for its handlers, each queue's policy resolved from Config. Fails with ErrInvalidQueue, ErrDuplicateHandler, or when the codec chain can't be built. |
 | WorkerParams | NewWorker's input: Config, the selected Connector, the Handlers and Codecs groups, and optional Logger, TracerProvider, MeterProvider and Propagator. |
@@ -98,7 +98,7 @@ Forgetting `validate:"-"` on a connector section makes configloader check it wha
 | ReceiveOptions.MaxAttempts | How many attempts the worker gives a message, which the broker mustn't cut short by dead-lettering it natively. |
 | Message | A message as it travels: ID, ContentType, Metadata and Body. |
 | SendCloser | A connector's open send half. |
-| SendCloser.Send | Hands a message to the broker for a queue, returning once the broker has it. Fails, wrapping ErrNoRoute, for a queue the broker has nowhere for. |
+| SendCloser.Send | Hands a message to the broker for a queue, returning once the broker has it. Fails, wrapping ErrNoRoute, for a queue the broker has nowhere for, when the connector can tell. |
 | SendCloser.Close | Releases what OpenSender acquired. |
 | Receiver | A connector's open receiving half for one queue. |
 | Receiver.Receive | Returns the queue's next delivery, waiting until its context ends. Called from Concurrency goroutines at once. |
@@ -131,7 +131,7 @@ Forgetting `validate:"-"` on a connector section makes configloader check it wha
 | ErrInvalidQueue | A queue name that is empty or holds a character other than a lowercase letter, a digit, - or _, from a send or a handler, or one a connector refuses at open. Carries the name. |
 | ErrDuplicateHandler | Two handlers registered on one queue. Carries the queue. |
 | ErrUnknownQueue | A queues entry for a queue with no handler, when the runner starts. Carries the names. |
-| ErrNoRoute | What a connector's send wraps when its broker has no destination for the queue. |
+| ErrNoRoute | What a connector's send wraps when its broker has no destination for the queue and the connector can tell, as the local connector can. |
 | ErrPolicyUnsupported | What a connector's OpenReceiver wraps when its broker can't hold a message for the handler timeout, or would dead-letter it natively before max_attempts. |
 | ErrLeaseLost | What a connector's settlement or renewal wraps once the delivery isn't this consumer's. An attempt cancelled by it settles nothing. |
 | ErrHandlerTimeout | An attempt's context's cause when it outlasts its handler timeout. The message is retried. |
@@ -235,7 +235,7 @@ func (c *Checkout) Place(ctx context.Context, o Order) error {
 }
 ```
 
-Queue names are lowercase letters, digits, - and _ (orders-created, orders_v2): configloader lowercases map keys and reads a dot as nesting, so only such names can have an entry under queues. A nil error means the broker has the message. A send to a queue the broker doesn't have fails with an error matching ErrNoRoute, rather than vanishing.
+A connector may keep trying while its broker is unreachable, as amqpqueue does, so Send can wait for the broker until its context ends: give it a context with a deadline. Queue names are lowercase letters, digits, - and _ (orders-created, orders_v2): configloader lowercases map keys and reads a dot as nesting, so only such names can have an entry under queues. A nil error means the broker has the message. A send to a queue the broker doesn't have fails with an error matching ErrNoRoute where the connector can tell, as local mode does; amqpqueue can't, and the broker drops such a message, so its README asks for every queue to be provisioned first.
 
 #### Handling
 
@@ -331,4 +331,20 @@ Every registered connector is built, so its constructor only keeps its inputs; O
 - Map Message onto the broker's own properties where it has them, so a dead letter reads in the broker's console. A broker with none, or too few, carries MarshalFrame's bytes.
 - Retry delivers the message again no sooner than its delay, counting an attempt; a connector that republishes to retry carries the count itself. Release hands it back at once without counting. DeadLetter moves it aside with the reason.
 - A delivery whose broker locks it implements Lease: the worker renews it at two-thirds of the time left, giving each Renew until the lock lapses, and cancels the attempt when Renew fails with ErrLeaseLost or the lock lapses first. Renew should honour its context, which ends when the attempt settles or Stop gives up. Settling a delivery that's no longer this consumer's fails with an error wrapping ErrLeaseLost.
-- Send fails with an error wrapping ErrNoRoute when the broker has nowhere for the queue.
+- Send fails with an error wrapping ErrNoRoute when the broker has nowhere for the queue and the connector can tell; a connector that can't says so in its README.
+
+## Test Helpers
+
+[testing/queuetest](../testing/queuetest/README.md) holds two doubles. Spy is a Sender that records what the code under test sends and fails sends on demand; swap it in with an fx.Decorate that takes no Sender, so the real Producer and its connector are never built. Hub is an in-memory broker whose connector, registered with ProvideConnector and selected by mode, links several apps in one test as services through this module's real core and policy, with the dead letters a test can read. The receiving app starts before the first send, as in local mode.
+
+```go
+spy := &queuetest.Spy{}
+
+fx.Decorate(func() queue.Sender { return spy })
+```
+
+```go
+hub := &queuetest.Hub{}
+
+queue.ProvideConnector("memory", hub.Connector) // with queue.Config{Mode: "memory"}
+```

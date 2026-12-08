@@ -76,9 +76,9 @@ type Message struct {
 // SendCloser is a connector's open send half.
 type SendCloser interface {
 	// Send hands m to the broker for the queue name, returning once the broker has it. It fails, wrapping ErrNoRoute,
-	// when the broker has no destination for the queue. It must return when ctx ends: stopping the Producer waits for
-	// sends in flight until its stop context ends, then cancels their contexts and calls Close, which may then run
-	// beside a Send still returning.
+	// when the broker has no destination for the queue and the connector can tell. It must return when ctx ends:
+	// stopping the Producer waits for sends in flight until its stop context ends, then cancels their contexts and
+	// calls Close, which may then run beside a Send still returning.
 	Send(ctx context.Context, name string, m Message) error
 
 	// Close releases what OpenSender acquired.

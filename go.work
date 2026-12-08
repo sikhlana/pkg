@@ -3,6 +3,7 @@ go 1.27
 use (
 	./amqp/amqpclient
 	./amqp/amqpfaults
+	./amqp/amqpqueue
 	./broadcast
 	./cli
 	./codec
@@ -37,6 +38,7 @@ use (
 	./telemetry
 	./testing/broadcasttest
 	./testing/httproutertest
+	./testing/queuetest
 	./tls/tlsconfig
 	./url/urlmask
 )

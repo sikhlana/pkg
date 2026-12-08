@@ -17,7 +17,7 @@ Services need to hand work to each other durably: one service sends a message, a
   - protobuf binary, protojson and JSON codecs always present, so a handler receives a typed value whatever its producer sent;
   - a built-in `local` connector: an in-memory queue delivering to the process's own handlers with the full policy;
   - spans and metrics following OpenTelemetry's messaging conventions, by injection.
-- New module `amqp/amqpqueue`: a connector over RabbitMQ on amqpclient's connection: confirmed, mandatory sends to the default exchange; quorum queues, retry queues and dead-letter queues it declares itself by default; a per-consumer acknowledgement timeout from the handler's timeout.
+- New module `amqp/amqpqueue`: a connector over RabbitMQ on amqpclient's connection: confirmed, persistent sends to the default exchange; retries through operator-configured delay tiers, each a retry queue; quorum queues, retry queues and dead-letter queues the operator provisions, the connector declaring none; a per-consumer acknowledgement timeout from the handler's timeout.
 - New module `testing/queuetest`: a spy Sender, and an in-memory hub connecting several apps in one test.
 
 ## Capabilities

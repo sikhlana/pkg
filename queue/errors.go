@@ -32,7 +32,8 @@ var (
 	ErrUnknownQueue = errors.New("policy for a queue with no handler")
 
 	// ErrNoRoute is what a connector's send fails with, wrapped, when its broker has no destination for the queue, so
-	// the message would be discarded. The local connector returns it for a queue no receiver has opened.
+	// the message would be discarded, and the connector can tell; one that can't says so. The local connector returns
+	// it for a queue no receiver has open.
 	ErrNoRoute = errors.New("no route to queue")
 
 	// ErrPolicyUnsupported is what a connector's OpenReceiver fails with, wrapped, when its broker can't carry out the

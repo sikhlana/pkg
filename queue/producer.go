@@ -100,10 +100,10 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 
 // Send encodes v through the first codec in the chain that can encode it, a proto message as binary protobuf and any
 // other value as JSON, and sends it to the queue name, returning once the connector reports the broker has it. The
-// message carries a fresh UUIDv7 as its ID unless WithID sets one. Every send is traced and counted, a failed one
-// with its error's type. It fails with ErrInvalidQueue for an invalid name,
-// ErrEncodeFailed when the codec can't encode v, ErrNotStarted while the send half isn't open, and the connector's
-// error, which wraps ErrNoRoute when the broker has no such queue. A nil option is skipped.
+// message carries a fresh UUIDv7 as its ID unless WithID sets one. Every send is traced and counted, a failed one with
+// its error's type. It fails with ErrInvalidQueue for an invalid name, ErrEncodeFailed when the codec can't encode v,
+// ErrNotStarted while the send half isn't open, and the connector's error, which wraps ErrNoRoute when the broker has
+// no such queue and the connector can tell. A nil option is skipped.
 func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOption) error {
 	var o sendOptions
 

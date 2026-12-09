@@ -50,7 +50,7 @@ type App struct {
 // would otherwise report as the operator's.
 func New(o Options) App {
 	if _, err := o.Format.MarshalText(); err != nil {
-		panic(fmt.Errorf("kernel: Options.Format: %w", err))
+		panic(fmt.Errorf("kernel: New: Options.Format: %w", err))
 	}
 
 	return App{o: o}
@@ -153,23 +153,13 @@ func (a App) Run(cmd *cobra.Command, opts ...fx.Option) error {
 		return nil
 	}
 
-	// kernelrun leaves the failures of its runner checks to its caller, and fx never sees them.
-	if checkFailed(err) {
-		if logger == nil {
-			return err
-		}
-
+	// kernelrun leaves the failures of its runner checks to its caller, and fx never sees them. The logger is in place:
+	// the checks run after the app, and with it the logger, is built.
+	if errors.Is(err, kernelrun.ErrCheck) {
 		logger.LogAttrs(cmd.Context(), slog.LevelError, "checking runners failed", slog.Any("error", err))
 	}
 
 	cmd.SilenceErrors = true
 
 	return err
-}
-
-// checkFailed reports whether err is the failure of one of kernelrun's runner checks.
-func checkFailed(err error) bool {
-	return errors.Is(err, kernelrun.ErrNoRunners) ||
-		errors.Is(err, kernelrun.ErrDuplicateRunner) ||
-		errors.Is(err, kernelrun.ErrInvalidRunner)
 }

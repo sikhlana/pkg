@@ -39,8 +39,29 @@ func TestExplicitFileUnsupportedExtension(t *testing.T) {
 	path := writeFile(t, t.TempDir(), "config.xyz", "http.port = 9090\n")
 
 	_, err := configloader.Load(configloader.Options[testConfig]{Name: name, Filename: path})
-	require.Error(t, err)
-	assert.ErrorContains(t, err, path)
+	require.ErrorIs(t, err, configloader.ErrUnsupportedFormat)
+	require.ErrorContains(t, err, path)
+	assert.ErrorContains(t, err, "unsupported config format: extension .xyz")
+}
+
+func TestExplicitFileExtensionAsWritten(t *testing.T) {
+	isolate(t)
+
+	path := writeFile(t, t.TempDir(), "config.YAML", "http:\n  port: 9090\n")
+
+	_, err := configloader.Load(configloader.Options[testConfig]{Name: name, Filename: path})
+	require.ErrorIs(t, err, configloader.ErrUnsupportedFormat)
+	assert.ErrorContains(t, err, "unsupported config format: extension .YAML")
+}
+
+func TestExplicitFileWithoutAnExtension(t *testing.T) {
+	isolate(t)
+
+	path := writeFile(t, t.TempDir(), "config", "http:\n  port: 9090\n")
+
+	_, err := configloader.Load(configloader.Options[testConfig]{Name: name, Filename: path})
+	require.ErrorIs(t, err, configloader.ErrUnsupportedFormat)
+	assert.ErrorContains(t, err, "unsupported config format: no extension")
 }
 
 func TestExplicitFileIsRead(t *testing.T) {
@@ -230,10 +251,10 @@ func TestFileWithoutADecoder(t *testing.T) {
 	path := writeFile(t, t.TempDir(), "config.ini", "[db]\npassword = hunter2\n")
 
 	_, err := configloader.Load(configloader.Options[testConfig]{Name: name, Filename: path})
-	require.Error(t, err)
+	require.ErrorIs(t, err, configloader.ErrUnsupportedFormat)
 	require.NotErrorIs(t, err, configloader.ErrMalformedFile)
 	require.ErrorContains(t, err, path)
-	require.ErrorContains(t, err, "no decoder for the ini format")
+	require.ErrorContains(t, err, "unsupported config format: extension .ini")
 	assert.NotContains(t, err.Error(), "hunter2")
 }
 

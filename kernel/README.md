@@ -113,12 +113,6 @@ While the app runs, the `log` package writes into its logger at Warn. The `log` 
 
 A command checks its config by registering a runner that returns once the config has loaded, as `check` does above: an app needs a runner to run.
 
-#### Moving from kernel 0.1.0
-
-Before 0.2.0 the kernel supplied `configloader.WithFilename` with `--config`'s value. It no longer imports `configloader`, so a program with `configloader.Provide` in `Options.Shared` still compiles, but `--config` no longer reaches the loader. Passing `--config` to that program fails before any app is built, naming the flag, so the missing migration shows up at once; without `--config`, the loader searches as it always did. Move the loader into `Options.Config` and pass the path as `configloader.Options.Filename`, as the example above does.
-
-From 0.3.0, the kernel requires `cli` 0.3.0, whose root no longer defines `--config`, so updating the kernel updates `cli` too. A command built straight from `cli.NewRootCommand` that read cli's `--config` defines its own flag.
-
 #### How failures are reported
 
 | Phase | Fails with | Reported by | Printed by cobra |
@@ -126,7 +120,7 @@ From 0.3.0, the kernel requires `cli` 0.3.0, whose root no longer defines `--con
 | flags | a parse error, an unknown --format, --debug with --quiet | cobra | yes |
 | the kernel's wiring | ErrMissingFlag | cobra | yes |
 | building and starting | the root cause | fx's event logger, with the full chain, at Error | no |
-| runner checks | ErrNoRunners, ErrDuplicateRunner or ErrInvalidRunner, from kernelrun | the kernel, at Error | no |
+| runner checks | kernelrun.ErrCheck, with ErrNoRunners, ErrDuplicateRunner or ErrInvalidRunner | the kernel, at Error | no |
 | run and stop | the crash and stop errors | kernelrun, at Error, per runner | no |
 
 Once an app has been built, `Run` sets the command's `SilenceErrors` on any failure, so a JSON service never ends its log stream with a plain-text line and nothing is reported twice. The error is still returned, so `cli.Execute` exits with its code: a runner returning `cli.Exit(3, err)` exits 3, and any other failure exits 1. If the logger itself can't be built, fx falls back to its console logger, which still prints the failure.

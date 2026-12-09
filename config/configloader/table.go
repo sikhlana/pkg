@@ -1,18 +1,14 @@
 package configloader
 
 import (
-	"encoding"
 	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 )
-
-var textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
 
 // leaf is a key that holds a single value, with the env name it's read from.
 type leaf struct {
@@ -190,12 +186,12 @@ func (b *tableBuilder) walkFields(t reflect.Type, def reflect.Value, key string)
 
 		if !f.IsExported() && f.Type.Kind() == reflect.Pointer {
 			// mapstructure panics allocating a squashed embed it can't set.
-			b.fail(fmt.Errorf("field %s of %s: an unexported embedded pointer can't be decoded", f.Name, t))
+			b.fail(fmt.Errorf("%w: field %s of %s can't be decoded", ErrUnexportedEmbedded, f.Name, t))
 
 			continue
 		}
 
-		if hasOption(f, "remain") {
+		if configvalidator.HasTagOption(f, "remain") {
 			b.open[key] = true
 
 			continue
@@ -218,12 +214,19 @@ func (b *tableBuilder) walkEntries(t reflect.Type, def reflect.Value, key string
 
 	if def.IsValid() {
 		for k, v := range def.Seq2() {
-			original := entryName(k)
+			original := configvalidator.EntryName(k)
 			name := strings.ToLower(original)
 
 			switch other, ok := originals[name]; {
 			case name == "" || strings.Contains(name, "."):
-				b.fail(fmt.Errorf("default entry %q of %s: an entry name can't be empty or hold a dot", original, key))
+				b.fail(
+					fmt.Errorf(
+						"%w: default entry %q of %s can't be empty or hold a dot",
+						ErrInvalidEntryName,
+						original,
+						key,
+					),
+				)
 			case ok:
 				first, second := min(other, original), max(other, original)
 				b.fail(fmt.Errorf("%w: default entries %s and %s both load as %s",
@@ -317,13 +320,6 @@ func joinKey(key, segment string) string {
 	}
 }
 
-// hasOption reports whether struct field f's mapstructure tag carries option, as in ",remain".
-func hasOption(f reflect.StructField, option string) bool {
-	_, options, _ := strings.Cut(f.Tag.Get("mapstructure"), ",")
-
-	return slices.Contains(strings.Split(options, ","), option)
-}
-
 // elem returns what pointer or interface v holds, or an invalid value when v is invalid or nil.
 func elem(v reflect.Value) reflect.Value {
 	if !v.IsValid() || v.IsNil() {
@@ -331,36 +327,4 @@ func elem(v reflect.Value) reflect.Value {
 	}
 
 	return v.Elem()
-}
-
-// entryName returns the name a config file gives map key k, by config/configvalidator's rule: its text form when its
-// type has one, and otherwise its underlying value, so a String method written for display can't stand in for the key
-// the operator wrote. A key reached through an unexported field is named by its underlying value.
-func entryName(k reflect.Value) string {
-	if k.Kind() == reflect.Interface && !k.IsNil() {
-		return entryName(k.Elem())
-	}
-
-	if k.CanInterface() && k.Type().Implements(textMarshaler) {
-		marshaler, _ := reflect.TypeAssert[encoding.TextMarshaler](k)
-
-		if text, err := marshaler.MarshalText(); err == nil {
-			return string(text)
-		}
-	}
-
-	switch k.Kind() { //nolint:exhaustive // Every other kind is written in its default format.
-	case reflect.String:
-		return k.String()
-	case reflect.Bool:
-		return strconv.FormatBool(k.Bool())
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(k.Int(), 10)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return strconv.FormatUint(k.Uint(), 10)
-	case reflect.Float32, reflect.Float64:
-		return strconv.FormatFloat(k.Float(), 'g', -1, k.Type().Bits())
-	default:
-		return fmt.Sprint(k)
-	}
 }

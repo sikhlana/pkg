@@ -53,17 +53,43 @@ func TestUnknownFormat(t *testing.T) {
 	assert.False(t, ran, "the app ran")
 }
 
-func TestFormatHelpShowsAPlaceholder(t *testing.T) {
-	root, _ := program(kernel.Options{})
+func TestHelp(t *testing.T) {
+	withConfig := kernel.Options{Config: func(string) fx.Option { return fx.Options() }}
 
-	var help bytes.Buffer
+	tests := []struct {
+		name    string
+		options kernel.Options
+		check   func(t *testing.T, help string)
+	}{
+		{
+			name:  "--format shows a placeholder",
+			check: func(t *testing.T, help string) { assert.Contains(t, help, "--format format") },
+		},
+		{
+			name:    "--config shows a placeholder",
+			options: withConfig,
+			check:   func(t *testing.T, help string) { assert.Regexp(t, `--config file\s`, help) },
+		},
+		{
+			name:  "without config, no --config",
+			check: func(t *testing.T, help string) { assert.NotContains(t, help, "--config") },
+		},
+	}
 
-	root.SetOut(&help)
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"run", "--help"})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, _ := program(tt.options)
 
-	require.Equal(t, 0, cli.Execute(t.Context(), root))
-	assert.Contains(t, help.String(), "--format format")
+			var help bytes.Buffer
+
+			root.SetOut(&help)
+			root.SetErr(&bytes.Buffer{})
+			root.SetArgs([]string{"run", "--help"})
+
+			require.Equal(t, 0, cli.Execute(t.Context(), root))
+			tt.check(t, help.String())
+		})
+	}
 }
 
 func TestNewPanicsOnAnUnknownFormat(t *testing.T) {
@@ -71,7 +97,7 @@ func TestNewPanicsOnAnUnknownFormat(t *testing.T) {
 		err, ok := recover().(error)
 		require.True(t, ok, "New panicked with an error")
 		require.ErrorIs(t, err, log.ErrUnknownFormat)
-		assert.EqualError(t, err, "kernel: Options.Format: unknown log format: Format(5)")
+		assert.EqualError(t, err, "kernel: New: Options.Format: unknown log format: Format(5)")
 	}()
 
 	kernel.New(kernel.Options{Format: log.Format(5)})
@@ -184,32 +210,6 @@ func TestConfigIsPartOfTheApp(t *testing.T) {
 
 	require.Equal(t, 0, code)
 	assert.Equal(t, config("./app.yaml"), got)
-}
-
-func TestConfigHelpShowsAPlaceholder(t *testing.T) {
-	root, _ := program(kernel.Options{Config: func(string) fx.Option { return fx.Options() }})
-
-	var help bytes.Buffer
-
-	root.SetOut(&help)
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"run", "--help"})
-
-	require.Equal(t, 0, cli.Execute(t.Context(), root))
-	assert.Regexp(t, `--config file\s`, help.String())
-}
-
-func TestWithoutConfigHelpHasNoFlag(t *testing.T) {
-	root, _ := program(kernel.Options{})
-
-	var help bytes.Buffer
-
-	root.SetOut(&help)
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"run", "--help"})
-
-	require.Equal(t, 0, cli.Execute(t.Context(), root))
-	assert.NotContains(t, help.String(), "--config")
 }
 
 func TestWithoutConfigTheFlagIsUnknown(t *testing.T) {

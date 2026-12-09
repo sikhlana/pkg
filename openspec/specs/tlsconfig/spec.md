@@ -104,11 +104,15 @@ When a server name is set, the server's certificate SHALL be verified against th
 
 ### Requirement: Verification can be skipped
 
-When skipping verification is set, the client SHALL accept any server certificate.
+When skipping verification is set, the client SHALL accept any server certificate. A client config that also sets a CA, inline or as a file, SHALL fail validation with the module's CA-unused error, since the CA would never be used.
 
 #### Scenario: An untrusted server
 - **WHEN** skipping verification is set and the client handshakes with a server whose certificate chains to no trusted CA
 - **THEN** the handshake succeeds
+
+#### Scenario: A CA beside skipped verification
+- **WHEN** a client config sets a CA and skipping verification
+- **THEN** validation fails with the CA-unused error
 
 ### Requirement: A client key pair enables mutual TLS
 
@@ -371,4 +375,3 @@ The certificate, key, CA and client CA SHALL each be settable under `cert`, `key
 #### Scenario: An inline key beside a missing certificate file
 - **WHEN** an enabled server config sets `cert` to a `file:` URI naming a file that doesn't exist and `key` to inline PEM
 - **THEN** building the TLS configuration fails with an error naming the certificate path and the `key` setting, and containing none of the key
-

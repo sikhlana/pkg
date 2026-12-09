@@ -140,18 +140,23 @@ func (l *loader) dropNulls() error {
 	return nil
 }
 
-// fileError returns err, a failure to read the config file at path, in a form safe to show. A file whose format has no
-// decoder says so. A parse failure loses the parser's message, which can quote the file's contents, and keeps the
-// format and the position the parser reports. Any other failure, such as a missing file, is returned as it is.
+// fileError returns err, a failure to read the config file at path, in a form safe to show. An extension viper doesn't
+// know, and one it knows but has no decoder for, fail with ErrUnsupportedFormat, naming the extension as written. A
+// parse failure loses the parser's message, which can quote the file's contents, and keeps the format and the position
+// the parser reports. Any other failure, such as a missing file, is returned as it is.
 func fileError(path string, err error) error {
+	format := strings.TrimPrefix(filepath.Ext(path), ".")
+
+	if _, ok := errors.AsType[viper.UnsupportedConfigError](err); ok {
+		return unsupportedFormat(format)
+	}
+
 	if _, ok := errors.AsType[viper.ConfigParseError](err); !ok {
 		return err
 	}
 
-	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
-
 	if _, noDecoder := viper.NewCodecRegistry().Decoder(format); noDecoder != nil {
-		return fmt.Errorf("no decoder for the %s format", format)
+		return unsupportedFormat(format)
 	}
 
 	if at := position(path, err); at != "" {
@@ -159,6 +164,16 @@ func fileError(path string, err error) error {
 	}
 
 	return fmt.Errorf("%w: %s syntax error", ErrMalformedFile, format)
+}
+
+// unsupportedFormat returns ErrUnsupportedFormat naming ext, a file's extension without its dot, or saying there's
+// none.
+func unsupportedFormat(ext string) error {
+	if ext == "" {
+		return fmt.Errorf("%w: no extension", ErrUnsupportedFormat)
+	}
+
+	return fmt.Errorf("%w: extension .%s", ErrUnsupportedFormat, ext)
 }
 
 // position returns where in the file at path the parse failure err happened, as the parser reports it, or an empty

@@ -11,7 +11,7 @@ inputs:
     required: true
   tools:
     description: >-
-      The mise.toml keys to install besides Go, space-separated, such as "golangci-lint
+      The mise.toml keys to install besides Go, space-separated, such as "shellcheck
       go:golang.org/x/vuln/cmd/govulncheck". "all" installs every pin.
     default: ""
   go:

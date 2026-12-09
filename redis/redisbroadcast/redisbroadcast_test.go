@@ -154,6 +154,93 @@ func TestOnlySubscribedTopicsReachTheConnection(t *testing.T) {
 	assert.Equal(t, []string{"a"}, frames)
 }
 
+func TestPublishReturnsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t)
+	conn := redisbroadcast.New(redisbroadcast.Params{
+		Config:   srv.config("orders"),
+		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
+	})
+
+	pub, err := conn.OpenPublisher(t.Context())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = pub.Close(context.WithoutCancel(t.Context())) })
+
+	// Redis holds every write, PUBLISH included, for longer than the test waits on any publish. A WRITE pause spares the
+	// connection handshake, which isn't a write, so a publish dialling under it still stalls on PUBLISH itself, and it
+	// spares CLIENT UNPAUSE, so the cleanup lifts it at once; an ALL pause holds both, the issuer's own commands too.
+	const pause = 5 * time.Second
+
+	raw := srv.raw(t)
+
+	require.NoError(t, raw.Do(t.Context(), "CLIENT", "PAUSE", pause.Milliseconds(), "WRITE").Err())
+
+	t.Cleanup(func() { _ = raw.Do(context.WithoutCancel(t.Context()), "CLIENT", "UNPAUSE").Err() })
+
+	// within publishes with ctx and returns its error, failing the test unless it returns within a second of ctx
+	// ending, well before the pause does.
+	within := func(t *testing.T, ctx context.Context) error {
+		t.Helper()
+
+		done := make(chan error, 1)
+
+		go func() { done <- pub.Publish(ctx, "cache.evict", []byte("k")) }()
+
+		<-ctx.Done()
+
+		select {
+		case publishErr := <-done:
+			return publishErr
+		case <-time.After(time.Second):
+			require.FailNow(t, "the publish didn't return when its context ended")
+
+			return nil
+		}
+	}
+
+	t.Run("deadline", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+
+		require.ErrorIs(t, within(t, ctx), context.DeadlineExceeded)
+	})
+
+	t.Run("cancellation", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+
+		time.AfterFunc(200*time.Millisecond, cancel)
+
+		require.ErrorIs(t, within(t, ctx), context.Canceled)
+	})
+}
+
+func TestClosingTheSubscriptionUnsubscribes(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t)
+	conn := redisbroadcast.New(redisbroadcast.Params{
+		Config:   srv.config("orders"),
+		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
+	})
+
+	sub, err := conn.OpenSubscriber(t.Context(), []string{"a"})
+	require.NoError(t, err)
+
+	raw := srv.raw(t)
+	subscribers := func() int64 { return raw.PubSubNumSub(t.Context(), "orders:a").Val()["orders:a"] }
+
+	require.Equal(t, int64(1), subscribers(), "subscribed once OpenSubscriber returns")
+	require.NoError(t, sub.Close(t.Context()))
+	require.Eventually(t, func() bool { return subscribers() == 0 }, 10*time.Second, 10*time.Millisecond,
+		"the channel loses its subscriber within ten seconds of Close returning")
+}
+
 func TestReconnectsWithoutReplaying(t *testing.T) {
 	t.Parallel()
 

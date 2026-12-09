@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -302,7 +303,7 @@ func TestHandlerOutlastsALoweredConsumerTimeout(t *testing.T) {
 	require.Equal(t, 1, depth(t, ch, "control"), "the broker took back the control message under the lowered timeout")
 	assert.Zero(t, depth(t, ch, "orders"), "the handler's message wasn't taken back")
 	require.NoError(t, d.Ack(t.Context()))
-	requireNothingMore(t, h.recv, "not redelivered")
+	h.none(t, time.Second)
 }
 
 func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
@@ -352,7 +353,7 @@ func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
 
 	// The policy kept the held message: its acknowledgement succeeds and it's never redelivered.
 	require.NoError(t, held.Ack(t.Context()))
-	requireNothingMore(t, h.recv, "not redelivered")
+	h.none(t, time.Second)
 }
 
 func TestAttemptHeadersDroppedOnRepublish(t *testing.T) {
@@ -521,7 +522,7 @@ func TestStopWithPrefetchedMessagesKeepsTheirAttempt(t *testing.T) {
 	first.send(t, "orders", "m2")
 
 	// Both reach the consumer's goroutines, which hold them waiting for a Receive that never comes.
-	require.Eventually(t, func() bool { return depth(t, b.raw(t), "orders") == 0 }, eventually, 10*time.Millisecond)
+	waitDepth(t, b.raw(t), "orders", 0)
 	require.NoError(t, first.recv.Close(t.Context()))
 
 	second := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2}, nil)
@@ -678,4 +679,150 @@ func TestRepublishKeepsAnotherProducersProperties(t *testing.T) {
 	assert.Equal(t, "order.placed", dead.Type)
 	assert.Equal(t, "checkout", dead.AppId)
 	assert.Equal(t, uint8(3), dead.Priority)
+}
+
+func TestReceiveReturnsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	_, err := h.recv.Receive(ctx)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded, "an empty queue")
+}
+
+func TestReceiverFetchesNoMoreAheadThanItsConcurrency(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2}, nil)
+
+	for _, id := range []string{"m1", "m2", "m3"} {
+		h.send(t, "orders", id)
+	}
+
+	ch := b.raw(t)
+
+	// Nothing is received, so the receiver holds what it fetched: two, its concurrency, leaving one ready.
+	waitDepth(t, ch, "orders", 1)
+	time.Sleep(time.Second)
+	assert.Equal(t, 1, depth(t, ch, "orders"), "still one ready")
+}
+
+func TestConcurrentReceivesGetEveryMessageOnce(t *testing.T) {
+	t.Parallel()
+
+	const (
+		messages    = 100
+		concurrency = 4
+	)
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: concurrency}, nil)
+
+	for i := range messages {
+		h.send(t, "orders", "m"+strconv.Itoa(i))
+	}
+
+	var (
+		mu      sync.Mutex
+		seen    = map[string]int{}
+		ackErrs []error
+		wg      sync.WaitGroup
+	)
+
+	ctx, cancel := context.WithTimeout(t.Context(), eventually)
+	defer cancel()
+
+	for range concurrency {
+		wg.Go(func() {
+			for {
+				d, err := h.recv.Receive(ctx)
+				if err != nil {
+					return
+				}
+
+				ackErr := d.Ack(ctx)
+
+				mu.Lock()
+
+				seen[d.Message().ID]++
+
+				if ackErr != nil {
+					ackErrs = append(ackErrs, ackErr)
+				}
+
+				if len(seen) == messages {
+					cancel()
+				}
+
+				mu.Unlock()
+			}
+		})
+	}
+
+	wg.Wait()
+
+	require.Len(t, seen, messages, "every message received")
+
+	for id, n := range seen {
+		assert.Equal(t, 1, n, "%s received once", id)
+	}
+
+	assert.Empty(t, ackErrs)
+	h.none(t, time.Second)
+}
+
+func TestSettlingAfterTheReceiverClosesFailsAsLeaseLost(t *testing.T) {
+	t.Parallel()
+
+	for name, settle := range map[string]func(context.Context, queue.Delivery) error{
+		"ack":         func(ctx context.Context, d queue.Delivery) error { return d.Ack(ctx) },
+		"retry":       func(ctx context.Context, d queue.Delivery) error { return d.Retry(ctx, time.Second) },
+		"release":     func(ctx context.Context, d queue.Delivery) error { return d.Release(ctx) },
+		"dead letter": func(ctx context.Context, d queue.Delivery) error { return d.DeadLetter(ctx, "requested") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			b := startBroker(t)
+			b.provision(t, "orders")
+
+			opts := queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Minute}
+			h := openHalves(t, b.config(), opts, nil)
+
+			h.send(t, "orders", "m1")
+
+			held := h.receive(t)
+
+			require.NoError(t, h.recv.Close(t.Context()))
+			require.ErrorIs(t, settle(t.Context(), held), queue.ErrLeaseLost)
+
+			next, err := h.conn.OpenReceiver(t.Context(), "orders", opts)
+			require.NoError(t, err)
+
+			t.Cleanup(func() { _ = next.Close(context.WithoutCancel(t.Context())) })
+
+			again := halves{conn: h.conn, sender: h.sender, recv: next}
+			d := again.receive(t)
+
+			assert.Equal(t, "m1", d.Message().ID)
+			assert.Equal(t, 2, d.Attempt(), "the broker's redelivery after the closed connection")
+			require.NoError(t, d.Ack(t.Context()))
+
+			// The settlement published nothing: no copy in the dead-letter queue, none back from a retry queue.
+			again.none(t, 3*time.Second)
+			assert.Zero(t, depth(t, b.raw(t), "orders.dlq"))
+		})
+	}
 }

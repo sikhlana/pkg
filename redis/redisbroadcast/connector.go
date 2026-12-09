@@ -110,14 +110,47 @@ func (c *Connector) client(name string) (redis.UniversalClient, error) {
 	return client, nil
 }
 
-// Publish publishes frame on topic's channel. It returns when ctx's deadline passes, as every command on the client
-// does.
+// Publish publishes frame on topic's channel. Once ctx ends, by deadline or cancellation, it returns an error matching
+// ctx's, even while Redis doesn't answer. go-redis bounds a command by its context's deadline alone, so the command runs
+// on its own goroutine while Publish waits for it or for ctx; a command that completed as ctx ended reports its own
+// result. A command abandoned this way ends when Redis answers or Close closes the client, and may still publish the
+// frame; meanwhile it holds one of the client's pooled connections and may still read frame, so the caller mustn't
+// reuse frame. With every pooled connection held, a further publish waits for one until its own ctx ends. A ctx that
+// can't end publishes on the caller's goroutine.
 func (p *publisher) Publish(ctx context.Context, topic string, frame []byte) error {
-	if err := p.client.Publish(ctx, p.cfg.channel(topic), frame).Err(); err != nil {
-		return fmt.Errorf("publishing: %w", err)
+	if ctx.Done() == nil {
+		return publishResult(ctx, p.client.Publish(ctx, p.cfg.channel(topic), frame).Err())
 	}
 
-	return nil
+	done := make(chan error, 1)
+
+	go func() { done <- p.client.Publish(ctx, p.cfg.channel(topic), frame).Err() }()
+
+	select {
+	case err := <-done:
+		return publishResult(ctx, err)
+	case <-ctx.Done():
+		select {
+		case err := <-done:
+			return publishResult(ctx, err)
+		default:
+			return fmt.Errorf("publishing: %w", ctx.Err())
+		}
+	}
+}
+
+// publishResult wraps a completed PUBLISH's error, nil when Redis accepted the frame. When ctx has ended too, the error
+// also wraps ctx's: a deadline ends the command's socket read and ctx together, and go-redis's i/o timeout doesn't wrap
+// context.DeadlineExceeded.
+func publishResult(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("publishing: %w: %w", ctx.Err(), err)
+	default:
+		return fmt.Errorf("publishing: %w", err)
+	}
 }
 
 // Close closes the publishing client.

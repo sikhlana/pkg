@@ -11,6 +11,7 @@ import (
 
 	"go.saifmahmud.name/pkg/tools/release/check"
 	"go.saifmahmud.name/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/licence"
 	"go.saifmahmud.name/pkg/tools/release/report"
 )
 
@@ -22,7 +23,7 @@ func newCheckCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Check changed modules' versions and the repository invariants",
+		Short: "Check changed modules' versions, their dependencies' licences and the repository invariants",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			repo, ws, err := open(cmd.Context())
@@ -36,6 +37,7 @@ func newCheckCommand() *cobra.Command {
 				Base:      base,
 				Jobs:      *jobs,
 				Gorelease: goreleaseRunner(goreleasePath, *goreleaseMiB),
+				Licences:  licence.GoList{}.List,
 			})
 			if err != nil {
 				return err

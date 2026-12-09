@@ -1,5 +1,6 @@
 // Package check verifies a pull request against the release rules: each changed library module's VERSION, its tag and
-// the minimum its API change allows, plus the repository invariants.
+// the minimum its API change allows, the licences of the dependencies it and the release tool build, plus the
+// repository invariants.
 package check
 
 import (
@@ -18,6 +19,7 @@ import (
 
 	"go.saifmahmud.name/pkg/tools/release/git"
 	"go.saifmahmud.name/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/licence"
 	"go.saifmahmud.name/pkg/tools/release/parallel"
 	"go.saifmahmud.name/pkg/tools/release/plan"
 	"go.saifmahmud.name/pkg/tools/release/report"
@@ -36,6 +38,9 @@ type Options struct {
 	// Gorelease returns the gorelease runner. Run calls it at most once, when the first module needs an API comparison,
 	// with Run's context, and every module shares its result. Nil skips the comparison.
 	Gorelease func(context.Context) (gorelease.Runner, error)
+	// Licences lists a module's dependencies for the licence pass, [licence.Check], which classifies those of every
+	// changed module and of the release tool ([workspace.ToolModuleDir]). Nil skips the pass.
+	Licences licence.Lister
 	// Jobs is how many modules Run checks at once. Zero means 1.
 	Jobs int
 }
@@ -43,7 +48,9 @@ type Options struct {
 // Run checks the pull request whose head opts.Repo has checked out against opts.Base. A broken rule is a Problem in the
 // Report, not an error; an error means the check couldn't run. Run looks up every module's last release, then checks
 // every changed module, up to opts.Jobs at once, even after one couldn't be checked, and returns every such module's
-// error joined. A failed release lookup stops the run before any module is checked.
+// error joined. A failed release lookup stops the run before any module is checked. When [Options.Licences] is set,
+// Run then lists and classifies the dependencies of every changed module and of the release tool, a pass it skips when
+// a module couldn't be checked.
 func Run(ctx context.Context, opts Options) (Report, error) {
 	change, err := plan.Diff(ctx, opts.Repo, opts.Base)
 	if err != nil {
@@ -79,11 +86,57 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		r.Problems = append(r.Problems, res.Value.problems...)
 	}
 
+	// A module that couldn't be checked fails the run, so the licence pass would only be discarded.
 	if len(errs) > 0 {
 		return Report{}, errors.Join(errs...)
 	}
 
+	licences, err := c.licences(ctx, modules)
+	if err != nil {
+		return Report{}, err
+	}
+
+	r.Problems = append(r.Problems, licences...)
+
 	return r, nil
+}
+
+// licences runs the licence pass over modules and the release tool, unless [Options.Licences] is nil.
+func (c *checker) licences(ctx context.Context, modules []workspace.Module) ([]report.Problem, error) {
+	if c.opts.Licences == nil {
+		return nil, nil
+	}
+
+	root := c.opts.Repo.Root
+	targets := make([]licence.Target, 0, len(modules)+1)
+
+	for _, m := range modules {
+		targets = append(targets, licence.Target{
+			Dir:    filepath.Join(root, filepath.FromSlash(m.Dir)),
+			File:   m.File(workspace.GoModFile),
+			Module: m.Dir,
+		})
+	}
+
+	targets = append(targets, licence.Target{
+		Dir:  filepath.Join(root, filepath.FromSlash(workspace.ToolModuleDir)),
+		File: path.Join(workspace.ToolModuleDir, workspace.GoModFile),
+	})
+
+	var released []string
+
+	for _, rel := range c.releases {
+		if rel.path != "" {
+			released = append(released, rel.path)
+		}
+	}
+
+	return licence.Check(ctx, licence.Options{
+		RepoPath:      c.opts.Workspace.RepoPath,
+		ReleasedPaths: released,
+		List:          c.opts.Licences,
+		Jobs:          c.opts.Jobs,
+	}, targets)
 }
 
 // checker is safe for concurrent use once Run has set it up.

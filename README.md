@@ -118,7 +118,7 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
    include $(REPO_ROOT)/make/module.mk
    ```
 
-2. Register it in the root `go.work`.
+2. Run `make gowork`, which rewrites the root `go.work` to list every module directory.
 3. Add a row to the [Modules](#modules) table.
 4. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
 

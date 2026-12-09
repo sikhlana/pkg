@@ -76,7 +76,7 @@ jobs:
       - name: Register Problem Matchers
         run: |
           echo "::add-matcher::.github/matchers/golangci-lint.json"
-      - name: Run golangci-lint
+      - name: Run golangci-lint and Check Tidiness
         run: make -C "${MODULE}" lint
         env:
           MODULE: ${{ matrix.module }}
@@ -177,7 +177,7 @@ jobs:
           setup-mise: "false"
           go-version: ${{ steps.tools.outputs.go-version }}
       # gorelease comes from PATH, the one mise.toml pins.
-      - name: Check Versions and Repo Invariants
+      - name: Check Versions, Licences and Repo Invariants
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
           BASE_REF: ${{ github.base_ref }}

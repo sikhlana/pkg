@@ -58,7 +58,7 @@ On every pull request, the release check SHALL fail when a dependency that a cha
 
 ### Requirement: go.work can be regenerated
 
-The repository SHALL provide a command that writes the whole of go.work: the go directive naming the Go version in `.go-version`, then one `use` block listing, as `./<dir>`, exactly the directories outside `tools/` that contain a go.mod, in sorted order. A go.work it writes SHALL pass the repo invariants' go.work and Go version checks, and running it on an up-to-date go.work SHALL leave the file unchanged.
+The repository SHALL provide a command that writes the whole of go.work: a go directive, the highest of `.go-version`'s Go version and the listed go.mod go directives sharing its language version, then one `use` block listing, as `./<dir>`, exactly the directories outside `tools/` with a go.mod, sorted. Its go.work SHALL pass the go.work and Go version invariants, and rerunning it SHALL leave an up-to-date go.work unchanged.
 
 #### Scenario: A new module
 - **WHEN** `cache/go.mod` is added and the command runs
@@ -69,8 +69,12 @@ The repository SHALL provide a command that writes the whole of go.work: the go 
 - **THEN** go.work no longer lists `./old`
 
 #### Scenario: Nothing changed
-- **WHEN** go.work already lists every module directory, sorted, with the go directive from `.go-version`
+- **WHEN** go.work already lists every module directory, sorted, with the go directive the command would write
 - **THEN** the command leaves go.work byte for byte as it was
+
+#### Scenario: A module at a patch release
+- **WHEN** `.go-version` holds 1.27, `logger/go.mod` declares go 1.27.1, and the command runs
+- **THEN** go.work's go directive is 1.27.1, and the go.work and Go version invariants pass
 
 #### Scenario: A broken go.work
 - **WHEN** go.work doesn't parse, such as after a merge conflict, and the command runs

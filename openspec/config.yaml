@@ -309,7 +309,9 @@ context: |
     slog.Any only where no typed constructor fits.
   - Godoc every exported symbol, minimally: start with the name, say
     what it does and any non-obvious behaviour (concurrency, side
-    effects, error semantics). Don't restate the signature.
+    effects, error semantics). Don't restate the signature. Link the
+    symbols a comment mentions with [Name] ([pkg.Name] for another
+    package's), in new and touched code.
   - Comments don't narrate changes ("added X", "fix for Y", "used by
     Z"); that belongs in the PR. Inline comments explain a non-obvious
     why, nothing else.
@@ -317,6 +319,20 @@ context: |
     exported by design.
   - Interface-satisfaction checks (var _ Iface = T{}) go in _test.go
     files.
+  - A net/http decorator, a function that takes an http.Handler or an
+    http.RoundTripper (the next one) and returns one wrapping it,
+    returns a small unexported struct implementing
+    ServeHTTP or RoundTrip with pointer receivers, never a closure in
+    http.HandlerFunc or a func adapter. An exported adapter type a
+    module offers consumers (httpserver.MiddlewareFunc, as
+    http.HandlerFunc) isn't a decorator. Echo middleware is exempt:
+    echo.MiddlewareFunc is a func type with no interface form.
+    docs/middleware.md says why.
+  - A module declares and exports the interfaces it consumes, rather
+    than importing an implementation's module for them. The exception
+    is a contract module whose purpose is the interface (codec.Codec,
+    which broadcast, queue and httpnegotiation consume), so its
+    consumers share one contract.
   - Empty lines split a function body into its logical operations:
     each one has an empty line before and after it, except at the
     start or end of a block. Every block statement (if, for, switch,
@@ -361,7 +377,8 @@ context: |
     the same file. Each module runs them through make/module.mk's
     targets (fix, lint, test, test-short, generate, vulncheck), with
     GOWORK off unless overridden; the root Makefile adds the repo-wide
-    sweep, check-generated and lint-ci. CI calls the same targets.
+    sweep, gowork, check-generated and lint-ci. CI calls the same
+    targets.
   - Prefer a lint ban to a written rule. When a rule here reads "use X,
     not Y" and Y is a symbol, .golangci.yml bans Y through a dedicated
     linter where one exists, otherwise forbidigo with a message naming
@@ -384,9 +401,13 @@ context: |
     report.
   - golangci-lint runs from a module's directory and picks up the root
     .golangci.yml by walking up.
-  - Verification, in order. On each touched module: make fix
-    (modernize -fix, then golangci-lint run --fix), then make lint (the
-    no-fix run is the source of truth), then make test, then
+  - Verification, in order. On each touched module: if a mocked
+    interface changed, make generate first; then make fix (go mod tidy,
+    so the tools can load a new import, modernize -fix, golangci-lint
+    run --fix, then go mod tidy again, since their fixes can drop a
+    module's last import of a dependency), then make lint (the
+    no-fix run is the source of truth; it also fails on a go.mod or
+    go.sum that go mod tidy would change), then make test, then
     make vulncheck. Then make sweep from the root, go test -short
     across every module in go.work. Touching generated protobuf code
     or its sources adds make check-generated.
@@ -467,7 +488,8 @@ context: |
     fields stay in Configuration.
   - A change that adds, removes or renames an export updates the README
     in the same PR. A new module adds a row to the root README Modules
-    table (alphabetical) and registers in go.work.
+    table (alphabetical) and runs make gowork to register it in
+    go.work.
   - Markdown tables, repo-wide: no backticks in cells; header,
     separator and body rows have the same column count.
   - READMEs say how to use a module. docs/<topic>.md says why a
@@ -499,7 +521,7 @@ rules:
       first version.
     - A README task for each module whose exports or Config change.
       A new module also gets tasks for its root README row and its
-      go.work registration.
+      go.work registration (make gowork).
     - A go generate ./... task for each module whose mocked interfaces
       change, before verification.
     - A verification task per touched module running the constitution's

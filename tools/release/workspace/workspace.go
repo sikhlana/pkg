@@ -1,5 +1,5 @@
-// Package workspace loads the repository's library modules from go.work and checks the invariants every pull request
-// must keep.
+// Package workspace loads the repository's library modules from go.work, checks the invariants every pull request
+// must keep, and writes go.work.
 package workspace
 
 import (
@@ -43,9 +43,9 @@ type Workspace struct {
 // Load reads the workspace rooted at root. A go.work entry without a go.mod is kept in Uses but isn't a Module; Check
 // reports it.
 func Load(root string) (Workspace, error) {
-	goVersion, err := os.ReadFile(filepath.Join(root, GoVersionFile))
+	goVersion, err := readGoVersion(root)
 	if err != nil {
-		return Workspace{}, fmt.Errorf("reading %s: %w", GoVersionFile, err)
+		return Workspace{}, err
 	}
 
 	repoPath, err := readRepoPath(root)
@@ -66,7 +66,7 @@ func Load(root string) (Workspace, error) {
 	ws := Workspace{
 		Root:      root,
 		RepoPath:  repoPath,
-		GoVersion: strings.TrimSpace(string(goVersion)),
+		GoVersion: goVersion,
 		Uses:      uses(work),
 	}
 
@@ -132,6 +132,16 @@ func (w Workspace) Nested(m Module) []string {
 	}
 
 	return dirs
+}
+
+// readGoVersion returns .go-version's contents, trimmed.
+func readGoVersion(root string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(root, GoVersionFile))
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", GoVersionFile, err)
+	}
+
+	return strings.TrimSpace(string(data)), nil
 }
 
 func readRepoPath(root string) (string, error) {

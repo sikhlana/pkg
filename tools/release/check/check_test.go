@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"go.saifmahmud.name/pkg/tools/release/fixture"
 	"go.saifmahmud.name/pkg/tools/release/git"
 	"go.saifmahmud.name/pkg/tools/release/gorelease"
+	"go.saifmahmud.name/pkg/tools/release/licence"
 	"go.saifmahmud.name/pkg/tools/release/report"
 	"go.saifmahmud.name/pkg/tools/release/workspace"
 )
@@ -353,6 +355,85 @@ func TestEveryModuleThatCantBeCheckedIsReported(t *testing.T) {
 	assert.Equal(t, int64(1), builds.Load(), "gorelease is built once, whichever module needs it first")
 }
 
+func TestLicencesOfChangedModulesAndTheReleaseTool(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.3.0")
+	f.AddModule("metrics", "0.1.0")
+	f.Commit("Add modules")
+	f.Git("switch", "--quiet", "--create", "feature")
+	f.Write("logger/VERSION", "0.3.1\n")
+	f.Commit("Change")
+
+	repo, err := git.Open(t.Context(), f.Root)
+	require.NoError(t, err)
+
+	ws, err := workspace.Load(f.Root)
+	require.NoError(t, err)
+
+	var (
+		mu     sync.Mutex
+		listed []string
+	)
+
+	r, err := check.Run(t.Context(), check.Options{
+		Repo:      repo,
+		Workspace: ws,
+		Base:      "main",
+		Jobs:      2,
+		Licences: func(_ context.Context, dir string) ([]licence.Dependency, error) {
+			mu.Lock()
+			defer mu.Unlock()
+
+			listed = append(listed, dir)
+
+			return nil, errors.New("no network")
+		},
+	})
+	require.NoError(t, err)
+
+	slices.Sort(listed)
+	assert.Equal(t, []string{filepath.Join(f.Root, "logger"), filepath.Join(f.Root, "tools", "release")}, listed)
+	assert.Equal(t, []report.Problem{
+		{
+			File:    "logger/go.mod",
+			Module:  "logger",
+			Message: "listing logger's dependencies failed",
+			Detail:  "no network",
+		},
+		{File: "tools/release/go.mod", Message: "listing tools/release's dependencies failed", Detail: "no network"},
+	}, r.Problems)
+}
+
+func TestLicencesSkippedWhenAModuleCantBeChecked(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/VERSION", "0.3.1\n")
+	f.Commit("Change")
+
+	repo, err := git.Open(t.Context(), f.Root)
+	require.NoError(t, err)
+
+	ws, err := workspace.Load(f.Root)
+	require.NoError(t, err)
+
+	var listed atomic.Int64
+
+	_, err = check.Run(t.Context(), check.Options{
+		Repo:      repo,
+		Workspace: ws,
+		Base:      "main",
+		Gorelease: func(context.Context) (gorelease.Runner, error) {
+			return gorelease.Runner{}, errBuild
+		},
+		Licences: func(context.Context, string) ([]licence.Dependency, error) {
+			listed.Add(1)
+			return nil, nil
+		},
+	})
+
+	require.ErrorIs(t, err, errBuild)
+	assert.Zero(t, listed.Load(), "the licence pass doesn't run once a module couldn't be checked")
+}
+
 // oldPrefix is the repository path fixture modules were released under before a rename.
 const oldPrefix = "github.com/release-fixture/old"
 
@@ -435,6 +516,39 @@ func TestNotYetRenamedModulePasses(t *testing.T) {
 		[]check.Module{{Dir: "logger", BaseVersion: "0.3.0", Version: "0.3.1", LastRelease: "0.3.0"}},
 		r.Modules,
 	)
+}
+
+// Mid-move, logger still declares the path it was released under; a sibling requiring it there doesn't fail the
+// licence pass for want of a licence file.
+func TestLicencesSkipReleasedPaths(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.3.0")
+	f.Write("logger/go.mod", goMod(oldPrefix+"/logger"))
+	f.Commit("Release")
+	f.Tag("logger/v0.3.0")
+	f.Git("switch", "--quiet", "--create", "feature")
+	f.Write("logger/VERSION", "0.3.1\n")
+	f.Commit("Change")
+
+	repo, err := git.Open(t.Context(), f.Root)
+	require.NoError(t, err)
+
+	ws, err := workspace.Load(f.Root)
+	require.NoError(t, err)
+
+	noLicence := t.TempDir()
+
+	r, err := check.Run(t.Context(), check.Options{
+		Repo:      repo,
+		Workspace: ws,
+		Base:      "main",
+		Licences: func(context.Context, string) ([]licence.Dependency, error) {
+			return []licence.Dependency{{Path: oldPrefix + "/logger", Version: "v0.3.0", Dir: noLicence}}, nil
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Empty(t, r.Problems)
 }
 
 func TestRenamedWithoutABump(t *testing.T) {

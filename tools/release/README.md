@@ -1,6 +1,6 @@
 # release
 
-The repository's release CI. Pull requests run `plan` and `check`; every push to `main` runs `publish`; a weekly workflow runs `tools` and `vulncheck`. It's repo tooling under `tools/`, so it sits outside `go.work`, runs with `GOWORK=off`, has no `VERSION` and is never released. [docs/release.md](../../docs/release.md) explains why it's shaped this way.
+The repository's release CI. Pull requests run `plan` and `check`; every push to `main` runs `publish`; a weekly workflow runs `tools` and `vulncheck`; `make gowork` runs `gowork`. It's repo tooling under `tools/`, so it sits outside `go.work`, runs with `GOWORK=off`, has no `VERSION` and is never released. [docs/release.md](../../docs/release.md) explains why it's shaped this way.
 
 ## Commands
 
@@ -27,6 +27,7 @@ Fails a pull request when any of these breaks:
   - `go.work` lists exactly the directories outside `tools/` with a `go.mod`;
   - every library module has a `README.md`, a `VERSION`, a root `Makefile` with the line `include $(REPO_ROOT)/make/module.mk` (at the start of a line, outside recipes and define blocks; a relative path would break in a nested module), and the module path `<repository path>/<dir>`, the repository path coming from this tool's own `go.mod`, or the path its `go.mod` declared at its last release, so modules can move to a new repository path one pull request at a time. A module with no release needs `<repository path>/<dir>`;
   - `go.work`'s and every module's go directive names the Go language version in `.go-version`, at any patch release.
+- Every dependency a changed module builds, and every one this tool builds, carries an accepted licence (below).
 
 Once a module fails a `VERSION` rule, its tag check and gorelease are skipped: they'd only repeat the same mistake.
 
@@ -36,7 +37,22 @@ It runs the gorelease on `PATH`, the one `mise.toml` pins, looked up the first t
 
 Each gorelease run is bounded in time (10 minutes) and in resident memory: `--gorelease-memory-mib` sets the cap, by default 2048, and must be at least 1. A run past either bound is stopped, and the module fails with a problem on its `go.mod` in the summary and annotations, beside the other modules' rows, naming the bound and its known cause, with gorelease's output so far as the detail. The memory cap's known cause is an x/exp/apidiff older than v0.0.0-20261204235906-32bfc6760be1 recursing without end on a cycle of generic methods, such as a generic method returning its own type instantiated with the method's type parameter (golang/go#83666); the message points at the gorelease `mise.toml` pins, whose x/exp carries the fix. A timeout names a stalled download of the base version or a runaway comparison growing slowly. [docs/release.md](../../docs/release.md#the-comparison-is-bounded-in-memory-not-only-time) says why memory is capped and not only time.
 
+#### Licences
+
+The licence pass covers every changed library module and, on every pull request, this tool. For each, it runs `go list -e -deps -mod=readonly -json=ImportPath,Standard,Module,Error,DepsErrors` over the module's packages with `GOWORK=off` (`-mod=readonly` wins over a `GOFLAGS=-mod=mod` that would fetch a missing go.sum entry), once for each of `GOOS` linux, darwin and windows with `CGO_ENABLED=1` and again with `CGO_ENABLED=0`, six runs (a consumer's native build has cgo on, a static container build has it off, and the go command would turn it off for a `GOOS` that isn't the host's; `go list` needs no C compiler), and takes the modules of every package outside the standard library: what a consumer builds on any of those platforms. Test imports aren't listed, since consumers never build them. A package build constraints exclude in one configuration (go list's "build constraints exclude all Go files in" error, as for a package whose every file imports `"C"`, without cgo) is left out of that run rather than failing the listing; its module is still classified from the runs that build it. The repository's own modules are skipped, since the root `LICENSE` covers them: the module being listed, any module under the repository's path (its path, or its path followed by `/`), and any module path a library module was last released under, for a module still moving to a new repository path.
+
+For each listed module, it reads the licence files at the module's root in the module cache, under the names pkg.go.dev reads (pkgsite's list: `LICENSE`, `LICENCE`, `COPYING` and `COPYING.LESSER`, bare or with `.md`, `.markdown` or `.txt`; variants such as `LICENSE-APACHE-2.0.txt`, `LICENSE-MIT`, `LICENSE.rst` and `MIT-LICENSE`; and `UNLICENSE`), matched as whole names ignoring case, and classifies them with `github.com/google/licensecheck`. A dependency fails when:
+
+- any licence found isn't accepted, even beside an accepted one. The accepted licences are MIT, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, Apache-2.0, Zlib, Unlicense, CC0-1.0 and MPL-2.0; or
+- any licence file has less than 75% of its text covered by known licences, even beside a covered one, or there's no licence file, so its licence isn't recognised. The problem names the uncovered files.
+
+Each failure is a problem on the go.mod of the module that builds the dependency, naming the dependency, its version and the licence; this tool's are reported on `tools/release/go.mod`, under the repository's problems. A dependency shows up once per module that builds it. When a module's dependencies can't be listed, because `go list` exits non-zero or reports a package outside the standard library with an error or without a module (a missing go.sum entry, an unpublished sibling version, a proxy failure), that module fails with a "listing dependencies failed" problem on its go.mod, each distinct error once as the detail, with the builds it occurred in, and the other modules are still classified. A module's whole listing, all six runs, has a 10-minute limit, as a gorelease run does; a listing past it, such as one stuck on a stalled module download, fails that module's listing. A listing cut short because the run was interrupted is an error, not a problem.
+
 It checks up to `--jobs` modules at once, by default `GOMAXPROCS`. When a module can't be checked at all (git or gorelease failing to run, not a broken rule), the others are still checked, and the command fails with every such module's error.
+
+### gowork
+
+Writes the whole of `go.work`: a go directive, a blank line, then one `use` block listing every directory outside `tools/` with a `go.mod`, sorted, as tab-indented `./<dir>` entries. It finds them as `check`'s `go.work` invariant does, skipping what the go command skips, and never reads the old `go.work`, so it also repairs a `go.work` that doesn't parse. The go directive is `.go-version`'s, raised to the highest patch release a listed module's `go.mod` declares at that language version (`go 1.27.1`), since the go command refuses a `go.work` whose go line is below a module's; a module at another language version is left to `check`'s invariants. It reads each listed `go.mod`'s go line for that. Any other directive (`toolchain`, `godebug`, `replace`) is dropped. It writes only when the bytes change, and prints `wrote go.work` when it does. `make gowork` runs it with `go run -C $(REPO_ROOT)/tools/release . gowork`; the command finds the repository root with git, so it works from any directory inside the repository.
 
 ### publish
 
@@ -95,4 +111,4 @@ make -C tools/release test-short  # skips the tests that run gorelease
 make -C tools/release test        # runs them with mise's gorelease, failing without it
 ```
 
-Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease, and the test binary itself where a stand-in has to allocate memory. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule.
+Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease, and the test binary itself where a stand-in has to allocate memory. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule. The licence tests classify licence texts copied from licensecheck's own test data, and run the real `go list` against fixture modules served from a `file://` module proxy with a private module cache.

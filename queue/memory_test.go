@@ -130,6 +130,7 @@ func TestMemoryDeliversACopy(t *testing.T) {
 
 	assert.Equal(t, 1, d.Attempt())
 	assert.Equal(t, "m1", d.Message().ID)
+	assert.Equal(t, "application/json", d.Message().ContentType)
 	assert.Equal(t, "v", d.Message().Metadata["k"])
 	assert.JSONEq(t, `{"id":1}`, string(d.Message().Body))
 	require.NoError(t, d.Ack(t.Context()))
@@ -372,4 +373,102 @@ func TestMemoryNoRouteOnceTheLastReceiverCloses(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "m1", receive(t, r3).Message().ID, "queued messages wait for the next receiver")
+}
+
+// nothing checks no delivery arrives on r within a short wait.
+func nothing(t *testing.T, r queue.Receiver, msgAndArgs ...any) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err := r.Receive(ctx)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded, msgAndArgs...)
+}
+
+func TestMemoryAcknowledgedMessageNeverComesBack(t *testing.T) {
+	t.Parallel()
+
+	var m queue.Memory
+
+	s, r := openMemory(t, &m)
+
+	require.NoError(t, s.Send(t.Context(), "orders", queue.Message{ID: "m1"}))
+	require.NoError(t, receive(t, r).Ack(t.Context()))
+	nothing(t, r, "an acknowledged message")
+}
+
+func TestMemorySettlingAfterTheReceiverClosesTakesEffect(t *testing.T) {
+	t.Parallel()
+
+	// Memory has no lease, so nothing else can have taken a held delivery: settling it after its receiver closed
+	// succeeds, with the settlement's effect, for the receiver opened next.
+	for name, tc := range map[string]struct {
+		settle func(context.Context, queue.Delivery) error
+		check  func(t *testing.T, m *queue.Memory, next queue.Receiver)
+	}{
+		"ack": {
+			settle: func(ctx context.Context, d queue.Delivery) error { return d.Ack(ctx) },
+			check: func(t *testing.T, _ *queue.Memory, next queue.Receiver) {
+				t.Helper()
+
+				nothing(t, next, "the acknowledged message is forgotten")
+			},
+		},
+		"retry": {
+			settle: func(ctx context.Context, d queue.Delivery) error { return d.Retry(ctx, 0) },
+			check: func(t *testing.T, _ *queue.Memory, next queue.Receiver) {
+				t.Helper()
+
+				d := receive(t, next)
+
+				assert.Equal(t, "m1", d.Message().ID)
+				assert.Equal(t, 2, d.Attempt(), "the next attempt")
+			},
+		},
+		"release": {
+			settle: func(ctx context.Context, d queue.Delivery) error { return d.Release(ctx) },
+			check: func(t *testing.T, _ *queue.Memory, next queue.Receiver) {
+				t.Helper()
+
+				d := receive(t, next)
+
+				assert.Equal(t, "m1", d.Message().ID)
+				assert.Equal(t, 1, d.Attempt(), "the same attempt")
+			},
+		},
+		"dead letter": {
+			settle: func(ctx context.Context, d queue.Delivery) error { return d.DeadLetter(ctx, "requested") },
+			check: func(t *testing.T, m *queue.Memory, next queue.Receiver) {
+				t.Helper()
+
+				dead := m.DeadLetters("orders")
+
+				require.Len(t, dead, 1)
+				assert.Equal(t, "m1", dead[0].ID)
+				nothing(t, next, "the dead-lettered message is off the queue")
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var m queue.Memory
+
+			s, r := openMemory(t, &m)
+
+			require.NoError(t, s.Send(t.Context(), "orders", queue.Message{ID: "m1"}))
+
+			held := receive(t, r)
+
+			require.NoError(t, r.Close(t.Context()))
+			require.NoError(t, tc.settle(t.Context(), held))
+
+			next, err := m.OpenReceiver(t.Context(), "orders", queue.ReceiveOptions{})
+
+			require.NoError(t, err)
+			tc.check(t, &m, next)
+		})
+	}
 }

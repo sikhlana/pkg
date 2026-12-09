@@ -422,7 +422,7 @@ func (b broker) get(t *testing.T, ch *amqp.Channel, name string) amqp.Delivery {
 	return got
 }
 
-// depth returns how many messages name holds.
+// depth returns how many messages name holds ready.
 func depth(t *testing.T, ch *amqp.Channel, name string) int {
 	t.Helper()
 
@@ -430,6 +430,21 @@ func depth(t *testing.T, ch *amqp.Channel, name string) int {
 	require.NoError(t, err)
 
 	return q.Messages
+}
+
+// waitDepth waits until name holds want messages ready, failing the test with the last read's error or count when it
+// never does, rather than failing it off the wait's goroutine. A failed read isn't recovered from: the broker closes
+// ch on a failed passive declare, so the reads after it fail too.
+func waitDepth(t *testing.T, ch *amqp.Channel, name string, want int) {
+	t.Helper()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		q, err := ch.QueueDeclarePassive(name, true, false, false, false, nil)
+
+		if assert.NoError(c, err) {
+			assert.Equal(c, want, q.Messages)
+		}
+	}, eventually, 10*time.Millisecond)
 }
 
 // halves are a connector's open send half and a receiving half, closed when the test ends.
@@ -494,18 +509,6 @@ func (h halves) receive(t *testing.T) queue.Delivery {
 	t.Helper()
 
 	return receiveFrom(t, h.recv)
-}
-
-// requireNothingMore fails the test when recv delivers another message within a second, as a redelivery would: an
-// open receiver prefetches a redelivered message as unacknowledged, so the queue's ready count can't show it.
-func requireNothingMore(t *testing.T, recv queue.Receiver, msgAndArgs ...any) {
-	t.Helper()
-
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-
-	_, err := recv.Receive(ctx)
-	require.ErrorIs(t, err, context.DeadlineExceeded, msgAndArgs...)
 }
 
 // receiveFrom takes the next delivery from recv, failing the test when none comes.

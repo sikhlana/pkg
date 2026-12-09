@@ -40,6 +40,14 @@ amqpqueue declares nothing, and a send to a queue that doesn't exist is confirme
 
 Each consumer passes RabbitMQ 4.3's x-consumer-timeout argument, at the worker's hold on a message plus a minute, so the broker doesn't take back a message a long handler still holds. It's a consumer argument rather than a queue argument because queue arguments can't change once a queue exists, and handler timeouts do.
 
+A broker before 4.3 ignores the argument, which is why the README prescribes a `consumer-timeout` policy there instead. Without one, such a broker enforces its node-wide consumer timeout only on its channel tick, once a minute by default, and then closes the consumer's channel rather than cancelling the consumer: the held settlement fails with ErrLeaseLost and the message comes back as the next attempt, so the timeout can fire up to a tick late, but never early ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+
+A quorum queue whose consumer's node crashes hands that consumer's unacknowledged messages back only after `consumer_disconnected_timeout`, a minute by default. Sends and handling move to another node at once, but a message checked out on the lost node is handled again only after that hold.
+
+## Each connector tests its own contract
+
+A connector's tests live in its own module and check it against the doc comments on queue's Connector, Receiver and Delivery, which are the checklist: what each half does when its context ends, what a settlement does after Close, and what a lost lease returns. There's no shared conformance suite in queue or queuetest: one would tie every connector's tests to an exported harness with capability flags for no-route detection, leases and retry granularity, make each new check a breaking change for upstream connectors, and have the core's test kit know this repo's connectors. A new connector is audited against the comments instead ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+
 ## Connectors upstream projects write
 
 The interface is shaped so Service Bus, Storage Queue and SQS connectors, which stay in upstream projects, each fit:

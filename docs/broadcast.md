@@ -26,6 +26,14 @@ The frame's `.proto` lives at a package-shaped path, `saifmahmud/pkg/broadcast/v
 
 A connector opens in two halves, its publish half with the Broadcaster and its subscribe half only with the receiver's runner. One Start-and-Stop connector would open the subscribe side in every command that broadcasts, binding HTTP ports in a CLI job. And because connectors are registered by name and built from Providers and config, an unselected connector costs nothing: nothing dials, binds or reads a file until mode selects it, and its config section is validated only then, so an operator can stage the next connector's settings before switching.
 
+A connector's tests live in its own module and check it against the doc comments on broadcast's Connector, Publisher and Subscription, which are the checklist. There's no shared conformance suite in broadcast or broadcasttest: one would tie every connector's tests to an exported harness, make each new check a breaking change for third-party connectors, and have the core's test kit know this repo's connectors. A new connector is audited against the comments instead ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+
+## redisbroadcast: plain pub/sub, a publish bounded by its context
+
+Plain PUBLISH and SUBSCRIBE cross a Redis cluster: a message published on any node reaches subscribers on every node. In cluster mode go-redis sends a PUBLISH to any node but a SUBSCRIBE to the node owning the first channel's hash slot, so replicas of one service, subscribing to the same channels, all subscribe through the same node.
+
+go-redis bounds a command by its context's deadline only, so a broadcast on a cancelled context with no deadline would wait as long as a silent Redis does, on a partition with no reset, for example. Publish therefore waits on the context itself and runs the command on its own goroutine, except when the context can never end. An abandoned command ends when Redis answers or the publisher closes, holding a pooled connection meanwhile, and may still publish the frame: the other replicas then get a broadcast the sender reported as failed and didn't deliver to its own subscribers, which a publish whose deadline passes after Redis received it could already do. A default socket timeout in redisclient would have changed timeouts for every Redis client, so the bound stays in the connector ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+
 ## The heartbeat stays out of readiness
 
 Every receiving replica broadcasts a heartbeat each interval, and its check fails when none arrived, its own echo or a peer's, within the timeout. It tells whether the connector carries messages at all, which nothing else does: a broadcast's nil error only says the connector accepted the frame.

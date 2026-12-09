@@ -1,7 +1,9 @@
 package broadcasttest_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,4 +56,63 @@ func TestSeparateHubs(t *testing.T) {
 	// Anything crossing from b's hub would have been queued behind "from a" and ahead of the marker.
 	assert.Equal(t, []string{"from a", "marker"}, a.waitFor(t, 2), "nothing crossed from the other hub")
 	assert.Equal(t, []string{"from b"}, b.waitFor(t, 1))
+}
+
+func TestHubServeReturnsNilWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	sub, err := broadcasttest.NewHub().Connector().OpenSubscriber(t.Context(), []string{"cache.evict"})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- sub.Serve(ctx, func(context.Context, []byte) {}) }()
+
+	cancel()
+
+	select {
+	case serveErr := <-done:
+		require.NoError(t, serveErr)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Serve didn't return when its context ended")
+	}
+}
+
+func TestHubClosedSubscriptionReceivesNothing(t *testing.T) {
+	t.Parallel()
+
+	conn := broadcasttest.NewHub().Connector()
+
+	sub, err := conn.OpenSubscriber(t.Context(), []string{"cache.evict"})
+	require.NoError(t, err)
+
+	pub, err := conn.OpenPublisher(t.Context())
+	require.NoError(t, err)
+
+	// A frame published before Serve is held and handed over as Serve starts, so receiving it shows the subscription
+	// serving.
+	require.NoError(t, pub.Publish(t.Context(), "cache.evict", []byte("before")))
+
+	frames := make(chan []byte, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- sub.Serve(ctx, func(_ context.Context, f []byte) { frames <- f }) }()
+
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	select {
+	case f := <-frames:
+		require.Equal(t, "before", string(f))
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the held frame never arrived")
+	}
+
+	require.NoError(t, sub.Close(t.Context()))
+	require.NoError(t, pub.Publish(t.Context(), "cache.evict", []byte("after")))
+	assert.Empty(t, frames, "a publish after Close returned isn't delivered")
 }

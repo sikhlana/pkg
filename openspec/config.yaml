@@ -350,6 +350,9 @@ context: |
   - Fixture helpers that marshal panic on error, or take *testing.T and
     require.NoError; never discard the error.
   - Tests that need external services or run long skip under -short.
+  - make test runs the full suite under the race detector (-race),
+    locally and in CI, so a data race fails the build. make test-short
+    leaves it out to keep the inner loop and the sweep fast.
 
   Tooling:
   - Every tool runs on the host, pinned in the root mise.toml (Go from
@@ -501,7 +504,7 @@ rules:
       change, before verification.
     - A verification task per touched module running the constitution's
       chain (modernize -fix, golangci-lint run --fix, a no-fix lint
-      re-run if files changed, the full go test ./..., then
+      re-run if files changed, the full go test -race ./..., then
       govulncheck ./...).
     - Then a task running go test -short ./... across every module. If
       it fails, fix and repeat both verification steps until it

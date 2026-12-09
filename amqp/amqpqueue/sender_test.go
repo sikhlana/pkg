@@ -123,7 +123,7 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 	b.rabbitmqctl(t, "add_user", "reader", "reader-s3cret")
-	b.rabbitmqctl(t, "set_permissions", "-p", "/", "reader", "^$", "^$", "^orders$")
+	b.rabbitmqctlIdempotent(t, "set_permissions", "-p", "/", "reader", "^$", "^$", "^orders$")
 
 	cfg := b.config()
 	cfg.Client.User = "reader"

@@ -3,6 +3,7 @@ package amqpqueue_test
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -273,7 +274,7 @@ func TestHandlerOutlastsALoweredConsumerTimeout(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 	b.provision(t, "control")
-	b.rabbitmqctl(t, "set_policy", "consumer-timeout", "^(orders|control)$", `{"consumer-timeout":5000}`,
+	b.rabbitmqctlIdempotent(t, "set_policy", "consumer-timeout", "^(orders|control)$", `{"consumer-timeout":5000}`,
 		"--apply-to", "queues")
 
 	h := openHalves(t, b.config(), queue.ReceiveOptions{HandlerTimeout: time.Second}, nil)
@@ -301,9 +302,57 @@ func TestHandlerOutlastsALoweredConsumerTimeout(t *testing.T) {
 	require.Equal(t, 1, depth(t, ch, "control"), "the broker took back the control message under the lowered timeout")
 	assert.Zero(t, depth(t, ch, "orders"), "the handler's message wasn't taken back")
 	require.NoError(t, d.Ack(t.Context()))
+	requireNothingMore(t, h.recv, "not redelivered")
+}
 
-	time.Sleep(time.Second)
-	assert.Zero(t, depth(t, ch, "orders"), "not redelivered")
+func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
+	t.Parallel()
+
+	b := startLegacyBroker(t)
+	b.provision(t, "orders")
+	b.provision(t, "control")
+
+	// The README's policy for a broker before 4.3: at least the longest handler timeout plus a minute, on orders only.
+	const handlerTimeout = 10 * time.Second
+
+	b.rabbitmqctlIdempotent(
+		t,
+		"set_policy",
+		"consumer-timeout",
+		"^orders$",
+		`{"consumer-timeout":`+strconv.Itoa(
+			int((handlerTimeout+time.Minute).Milliseconds()),
+		)+`}`,
+		"--apply-to",
+		"queues",
+	)
+
+	opts := queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: handlerTimeout}
+	h := openHalves(t, b.config(), opts, nil)
+
+	control, err := h.conn.OpenReceiver(t.Context(), "control", opts)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = control.Close(context.WithoutCancel(t.Context())) })
+
+	h.send(t, "orders", "m1")
+	h.send(t, "control", "c1")
+
+	held := h.receive(t)
+	heldControl := receiveFrom(t, control)
+
+	require.Equal(t, 1, heldControl.Attempt())
+
+	// Hold both past the node's timeout and the tick that enforces it.
+	time.Sleep(legacyConsumerTimeout + 3*time.Second)
+
+	// Without the policy, the broker closed the control consumer's channel, taking its message back.
+	require.ErrorIs(t, heldControl.Ack(t.Context()), queue.ErrLeaseLost)
+	assert.Equal(t, 2, receiveFrom(t, control).Attempt(), "the control message came back as the next attempt")
+
+	// The policy kept the held message: its acknowledgement succeeds and it's never redelivered.
+	require.NoError(t, held.Ack(t.Context()))
+	requireNothingMore(t, h.recv, "not redelivered")
 }
 
 func TestAttemptHeadersDroppedOnRepublish(t *testing.T) {
@@ -347,7 +396,7 @@ func TestREADMEDefinitionsProvisionAQueue(t *testing.T) {
 		t,
 		b.ctr.CopyFileToContainer(t.Context(), "testdata/definitions.json", "/tmp/definitions.json", 0o644),
 	)
-	b.rabbitmqctl(t, "import_definitions", "/tmp/definitions.json")
+	b.rabbitmqctlIdempotent(t, "import_definitions", "/tmp/definitions.json")
 
 	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
 
@@ -367,7 +416,7 @@ func TestLeastPermissions(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 	b.rabbitmqctl(t, "add_user", "worker", "worker-s3cret")
-	b.rabbitmqctl(t, "set_permissions", "-p", "/", "worker", "^$", `^amq\.default$`, "^orders$")
+	b.rabbitmqctlIdempotent(t, "set_permissions", "-p", "/", "worker", "^$", `^amq\.default$`, "^orders$")
 
 	cfg := b.config()
 	cfg.Client.User = "worker"

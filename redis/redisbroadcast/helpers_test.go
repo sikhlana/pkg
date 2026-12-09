@@ -2,18 +2,24 @@ package redisbroadcast_test
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
+	"github.com/testcontainers/testcontainers-go/network"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
@@ -26,21 +32,22 @@ import (
 // image is the Redis image the integration tests run, as redisclient's do.
 const image = "redis:7.4-alpine"
 
-// server is a Redis container.
+// server is a Redis container and the address the test process reaches it on.
 type server struct {
 	ctr  *tcredis.RedisContainer
 	addr string
+	port int
 }
 
-// startServer starts a Redis container, skipping under -short, and terminates it at the end of the test.
-func startServer(t *testing.T) server {
+// startServer starts a Redis container with opts, skipping under -short, and terminates it at the end of the test.
+func startServer(t *testing.T, opts ...testcontainers.ContainerCustomizer) server {
 	t.Helper()
 
 	if testing.Short() {
 		t.Skip("starts a Redis container")
 	}
 
-	ctr, err := tcredis.Run(t.Context(), image)
+	ctr, err := tcredis.Run(t.Context(), image, opts...)
 	testcontainers.CleanupContainer(t, ctr)
 	require.NoError(t, err)
 
@@ -50,7 +57,105 @@ func startServer(t *testing.T) server {
 	port, err := ctr.MappedPort(t.Context(), "6379/tcp")
 	require.NoError(t, err)
 
-	return server{ctr: ctr, addr: net.JoinHostPort(host, strconv.Itoa(int(port.Num())))}
+	return server{ctr: ctr, addr: net.JoinHostPort(host, strconv.Itoa(int(port.Num()))), port: int(port.Num())}
+}
+
+// clusterNodes is how many nodes startCluster starts.
+const clusterNodes = 3
+
+// startCluster starts a Redis cluster of clusterNodes nodes on its own Docker network, skipping under -short, and
+// returns its nodes, each reached through its own mapped port. The nodes find each other by network alias, which
+// redis-cli resolves when it creates the cluster.
+func startCluster(t *testing.T) []server {
+	t.Helper()
+
+	if testing.Short() {
+		t.Skip("starts a Redis cluster")
+	}
+
+	nw, err := network.New(t.Context())
+	testcontainers.CleanupNetwork(t, nw)
+	require.NoError(t, err)
+
+	nodes := make([]server, clusterNodes)
+	create := []string{"--cluster", "create"}
+
+	for i := range nodes {
+		alias := "node" + strconv.Itoa(i+1)
+		nodes[i] = startServer(t,
+			network.WithNetwork([]string{alias}, nw),
+			testcontainers.WithCmdArgs("--cluster-enabled", "yes"),
+		)
+		create = append(create, alias+":6379")
+	}
+
+	nodes[0].cli(t, append(create, "--cluster-replicas", "0", "--cluster-yes")...)
+
+	for _, n := range nodes {
+		n.waitClusterOK(t)
+	}
+
+	return nodes
+}
+
+// startOneNodeCluster starts a cluster-enabled Redis owning every slot, skipping under -short, announcing the address
+// the test process reaches it on so a cluster-mode client's redirects resolve, as redisclient's
+// TestRedisClusterBehindOneEndpoint builds one.
+func startOneNodeCluster(t *testing.T) server {
+	t.Helper()
+
+	srv := startServer(t, testcontainers.WithCmdArgs("--cluster-enabled", "yes"))
+
+	srv.cli(t, "CLUSTER", "ADDSLOTSRANGE", "0", "16383")
+	srv.cli(t, "CONFIG", "SET", "cluster-announce-ip", "127.0.0.1")
+	srv.cli(t, "CONFIG", "SET", "cluster-announce-port", strconv.Itoa(srv.port))
+	srv.waitClusterOK(t)
+
+	return srv
+}
+
+// output runs redis-cli with args in the container and returns its output, stdout and stderr merged without Docker's
+// stream headers, and an error on a non-zero exit. It never fails the test, so a condition retried by
+// require.EventuallyWithT can use it off the test's goroutine.
+func (s server) output(ctx context.Context, args ...string) (string, error) {
+	code, out, err := s.ctr.Exec(ctx, append([]string{"redis-cli"}, args...), tcexec.Multiplexed())
+	if err != nil {
+		return "", err
+	}
+
+	text, err := io.ReadAll(out)
+	if err != nil {
+		return "", err
+	}
+
+	if code != 0 {
+		return string(text), fmt.Errorf("redis-cli %v exited %d: %s", args, code, text)
+	}
+
+	return string(text), nil
+}
+
+// cli runs redis-cli with args in the container and returns its output, failing the test on a non-zero exit.
+func (s server) cli(t *testing.T, args ...string) string {
+	t.Helper()
+
+	out, err := s.output(t.Context(), args...)
+	require.NoError(t, err)
+
+	return out
+}
+
+// waitClusterOK waits until s reports its cluster healthy, retrying a CLUSTER INFO that fails meanwhile.
+func (s server) waitClusterOK(t *testing.T) {
+	t.Helper()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		out, err := s.output(t.Context(), "CLUSTER", "INFO")
+		// CLUSTER INFO's first line is the state, so a prefix check also proves output carries no stream headers.
+		if assert.NoError(c, err) {
+			assert.True(c, strings.HasPrefix(out, "cluster_state:ok"), out)
+		}
+	}, 30*time.Second, 50*time.Millisecond)
 }
 
 // config returns a connector section for prefix on s.

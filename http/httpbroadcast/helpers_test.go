@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -114,6 +115,29 @@ func (n *network) clients() httpclient.Provider {
 			Timeout:   cfg.Timeout,
 			Transport: &http.Transport{DialContext: n.dial},
 		}, nil
+	}
+}
+
+// realClients returns httpclient's own Provider, so each client's TLS is built from its Config as in production, with
+// every client's transport dialling through n. The Provider is given no telemetry, so its transport isn't wrapped.
+func (n *network) realClients() httpclient.Provider {
+	next := httpclient.NewProvider(httpclient.ProviderParams{})
+
+	return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
+		c, err := next(cfg, opts...)
+		if err != nil {
+			return nil, err
+		}
+
+		transport, ok := c.Transport.(*http.Transport)
+
+		if !ok {
+			return nil, errors.New("httpclient built a wrapped transport")
+		}
+
+		transport.DialContext = n.dial
+
+		return c, nil
 	}
 }
 
@@ -253,11 +277,19 @@ func newAuthority(t *testing.T) authority {
 func (a authority) issue(t *testing.T, dnsNames ...string) ([]byte, []byte) {
 	t.Helper()
 
+	return a.issueFor(t, []net.IP{net.IPv4(127, 0, 0, 1)}, dnsNames...)
+}
+
+// issueFor returns a PEM certificate and key for ips and dnsNames, usable by a server and by a client. With no ips, a
+// peer verifies it by name alone, as replicas dialled by address with a shared server name do.
+func (a authority) issueFor(t *testing.T, ips []net.IP, dnsNames ...string) ([]byte, []byte) {
+	t.Helper()
+
 	key := newKey(t)
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(t),
 		Subject:      pkix.Name{CommonName: "replica"},
-		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		IPAddresses:  ips,
 		DNSNames:     dnsNames,
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),

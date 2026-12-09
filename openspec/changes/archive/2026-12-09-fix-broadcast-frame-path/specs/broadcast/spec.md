@@ -14,7 +14,7 @@ A binary SHALL be able to link the module beside any other generated protobuf fi
 
 ### Requirement: One frame for every connector
 
-Every message SHALL travel as one protobuf frame holding its topic, its sender's origin, its content type, its metadata and its body. The core SHALL frame and unframe messages itself, so a connector carries each frame as opaque bytes beside its topic. A frame that doesn't decode SHALL be dropped and counted. A frame's encoding SHALL stay readable by every release of the same major version.
+Every message SHALL travel as one protobuf frame holding its topic, its sender's origin, its content type, its metadata and its body. The core SHALL frame and unframe messages itself, so a connector carries each frame as opaque bytes beside its topic. A frame that doesn't decode SHALL be dropped and counted. A frame's encoding SHALL stay readable by every release until the frame's proto package version changes.
 
 #### Scenario: A third-party connector
 - **WHEN** a connector outside the core carries a frame's bytes unchanged from one replica to another
@@ -25,5 +25,5 @@ Every message SHALL travel as one protobuf frame holding its topic, its sender's
 - **THEN** no subscriber is called, and the frame is counted as dropped
 
 #### Scenario: A rolling deploy
-- **WHEN** replicas on two releases of the same major version broadcast to each other
+- **WHEN** replicas on two releases sharing the frame's proto package version broadcast to each other
 - **THEN** each decodes the other's frames

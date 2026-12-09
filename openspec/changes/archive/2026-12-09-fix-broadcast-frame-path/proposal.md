@@ -17,7 +17,7 @@ None.
 
 ### Modified Capabilities
 
-- `broadcast`: adds a requirement that the module can be linked beside other protobuf files without a registration conflict, and states in the frame requirement that a frame's encoding stays readable across releases of the same major version.
+- `broadcast`: adds a requirement that the module can be linked beside other protobuf files without a registration conflict, and states in the frame requirement that a frame's encoding stays readable across releases until the frame's proto package version changes.
 
 ## Impact
 

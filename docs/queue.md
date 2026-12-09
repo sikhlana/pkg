@@ -18,7 +18,7 @@ The brokers a connector has to fit agree on very little:
 
 So a connector implements the verbs every broker can, fetch, acknowledge, retry after a delay, release, dead-letter and, where the broker locks a message, renew, and nothing else. Its settlements report ErrLeaseLost when the message is no longer its to settle, and its OpenReceiver refuses, with ErrPolicyUnsupported, a policy its broker can't honour, such as a handler timeout longer than SQS will hold a message, or more attempts than Service Bus' MaxDeliveryCount allows. A mismatch fails startup instead of turning into duplicates or early dead letters.
 
-Messages travel as broker messages, not opaque frames as broadcast's do: queues cross service boundaries, and a dead letter readable in the broker's console, or a queue a consumer in another language reads, needs the broker's own properties. The exported frame is only for brokers with none (Storage Queue) or too few (SQS).
+Messages travel as broker messages, not opaque frames as broadcast's do: queues cross service boundaries, and a dead letter readable in the broker's console, or a queue a consumer in another language reads, needs the broker's own properties. The exported frame is only for brokers with none (Storage Queue) or too few (SQS). Its `.proto` sits at a package-shaped path, for the reason [broadcast's](./broadcast.md#connectors-carry-opaque-frames) does.
 
 ## Receiving is pull
 

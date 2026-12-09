@@ -43,3 +43,16 @@ One pull request: broadcast 0.2.0, titled `fix(broadcast)!: ...`. Apps pick it u
 ## Docs rollup at archive
 
 Decision 1's rule, that a module's generated proto lives at a package-shaped path (`saifmahmud/pkg/<module>/v1/...`) and why, goes into `docs/broadcast.md` (with a pointer from `docs/queue.md`), so add-queue's Decision 8 and this change share one written rule.
+
+## Review fixes
+
+Round 1 (final, nits only), 2026-12-09:
+
+1. `.gitattributes` marks `broadcast/fixture_frame_test.go` as generated, beside the other generated test fixtures.
+2. The fixture's header says why it exists (to link broadcast's frame beside a file at `frame.proto`) instead of narrating history; regenerated.
+3. The wire test decodes the 0.1.1 fixture through the core's `unframe`, the path a receiving replica takes, via an `Unframe` helper in `export_test.go` that `RoundTrip` now reuses, and compares the fields.
+4. The spec's frame requirement binds readability to the frame's proto package version (`saifmahmud.pkg.broadcast.v1`) rather than the module's major version, since every 0.x release shares major 0; the rolling-deploy scenario and the proposal say the same. Decision 2 didn't say "major", so it's unchanged.
+
+## Outcome
+
+Shipped in one pull request as broadcast 0.2.0. The frame lives at `saifmahmud/pkg/broadcast/v1/frame.proto`; against the old layout the new linking test's binary panicked at start-up with `proto: file "frame.proto" is already registered`, and gorelease reported the descriptor variable's rename as the only API change. Deviation from the reviewed proposal: the spec's compatibility promise is bound to the frame's proto package version rather than the module's major version (review fix 4). Docs rollup done: `docs/broadcast.md` gained the package-shaped path rule, with a pointer from `docs/queue.md`. No open follow-ups.

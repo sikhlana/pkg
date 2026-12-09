@@ -1,0 +1,13 @@
+// A stand-in for another library's frame, registered at the bare path frame.proto, so the test links broadcast's frame
+// beside it. go generate in the broadcast package compiles it into fixture_frame_test.go.
+syntax = "proto3";
+
+package broadcastfixture.v1;
+
+option go_package = "go.saifmahmud.name/pkg/broadcast;broadcast_test";
+
+// Another library's frame.
+message Frame {
+  // Anything, so the message has a field.
+  string topic = 1;
+}

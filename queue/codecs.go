@@ -2,7 +2,6 @@ package queue
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"mime"
 	"strings"
@@ -42,7 +41,7 @@ func newChain(codecs []codec.Codec) (codec.Chain, error) {
 		}
 
 		if mt, _, parseErr := mime.ParseMediaType(ct); parseErr != nil || !ch.Claimed(mt) {
-			return codec.Chain{}, fmt.Errorf("%w: %T writes %q", ErrUnreadableCodec, c, ct)
+			return codec.Chain{}, fmt.Errorf("%w: %T writes %q", ErrUnreadableCodec, codec.Unwrap(c), ct)
 		}
 	}
 
@@ -64,8 +63,8 @@ func encode(ch codec.Chain, v any) (string, []byte, error) {
 }
 
 // decode decodes body, encoded as contentType, into target through the first codec in ch that claims its media type
-// and can decode into target. A JSON body must hold exactly one value: a message's body is a whole value, and a
-// codec's streaming decoder can't report what it left unread.
+// and can decode into target. A JSON body its codec fails to decode fails with ErrInvalidJSON; a +json codec decides
+// its own strictness about what follows the value.
 func decode(ch codec.Chain, contentType string, body []byte, target any) error {
 	mt, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -78,13 +77,14 @@ func decode(ch codec.Chain, contentType string, body []byte, target any) error {
 		return fmt.Errorf("%w: %q into %T", ErrNoDecoder, mt, target)
 	}
 
-	if (mt == "application/json" || strings.HasSuffix(mt, "+json")) && !json.Valid(body) {
-		return ErrInvalidJSON
-	}
+	err = c.Decode(bytes.NewReader(body), target)
 
-	if err = c.Decode(bytes.NewReader(body), target); err != nil {
+	switch {
+	case err == nil:
+		return nil
+	case mt == "application/json" || strings.HasSuffix(mt, "+json"):
+		return fmt.Errorf("%w: decoding %q into %T: %w", ErrInvalidJSON, mt, target, err)
+	default:
 		return fmt.Errorf("decoding %q into %T: %w", mt, target, err)
 	}
-
-	return nil
 }

@@ -152,34 +152,77 @@ func TestPlainStructIsEncodedAsJSON(t *testing.T) {
 func TestTrailingDataFailsEverySubscriber(t *testing.T) {
 	t.Parallel()
 
-	for _, contentType := range []string{"application/json", "application/vnd.acme+json"} {
-		t.Run(contentType, func(t *testing.T) {
-			t.Parallel()
+	var first, second collector[key]
 
-			var first, second collector[key]
+	h := &hub{}
+	m := newMeter(t)
 
-			h := &hub{}
-			m := newMeter(t)
+	start(
+		t,
+		receiving(h, broadcast.Config{}, first.subscribe("cache.evict"), second.subscribe("cache.evict"), m.option()),
+	)
 
-			start(t, receiving(h, broadcast.Config{},
-				broadcast.ProvideCodec(func() codec.Codec { return acme{} }),
-				first.subscribe("cache.evict"),
-				second.subscribe("cache.evict"),
-				m.option(),
-			))
+	h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", "application/json", `{"key":"a"}{"key":"b"}`))
 
-			h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", contentType, `{"key":"a"}{"key":"b"}`))
+	require.Eventually(t, func() bool { return m.invalidJSON(t, "cache.evict") == 2 }, 5*time.Second, time.Millisecond)
+	assert.Empty(t, first.values())
+	assert.Empty(t, second.values())
+}
 
-			require.Eventually(
-				t,
-				func() bool { return m.failures(t, "cache.evict") == 2 },
-				5*time.Second,
-				time.Millisecond,
-			)
-			assert.Empty(t, first.values())
-			assert.Empty(t, second.values())
-		})
-	}
+func TestStreamingPlusJSONCodecDecidesTrailingData(t *testing.T) {
+	t.Parallel()
+
+	var first, second collector[key]
+
+	h := &hub{}
+
+	start(t, receiving(h, broadcast.Config{},
+		broadcast.ProvideCodec(func() codec.Codec { return acme{} }),
+		first.subscribe("cache.evict"),
+		second.subscribe("cache.evict"),
+	))
+
+	h.inject(t.Context(), "cache.evict",
+		rawFrame(t, "cache.evict", "application/vnd.acme+json", `{"key":"a"}{"key":"b"}`))
+
+	assert.Equal(t, []key{{Key: "a"}}, first.waitFor(t, 1))
+	assert.Equal(t, []key{{Key: "a"}}, second.waitFor(t, 1))
+}
+
+func TestBrokenJSONFailsAsInvalidJSON(t *testing.T) {
+	t.Parallel()
+
+	var got collector[key]
+
+	h := &hub{}
+	m := newMeter(t)
+
+	start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict"), m.option()))
+
+	h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", "application/json", `{"key":`))
+
+	require.Eventually(t, func() bool { return m.invalidJSON(t, "cache.evict") == 1 }, 5*time.Second, time.Millisecond)
+	assert.Empty(t, got.values())
+}
+
+func TestTrailingDataIntoProtoTargetFailsAsInvalidJSON(t *testing.T) {
+	t.Parallel()
+
+	var got collector[*typepb.Field]
+
+	h := &hub{}
+	m := newMeter(t)
+
+	start(t, receiving(h, broadcast.Config{},
+		broadcast.ProvideCodec(func() codec.Codec { return protobuf.JSONCodec{} }),
+		got.subscribe("fields"),
+		m.option(),
+	))
+
+	h.inject(t.Context(), "fields", rawFrame(t, "fields", "application/json", `{"name":"a"} 2`))
+
+	require.Eventually(t, func() bool { return m.invalidJSON(t, "fields") == 1 }, 5*time.Second, time.Millisecond)
+	assert.Empty(t, got.values())
 }
 
 func TestCodecWritingAnUnclaimedTypeFailsStartup(t *testing.T) {
@@ -192,6 +235,18 @@ func TestCodecWritingAnUnclaimedTypeFailsStartup(t *testing.T) {
 	require.ErrorIs(t, err, broadcast.ErrUnreadableCodec)
 	assert.Contains(t, err.Error(), "broadcast_test.acme")
 	assert.Contains(t, err.Error(), "application/json-seq")
+}
+
+func TestUnreadableOrderedCodecIsNamedAsWritten(t *testing.T) {
+	t.Parallel()
+
+	err := buildErr(t, on(&hub{}, broadcast.Config{},
+		broadcast.ProvideCodec(func() codec.Codec { return codec.Ordered(5, acme{writes: "application/json-seq"}) }),
+	))
+
+	require.ErrorIs(t, err, broadcast.ErrUnreadableCodec)
+	assert.Contains(t, err.Error(), "broadcast_test.acme")
+	assert.NotContains(t, err.Error(), "codec.ordered")
 }
 
 // rawFrame returns a frame on topic carrying body as contentType, from a sender other than the test's apps.

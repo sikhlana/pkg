@@ -60,3 +60,23 @@ Round 3, recorded 2026-12-09 (nits, no code change):
 2. Task 1.1 and Decision 1's heading named the replaced `Token` check; both now describe the byte-wise whitespace read.
 
 Noted, not acted on: a reader that returns its error together with the value's last bytes and then a clean `io.EOF` loses that error; readers in practice (gzip, chunked, `MaxBytesReader`) repeat their errors.
+
+Pull request 2, round 1, recorded 2026-12-09 (nits):
+
+1. broadcast's and queue's `ErrInvalidJSON` wraps every failed JSON decode, so its text is now "invalid json body" (error.type stays `invalid_json`), and its godoc and README rows list broken JSON, trailing data through the standard JSON or protojson codec, and valid JSON the target can't take (wrong shape, a type's own `UnmarshalJSON` error); the godoc's dangling sentence now ends "carries the codec's error".
+2. The broadcast and queue spec deltas gain MODIFIED blocks for "Payloads go through the broadcast codec chain" and "JSON and protobuf payloads decode without extra wiring": the trailing-data scenario is limited to the standard JSON and protojson codecs and a scenario has a streaming third-party `+json` codec decide for itself. The rule lives in the scenarios, not the requirement text, because `openspec validate --strict` warns on requirement text over 500 characters and refuses a MODIFIED block that drops a scenario.
+3. broadcast's README and `ErrInvalidJSON` godoc name protojson beside the standard JSON codec as rejecting trailing data, as queue's do.
+
+Noted, not acted on here: httprouter's README `body_limit` row (a stray byte before the limit now answers 400); httprouter isn't in this change, so it's a follow-up.
+
+
+## Outcome
+
+Shipped in two pull requests: sikhlana/pkg#103 (`codec` 0.2.0, released 2026-12-09) and the pull request that archives this change (httpnegotiation 0.5.0, broadcast 0.3.0, queue 0.2.0, httprestclient 0.4.4).
+
+Deviations from the reviewed proposal, each recorded above: the trailing-data check reads the tail byte-wise instead of with `Token` (two bugs the `Token` approach caused, both reproduced in review); a body limit keeps its 413 only for a whitespace tail; broadcast's and queue's `ErrInvalidJSON` text became "invalid json body", since it now covers every failed JSON decode; the trailing-data rule sits in the broadcast and queue specs' scenarios rather than their requirement text (the strict validator's length limit).
+
+Open follow-ups:
+
+- httprouter's README promises a 413 above `body_limit`; under codec 0.2.0 a stray byte before the limit answers 400. Update it when httprouter moves to httpnegotiation 0.5.0.
+- A reader returning its error together with the value's last bytes and a clean EOF afterwards loses that error; no real reader does this.

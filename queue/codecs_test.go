@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/typepb"
 
+	"go.saifmahmud.name/pkg/codec"
 	"go.saifmahmud.name/pkg/queue"
 )
 
@@ -134,12 +135,15 @@ func TestCodecsTrailingData(t *testing.T) {
 
 	var got order
 
-	require.ErrorIs(t, queue.Decode(ch, "application/json", []byte(`{"id":1}{"id":2}`), &got), queue.ErrInvalidJSON)
+	err = queue.Decode(ch, "application/json", []byte(`{"id":1}{"id":2}`), &got)
+
+	require.ErrorIs(t, err, queue.ErrInvalidJSON)
+	require.ErrorIs(t, err, codec.ErrTrailingData)
 	require.ErrorIs(t, queue.Decode(ch, "application/vnd.acme+json", []byte(`{"id":1} 2`), &got), queue.ErrNoDecoder,
 		"no codec claims the media type without acme")
 }
 
-func TestCodecsPlusJSONTrailingData(t *testing.T) {
+func TestCodecsPlusJSONCodecDecidesTrailingData(t *testing.T) {
 	t.Parallel()
 
 	ch, err := queue.NewChain(acme{})
@@ -148,9 +152,34 @@ func TestCodecsPlusJSONTrailingData(t *testing.T) {
 
 	var got order
 
-	require.ErrorIs(t, queue.Decode(ch, "application/vnd.acme+json", []byte(`{"id":1} 2`), &got), queue.ErrInvalidJSON)
-	require.NoError(t, queue.Decode(ch, "application/vnd.acme+json", []byte(`{"id":1}`), &got))
+	require.NoError(t, queue.Decode(ch, "application/vnd.acme+json", []byte(`{"id":1} 2`), &got),
+		"acme streams its decode, so it decides what follows the value")
 	assert.Equal(t, order{ID: 1}, got)
+}
+
+func TestCodecsBrokenJSON(t *testing.T) {
+	t.Parallel()
+
+	ch, err := queue.NewChain(acme{})
+
+	require.NoError(t, err)
+
+	var got order
+
+	require.ErrorIs(t, queue.Decode(ch, "application/json", []byte(`{"id":`), &got), queue.ErrInvalidJSON)
+	require.ErrorIs(t, queue.Decode(ch, "application/vnd.acme+json", []byte(`{"id":`), &got), queue.ErrInvalidJSON)
+}
+
+func TestCodecsTrailingDataIntoAProtoMessage(t *testing.T) {
+	t.Parallel()
+
+	ch, err := queue.NewChain()
+
+	require.NoError(t, err)
+
+	var got typepb.Type
+
+	require.ErrorIs(t, queue.Decode(ch, "application/json", []byte(`{"name":"orders"} 2`), &got), queue.ErrInvalidJSON)
 }
 
 func TestCodecsNoDecoder(t *testing.T) {
@@ -173,4 +202,16 @@ func TestCodecsUnclaimedType(t *testing.T) {
 	_, err := queue.NewChain(acme{writes: "application/vnd.other+json"})
 
 	require.ErrorIs(t, err, queue.ErrUnreadableCodec)
+	assert.Contains(t, err.Error(), "queue_test.acme")
+	assert.Contains(t, err.Error(), "application/vnd.other+json")
+}
+
+func TestCodecsUnclaimedTypeFromAnOrderedCodec(t *testing.T) {
+	t.Parallel()
+
+	_, err := queue.NewChain(codec.Ordered(5, acme{writes: "text/csv"}))
+
+	require.ErrorIs(t, err, queue.ErrUnreadableCodec)
+	assert.Contains(t, err.Error(), "queue_test.acme")
+	assert.NotContains(t, err.Error(), "codec.ordered")
 }

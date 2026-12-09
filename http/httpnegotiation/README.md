@@ -1,6 +1,6 @@
 # http/httpnegotiation
 
-HTTP content negotiation shared by an fx app's [http/httprouter](../httprouter/README.md) routers and [http/httprestclient](../httprestclient/README.md) REST clients: request bodies decode by their Content-Type, responses encode by the request's Accept header, and codecs plug in once for the whole app. Codecs claiming one media type form a chain by their order, and the first that can take a value handles it. The codec types, Ordered, JSON, the protobuf codecs and the chain-building sentinels are the [codec](../../codec/README.md) module's, under their httpnegotiation names, so a codec written against either package plugs in through either.
+HTTP content negotiation shared by an fx app's [http/httprouter](../httprouter/README.md) routers and [http/httprestclient](../httprestclient/README.md) REST clients: request bodies decode by their Content-Type, responses encode by the request's Accept header, and codecs plug in once for the whole app. Codecs claiming one media type form a chain by their order, and the first that can take a value handles it. The codec types, Ordered, JSON, the protobuf codecs, the chain-building sentinels and ErrTrailingData are the [codec](../../codec/README.md) module's, under their httpnegotiation names, so a codec written against either package plugs in through either.
 
 ## Configuration
 
@@ -25,7 +25,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | JSON.Order | Returns 100. |
 | JSON.CanDecode | Reports true for any target. |
 | JSON.CanEncode | Reports true for any value. |
-| JSON.Decode | Decodes one JSON value, merging into what the target already holds. |
+| JSON.Decode | Decodes one JSON value, merging into what the target already holds, then reads the body to its end, so it blocks on a body kept open after a complete value until the body ends or its reader fails. Fails with ErrTrailingData at the first byte after the value that isn't JSON whitespace, and returns an error the reader gives after the value unchanged. |
 | JSON.Encode | Writes the value as JSON, followed by a newline. |
 | Text | The decode-only codec for text/*, at order 100. Copies a body into the target's body field and declines a target without one. |
 | Text.MediaTypes | Returns text/*. |
@@ -63,6 +63,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | ErrNoCodec | Responding with no codec that writes, or without a Negotiator on the context. Carries no status, so it renders as a 500. |
 | ErrDuplicateMediaType | codec.ErrDuplicateMediaType, the same value, so errors.Is matches either name. Two codecs of equal order claiming overlapping media types. Carries the media type and both codecs. |
 | ErrInvalidMediaType | codec.ErrInvalidMediaType, the same value, so errors.Is matches either name. A codec claiming a media type no body could match: one that doesn't parse as type/subtype, carries parameters, or has * as its type. Carries the claim and the codec. |
+| ErrTrailingData | codec.ErrTrailingData, the same value, so errors.Is matches either name. A JSON body with more than whitespace after its value. Binding reports it as the cause of an Error matching ErrMalformedBody. |
 | protobuf.Codec | The codec module's protobuf.Codec, under its httpnegotiation name. The binary protobuf codec, at order 10. Decodes application/x-protobuf, application/protobuf and application/vnd.google.protobuf, writes application/x-protobuf, and takes proto.Message values only. |
 | protobuf.Codec.MediaTypes | Returns the three protobuf media types, application/x-protobuf first. |
 | protobuf.Codec.ContentType | Returns application/x-protobuf. |
@@ -106,10 +107,10 @@ A request body is decoded by the chain of codecs claiming its Content-Type's med
 |------|--------|
 | Claimed, and a codec in the chain takes the target | Decoded through that codec |
 | Claimed, but every codec in the chain declines the target | Error matching ErrUnsupportedMediaType, 415, body unread |
-| Claimed, but malformed | Error matching ErrMalformedBody, 400, wrapping the decoder's error |
+| Claimed, but malformed, trailing data after a JSON value included | Error matching ErrMalformedBody, 400, wrapping the decoder's error |
 | Unclaimed | Left unread, for the caller's own binding |
 
-With Module listed, text/* is claimed, so a text body into a target without a body field is a 415. Without Module, application/json is unclaimed. A read failure that already carries a status, such as a body limit's 413, keeps it rather than becoming a 400. +json types such as application/problem+json aren't claimed by JSON.
+With Module listed, text/* is claimed, so a text body into a target without a body field is a 415. Without Module, application/json is unclaimed. A read failure that already carries a status, such as a body limit's 413, keeps it rather than becoming a 400; a limit tripped after a JSON value keeps its 413 only when whitespace alone came before it, since a stray byte read first makes the body malformed. A JSON body with anything but whitespace after its value, such as a second value, is malformed, matching ErrTrailingData too. +json types such as application/problem+json aren't claimed by JSON.
 
 #### The body field
 

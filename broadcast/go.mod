@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	go.saifmahmud.name/pkg/codec v0.1.0
+	go.saifmahmud.name/pkg/codec v0.2.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
 	go.saifmahmud.name/pkg/kernelrun v0.5.0
 	go.uber.org/fx v1.24.0

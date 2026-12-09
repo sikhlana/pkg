@@ -92,13 +92,13 @@ Forgetting `validate:"-"` on a connector section makes configloader check it wha
 | ErrInvalidName | A connector name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
 | ErrInvalidTopic | A topic that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the topic. |
 | ErrReservedTopic | A topic starting broadcast., which the module keeps for its own use. Carries the topic. |
-| ErrUnreadableCodec | A codec in the chain writes a media type no codec in the chain claims. Carries the codec and the media type. |
+| ErrUnreadableCodec | A codec in the chain writes a media type no codec in the chain claims. Carries the codec, named as written rather than as the Ordered wrapping it, and the media type. |
 | ErrHeartbeatTimeout | The resolved heartbeat timeout isn't longer than the resolved interval. Carries both. |
 | ErrNotStarted | A broadcast while the publish half isn't open. |
 | ErrNotServing | The Receiver's checks while its subscription isn't serving, and Receiver.Serve before Receiver.Start. |
 | ErrNoHeartbeat | The heartbeat check when no heartbeat arrived within the timeout. Carries how long ago the last one did. |
 | ErrNoDecoder | A subscriber's failure when no codec decodes the message's media type into its type. Logged and counted. |
-| ErrInvalidJSON | A subscriber's failure when a JSON body isn't exactly one value. Logged and counted. |
+| ErrInvalidJSON | A subscriber's failure when a JSON or +json body fails to decode: broken JSON; through the standard JSON or protojson codec, a value followed by anything but whitespace; or valid JSON the target can't take, such as the wrong shape or an error from the type's own UnmarshalJSON. A +json codec decides its own strictness about what follows the value. Carries the codec's error. Logged and counted. |
 | ErrSubscriberPanic | A subscriber's failure when its handler, or decoding its copy, panicked. Recovered, logged with its stack and counted, and the topic's other subscribers still run. Carries the panic value. |
 | ErrEncodeFailed | Broadcaster.Broadcast's failure when the chosen codec can't encode the value. Recorded as a failed send. Carries the value's type and the codec's error. |
 | framepb.Frame | The protobuf frame every message travels in: topic, origin, content type, metadata and body. |
@@ -250,7 +250,7 @@ broadcast.ProvideCodec(func() codec.Codec { return protobuf.Codec{} }),
 broadcast.ProvideCodec(func() codec.Codec { return protobuf.JSONCodec{} }),
 ```
 
-Every replica needs the codecs its peers encode with. A codec that writes a media type no codec in the chain claims fails startup with ErrUnreadableCodec. A JSON body must hold exactly one value.
+Every replica needs the codecs its peers encode with. A codec that writes a media type no codec in the chain claims fails startup with ErrUnreadableCodec. A JSON body decoded by the protojson or standard JSON codec must hold exactly one value; a +json codec decides its own strictness about what follows the value.
 
 #### Checks
 

@@ -48,6 +48,10 @@ var (
 	// claiming a media type no body could match, one that doesn't parse as type/subtype, carries parameters, or has *
 	// as its type. It carries the claim and the codec.
 	ErrInvalidMediaType = codec.ErrInvalidMediaType
+
+	// ErrTrailingData is codec.ErrTrailingData, the same value, so errors.Is matches either name: a JSON body with
+	// more than whitespace after its value. Binding reports it as the Cause of an *Error matching ErrMalformedBody.
+	ErrTrailingData = codec.ErrTrailingData
 )
 
 // Error is a negotiation failure the client caused. It renders through http/httpproblem as a problem with the

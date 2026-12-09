@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/alitto/pond/v2 v2.7.3
 	github.com/google/go-github/v93 v93.0.0
+	github.com/google/licensecheck v0.3.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/sethvargo/go-githubactions v1.4.0
 	github.com/shirou/gopsutil/v4 v4.26.11

@@ -23,12 +23,12 @@ A skill's scaffold is verified by running it, not by reading it: scaffold each v
 
 ## Build and test
 
-Every tool is pinned in `mise.toml` (Go in `.go-version`); run `mise install` once. There's no root `go.mod`, so `go test ./...` fails at the repo root; each module, and `tools/release`, has a Makefile including `make/module.mk`, whose targets run the pinned tools with `GOWORK=off`, as CI does; a `GOWORK` exported in your shell wins over that default, so unset it to match CI. A change is done when the constitution's verification chain passes. On each module you touched:
+Every tool is pinned in `mise.toml` (Go in `.go-version`); run `mise install` once. There's no root `go.mod`, so `go test ./...` fails at the repo root; each module, and `tools/release`, has a Makefile including `make/module.mk`, whose targets run the pinned tools with `GOWORK=off`, as CI does; a `GOWORK` exported in your shell wins over that default, so unset it to match CI. `fix` and `lint` tidy go.mod and go.sum only with `GOWORK` off: `go mod tidy` ignores `go.work`, so in workspace mode they skip it and say so. A change is done when the constitution's verification chain passes. On each module you touched:
 
 ```bash
 make -C <module> generate    # only if a mocked interface changed
-make -C <module> fix         # modernize -fix, then golangci-lint run --fix
-make -C <module> lint        # the no-fix run is the source of truth
+make -C <module> fix         # go mod tidy, modernize -fix, golangci-lint run --fix, then go mod tidy again
+make -C <module> lint        # the no-fix run is the source of truth; also fails on an untidy go.mod or go.sum
 make -C <module> test
 make -C <module> vulncheck
 ```
@@ -39,4 +39,4 @@ Then the short sweep across every module in `go.work`, in workspace mode:
 make sweep
 ```
 
-Touching a `.proto`, a `buf.gen.yaml` or generated code adds `make check-generated`; touching `.github/` or a shell script adds `make lint-ci`. `tools/release` sits outside `go.work`, so the sweep skips it; run the same targets with `make -C tools/release` (its gorelease-backed tests skip only under `-short`, and need mise's gorelease otherwise).
+Adding or removing a module adds `make gowork`, which rewrites `go.work`. Touching a `.proto`, a `buf.gen.yaml` or generated code adds `make check-generated`; touching `.github/` or a shell script adds `make lint-ci`. `tools/release` sits outside `go.work`, so the sweep skips it; run the same targets with `make -C tools/release` (its gorelease-backed tests skip only under `-short`, and need mise's gorelease otherwise).

@@ -9,7 +9,7 @@ WORKSPACE := $(REPO_ROOT)/go.work
 
 export GOTOOLCHAIN := local
 
-.PHONY: sweep check-generated lint-ci tools-to-scan scan-tools ci-mise-version ci-go-patch
+.PHONY: sweep gowork check-generated lint-ci tools-to-scan scan-tools ci-mise-version ci-go-patch
 
 # make test-short in every go.work module, in workspace mode: the early warning for a sibling that a change
 # breaks before it upgrades.
@@ -29,6 +29,11 @@ sweep:
 	done; \
 	echo "$$total module(s) swept, $${#failed[@]} failed"; \
 	if (( $${#failed[@]} > 0 )); then printf 'failed: %s\n' "$${failed[@]}"; exit 1; fi
+
+# Write go.work from .go-version and every go.mod directory outside tools/, the discovery release check's go.work
+# invariant uses. Run it after adding or removing a module. The release tool owns the file: release gowork.
+gowork:
+	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . gowork
 
 check-generated:
 	@$(REPO_ROOT)/make/check-generated.sh

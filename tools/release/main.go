@@ -69,7 +69,8 @@ func newRootCommand() *cobra.Command {
 	}
 
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(newPlanCommand(), newCheckCommand(), newPublishCommand(), newVulncheckCommand(), newToolsCommand())
+	root.AddCommand(newPlanCommand(), newCheckCommand(), newPublishCommand(), newVulncheckCommand(), newToolsCommand(),
+		newGoworkCommand())
 
 	return root
 }

@@ -68,3 +68,26 @@ Round 1 of the implementation review (2026-12-09) found only nits, fixed in tier
 5. The tlsconfig spec delta says "a CA", inline or a file, matching `ClientConfig.Validate`.
 6. telemetry's README gains the `Params.Lifecycle` rows for trace and metric.
 7. proposal.md no longer promises a deterministic `serialGuard`, per the Non-Goals entry.
+
+Round 1 of the tier-two review (2026-12-09), fixed in task 2.4:
+
+1. configloader's `ErrUndecodableValue` covers every value-decoding failure, not three listed error types: a scalar given for a section (`http: hunter2`) and a map given for an array, which mapstructure reports as plain errors, now match it too. `decode` walks the error tree and counts any `*mapstructure.DecodeError` except mapstructure's own key checks (invalid keys, unset fields), which have no type and are told apart by their text. The scrubbed hook's error went back to a plain error, since nothing needs its type now.
+2. Both `ErrUnsupportedFormat` paths read alike, naming the extension as written (`extension .YAML`, since viper's check is case-sensitive) or `no extension`.
+3. kernel's `New` panics with `kernel: New: Options.Format: ...`, the constitution's `pkg: Func:` shape.
+4. A doc comment in configloader's `file.go` is rewrapped at 120 columns.
+
+Round 2 of the tier-two review (2026-12-09), fixed in task 2.5:
+
+1. An unknown key below a section `checkUnknownKeys` leaves to decoding, such as one in a type that contains itself (`next.next.bogus`), matches `ErrUnknownKeys` rather than coming back as mapstructure's bare "has invalid keys" error. `decode` gathers every field failure's cause once and classifies them: any that isn't a key check makes `ErrUndecodableValue`, and otherwise an invalid-keys check, with unknown keys not allowed, makes `ErrUnknownKeys`.
+2. The test for that case asserts `ErrUnknownKeys` and not `ErrUndecodableValue`, so a rewording of mapstructure's key-check text, which `keyCheck` relies on, fails the suite.
+
+## Outcome
+
+Shipped in two pull requests: sikhlana/pkg#105 (tier one: kernelrun 0.6.0, configvalidator 0.4.0, tlsconfig 0.4.0, amqpclient 0.1.1, telemetry 0.6.1, cli 0.5.1, tools/release; merged 2026-12-09) and the pull request that archives this change (tier two: kernel 0.6.0, configloader 0.5.0).
+
+Deviations from the reviewed proposal, each recorded above: `serialGuard` stays timed (Saif's call; synctest can't run with the release tool's pond pool); `ErrCheck`'s message is "runner check failed" while check failures still read "checking runners: ..."; tlsconfig's client `Validate` reports every problem at once; `ErrUndecodableValue` covers every per-field decode failure mapstructure reports except its key checks, and an unknown key below a self-referential type now matches `ErrUnknownKeys`; `ErrUnsupportedFormat` reads "extension .xyz" or "no extension".
+
+Open follow-ups:
+
+- amqpclient requires tlsconfig 0.4.0 and drops `verifiesWithCA` and its README's "insecure_skip_verify off" wording (Migration Plan step 3).
+- Not acted on in review, all developer mistakes or unreachable: a runner returning a nested `kernelrun.Run`'s check error is logged as a check failure; `,remain` on a non-map field panics inside mapstructure; mapstructure's type-shape errors for a misdeclared config type read as `ErrUndecodableValue`; a filename ending in a bare dot reads "no extension".

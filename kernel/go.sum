@@ -13,8 +13,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.saifmahmud.name/pkg/cli v0.5.0 h1:3IRx5gDdsVpzd6R6kXmc7ojgtD2og3mpij6+QGc9crU=
 go.saifmahmud.name/pkg/cli v0.5.0/go.mod h1:SWRixZ5gEH+woYzs6+Y6g44NmIeTO0Y/AY47n0KAt74=
-go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=
-go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
+go.saifmahmud.name/pkg/kernelrun v0.6.0 h1:4eYZ3SpsO0cKze6BE1W5fF2J5As58Y1No9li3GWr+js=
+go.saifmahmud.name/pkg/kernelrun v0.6.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/log v0.4.0 h1:xd8190I9ekhC6sJ0MCduvkTHuoFAx5ZAOvqd8LmQGMQ=
 go.saifmahmud.name/pkg/log v0.4.0/go.mod h1:IdCBdXtmfrdKDk9EUjRS6MnJ2TWRIewEQdcz5pOKUXA=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=

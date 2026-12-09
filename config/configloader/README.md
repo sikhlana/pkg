@@ -27,7 +27,11 @@ None of its own. `configloader` loads the app's Config; what it reads that Confi
 | ErrInvalidName | Options.Name is empty, starts with a digit, or holds a character other than ASCII letters, digits, - and _. |
 | ErrEnvNameCollision | Two keys would share an env name. Names both keys. |
 | ErrMalformedFile | The config file can't be parsed. Names the file, its format and the position the parser reports, never the parser's message. |
-| ErrUnknownKeys | The file sets keys that match no field. Lists them all, in full and sorted. |
+| ErrUnknownKeys | The file sets keys that match no field. Lists them all, in full and sorted, except below a type that contains itself, where decoding finds them and names them under their section. |
+| ErrUnsupportedFormat | The config file's extension names no format viper knows, such as .xyz, or one it has no decoder for, such as .ini. Names the file. |
+| ErrUndecodableValue | A value doesn't decode as its field's type: a number, bool, duration, text-decoded type or a value of another type altogether. Names the key and the expected type, never the value. |
+| ErrUnexportedEmbedded | The config type squashes an embedded pointer to an unexported struct, which can't be decoded. Names the field. |
+| ErrInvalidEntryName | A default map entry's name is empty or holds a dot. Names the entry. |
 
 ## Usage
 
@@ -70,13 +74,13 @@ if err != nil {
 
 #### Layers
 
-Each layer overrides the one before for the keys it sets: `Defaults`, then the config file, then the environment. A key no layer sets keeps its zero value. A slice is replaced as a whole by the highest layer that sets it, so a file's `hosts: [x]` replaces default hosts `a, b, c` rather than merging with them. A map merges entry by entry, so default `labels.team` survives a file that sets only `labels.zone`. `Load` copies each default it takes, so changing the loaded config never changes `Defaults`, and a reused `Options` loads the same every time. Leaves under a nil pointer in `Defaults` get no default, so a nil section stays nil unless the file or the environment sets something in it. The exception is a squashed pointer embed, which mapstructure always allocates. An unexported embedded pointer can't be decoded at all, so `Load` rejects a config type that squashes one.
+Each layer overrides the one before for the keys it sets: `Defaults`, then the config file, then the environment. A key no layer sets keeps its zero value. A slice is replaced as a whole by the highest layer that sets it, so a file's `hosts: [x]` replaces default hosts `a, b, c` rather than merging with them. A map merges entry by entry, so default `labels.team` survives a file that sets only `labels.zone`. `Load` copies each default it takes, so changing the loaded config never changes `Defaults`, and a reused `Options` loads the same every time. Leaves under a nil pointer in `Defaults` get no default, so a nil section stays nil unless the file or the environment sets something in it. The exception is a squashed pointer embed, which mapstructure always allocates. An unexported embedded pointer can't be decoded at all, so `Load` rejects a config type that squashes one with `ErrUnexportedEmbedded`.
 
 #### The config file
 
 An explicit `Filename` must exist, and its extension chooses the format. Errors name the path, and a missing file matches `fs.ErrNotExist`.
 
-A file that can't be parsed fails with `ErrMalformedFile`, naming its format and, where the parser reports one, the position: `malformed config file: toml syntax error at line 3, column 9`. The parser's own message is dropped, since parsers quote the offending text, and a typo beside a secret would put the secret in the error. A file whose extension viper accepts but can't decode, such as `config.ini`, fails saying so.
+A file that can't be parsed fails with `ErrMalformedFile`, naming its format and, where the parser reports one, the position: `malformed config file: toml syntax error at line 3, column 9`. The parser's own message is dropped, since parsers quote the offending text, and a typo beside a secret would put the secret in the error. A file whose extension names no format viper knows, such as `config.xyz`, or one it knows but can't decode, such as `config.ini`, fails with `ErrUnsupportedFormat`.
 
 Without one, `Load` searches, most specific place first, and reads the first file it finds:
 
@@ -96,7 +100,7 @@ Only those names are read. A variable named after a section, such as `MY_SVC_HTT
 
 Two keys that would share an env name fail the load with `ErrEnvNameCollision`, naming both, such as `http.read_timeout` beside `http_read.timeout`. `tls.key` beside `tls.key_file` is fine: they read `MY_SVC_TLS_KEY` and `MY_SVC_TLS_KEY_FILE`.
 
-Values decode by type wherever they come from: `30s` into a `time.Duration`, `a, b` into a slice with the spaces around each element trimmed, and a text-decoded type from its text form. A number or boolean in the config file headed for a struct that decodes itself from text, such as a configvalue Int, decodes from its text form too. A `[]byte` takes the string's bytes as they are, commas included, so a key a platform injects into a variable from a file loads unsplit. A value that fails to decode fails the load, naming the key and the type, never the value.
+Values decode by type wherever they come from: `30s` into a `time.Duration`, `a, b` into a slice with the spaces around each element trimmed, and a text-decoded type from its text form. A number or boolean in the config file headed for a struct that decodes itself from text, such as a configvalue Int, decodes from its text form too. A `[]byte` takes the string's bytes as they are, commas included, so a key a platform injects into a variable from a file loads unsplit. A value that fails to decode fails the load with `ErrUndecodableValue`, naming the key and the type, never the value.
 
 #### Values from files
 
@@ -108,7 +112,7 @@ Migrating from the `_FILE` twin: `Load` no longer reads `<ENV>_FILE` for every k
 
 A map field's entries come from the file and the defaults. Each entry's leaves get env names under the map's key and the entry's, so `MY_SVC_DATABASES_REPORTING_PASSWORD` sets the password of a `reporting` entry the file defines, even when the file's entry sets only `host`. An entry neither the file nor the defaults define can't be created from the environment.
 
-Viper lowercases keys, so map entries come back lowercased, the default ones too: a file's `databases.Reporting` loads as `databases["reporting"]`, and so does a default entry named `Reporting`. Entries whose names normalise to the same env name, such as `acme-corp` and `acme_corp`, fail with `ErrEnvNameCollision`, and so do default entries that differ only in case. A default entry is named by its key's text form when its type has one, and otherwise by its underlying value, never by a `String` method written for display, as `configvalidator` names entries. An entry name can't hold a dot, which viper reads as nesting, or be empty, so `Load` rejects such a default entry.
+Viper lowercases keys, so map entries come back lowercased, the default ones too: a file's `databases.Reporting` loads as `databases["reporting"]`, and so does a default entry named `Reporting`. Entries whose names normalise to the same env name, such as `acme-corp` and `acme_corp`, fail with `ErrEnvNameCollision`, and so do default entries that differ only in case. A default entry is named by its key's text form when its type has one, and otherwise by its underlying value, never by a `String` method written for display, as `configvalidator` names entries. An entry name can't hold a dot, which viper reads as nesting, or be empty, so `Load` rejects such a default entry with `ErrInvalidEntryName`.
 
 A config type that contains itself, such as a linked node with a `*Node` field, loads from the file, but only its first level gets env names.
 

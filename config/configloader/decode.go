@@ -1,8 +1,10 @@
 package configloader
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,11 +24,60 @@ func (l *loader) decode(cfg any, allowUnknown bool) error {
 		splitList,
 	))
 
+	unmarshal := l.v.UnmarshalExact
+
 	if allowUnknown {
-		return l.v.Unmarshal(cfg, hooks)
+		unmarshal = l.v.Unmarshal
 	}
 
-	return l.v.UnmarshalExact(cfg, hooks)
+	err := unmarshal(cfg, hooks)
+	causes := decodeCauses(err)
+
+	switch {
+	case slices.ContainsFunc(causes, func(cause error) bool { return !keyCheck(cause) }):
+		return fmt.Errorf("%w: %w", ErrUndecodableValue, err)
+	case !allowUnknown && slices.ContainsFunc(causes, invalidKeys):
+		// Keys below a section checkUnknownKeys leaves open, such as one in a type that contains itself.
+		return fmt.Errorf("%w: %w", ErrUnknownKeys, err)
+	default:
+		return err
+	}
+}
+
+// decodeCauses returns the cause of every failure mapstructure reports against a field in err, a decoding error.
+func decodeCauses(err error) []error {
+	switch e := err.(type) { //nolint:errorlint // Walks the tree by hand, to reach every DecodeError in a join.
+	case nil:
+		return nil
+	case *mapstructure.DecodeError:
+		// A DecodeError around others, such as a join of a struct's fields, is decided by them.
+		if _, nested := errors.AsType[*mapstructure.DecodeError](e.Unwrap()); nested {
+			return decodeCauses(e.Unwrap())
+		}
+
+		return []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		var causes []error
+
+		for _, inner := range e.Unwrap() {
+			causes = append(causes, decodeCauses(inner)...)
+		}
+
+		return causes
+	default:
+		return decodeCauses(errors.Unwrap(err))
+	}
+}
+
+// keyCheck reports whether cause, a DecodeError's, is one of mapstructure's key checks, which name keys rather than a
+// value: invalid keys or unset fields. mapstructure gives them no type of their own, only this text.
+func keyCheck(cause error) bool {
+	return invalidKeys(cause) || strings.HasPrefix(cause.Error(), "has unset fields: ")
+}
+
+// invalidKeys reports whether cause, a DecodeError's, is mapstructure's check for keys that match no field.
+func invalidKeys(cause error) bool {
+	return strings.HasPrefix(cause.Error(), "has invalid keys: ")
 }
 
 // scrubbed wraps hook so that on failure it names only the target type: parse errors often echo their input, in

@@ -62,7 +62,7 @@ func TestBadNumberNamesTheKeyAndTypeButNotTheValue(t *testing.T) {
 	t.Setenv("MY_SVC_HTTP_PORT", "hunter2")
 
 	cfg, err := configloader.Load(configloader.Options[testConfig]{Name: name})
-	require.Error(t, err)
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
 	require.ErrorContains(t, err, "decoding config")
 	require.ErrorContains(t, err, "http.port")
 	require.ErrorContains(t, err, "int")
@@ -77,7 +77,7 @@ func TestBadTextDecodedValueNamesTheKeyButNotTheValue(t *testing.T) {
 		Name:     name,
 		Filename: configFile(t, "trusted: hunter2\nhttp:\n  port: 9090\n"),
 	})
-	require.Error(t, err)
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
 	require.ErrorContains(t, err, "trusted")
 	require.ErrorContains(t, err, "netip.Prefix")
 	assert.NotContains(t, err.Error(), "hunter2")
@@ -89,9 +89,67 @@ func TestBadDurationDoesntLeakTheValue(t *testing.T) {
 	t.Setenv("MY_SVC_HTTP_READ_TIMEOUT", "hunter two")
 
 	_, err := configloader.Load(configloader.Options[testConfig]{Name: name})
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
 	require.ErrorContains(t, err, "http.read_timeout")
 	require.ErrorContains(t, err, "time.Duration")
 	assert.NotContains(t, err.Error(), "hunter")
+}
+
+func TestBadBoolNamesTheKeyButNotTheValue(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Debug bool `mapstructure:"debug"`
+	}
+
+	t.Setenv("MY_SVC_DEBUG", "hunter2")
+
+	_, err := configloader.Load(configloader.Options[config]{Name: name})
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
+	require.ErrorContains(t, err, "debug")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+func TestMismatchedTypeNamesTheKeyButNotTheValue(t *testing.T) {
+	isolate(t)
+
+	_, err := configloader.Load(configloader.Options[testConfig]{
+		Name:     name,
+		Filename: configFile(t, "http:\n  port: [hunter2, x]\n"),
+	})
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
+	require.ErrorContains(t, err, "http.port")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+func TestScalarForASectionNamesTheKeyButNotTheValue(t *testing.T) {
+	isolate(t)
+
+	_, err := configloader.Load(configloader.Options[testConfig]{
+		Name:     name,
+		Filename: configFile(t, "http: hunter2\n"),
+	})
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
+	require.ErrorContains(t, err, "http")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+func TestMapForAnArrayNamesTheKeyButNotTheValue(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Pair [2]string `mapstructure:"pair"`
+	}
+
+	// Allowing unknown keys lets the map's entry past the key check, so decoding meets the map itself.
+	_, err := configloader.Load(configloader.Options[config]{
+		Name:             name,
+		Filename:         configFile(t, "pair:\n  a: hunter2\n"),
+		AllowUnknownKeys: true,
+	})
+	require.ErrorIs(t, err, configloader.ErrUndecodableValue)
+	require.ErrorContains(t, err, "pair")
+	assert.NotContains(t, err.Error(), "hunter2")
 }
 
 func TestByteSliceLoadsFromAString(t *testing.T) {

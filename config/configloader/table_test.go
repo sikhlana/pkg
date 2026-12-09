@@ -191,6 +191,21 @@ func TestSelfReferentialTypeLoads(t *testing.T) {
 	assert.Equal(t, "third", cfg.Next.Next.Name)
 }
 
+func TestUnknownKeyInASelfReferentialTypeIsUnknown(t *testing.T) {
+	isolate(t)
+
+	_, err := configloader.Load(configloader.Options[Node]{
+		Name:     name,
+		Filename: configFile(t, "next:\n  next:\n    bogus: hunter2\n"),
+	})
+
+	// Decoding finds this key, not the table, so this also pins the text mapstructure's key check is told apart by.
+	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+	require.NotErrorIs(t, err, configloader.ErrUndecodableValue)
+	require.ErrorContains(t, err, "bogus")
+	assert.NotContains(t, err.Error(), "hunter2")
+}
+
 type inner struct {
 	Host string `mapstructure:"host"`
 }
@@ -203,8 +218,8 @@ func TestUnexportedSquashedPointerIsRejected(t *testing.T) {
 	}
 
 	_, err := configloader.Load(configloader.Options[config]{Name: name})
-	require.ErrorContains(t, err, "field inner")
-	assert.ErrorContains(t, err, "unexported embedded pointer")
+	require.ErrorIs(t, err, configloader.ErrUnexportedEmbedded)
+	assert.ErrorContains(t, err, "field inner")
 }
 
 func TestDefaultEntriesDifferingByCaseCollide(t *testing.T) {
@@ -227,7 +242,8 @@ func TestDefaultEntryNamesMustBeLoadable(t *testing.T) {
 				Name:     name,
 				Defaults: testConfig{Labels: map[string]string{entry: "x"}},
 			})
-			require.ErrorContains(t, err, "an entry name can't be empty or hold a dot")
+			require.ErrorIs(t, err, configloader.ErrInvalidEntryName)
+			assert.ErrorContains(t, err, "can't be empty or hold a dot")
 		})
 	}
 }

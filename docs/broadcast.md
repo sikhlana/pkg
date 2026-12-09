@@ -22,6 +22,8 @@ Every message travels as one protobuf frame, holding the topic, the sender's ori
 
 One protobuf frame for every connector, rather than HTTP headers for one and a Redis-specific envelope for another, also gives one wire format that proto's field rules version: during a rolling deploy, old and new replicas read each other's frames. Headers would have been a second format, with canonicalisation and size limits of their own.
 
+The frame's `.proto` lives at a package-shaped path, `saifmahmud/pkg/broadcast/v1/frame.proto`, not at the buf module's root. protobuf-go registers every generated file in one global registry by that path and panics at start-up when two files share one, so a bare `frame.proto` crashed any binary that also linked another library's `frame.proto`. A path built from the proto package is unique the way the package name is; a file name prefix would be unique only by convention. queue's frame follows the same rule ([fix-broadcast-frame-path](../openspec/changes/archive/2026-12-09-fix-broadcast-frame-path/design.md)).
+
 A connector opens in two halves, its publish half with the Broadcaster and its subscribe half only with the receiver's runner. One Start-and-Stop connector would open the subscribe side in every command that broadcasts, binding HTTP ports in a CLI job. And because connectors are registered by name and built from Providers and config, an unselected connector costs nothing: nothing dials, binds or reads a file until mode selects it, and its config section is validated only then, so an operator can stage the next connector's settings before switching.
 
 ## The heartbeat stays out of readiness

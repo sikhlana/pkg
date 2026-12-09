@@ -24,6 +24,8 @@ import (
 	"go.saifmahmud.name/pkg/kernelrun"
 )
 
+//go:generate sh -c "cd testdata && buf generate && mv gen/frame.pb.go ../fixture_frame_test.go && rm -r gen"
+
 // fakeMode is the name tests register a hub's connector under.
 const fakeMode = "fake"
 

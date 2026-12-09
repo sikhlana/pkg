@@ -1,10 +1,8 @@
 // The frame every broadcast travels in, whatever the connector. The broadcast core frames and unframes messages itself,
 // so a connector carries a frame's bytes unchanged beside its topic. go generate in the framepb package compiles it
-// into frame.pb.go.
+// into frame.pb.go. Its path is package-shaped so the path it registers in protobuf's global registry is its own.
 syntax = "proto3";
 
-// The frame stays beside the package that uses it rather than in a directory named for its proto package.
-// buf:lint:ignore PACKAGE_DIRECTORY_MATCH
 package saifmahmud.pkg.broadcast.v1;
 
 option go_package = "go.saifmahmud.name/pkg/broadcast/framepb";

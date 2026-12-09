@@ -27,6 +27,11 @@ func RoundTrip(f FrameFields) (FrameFields, error) {
 		return FrameFields{}, err
 	}
 
+	return Unframe(b)
+}
+
+// Unframe decodes b the way a receiving replica does.
+func Unframe(b []byte) (FrameFields, error) {
 	m, err := unframe(b)
 	if err != nil {
 		return FrameFields{}, err

@@ -75,8 +75,9 @@ func orderOf(c Codec) int {
 	return 0
 }
 
-// unwrap returns the codec behind Ordered, or c itself.
-func unwrap(c Codec) Codec {
+// Unwrap returns the codec Ordered wrapped, or c itself when Ordered didn't return it, so a caller can name the codec
+// it's reporting on.
+func Unwrap(c Codec) Codec {
 	if o, ok := c.(ordered); ok {
 		return o.Codec
 	}
@@ -87,7 +88,7 @@ func unwrap(c Codec) Codec {
 // absent reports whether c stands for no codec: nil, a nil pointer, func, map, slice or channel behind the
 // interface, or one of those wrapped by Ordered.
 func absent(c Codec) bool {
-	c = unwrap(c)
+	c = Unwrap(c)
 
 	if c == nil {
 		return true

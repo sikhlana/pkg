@@ -19,13 +19,14 @@ None. `codec` is a set of interfaces, plain types and one constructor, with noth
 | Codec.Encode | Encodes a value to a writer. |
 | OrderedCodec | A Codec with Order() int, declaring its place in every chain it joins, lowest first. |
 | Ordered | Returns a codec at an order, replacing any order it declares, so an app can place a codec it didn't write. Given its own result, it replaces the order rather than nesting. |
+| Unwrap | Returns the codec Ordered wrapped, or the codec itself when Ordered didn't return it, so a caller can name the codec it's reporting on. |
 | JSON | The standard codec for application/json, on encoding/json, at order 100. Writes application/json; charset=utf-8, takes any value, and calls a type's json.Marshaler and json.Unmarshaler methods. |
 | JSON.MediaTypes | Returns application/json. |
 | JSON.ContentType | Returns application/json; charset=utf-8. |
 | JSON.Order | Returns 100. |
 | JSON.CanDecode | Reports true for any target. |
 | JSON.CanEncode | Reports true for any value. |
-| JSON.Decode | Decodes one JSON value, merging into what the target already holds. |
+| JSON.Decode | Decodes one JSON value, merging into what the target already holds, then reads the body to its end, so it blocks on a body kept open after a complete value until the body ends or its reader fails. Fails with ErrTrailingData at the first byte after the value that isn't JSON whitespace, and returns an error the reader gives after the value unchanged. |
 | JSON.Encode | Writes the value as JSON, followed by a newline. |
 | Chain | Codecs in the order they're asked: lowest order first, then by the media type each writes, or the first it claims when it writes none, then by the first it claims. Never changes once built, so it's safe for concurrent use and to copy. The zero Chain has no codecs. |
 | NewChain | Returns a Chain of the given codecs, leaving out a nil codec, a nil pointer, func, map, slice or channel behind one, either wrapped by Ordered, and one claiming no media type. Lowercases claims and keeps each once. Fails with ErrDuplicateMediaType when two codecs of equal order claim overlapping media types, and with ErrInvalidMediaType for a claim no content type could match. |
@@ -37,6 +38,7 @@ None. `codec` is a set of interfaces, plain types and one constructor, with noth
 | Chain.Supported | The media types claimed by the codecs that can decode into a target, in chain order, each once. Empty, never nil, when none can. |
 | ErrDuplicateMediaType | Two codecs of equal order claiming overlapping media types. Carries the media type and both codecs. |
 | ErrInvalidMediaType | A codec claiming a media type no content type could match: one that doesn't parse as type/subtype, carries parameters, or has * as its type. Carries the claim and the codec. |
+| ErrTrailingData | A JSON body with more than whitespace after its value: a second value, a stray byte or an unterminated tail. Carries the offset of the first byte after the value that isn't JSON whitespace, where the stray data starts, never the body. |
 | protobuf.Codec | The binary protobuf codec, at order 10. Decodes application/x-protobuf, application/protobuf and application/vnd.google.protobuf, writes application/x-protobuf, and takes proto.Message values only. |
 | protobuf.Codec.MediaTypes | Returns the three protobuf media types, application/x-protobuf first. |
 | protobuf.Codec.ContentType | Returns application/x-protobuf. |

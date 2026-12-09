@@ -14,9 +14,9 @@
 
 ## Decisions
 
-### 1. Check after decoding, on the same decoder
+### 1. Read the tail byte-wise after decoding
 
-After `Decode`, the codec calls the same decoder's `Token`: `io.EOF` means only whitespace followed; a token, a `*json.SyntaxError` or `io.ErrUnexpectedEOF` fails with `fmt.Errorf("%w at offset %d", ErrTrailingData, dec.InputOffset())`, which never echoes body content into logs; any other error (a body limit's 413, a reset connection, a cancelled context) is returned unchanged, so httpnegotiation still answers a limit tripped in the tail with its 413. This works on a stream, so httpnegotiation keeps streaming bodies rather than buffering them for `json.Valid`, and costs one extra read at the end. A second value, a stray byte and an unterminated tail all fail. `json.Valid` on a buffered body was rejected: it reads every body twice and needs the whole body in memory, which httpnegotiation avoids today.
+After `Decode`, the codec reads the rest of the body from `io.MultiReader(dec.Buffered(), r)`, skipping JSON whitespace (space, tab, CR, LF). The first other byte fails with `fmt.Errorf("%w at offset %d", ErrTrailingData, offset)`, the offset being the value's end (`dec.InputOffset()`) plus the whitespace skipped, so it names where the stray data starts and never echoes body content into logs. A bare `io.EOF`, compared with `==` so a wrapped EOF isn't taken for the body's end, is success. Any other read error comes back unchanged: the reader's own `io.ErrUnexpectedEOF` (a chunked body cut before its terminator, a truncated gzip stream, a body shorter than its Content-Length), a body limit's 413, a reset connection, a cancelled context, so httpnegotiation still answers a limit tripped in a whitespace tail with its 413. A stray byte before the limit is found first and answers 400 as `ErrTrailingData`, since a `MaxBytesReader` returns its last allowed bytes together with its error; the body was malformed either way. It stops at the first stray byte rather than decoding the tail, so a huge trailing string isn't buffered and a tail number overflowing float64 can't surface a decode error repeating it. This works on a stream, so httpnegotiation keeps streaming bodies rather than buffering them for `json.Valid`; the cost is reading to the body's end, so `Decode` blocks on a body kept open after a complete value until it ends or its reader fails (an HTTP server's read timeout). A second value, a stray byte and an unterminated tail all fail. `json.Valid` on a buffered body was rejected: it reads every body twice and needs the whole body in memory, which httpnegotiation avoids today. Calling the decoder's `Token` after `Decode` was the first approach and was replaced in review round 2 (below).
 
 ### 2. Dependents drop their checks
 
@@ -40,3 +40,23 @@ It decodes responses through the same `codec.JSON`, so it becomes strict without
 
 1. Pull request 1: `codec` 0.2.0.
 2. Pull request 2, once `codec/v0.2.0` is tagged: httpnegotiation, broadcast, queue and httprestclient requiring it, and the archive.
+
+## Review fixes
+
+Round 1, recorded 2026-12-09:
+
+1. A reader's own `io.ErrUnexpectedEOF` after a complete value was reported as `ErrTrailingData`, because Decision 1 counted that error as trailing data unconditionally. It now counts only when non-whitespace bytes remain buffered; otherwise the reader's error comes back unchanged. Decision 1 is reworded, and `TestJSONReaderFailsAfterValue` covers a cut body straight after the value and after whitespace.
+2. The offset was read after `Token` had consumed the next token, so `{"a":1}{"b":2}` reported 8 and `{"a":1} 2` 9. It is now read before `Token`, giving 7, where the tail starts; `TestJSONTrailingDataHoldsOffsetNotBody` asserts the exact message.
+
+Round 2, recorded 2026-12-09:
+
+1. `Token` decoded the tail into `any`, so `{"a":1} 1e999` failed with a `*json.UnmarshalTypeError` repeating the tail rather than `ErrTrailingData`, and a long trailing string was buffered whole. Decision 1 now reads the tail byte-wise, skipping whitespace, and fails at the first stray byte; `tailed` and the `io.ErrUnexpectedEOF` special case from round 1 are gone, and a wrapped `io.EOF` from the reader comes back unchanged. `TestJSONTrailingDataHoldsOffsetNotBody` adds the 1e999 tail and a long trailing string and now expects the first stray byte's offset (`{"a":1} 2` reports 8); `TestJSONReaderFailsAfterValue` adds a wrapped EOF.
+2. Reading to the body's end blocks on a body kept open after a complete value; the `JSON.Decode` godoc and README row say so.
+3. The `ErrTrailingData` godoc and README row say the offset is that of the first stray byte, where the stray data starts.
+
+Round 3, recorded 2026-12-09 (nits, no code change):
+
+1. A body limit tripped in the tail keeps its 413 only when the bytes before the limit are whitespace; a stray byte before it is reported first as `ErrTrailingData` (400). Decision 1 and task 2.1's planned test are narrowed to a whitespace tail.
+2. Task 1.1 and Decision 1's heading named the replaced `Token` check; both now describe the byte-wise whitespace read.
+
+Noted, not acted on: a reader that returns its error together with the value's last bytes and then a clean `io.EOF` loses that error; readers in practice (gzip, chunked, `MaxBytesReader`) repeat their errors.

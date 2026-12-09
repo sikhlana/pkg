@@ -139,8 +139,8 @@ Forgetting `validate:"-"` on a connector section makes configloader check it wha
 | ErrDrop | Returned by a handler, wrapped or not, to acknowledge and discard a message, logged and counted. |
 | ErrDeadLetter | Returned by a handler, wrapped or not, to dead-letter a message on this attempt. |
 | ErrNoDecoder | An attempt's failure when no codec decodes the message's media type into the handler's type. The message is dead-lettered. |
-| ErrInvalidJSON | An attempt's failure when a JSON body isn't exactly one value. The message is dead-lettered. |
-| ErrUnreadableCodec | A codec in the chain writes a media type no codec in the chain claims. Carries the codec and the media type. |
+| ErrInvalidJSON | An attempt's failure when a JSON or +json body fails to decode: broken JSON; through the standard JSON or protojson codec, a value followed by anything but whitespace; or valid JSON the target can't take, such as the wrong shape or an error from the type's own UnmarshalJSON. A +json codec decides its own strictness about what follows the value. Carries the codec's error. The message is dead-lettered. |
+| ErrUnreadableCodec | A codec in the chain writes a media type no codec in the chain claims. Carries the codec, named as written rather than as the Ordered wrapping it, and the media type. |
 | ErrEncodeFailed | Producer.Send's failure when the chosen codec can't encode the value. Carries the value's type and the codec's error. |
 | ErrNotStarted | A send while the send half isn't open. |
 | ErrNotServing | The Worker's check while it isn't serving, and Worker.Serve before Worker.Start. |
@@ -296,7 +296,7 @@ When the runner's context ends, the worker takes no more messages. Attempts in f
 
 #### Codecs
 
-The chain always holds the binary protobuf, protojson and JSON codecs. A proto message is sent as binary protobuf and anything else as JSON. On receipt, the content type and the handler's type pick the decoder: JSON into a proto message goes through protojson, JSON into a struct through encoding/json, so a handler takes its typed value whatever its producer sent, a service in another language included. Add codecs with ProvideCodec; one that writes a media type no codec in the chain claims fails startup with ErrUnreadableCodec. A JSON body must hold exactly one value.
+The chain always holds the binary protobuf, protojson and JSON codecs. A proto message is sent as binary protobuf and anything else as JSON. On receipt, the content type and the handler's type pick the decoder: JSON into a proto message goes through protojson, JSON into a struct through encoding/json, so a handler takes its typed value whatever its producer sent, a service in another language included. Add codecs with ProvideCodec; one that writes a media type no codec in the chain claims fails startup with ErrUnreadableCodec. A JSON body decoded by the protojson or standard JSON codec must hold exactly one value; a +json codec decides its own strictness about what follows the value.
 
 #### Local mode
 

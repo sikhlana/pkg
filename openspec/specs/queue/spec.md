@@ -223,8 +223,12 @@ A handler SHALL receive its typed value from a body encoded as protobuf binary, 
 - **THEN** the handler receives the struct
 
 #### Scenario: A body with trailing data
-- **WHEN** a JSON body holds a second value after the first
+- **WHEN** an `application/json` body holds a second value after the first, decoded by the standard JSON or protojson codec
 - **THEN** the handler isn't called and the message is dead-lettered
+
+#### Scenario: A streaming third-party JSON codec
+- **WHEN** the app adds a codec for `application/vnd.acme+json` that decodes one value from a stream, and a body of that type holds a second value after the first
+- **THEN** the handler receives the first value
 
 ### Requirement: A built-in local mode delivers within the process
 
@@ -257,3 +261,15 @@ With tracing and metrics providers given, each send SHALL record a producer span
 #### Scenario: A traced message
 - **WHEN** service A sends a message within a span and service B handles it
 - **THEN** B's consumer span is in A's trace, parented on A's producer span
+
+### Requirement: Codecs must be able to read what they write
+
+Building the queue codec chain SHALL fail startup when a codec writes a media type that no codec in the chain claims, since no consumer could decode its messages. The failure SHALL name the codec's own type, not a wrapper the app placed it in to set its order.
+
+#### Scenario: A codec writing an unclaimed type
+- **WHEN** the app adds a codec that claims `application/vnd.acme+json` but writes `application/json-seq`
+- **THEN** startup fails naming the codec and the media type
+
+#### Scenario: An ordered codec writing an unclaimed type
+- **WHEN** an app adds, at order 5, a codec of type `acme.CSV` that writes `text/csv`, which no codec claims
+- **THEN** startup fails naming `acme.CSV`

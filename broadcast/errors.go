@@ -27,7 +27,8 @@ var (
 	ErrReservedTopic = errors.New("reserved topic")
 
 	// ErrUnreadableCodec fails startup when a codec in the broadcast codec chain writes a media type that no codec in
-	// the chain claims, since no replica could decode its messages. The error carries the codec and the media type.
+	// the chain claims, since no replica could decode its messages. The error carries the codec, named as written
+	// rather than as the codec.Ordered wrapping it, and the media type.
 	ErrUnreadableCodec = errors.New("codec writes a media type no codec reads")
 
 	// ErrHeartbeatTimeout fails building a Receiver whose resolved heartbeat timeout isn't longer than its resolved
@@ -52,9 +53,11 @@ var (
 	ErrNoDecoder = errors.New("no codec decodes the message")
 
 	// ErrInvalidJSON is a subscriber's failure when a message whose media type is application/json, or ends in +json,
-	// isn't exactly one JSON value, such as one followed by a second. It's logged and counted, never returned to the
-	// sender.
-	ErrInvalidJSON = errors.New("body is not a single json value")
+	// fails to decode: broken JSON; through the standard JSON or protojson codec, a value followed by anything but
+	// whitespace (codec.ErrTrailingData); or valid JSON the target can't take, such as the wrong shape or an error from
+	// the type's own UnmarshalJSON. A +json codec decides its own strictness about what follows the value. It's logged
+	// and counted, never returned to the sender. The error carries the codec's error.
+	ErrInvalidJSON = errors.New("invalid json body")
 
 	// ErrSubscriberPanic is a subscriber's failure when decoding its copy of a message, or its handler, panicked. The
 	// panic is recovered, logged with its stack and counted like a returned error, never returned to the sender, and

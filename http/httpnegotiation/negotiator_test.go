@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/codec"
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
@@ -338,6 +339,60 @@ func TestNegotiatorBindMalformedBody(t *testing.T) {
 		require.ErrorIs(t, err, errBadTestBody)
 		assert.Equal(t, http.StatusBadRequest, statusCode(err))
 	})
+}
+
+func TestNegotiatorBindTrailingData(t *testing.T) {
+	var got struct {
+		Name string `json:"name"`
+	}
+
+	_, err := newNegotiator(t, core()...).Bind(newRequest(t, "application/json", `{"name":"a"}{"name":"b"}`), &got)
+
+	require.ErrorIs(t, err, httpnegotiation.ErrMalformedBody)
+	require.ErrorIs(t, err, httpnegotiation.ErrTrailingData)
+	require.ErrorIs(t, err, codec.ErrTrailingData)
+	assert.Equal(t, http.StatusBadRequest, statusCode(err))
+
+	e, ok := err.(*httpnegotiation.Error) //nolint:errorlint // Bind returns the *Error itself.
+
+	require.True(t, ok)
+	assert.Equal(t, "malformed_body", e.Code())
+}
+
+func TestNegotiatorBindBodyLimitInWhitespaceTail(t *testing.T) {
+	tooLarge := &statusError{code: http.StatusRequestEntityTooLarge}
+
+	_, err := newNegotiator(t, core()...).Bind(limitedRequest(t, "{\"name\":\"a\"} \n", tooLarge), &struct {
+		Name string `json:"name"`
+	}{})
+
+	require.ErrorIs(t, err, tooLarge)
+	require.NotErrorIs(t, err, httpnegotiation.ErrMalformedBody)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, statusCode(err))
+}
+
+func TestNegotiatorBindStrayByteBeforeBodyLimit(t *testing.T) {
+	tooLarge := &statusError{code: http.StatusRequestEntityTooLarge}
+
+	_, err := newNegotiator(t, core()...).Bind(limitedRequest(t, `{"name":"a"} x`, tooLarge), &struct {
+		Name string `json:"name"`
+	}{})
+
+	require.ErrorIs(t, err, httpnegotiation.ErrMalformedBody)
+	require.ErrorIs(t, err, httpnegotiation.ErrTrailingData)
+	assert.Equal(t, http.StatusBadRequest, statusCode(err))
+}
+
+// limitedRequest returns a JSON request of unknown length whose body reads body, then fails with limit, as a body
+// limit tripped after body does.
+func limitedRequest(t *testing.T, body string, limit error) *http.Request {
+	t.Helper()
+
+	r := newRequest(t, "application/json", "")
+	r.Body = io.NopCloser(io.MultiReader(strings.NewReader(body), failingReader{err: limit}))
+	r.ContentLength = -1
+
+	return r
 }
 
 func TestNegotiatorBindKeepsReadErrorStatus(t *testing.T) {

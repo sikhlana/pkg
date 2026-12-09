@@ -523,6 +523,16 @@ func (m meter) failures(t *testing.T, topic string) uint64 {
 	return total
 }
 
+// invalidJSON returns the number of subscriber calls on topic that failed with error.type invalid_json.
+func (m meter) invalidJSON(t *testing.T, topic string) uint64 {
+	t.Helper()
+
+	return m.processed(t,
+		attribute.String("messaging.destination.name", topic),
+		attribute.String("error.type", "invalid_json"),
+	)
+}
+
 // option supplies the meter's provider to an app.
 func (m meter) option() fx.Option {
 	return fx.Supply(fx.Annotate(m.provider, fx.As(new(metric.MeterProvider))))

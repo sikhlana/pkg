@@ -42,6 +42,10 @@ A body its codec can't decode SHALL fail with an error matching `ErrMalformedBod
 - **WHEN** a request with `Content-Type: application/json` and body `{"name":` is bound
 - **THEN** binding fails with `ErrMalformedBody`, rendered as a 400 problem with code `malformed_body` and no decoder message, and the decoder's error is reachable with `errors.Is`
 
+#### Scenario: Trailing data
+- **WHEN** a request with `Content-Type: application/json` and body `{"name":"a"} x` is bound
+- **THEN** binding fails with `ErrMalformedBody`, rendered as a 400 problem with code `malformed_body`, and the trailing-data error is reachable with `errors.Is`
+
 ### Requirement: Text bodies fill the body field
 
 When the core module is listed, a `text/*` body SHALL be copied into the target's field tagged `body`, which SHALL be a `string`, a `[]byte` or an `io.ReadCloser` streaming the body. A target without such a field SHALL be declined, so a `text/*` body no other codec takes fails as unsupported.

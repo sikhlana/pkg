@@ -10,4 +10,9 @@ var (
 	// ErrInvalidMediaType is a codec claiming a media type no content type could match: one that doesn't parse as
 	// type/subtype, carries parameters, or has * as its type. It carries the claim and the codec.
 	ErrInvalidMediaType = errors.New("invalid media type")
+
+	// ErrTrailingData is a JSON body with more than whitespace after its value: a second value, a stray byte or an
+	// unterminated tail. It carries the offset of the first byte after the value that isn't JSON whitespace, where
+	// the stray data starts, never the body itself.
+	ErrTrailingData = errors.New("trailing data after JSON value")
 )

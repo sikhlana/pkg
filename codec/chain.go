@@ -100,7 +100,7 @@ func claimsOf(c Codec) ([]string, error) {
 		mt, params, err := mime.ParseMediaType(claim)
 
 		if err != nil || len(params) > 0 || !strings.Contains(mt, "/") || strings.HasPrefix(mt, "*/") {
-			return nil, fmt.Errorf("%w: %q claimed by %T", ErrInvalidMediaType, claim, unwrap(c))
+			return nil, fmt.Errorf("%w: %q claimed by %T", ErrInvalidMediaType, claim, Unwrap(c))
 		}
 
 		if !slices.Contains(claims, mt) {
@@ -128,7 +128,7 @@ func checkOverlaps(entries []entry) error {
 			if mt, ok := overlap(a.claims, b.claims); ok {
 				return fmt.Errorf(
 					"%w: %q claimed by %T and %T at order %d",
-					ErrDuplicateMediaType, mt, unwrap(a.codec), unwrap(b.codec), a.order,
+					ErrDuplicateMediaType, mt, Unwrap(a.codec), Unwrap(b.codec), a.order,
 				)
 			}
 		}

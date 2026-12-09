@@ -1,0 +1,18 @@
+# Tasks
+
+## 1. codec 0.2.0 (pull request 1)
+
+- [x] 1.1 Add `ErrTrailingData` to `codec/errors.go` and the post-decode byte-wise whitespace read to `JSON.Decode` per design.md Decision 1. Verify with tests for a second value, a stray byte, trailing whitespace (accepted), an empty body (still io.EOF as today), a body streamed from a reader, a reader failing after the value (its error returned unchanged, not ErrTrailingData), and that the error holds the offset but none of the body.
+- [x] 1.2 Export `Unwrap` per Decision 3 and use it inside the chain in place of the unexported helper. Verify with tests for a wrapped, a doubly wrapped (Ordered unwraps rather than nests) and an unwrapped codec.
+- [x] 1.3 Update `codec/README.md` (JSON codec behaviour, `ErrTrailingData`, `Unwrap`) and the `JSON.Decode` godoc and bump `codec/VERSION` to 0.2.0. Verify the tables have no backticks in cells and the release check's floor accepts the version.
+- [x] 1.4 Run the verification chain from `codec/` and `make sweep`. Verify each exits 0.
+- [x] 1.5 Review round 1: return a reader's own io.ErrUnexpectedEOF after the value unchanged, counting it as trailing data only when non-whitespace stays buffered, and report the offset where the tail starts. Verify with tests for a cut body after the value and after whitespace and for the exact offset, then rerun the verification chain from `codec/` and `make sweep`.
+- [x] 1.6 Review round 2: replace the post-decode `Token` with a byte-wise whitespace read over `io.MultiReader(dec.Buffered(), r)` per the reworded Decision 1, failing at the first stray byte's offset; document in the `JSON.Decode` godoc and README that Decode reads to the body's end, and in the `ErrTrailingData` godoc and README that the offset is the first stray byte's. Verify with tests for a 1e999 tail, a long trailing string, a wrapped EOF and the adjusted offsets, then rerun the verification chain from `codec/` and `make sweep`.
+
+## 2. Dependents (pull request 2, after codec/v0.2.0 is published)
+
+- [ ] 2.1 Wait for `codec/v0.2.0` to be tagged. httpnegotiation: require it; re-export `ErrTrailingData` beside its other re-exported codec sentinels; add a trailing-data binding test (400 `malformed_body`, the codec's error reachable with `errors.Is`) a test where a body limit trips in a whitespace tail and the 413 survives, and one where a stray byte precedes the limit and answers 400 `malformed_body`; update its README; bump `VERSION` to 0.5.0. Verify its verification chain passes.
+- [ ] 2.2 broadcast: require codec 0.2.0; remove the `json.Valid` check and wrap any failed JSON decode in `ErrInvalidJSON` per Decision 2; invert the `+json` subtest of `TestTrailingDataFailsEverySubscriber`; add tests for broken JSON and for trailing data into a proto target, both matching `ErrInvalidJSON`; name unreadable codecs through `codec.Unwrap` with a test for an `Ordered` codec's name; reword the `ErrInvalidJSON` and `ErrUnreadableCodec` godoc, README rows and the `decode` comments; bump `VERSION` to the next minor above whatever is published when this lands (check for fix-broadcast-frame-path). Verify its verification chain passes.
+- [ ] 2.3 queue: the same as 2.2, inverting `TestCodecsPlusJSONTrailingData` (`queue/VERSION` to 0.2.0, or above what's published). Verify its verification chain passes.
+- [ ] 2.4 httprestclient: a README note that a response body with trailing data fails to decode under codec 0.2.0, per Decision 4; `VERSION` 0.4.4. Verify the tables' column counts and its verification chain.
+- [ ] 2.5 Run `make sweep`. If it fails, fix and repeat the touched modules' chains and this sweep until it passes.

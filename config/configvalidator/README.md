@@ -28,6 +28,8 @@ None. `configvalidator` checks other modules' Configs, and the loader's, and has
 | RuleError.Error | Returns fails tag=param, or fails tag when there's no parameter. |
 | ErrNilConfig | Returned by Validate for a nil config, and by ValidateField for a nil field, under the field's key when the parent holds exactly one nil pointer of that type. |
 | KeySegment | Returns the key segment a struct field adds, and false when it has no key. The key rules every Error follows. |
+| HasTagOption | Reports whether a struct field's mapstructure tag carries an option, such as squash or remain. |
+| EntryName | Returns the name a config file gives a map key: its text form when its type has one, and otherwise its underlying value, never a display String. The name every map entry's segment in an Error takes. |
 | DecodesText | Reports whether a type, or a pointer to it, implements encoding.TextUnmarshaler, making it a single config value. |
 
 ## Usage

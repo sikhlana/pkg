@@ -11,7 +11,7 @@ Each piece of TLS material takes inline PEM or a `file:` URI under its key (`cer
 | Field | Type | Description |
 |-------|------|-------------|
 | enabled | bool | Turns TLS on. While false, TLSConfig returns nil and every other field is ignored. |
-| ca | inline PEM or file: URI | Certificates that replace the system roots for verifying the server. Unset means the system roots. |
+| ca | inline PEM or file: URI | Certificates that replace the system roots for verifying the server. Unset means the system roots. Rejected beside insecure_skip_verify, which would never use it. |
 | server_name | string | The name the server's certificate is verified against, and sent as SNI, in place of the dialled host. |
 | insecure_skip_verify | bool | Accepts any server certificate. For development only. |
 | cert | inline PEM or file: URI | A certificate presented to servers that ask for one. Set with key. |
@@ -32,7 +32,7 @@ Each piece of TLS material takes inline PEM or a `file:` URI under its key (`cer
 | Name | Description |
 |------|-------------|
 | ClientConfig | A client's TLS settings, for a client module to embed in its own Config. |
-| ClientConfig.Validate | Returns ErrIncompleteKeyPair for an enabled ClientConfig with only one of cert and key set. A disabled ClientConfig is always valid. Reads no files. |
+| ClientConfig.Validate | Returns every problem with an enabled ClientConfig, joined: ErrIncompleteKeyPair and ErrCAUnused. A disabled ClientConfig is always valid. Reads no files. |
 | ClientConfig.TLSConfig | Returns the client's tls.Config, refreshing its CAs and key pair and logging through the given logger, or discarding the records when it's nil, with options such as WithReloadInterval. Returns nil and no error when disabled. Runs Validate, then reads the files. Errors name the keys read and every file path, never a file's contents or inline PEM. |
 | ServerConfig | A server's TLS settings, for a server module to embed in its own Config. |
 | ServerConfig.Validate | Returns every problem with an enabled ServerConfig, joined: ErrMissingKeyPair, ErrUnknownClientAuth, ErrClientCARequired and ErrClientCAUnused. A disabled ServerConfig is always valid. Reads no files. |
@@ -46,6 +46,7 @@ Each piece of TLS material takes inline PEM or a `file:` URI under its key (`cer
 | ClientAuthVerifyIfGiven | Asks for a certificate, and verifies one when it's presented. |
 | ClientAuthRequireAndVerify | Requires a certificate, and verifies it. |
 | ErrIncompleteKeyPair | Returned by ClientConfig's Validate and TLSConfig when only one of cert and key is set. |
+| ErrCAUnused | Returned by ClientConfig's Validate and TLSConfig for a CA beside insecure_skip_verify, which would never use it. |
 | ErrMissingKeyPair | Returned by ServerConfig's Validate and TLSConfig when an enabled ServerConfig lacks cert or key. |
 | ErrUnknownClientAuth | Returned by ServerConfig's Validate and TLSConfig for a client_auth other than the ClientAuth constants. |
 | ErrClientCARequired | Returned by ServerConfig's Validate and TLSConfig for verify_if_given or require_and_verify without a client CA. |
@@ -86,7 +87,7 @@ if err != nil {
 client := redis.NewClient(&redis.Options{Addr: cfg.Address, TLSConfig: tlsCfg})
 ```
 
-`ca` replaces the system roots rather than adding to them, so a public CA can't vouch for an internal host. A client that needs both builds its own pool. Without a CA, or with `insecure_skip_verify`, the config uses crypto/tls's native verification and nothing below applies.
+`ca` replaces the system roots rather than adding to them, so a public CA can't vouch for an internal host. A client that needs both builds its own pool. Without a CA, the config uses crypto/tls's native verification, or none with `insecure_skip_verify`, and nothing below applies. Setting `ca` beside `insecure_skip_verify` fails validation with `ErrCAUnused`, since skipping verification would never use it.
 
 crypto/tls can't swap `RootCAs` per handshake, so with a CA the server's certificate is verified in the returned config's hooks, against the current CAs ([docs/tls.md](../../docs/tls.md) says why). That has four consequences for a client module:
 

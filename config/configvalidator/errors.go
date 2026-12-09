@@ -161,7 +161,7 @@ func messages(errs []error) []string {
 	result := make([]string, 0, len(errs))
 
 	for _, err := range errs {
-		if violation, ok := err.(*Error); err == nil || ok && violation == nil { //nolint:errorlint // See prefix.
+		if violation, ok := err.(*Error); err == nil || (ok && violation == nil) { //nolint:errorlint // See prefix.
 			continue
 		}
 

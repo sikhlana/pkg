@@ -86,5 +86,6 @@ func TestProvideRunnerRejectsARepeatedResultTag(t *testing.T) {
 		kernelrun.ProvideRunner("api", func() kernelrun.Func { return returnNil }, fx.ResultTags(`name:"mine"`)),
 	)
 
-	require.Error(t, err)
+	require.ErrorContains(t, err, "building the app")
+	assert.ErrorContains(t, err, "cannot apply more than one line of ResultTags")
 }

@@ -18,11 +18,13 @@ import (
 	"go.saifmahmud.name/pkg/kernelrun/runerr"
 )
 
-// DefaultStartTimeout bounds the app's OnStart hooks when Options.StartTimeout is zero.
-const DefaultStartTimeout = 15 * time.Second
+const (
+	// DefaultStartTimeout bounds the app's OnStart hooks when Options.StartTimeout is zero.
+	DefaultStartTimeout = 15 * time.Second
 
-// DefaultStopTimeout bounds the app's OnStop hooks when Options.StopTimeout is zero.
-const DefaultStopTimeout = 15 * time.Second
+	// DefaultStopTimeout bounds the app's OnStop hooks when Options.StopTimeout is zero.
+	DefaultStopTimeout = 15 * time.Second
+)
 
 // Options holds Run's developer settings. The zero value uses the defaults.
 type Options struct {
@@ -44,11 +46,11 @@ type runParams struct {
 // Run builds an fx app from opts, starts it, runs its runners until the first returns or ctx ends, cancels the rest,
 // waits for them and stops the app. A runner that ignores its context keeps Run waiting.
 //
-// Runners are checked before the start (ErrNoRunners, ErrDuplicateRunner, ErrInvalidRunner). Build and start failures,
-// a panicking constructor or invoke included, are returned as their root cause, prefixed "building the app" or
-// "starting the app"; a start ended by ctx is a clean exit, and any other start failure is returned even if ctx has
-// ended since. Runners end as Func describes; a recovered panic or a runtime.Goexit is a crash too, and each crash is
-// wrapped with the runner's name.
+// Runners are checked before the start (ErrNoRunners, ErrDuplicateRunner, ErrInvalidRunner, each also matching
+// ErrCheck). Build and start failures, a panicking constructor or invoke included, are returned as their root cause,
+// prefixed "building the app" or "starting the app"; a start ended by ctx is a clean exit, and any other start failure
+// is returned even if ctx has ended since. Runners end as Func describes; a recovered panic (ErrPanicked) or a
+// runtime.Goexit (ErrExited) is a crash too, and each crash is wrapped with the runner's name.
 //
 // OnStop hooks run on a context with ctx's values but not its cancellation, bounded by the stop timeout, carrying the
 // outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil.
@@ -69,7 +71,7 @@ func Run(ctx context.Context, o Options, opts ...fx.Option) error {
 	}
 
 	if err := check(p.Runners); err != nil {
-		return fmt.Errorf("checking runners: %w", err)
+		return &checkError{err: err}
 	}
 
 	logger := cmp.Or(p.Logger, slog.New(slog.DiscardHandler))

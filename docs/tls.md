@@ -49,7 +49,7 @@ So with a CA, the client follows crypto/tls's own `ExampleConfig_verifyConnectio
 - **`VerifyPeerCertificate` checks the chain as well,** against the current CAs. Replacing `VerifyConnection`, the likely mistake when adding a pin or a tenant check, still rejects a certificate no current CA issued. It can't check the server name, since that hook isn't given one, so that check is what's lost; an impersonator would need a certificate from the operator's own private CA. The chain is verified twice per full handshake, which costs microseconds. Resumed connections skip `VerifyPeerCertificate` but still run `VerifyConnection`, and their session came from a handshake that was verified in full.
 - **`RootCAs` holds the CAs first read.** A copy that sets `InsecureSkipVerify` back to false gets native verification against them, which fails once the CAs rotate rather than trusting too much.
 
-Without a CA, or with `insecure_skip_verify`, none of this applies: the system roots don't come from a file, and nothing needs verifying. An inline CA never changes but is verified the same way.
+Without a CA none of this applies: the system roots don't come from a file. An inline CA never changes but is verified the same way. With `insecure_skip_verify` nothing needs verifying, so a CA set beside it is rejected as a config error rather than silently ignored, as a server rejects a client CA its policy would never read.
 
 ## A server's client CAs are verified in VerifyConnection
 

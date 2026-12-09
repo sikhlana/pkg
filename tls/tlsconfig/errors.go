@@ -10,6 +10,9 @@ var (
 	// ErrIncompleteKeyPair reports an enabled ClientConfig with only one of cert and key set.
 	ErrIncompleteKeyPair = errors.New("cert and key must be set together")
 
+	// ErrCAUnused reports a ca beside insecure_skip_verify, which accepts any server certificate and would never use it.
+	ErrCAUnused = errors.New("ca is not used with insecure_skip_verify")
+
 	// ErrMissingKeyPair reports an enabled ServerConfig without both cert and key.
 	ErrMissingKeyPair = errors.New("cert and key are required when enabled")
 

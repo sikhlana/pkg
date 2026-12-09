@@ -146,11 +146,6 @@ func TestConfigServerNameRule(t *testing.T) {
 			tlsconfig.ClientConfig{Enabled: true},
 		},
 		{
-			"several IP addresses with a CA and verification skipped",
-			[]string{"10.0.0.1:5671", "10.0.0.2:5671"},
-			tlsconfig.ClientConfig{Enabled: true, CA: ca, InsecureSkipVerify: true},
-		},
-		{
 			"several IP addresses without TLS",
 			[]string{"10.0.0.1:5672", "10.0.0.2:5672"},
 			tlsconfig.ClientConfig{CA: ca},

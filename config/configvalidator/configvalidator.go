@@ -166,7 +166,7 @@ func elements(v reflect.Value, at path) iter.Seq2[path, reflect.Value] {
 func values(v reflect.Value, at path) iter.Seq2[path, reflect.Value] {
 	return func(yield func(path, reflect.Value) bool) {
 		for k, value := range v.Seq2() {
-			if !yield(at.child(segment{kind: entryKind, name: entryName(k)}), value) {
+			if !yield(at.child(segment{kind: entryKind, name: EntryName(k)}), value) {
 				return
 			}
 		}

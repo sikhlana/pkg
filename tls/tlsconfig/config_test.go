@@ -43,6 +43,38 @@ func TestClientConfigValidate(t *testing.T) {
 
 		require.ErrorIs(t, c.Validate(), tlsconfig.ErrIncompleteKeyPair)
 	})
+
+	t.Run("a CA file beside skipped verification", func(t *testing.T) {
+		t.Parallel()
+
+		c := tlsconfig.ClientConfig{Enabled: true, CA: fileURI(t, "/etc/tls/ca.crt"), InsecureSkipVerify: true}
+
+		require.ErrorIs(t, c.Validate(), tlsconfig.ErrCAUnused)
+		assert.NotErrorIs(t, c.Validate(), tlsconfig.ErrIncompleteKeyPair)
+	})
+
+	t.Run("disabled, with a CA file beside skipped verification", func(t *testing.T) {
+		t.Parallel()
+
+		c := tlsconfig.ClientConfig{CA: fileURI(t, "/etc/tls/ca.crt"), InsecureSkipVerify: true}
+
+		assert.NoError(t, c.Validate())
+	})
+
+	t.Run("every problem", func(t *testing.T) {
+		t.Parallel()
+
+		c := tlsconfig.ClientConfig{
+			Enabled:            true,
+			CA:                 fileURI(t, "/etc/tls/ca.crt"),
+			InsecureSkipVerify: true,
+			Cert:               fileURI(t, "/etc/tls/client.crt"),
+		}
+
+		err := c.Validate()
+		require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
+		require.ErrorIs(t, err, tlsconfig.ErrCAUnused)
+	})
 }
 
 func TestServerConfigValidate(t *testing.T) {

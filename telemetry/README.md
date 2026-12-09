@@ -44,7 +44,7 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 | Config | The operator's shared export settings. |
 | Config.Validate | Returns every problem, joined, each under its config key: ErrInvalidHeaderName, ErrInvalidHeaderValue, ErrTLSWithoutHTTPS and the tls settings' own errors. The endpoint is checked by its validate tag. |
 | Config.Enabled | Whether a signal, such as TRACES or METRICS, exports: an endpoint in the Config or the environment, OTEL_SDK_DISABLED not true and OTEL_<signal>_EXPORTER not none. Fails with ErrUnsupportedExporter or ErrInvalidEndpointVariable. |
-| ErrUnsupportedExporter | An OTEL_<signal>_EXPORTER other than otlp or none. Names the variable and value. |
+| ErrUnsupportedExporter | An OTEL_<signal>_EXPORTER naming an exporter other than otlp or none, or listing none beside another. Names the variable and the entries it doesn't support. |
 | ErrInvalidEndpointVariable | An endpoint variable that isn't an http or https URL with a host. Names the variable, never the value. |
 | Config.EndpointURL | The endpoint with a signal's path, such as v1/traces or v1/metrics, joined onto it. Fails when the endpoint can't be parsed. |
 | ProtocolHTTPProtobuf | http/protobuf. |
@@ -78,6 +78,14 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 |------|-------------|
 | Module | Provides the app's trace.TracerProvider, built by New. Needs telemetry.Module and a *slog.Logger. |
 | Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Config, Exporter and Supplied. |
+| Params.Lifecycle | Takes New's start hook, which builds the span exporter, and its stop hook, which shuts the provider down. |
+| Params.Logger | Receives shutdown failures, the exporter's tlsconfig records, and the warning naming the settings a Supplied provider leaves unused. |
+| Params.Resource | The resource every span carries: telemetry.Module's under fx. |
+| Params.ErrorSink | Orders New's stop hook before the error sink is uninstalled, so errors from the final flush are logged. |
+| Params.Telemetry | The shared export settings, which decide whether traces export and reach the exporter. Optional: the zero value leaves everything to the environment. |
+| Params.Config | The sampler settings. Optional: the zero value leaves the sampler to the environment. |
+| Params.Exporter | Builds the span exporter, wired with AsExporter or WithExporter. Optional: without one, spans go over OTLP HTTP. |
+| Params.Supplied | A provider New returns unchanged and never shuts down, wired with AsTracerProvider or WithTracerProvider. Optional. |
 | New | Returns the supplied provider, a noop provider when export is off, or an SDK provider whose exporter is built on start and which is shut down on stop. Checks the environment's protocol and fails on a sampler it can't build. |
 | Config | The operator's trace settings. |
 | Config.Validate | Returns the problem under its config key: ErrInvalidSampler, ErrInvalidSamplerArg, ErrSamplerArgWithoutSampler or ErrSamplerArgUnused. |
@@ -98,6 +106,8 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 | ProtocolGRPC | telemetry.ProtocolGRPC. |
 | ExporterProvider | Builds a span exporter from the shared Config, passing set fields as options. |
 | Exporter | An ExporterProvider and the protocols its exporters speak. |
+| Exporter.Provider | Builds the span exporter. |
+| Exporter.Protocols | The OTLP protocols the exporters speak, which the environment's protocol is checked against. |
 | NewHTTPExporter | The ExporterProvider for OTLP over HTTP, the default, speaking http/protobuf and http/json. |
 | AsExporter | Annotates an Exporter, or a constructor returning one, as the exporter New uses. |
 | WithExporter | Supplies the exporter New uses in place of OTLP over HTTP. |
@@ -117,9 +127,18 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 |------|-------------|
 | Module | Provides the app's metric.MeterProvider, built by New. Needs telemetry.Module and a *slog.Logger. |
 | Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Exporter and Supplied. |
+| Params.Lifecycle | Takes New's start hook, which begins the periodic export, and its stop hook, which exports once more and shuts the provider down. |
+| Params.Logger | Receives shutdown failures, the exporter's tlsconfig records, and the warning naming the settings a Supplied provider leaves unused. |
+| Params.Resource | The resource every metric carries: telemetry.Module's under fx. |
+| Params.ErrorSink | Orders New's stop hook before the error sink is uninstalled, so errors from the final export are logged. |
+| Params.Telemetry | The shared export settings, which decide whether metrics export and reach the exporter. Optional: the zero value leaves everything to the environment. |
+| Params.Exporter | Builds the metric exporter, wired with AsExporter or WithExporter. Optional: without one, metrics go over OTLP HTTP. |
+| Params.Supplied | A provider New returns unchanged and never shuts down, wired with AsMeterProvider or WithMeterProvider. Optional. |
 | New | Returns the supplied provider, a noop provider when export is off, or an SDK provider whose exporter is built with it, which exports periodically from start and once more on stop. Checks the environment's protocol; an exporter that can't be built fails building the app. Metrics go out only on the export interval and on stop: the returned provider's ForceFlush doesn't export. |
 | ExporterProvider | Builds a metric exporter from the shared Config, passing set fields as options. |
 | Exporter | An ExporterProvider and the protocols its exporters speak. |
+| Exporter.Provider | Builds the metric exporter. It must not connect until it first exports, since New builds it before the app starts. |
+| Exporter.Protocols | The OTLP protocols the exporters speak, which the environment's protocol is checked against. |
 | NewHTTPExporter | The ExporterProvider for OTLP over HTTP, the default, speaking http/protobuf only. |
 | AsExporter | Annotates an Exporter, or a constructor returning one, as the exporter New uses. |
 | WithExporter | Supplies the exporter New uses in place of OTLP over HTTP. |
@@ -249,7 +268,7 @@ telemetry.InstallGlobals
 
 It sets the globals when the app is built, so invokes see them, and never puts them back: OpenTelemetry's default global provider is a proxy that delegates to the first provider set, for good, so there's nothing to restore. The globals are process-wide, so list `InstallGlobals` in an app, not in tests that build several apps in one process. The repo's lint config bans OpenTelemetry's global getters and setters everywhere else.
 
-The error sink is different: listing `telemetry.Module` sends OpenTelemetry's errors (failed exports above all) and its internal log messages to the app's logger from start to stop, process-wide: errors reported through its error handler (failed exports above all) and its warnings at Warn, errors its internal logger reports (such as a variable it can't parse) at Error, its informational and debug messages below Info. The sink is uninstalled after every signal has stopped, so errors from the final flush are logged whatever order the modules are listed in. After stop, records go to the logger of another app still running in the process, or, with none, errors and warnings go to standard error as OpenTelemetry's defaults would send them.
+The error sink is different: listing `telemetry.Module` sends OpenTelemetry's errors and its internal log messages to the app's logger from start to stop, process-wide: errors reported through its error handler (failed exports above all) and its warnings at Warn, errors its internal logger reports (such as a variable it can't parse) at Error, its informational and debug messages below Info. The sink is uninstalled after every signal has stopped, so errors from the final flush are logged whatever order the modules are listed in. After stop, records go to the logger of another app still running in the process, or, with none, errors and warnings go to standard error as OpenTelemetry's defaults would send them.
 
 #### gRPC
 

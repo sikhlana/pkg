@@ -18,22 +18,13 @@ import (
 // VerifyConnection checks client certificates against the current client CAs: wrap it rather than replace it.
 // VerifyPeerCertificate checks them too, as a backstop, so replacing VerifyConnection still rejects a certificate no
 // current client CA issued. It checks expiry against the Time of the configuration returned here, read at each
-// handshake: set Time on this configuration, not on a copy.
-// ClientCAs stays nil and ConnectionState.VerifiedChains stays empty; once the handshake succeeds,
-// ConnectionState.PeerCertificates holds the verified client chain.
+// handshake: set Time on this configuration, not on a copy. ClientCAs stays nil and ConnectionState.VerifiedChains
+// stays empty; once the handshake succeeds, ConnectionState.PeerCertificates holds the verified client chain.
 func (c ServerConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Config, error) {
-	if !c.Enabled {
-		return nil, nil //nolint:nilnil // nil is the "no TLS settings" every consumer understands
-	}
+	o, ok, err := prepare(c.Enabled, c, opts)
 
-	if err := c.Validate(); err != nil {
+	if !ok {
 		return nil, err
-	}
-
-	o := buildOptions(opts)
-
-	if o.interval < 0 {
-		return nil, ErrNegativeReloadInterval
 	}
 
 	pair, err := openKeyPair("tls server key pair", c.Cert, c.Key, logger, o)

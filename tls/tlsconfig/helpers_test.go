@@ -300,8 +300,8 @@ type handshakeResult struct {
 	ServerErr error
 }
 
-// handshake runs a TLS handshake over an in-memory connection between a client using client, dialling host as
-// tls.Dial would, and a server using server.
+// handshake runs a TLS handshake over an in-memory connection between a client using client, dialling host as tls.Dial
+// would, and a server using server.
 func handshake(t *testing.T, client, server *tls.Config, host string) handshakeResult {
 	t.Helper()
 

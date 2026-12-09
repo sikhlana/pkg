@@ -84,6 +84,16 @@ func (m Module) PathMajor() string {
 	return major
 }
 
+// MajorsTaken describes the majors the module path takes, for a message: "v0 and v1" without a major suffix, and
+// otherwise that major alone, such as v2.
+func (m Module) MajorsTaken() string {
+	if major := module.PathMajorPrefix(m.PathMajor()); major != "" {
+		return major
+	}
+
+	return "v0 and v1"
+}
+
 // Owns reports whether v, such as v2.1.0, is a version of this module: its major must match the module path, so logger
 // owns v0 and v1 and logger/v2 owns v2, though both share the tag prefix logger.
 func (m Module) Owns(v string) bool {

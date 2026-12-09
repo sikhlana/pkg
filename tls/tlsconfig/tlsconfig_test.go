@@ -168,10 +168,10 @@ func get(t *testing.T, client *http.Client) e2eResult {
 	}
 }
 
-// TestEndToEnd runs mutual TLS between an http.Server and an http.Client built from a ServerConfig and a
-// ClientConfig, through a leaf rotation and then a CA rotation done the way cert-manager and trust-manager do it:
-// distribute the new CAs beside the old, re-issue the leaves, then drop the old CAs. Neither side restarts, and once
-// the old CAs are dropped, a client still holding a certificate from the old client CA is turned away.
+// TestEndToEnd runs mutual TLS between an http.Server and an http.Client built from a ServerConfig and a ClientConfig,
+// through a leaf rotation and then a CA rotation done the way cert-manager and trust-manager do it: distribute the new
+// CAs beside the old, re-issue the leaves, then drop the old CAs. Neither side restarts, and once the old CAs are
+// dropped, a client still holding a certificate from the old client CA is turned away.
 func TestEndToEnd(t *testing.T) {
 	t.Parallel()
 

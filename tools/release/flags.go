@@ -32,9 +32,9 @@ func (v jobsValue) Set(s string) error {
 
 	switch {
 	case err != nil:
-		return fmt.Errorf("%w, not %q", errJobs, s)
+		return fmt.Errorf("%w: %q", errJobs, s)
 	case n < 1:
-		return fmt.Errorf("%w, not %d", errJobs, n)
+		return fmt.Errorf("%w: %d", errJobs, n)
 	}
 
 	*v.n = n
@@ -69,9 +69,9 @@ func (v goreleaseMemoryValue) Set(s string) error {
 
 	switch {
 	case err != nil:
-		return fmt.Errorf("%w, not %q", errGoreleaseMemory, s)
+		return fmt.Errorf("%w: %q", errGoreleaseMemory, s)
 	case mib < 1:
-		return fmt.Errorf("%w, not %d", errGoreleaseMemory, mib)
+		return fmt.Errorf("%w: %d", errGoreleaseMemory, mib)
 	}
 
 	*v.mib = mib
@@ -106,7 +106,7 @@ func (v binariesValue) Set(s string) error {
 
 	if !ok || name == "" || path == "" ||
 		slices.ContainsFunc(*v.binaries, func(b vulncheck.Binary) bool { return b.Name == name }) {
-		return fmt.Errorf("%w, not %q", errBinary, s)
+		return fmt.Errorf("%w: %q", errBinary, s)
 	}
 
 	*v.binaries = append(*v.binaries, vulncheck.Binary{Name: name, Path: path})

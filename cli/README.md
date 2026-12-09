@@ -164,7 +164,7 @@ Each value set at link time wins, and each one left unset still comes from versi
 
 ### With fx
 
-`cli` doesn't provide an fx module: it runs before any fx app exists. A command builds and runs the app under its own context:
+`cli` doesn't provide an fx module: it runs before any fx app exists. A command runs the app under its own context with [kernelrun](../kernelrun)'s `Run`, which starts it, runs its runners until the first returns or the context ends, and stops it:
 
 ```go
 func newServeCommand() *cobra.Command {
@@ -172,29 +172,12 @@ func newServeCommand() *cobra.Command {
 		Use:   "serve",
 		Short: "Serve requests",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-
-			app := fx.New(
-				// The modules this command needs.
+			return kernelrun.Run(cmd.Context(), kernelrun.Options{},
+				// The modules this command needs, and the runners it runs, such as httpserver.ProvideRunner(name).
 			)
-
-			if err := app.Start(ctx); err != nil {
-				return fmt.Errorf("starting: %w", err)
-			}
-
-			<-ctx.Done()
-
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-
-			if err := app.Stop(stopCtx); err != nil {
-				return fmt.Errorf("stopping: %w", err)
-			}
-
-			return nil
 		},
 	}
 }
 ```
 
-The command waits on its context rather than calling `app.Run`, `app.Done` or `app.Wait`. Those subscribe to SIGINT and SIGTERM themselves, which would stop a second Ctrl-C from ending a hung shutdown.
+`Run` waits on the context rather than calling `app.Run`, `app.Done` or `app.Wait`. Those subscribe to SIGINT and SIGTERM themselves, which would stop a second Ctrl-C from ending a hung shutdown. An app built on the [kernel](../kernel) module gets this wiring, and its commands, from there.

@@ -6,12 +6,14 @@ import (
 	"go.uber.org/fx"
 )
 
-// RunnerGroup is the fx group tag Run collects Runners from. WithRunner and ProvideRunner register into it.
-const RunnerGroup = `group:"kernelrun:runner"`
+const (
+	// RunnerGroup is the fx group tag Run collects Runners from. WithRunner and ProvideRunner register into it.
+	RunnerGroup = `group:"kernelrun:runner"`
 
-// builtRunner names a ProvideRunner constructor's result inside the private module that pairs it with its name.
-// builtParams carries the same tag.
-const builtRunner = `name:"kernelrun:runner::built"`
+	// builtRunner names a ProvideRunner constructor's result inside the private module that pairs it with its name.
+	// builtParams carries the same tag.
+	builtRunner = `name:"kernelrun:runner::built"`
+)
 
 // Func is a runner's body. It runs until its work is done or ctx is done, and its return, whatever it returns, stops
 // the app. Returning nil, or ctx's error once ctx is done, is a clean exit; any other error is a crash.

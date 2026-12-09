@@ -52,14 +52,25 @@ type ClientConfig struct {
 	Key configvalue.Bytes `mapstructure:"key"`
 }
 
-// Validate returns ErrIncompleteKeyPair for an enabled ClientConfig with only one of Cert and Key set. A disabled
-// ClientConfig is always valid. It reads no files.
+// Validate returns every problem with an enabled ClientConfig, joined: ErrIncompleteKeyPair for only one of Cert and
+// Key set, and ErrCAUnused for CA set beside InsecureSkipVerify, which would never use it. A disabled ClientConfig is
+// always valid. It reads no files.
 func (c ClientConfig) Validate() error {
-	if c.Enabled && c.Cert.IsSet() != c.Key.IsSet() {
-		return ErrIncompleteKeyPair
+	if !c.Enabled {
+		return nil
 	}
 
-	return nil
+	var errs []error
+
+	if c.Cert.IsSet() != c.Key.IsSet() {
+		errs = append(errs, ErrIncompleteKeyPair)
+	}
+
+	if c.CA.IsSet() && c.InsecureSkipVerify {
+		errs = append(errs, ErrCAUnused)
+	}
+
+	return errors.Join(errs...)
 }
 
 // ServerConfig is a server's operator TLS settings, for a server module to embed in its own Config. Every field but

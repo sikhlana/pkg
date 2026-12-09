@@ -75,22 +75,24 @@ func TestOwnerAndNested(t *testing.T) {
 
 	ws := load(t, f)
 
-	owner, ok := ws.Owner("http/server/server.go")
-	require.True(t, ok)
-	assert.Equal(t, "http/server", owner.Dir)
+	dirs := ws.Dirs()
 
-	owner, ok = ws.Owner("http/client.go")
+	owner, ok := workspace.OwnerDir(dirs, "http/server/server.go")
 	require.True(t, ok)
-	assert.Equal(t, "http", owner.Dir)
+	assert.Equal(t, "http/server", owner)
 
-	owner, ok = ws.Owner("httpx/x.go")
+	owner, ok = workspace.OwnerDir(dirs, "http/client.go")
 	require.True(t, ok)
-	assert.Equal(t, "httpx", owner.Dir)
+	assert.Equal(t, "http", owner)
 
-	_, ok = ws.Owner("README.md")
+	owner, ok = workspace.OwnerDir(dirs, "httpx/x.go")
+	require.True(t, ok)
+	assert.Equal(t, "httpx", owner)
+
+	_, ok = workspace.OwnerDir(dirs, "README.md")
 	assert.False(t, ok)
 
-	_, ok = ws.Owner("http")
+	_, ok = workspace.OwnerDir(dirs, "http")
 	assert.False(t, ok)
 
 	assert.Equal(t, []string{"http/server"}, ws.Nested(ws.Modules[0]))

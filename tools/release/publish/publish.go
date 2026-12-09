@@ -137,7 +137,7 @@ func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, str
 
 	if !m.Owns(v) {
 		outcome.Err = fmt.Errorf("%w: %s is %s, but %s takes only %s versions",
-			ErrPathMajor, m.File(workspace.VersionFile), version.Plain(v), m.Path, pathTakes(m))
+			ErrPathMajor, m.File(workspace.VersionFile), version.Plain(v), m.Path, m.MajorsTaken())
 
 		return outcome, "", false
 	}
@@ -280,12 +280,4 @@ func notes(ctx context.Context, opts Options, m workspace.Module, from, end stri
 	}
 
 	return b.String(), nil
-}
-
-func pathTakes(m workspace.Module) string {
-	if major := m.PathMajor(); major != "" {
-		return strings.TrimPrefix(major, "/")
-	}
-
-	return "v0 and v1"
 }

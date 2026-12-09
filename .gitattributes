@@ -1,8 +1,13 @@
 * text=auto eol=lf
 
 *.go diff=golang
-go.sum linguist-generated=true
 *.binpb binary
+
+# Generated code: collapsed in diffs, excluded from language stats
+go.sum linguist-generated=true
+*.pb.go linguist-generated=true
+mock_*_test.go linguist-generated=true
 broadcast/fixture_frame_test.go linguist-generated=true
+http/httpopenapi/protobuf/messages_test.go linguist-generated=true
 http/httpvalidation/protobuf/messages_test.go linguist-generated=true
 proto/protoschema/messages_test.go linguist-generated=true

@@ -17,7 +17,7 @@ env:
 
 jobs:
   plan:
-    name: Plan
+    name: Plan Changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -25,15 +25,15 @@ jobs:
       empty: ${{ steps.plan.outputs.empty }}
       tools: ${{ steps.plan.outputs.tools }}
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Get the release tool
+      - name: Get the Release Tool
         id: tool
         uses: ./.github/actions/release-tool
-      - name: Select modules to lint and test, and tools to scan
+      - name: Select Modules and Tools
         id: plan
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
@@ -52,7 +52,7 @@ jobs:
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -66,14 +66,14 @@ jobs:
           key: lint-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
           restore-keys: |
             lint-${{ runner.os }}-${{ matrix.module }}-
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: lint
           tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint
       # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
-      - name: Register problem matchers
+      - name: Register Problem Matchers
         run: |
           echo "::add-matcher::.github/matchers/golangci-lint.json"
       - name: Run golangci-lint
@@ -92,7 +92,7 @@ jobs:
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -105,22 +105,22 @@ jobs:
           key: test-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
           restore-keys: |
             test-${{ runner.os }}-${{ matrix.module }}-
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: test
       # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
-      - name: Register problem matchers
+      - name: Register Problem Matchers
         run: |
           echo "::add-matcher::.github/matchers/go-test.json"
-      - name: Run tests
+      - name: Run Tests
         run: make -C "${MODULE}" test
         env:
           MODULE: ${{ matrix.module }}
 
   vulncheck:
-    name: Vulnerabilities (${{ matrix.module }})
+    name: Scan Vulnerabilities (${{ matrix.module }})
     needs: plan
     if: needs.plan.outputs.empty == 'false'
     runs-on: ubuntu-latest
@@ -130,7 +130,7 @@ jobs:
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -143,7 +143,7 @@ jobs:
           key: vulncheck-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('{0}/go.sum', matrix.module), '.go-version', 'mise.toml') }}
           restore-keys: |
             vulncheck-${{ runner.os }}-${{ matrix.module }}-
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
@@ -155,29 +155,29 @@ jobs:
           MODULE: ${{ matrix.module }}
 
   release-check:
-    name: Release check
+    name: Check Releases
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: release-check
           tools: go:golang.org/x/exp/cmd/gorelease
-      - name: Get the release tool
+      - name: Get the Release Tool
         id: tool
         uses: ./.github/actions/release-tool
         with:
           setup-mise: "false"
           go-version: ${{ steps.tools.outputs.go-version }}
       # gorelease comes from PATH, the one mise.toml pins.
-      - name: Check versions and repo invariants
+      - name: Check Versions and Repo Invariants
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
           BASE_REF: ${{ github.base_ref }}
@@ -185,11 +185,11 @@ jobs:
           "${RELEASE}" check --base "origin/${BASE_REF}"
 
   tools-release:
-    name: Lint, test and scan tools/release
+    name: Lint, Test and Scan tools/release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -204,26 +204,26 @@ jobs:
           restore-keys: |
             tools-release-${{ runner.os }}-
       # gorelease too: the gorelease-backed tests run in full here and fail, never skip, without it.
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: tools-release
           tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint go:golang.org/x/vuln/cmd/govulncheck go:golang.org/x/exp/cmd/gorelease
       # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
-      - name: Register problem matchers
+      - name: Register Problem Matchers
         run: |
           echo "::add-matcher::.github/matchers/golangci-lint.json"
           echo "::add-matcher::.github/matchers/go-test.json"
-      - name: Lint, test and scan
+      - name: Lint, Test and Scan
         run: make -C tools/release lint test vulncheck
 
   generated:
-    name: Generated code
+    name: Check Generated Code
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -238,48 +238,48 @@ jobs:
           key: generated-${{ runner.os }}-${{ hashFiles('**/buf.lock', '**/go.sum', '.go-version', 'mise.toml') }}
           restore-keys: |
             generated-${{ runner.os }}-
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: generated
           tools: go:github.com/bufbuild/buf/cmd/buf go:google.golang.org/protobuf/cmd/protoc-gen-go
-      - name: Check generated protobuf code
+      - name: Check Generated Protobuf Code
         run: make check-generated
 
   scan-tools:
-    name: Scan bumped tools
+    name: Scan Bumped Tools
     needs: plan
     if: needs.plan.outputs.tools != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Every tool: make tools-to-scan resolves each pin's binary.
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: scan-tools
           tools: all
-      - name: Scan the tools this pull request bumps
+      - name: Run govulncheck on Bumped Tools
         env:
           TOOLS: ${{ needs.plan.outputs.tools }}
         run: make scan-tools TOOLS="${TOOLS}"
 
   lint-ci:
-    name: Lint workflows and scripts
+    name: Lint Workflows and Scripts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
@@ -296,6 +296,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fail if any job failed or was cancelled
+      - name: Fail If Any Job Failed or Was Cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1

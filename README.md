@@ -104,11 +104,7 @@ CI sets a floor under the bump: [gorelease](https://pkg.go.dev/golang.org/x/exp/
 Release flow:
 
 1. Change a module and bump its `VERSION` in the same PR. A new module starts at `0.1.0`. Title the PR as a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/), such as `feat(cli): add Main`: squash merges make it the commit on `main`, and CI checks it.
-2. CI lints and tests the changed modules (every module when `.go-version`, `.golangci.yml`, `go.work`, `mise.toml` or `make/module.mk` changes) with `GOWORK=off`, so each builds against its siblings' published versions. A change to only a module's `Makefile` lints and tests it without a `VERSION` bump. It also checks that:
-   - every changed module's `VERSION` is a plain `MAJOR.MINOR.PATCH` whose major the module path takes, higher than on `main` and not already tagged;
-   - each `VERSION` meets the API-diff floor;
-   - `go.work` lists every module, each module has a `README.md`, a `VERSION`, a `Makefile` including `make/module.mk` and the module path `go.saifmahmud.name/pkg/<dir>`, and every go directive names the Go version in `.go-version`;
-   - generated protobuf code matches its sources.
+2. CI lints, tests and scans the changed modules with `GOWORK=off`, so each builds against its siblings' published versions, and checks each `VERSION` against the API-diff floor and the repo's invariants. [tools/release](./tools/release/README.md) lists every check.
 3. Merge to `main`. CI creates the `<module>/v<version>` tag and a GitHub release for every version not yet released, with notes listing that module's own commits.
 
 Tags are never created by hand. The release tooling lives in [tools/release](./tools/release).
@@ -128,7 +124,7 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
 
 ## Working in this repo
 
-Every tool is pinned in [mise.toml](./mise.toml): run `mise install` once, then `make -C <module> fix lint test`, or `make sweep` across every module. Changes are spec-driven with [OpenSpec](https://github.com/Fission-AI/OpenSpec): each module's behavioural guarantees live in `openspec/specs/<module>/spec.md`, and changes are proposed, applied and archived under `openspec/changes/`. [CLAUDE.md](./CLAUDE.md) is the entry point for AI agents.
+Every tool is pinned in [mise.toml](./mise.toml): run `mise install` once, then `make -C <module> fix lint test`, or `make sweep` across every module. Changes are spec-driven with [OpenSpec](https://github.com/Fission-AI/OpenSpec): each module's behavioural guarantees live in `openspec/specs/<module>/spec.md`, and changes are proposed, applied and archived under `openspec/changes/`. [AGENTS.md](./AGENTS.md) is the entry point for AI agents (CLAUDE.md links to it).
 
 ## License
 

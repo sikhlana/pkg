@@ -1,12 +1,11 @@
-name: Vulnerabilities
+name: Vulnerability Scan
 
 on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: vulncheck
@@ -17,25 +16,25 @@ env:
 
 jobs:
   scan:
-    name: Scan every module and pinned tool
+    name: Scan Modules and Tools
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       issues: write
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Every tool: the scan covers each Go-built binary mise.toml pins, and govulncheck itself comes from it.
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: scan
           tools: all
-      - name: Get the release tool
+      - name: Get the Release Tool
         id: tool
         uses: ./.github/actions/release-tool
         with:
@@ -43,7 +42,7 @@ jobs:
           go-version: ${{ steps.tools.outputs.go-version }}
       # Findings go to the govulncheck issue rather than failing the run; only
       # a scan that can't run fails it, leaving the issue alone.
-      - name: Scan and update the issue
+      - name: Scan and Update the Issue
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
           GITHUB_TOKEN: ${{ github.token }}

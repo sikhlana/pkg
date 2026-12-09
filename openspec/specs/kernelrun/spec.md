@@ -108,7 +108,7 @@ A panic in a runner SHALL be recovered and counted as that runner's crash, with 
 
 ### Requirement: Startup is bounded, and its failures are reported by their cause
 
-The OnStart hooks SHALL run under a start timeout, 15 seconds unless the caller sets another. A failure while building the app or starting it SHALL be returned as the failing function's own error, without the dependency-injection layers around it, and a build failure SHALL read differently from a hook failure. A panic in a constructor or an invoked function SHALL be such a failure, not a crash of the process. If the start fails because the caller's context ended, cancelled or past its deadline, the result SHALL be nil; a start failure with any other cause SHALL be returned, even if the caller's context has ended since.
+The OnStart hooks SHALL run under a start timeout, 15 seconds unless the caller sets another. A failure while building the app or starting it SHALL be returned as the failing function's own error, without the dependency-injection layers around it, and a build failure SHALL read differently from a hook failure. A panic in a constructor or an invoked function SHALL be such a failure, not a crash of the process.
 
 #### Scenario: A failing constructor
 - **WHEN** a constructor returns the error `validating config: port required`
@@ -125,6 +125,10 @@ The OnStart hooks SHALL run under a start timeout, 15 seconds unless the caller 
 #### Scenario: A failing hook
 - **WHEN** an OnStart hook returns the error `bind: address already in use`
 - **THEN** running the app fails with an error ending in that message, which reads differently from a failing constructor's
+
+### Requirement: A start ended by the caller's context returns nil
+
+If the start fails because the caller's context ended, cancelled or past its deadline, the result SHALL be nil; a start failure with any other cause SHALL be returned, even if the caller's context has ended since.
 
 #### Scenario: Cancelled during start
 - **WHEN** the caller's context is cancelled while an OnStart hook waits on its context

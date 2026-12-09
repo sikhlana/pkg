@@ -100,7 +100,7 @@ JSON records SHALL carry the source location of the logging call. With the text 
 
 ### Requirement: Middleware sees every enabled record
 
-Middleware the app registers SHALL run on every record that passes the level, with the context the record was logged with. That SHALL hold whether the record came from the logger, from a logger derived with attributes or groups, or straight from the logger's handler. The record a middleware sees SHALL hold every attribute it will be written with, including those a derived logger attached. A middleware SHALL be able to add attributes, change the record, or drop it by not passing it on. A record below the level SHALL reach no middleware.
+Middleware the app registers SHALL run on every record that passes the level, with the context it was logged with, whether it came from the logger, a logger derived with attributes or groups, or straight from the logger's handler. The record a middleware sees SHALL hold every attribute it will be written with, a derived logger's included. A middleware SHALL be able to add attributes, change the record, or drop it by not passing it on. A record below the level SHALL reach no middleware.
 
 #### Scenario: The context reaches the middleware
 - **WHEN** a middleware adds an attribute from a context value and the app logs with a context carrying that value
@@ -128,7 +128,7 @@ Middleware the app registers SHALL run on every record that passes the level, wi
 
 ### Requirement: Middleware runs in the order it declares
 
-Middleware SHALL run in ascending order, the lowest nearest the caller, so each sees what lower ones passed on. A middleware that declares an order SHALL use it, one wrapped with an order at wiring time SHALL use that order instead of its own, and any other SHALL count as order 0. Middleware with equal orders SHALL run in an unspecified relative order, and SHALL NOT fail startup. Middleware registered as a value and as a constructor SHALL be ordered together. A middleware that is nil, or a nil pointer, function, map, slice or channel, wrapped with an order or not, SHALL be left out, and records SHALL pass through the rest of the chain without it. The same ordering and the same leaving out SHALL apply to middleware passed to the logger's constructor outside fx.
+Middleware SHALL run in ascending order, the lowest nearest the caller, so each sees what lower ones passed on. A middleware that declares an order SHALL use it, one wrapped with an order at wiring time SHALL use that order instead of its own, and any other SHALL count as order 0. Middleware registered as a value and as a constructor SHALL be ordered together. The same ordering SHALL apply to middleware passed to the logger's constructor outside fx.
 
 #### Scenario: A higher order sees a lower one's work
 - **WHEN** a middleware declaring order 10 adds an attribute and one declaring order 20 records what it receives
@@ -150,17 +150,25 @@ Middleware SHALL run in ascending order, the lowest nearest the caller, so each 
 - **WHEN** a middleware declaring order 100 is wrapped with order 1, beside a middleware declaring order 50
 - **THEN** the wrapped one runs first
 
+#### Scenario: Outside fx
+- **WHEN** the logger is built without fx from a nil middleware and middleware declaring orders 20 and 10
+- **THEN** records pass through the order-10 middleware, then the order-20 one, and the nil one is left out
+
+### Requirement: Middleware with equal orders is allowed
+
+Middleware with equal orders SHALL run in an unspecified relative order, and SHALL NOT fail startup.
+
 #### Scenario: Equal orders
 - **WHEN** two middleware both declare no order
 - **THEN** the app starts, and every enabled record passes through both
 
+### Requirement: Nil middleware is left out
+
+A middleware that is nil, or a nil pointer, function, map, slice or channel, wrapped with an order or not, SHALL be left out, and records SHALL pass through the rest of the chain without it. The same leaving out SHALL apply to middleware passed to the logger's constructor outside fx.
+
 #### Scenario: A constructor returns no middleware
 - **WHEN** one middleware constructor returns nil because its feature is off, another returns a nil pointer, and a third returns a middleware that adds an attribute
 - **THEN** the app starts, and every record is written with the third middleware's attribute
-
-#### Scenario: Outside fx
-- **WHEN** the logger is built without fx from a nil middleware and middleware declaring orders 20 and 10
-- **THEN** records pass through the order-10 middleware, then the order-20 one, and the nil one is left out
 
 ### Requirement: Attributes a middleware adds land at the top level
 
@@ -220,7 +228,7 @@ The module's fx event logger SHALL report fx's lifecycle events at Debug and its
 
 ### Requirement: The line-writer logs each line as a record
 
-The line-writer SHALL write one record per newline-terminated line written to it, at its level. It SHALL strip a carriage return before the newline, skip empty lines, and write a partial last line when it's closed. Every run of 64 KiB without a newline SHALL become a record of its own, cut after the last complete UTF-8 character, whether the run arrives in one write or many, so a stream without newlines can't grow its buffer without bound. When its level is disabled, it SHALL write nothing and still accept every write. Writes SHALL succeed whatever the handler returns, and the writer SHALL be safe for concurrent use.
+The line-writer SHALL write one record per newline-terminated line written to it, at its level. It SHALL strip a carriage return before the newline, skip empty lines, and write a partial last line when it's closed. Every run of 64 KiB without a newline SHALL become a record of its own, cut after the last complete UTF-8 character, whether the run arrives in one write or many, so a stream without newlines can't grow its buffer without bound.
 
 #### Scenario: Two lines
 - **WHEN** `one\ntwo\n` is written
@@ -241,6 +249,10 @@ The line-writer SHALL write one record per newline-terminated line written to it
 #### Scenario: A long line in one write
 - **WHEN** 100 KiB of multi-byte characters followed by a newline is written in one write, and again in 32 KiB writes
 - **THEN** both give the same records, each at most 64 KiB and valid UTF-8
+
+### Requirement: The line-writer accepts every write
+
+When its level is disabled, the line-writer SHALL write nothing and still accept every write. Writes SHALL succeed whatever the handler returns, and the writer SHALL be safe for concurrent use.
 
 #### Scenario: A disabled level
 - **WHEN** a writer at Debug writes a line and debug isn't set

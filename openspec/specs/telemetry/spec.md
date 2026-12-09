@@ -8,7 +8,7 @@ Sets OpenTelemetry up for an fx app: who the app is, how trace context propagate
 
 ### Requirement: Config wins over the environment, per field
 
-Each export setting (the endpoint, the headers, the TLS settings, and the sampler with its argument) SHALL come from the app's config when it's set there, and otherwise from the OpenTelemetry environment variables for that setting, as OpenTelemetry defines them, a per-signal variable winning over its generic form for its own signal. Each setting SHALL be decided independently of the others. The sampler's argument SHALL come with the sampler: when the config names a sampler, `OTEL_TRACES_SAMPLER_ARG` SHALL be ignored.
+Each export setting (the endpoint, the headers, the TLS settings, and the sampler with its argument) SHALL come from the app's config when set there, otherwise from that setting's OpenTelemetry environment variables as OpenTelemetry defines them, a per-signal variable winning over its generic form for its own signal. Each setting SHALL be decided independently. The sampler's argument SHALL come with the sampler: when the config names a sampler, `OTEL_TRACES_SAMPLER_ARG` SHALL be ignored.
 
 #### Scenario: Config wins over the environment
 - **WHEN** the config sets the endpoint to collector A and `OTEL_EXPORTER_OTLP_ENDPOINT` names collector B
@@ -40,7 +40,7 @@ Each export setting (the endpoint, the headers, the TLS settings, and the sample
 
 ### Requirement: Nothing is exported unless an endpoint is configured
 
-Spans SHALL be exported only when the config or the environment sets an endpoint, `OTEL_SDK_DISABLED` isn't `true`, compared case-insensitively, and `OTEL_TRACES_EXPORTER` isn't `none`. `OTEL_TRACES_EXPORTER` SHALL be read as a comma-separated list, each entry trimmed and compared case-insensitively. With export otherwise on, an `OTEL_TRACES_EXPORTER` listing anything but `otlp` (other than `none` alone), or an endpoint variable the exporter would read that isn't an `http` or `https` URL with a host, SHALL fail startup with an error matching an exported sentinel that names the variable. The exporter reads the per-signal endpoint variable when it's set, otherwise the generic one, and neither when the config sets an endpoint; a variable it won't read SHALL NOT fail startup. Otherwise the module SHALL provide a tracer provider that records and exports nothing, and SHALL make no network connection. It SHALL NOT fall back to OTLP's default localhost endpoint.
+Spans SHALL be exported only when the config or the environment sets an endpoint, `OTEL_SDK_DISABLED` isn't `true`, compared case-insensitively, and `OTEL_TRACES_EXPORTER` isn't `none`. Otherwise the module SHALL provide a tracer provider that records and exports nothing, and SHALL make no network connection. It SHALL NOT fall back to OTLP's default localhost endpoint. `OTEL_TRACES_EXPORTER` SHALL be read as a comma-separated list, each entry trimmed and compared case-insensitively.
 
 #### Scenario: Nothing configured
 - **WHEN** neither the config nor the environment sets an endpoint
@@ -58,9 +58,21 @@ Spans SHALL be exported only when the config or the environment sets an endpoint
 - **WHEN** the config sets an endpoint and `OTEL_TRACES_EXPORTER` is `none`
 - **THEN** no span is exported
 
+#### Scenario: Enum values in another case
+- **WHEN** an endpoint is configured and `OTEL_TRACES_EXPORTER` is ` NONE `
+- **THEN** no span is exported
+
+### Requirement: An unsupported exporter or malformed endpoint variable fails startup
+
+With export otherwise on, an `OTEL_TRACES_EXPORTER` listing anything but `otlp` (other than `none` alone), or an endpoint variable the exporter would read that isn't an `http` or `https` URL with a host, SHALL fail startup with an error matching an exported sentinel that names the variable. The exporter reads the per-signal endpoint variable when it's set, otherwise the generic one, and neither when the config sets an endpoint; a variable it won't read SHALL NOT fail startup.
+
 #### Scenario: An unsupported exporter
 - **WHEN** `OTEL_TRACES_EXPORTER` is `console`
 - **THEN** startup fails with the unsupported-exporter error
+
+#### Scenario: A list naming another exporter
+- **WHEN** `OTEL_TRACES_EXPORTER` is `otlp,console`
+- **THEN** startup fails with the unsupported-exporter error, naming `console`
 
 #### Scenario: A malformed endpoint variable
 - **WHEN** `OTEL_EXPORTER_OTLP_ENDPOINT` is `collector :4318`
@@ -69,14 +81,6 @@ Spans SHALL be exported only when the config or the environment sets an endpoint
 #### Scenario: A malformed variable that won't be read
 - **WHEN** `OTEL_EXPORTER_OTLP_ENDPOINT` is `collector :4318` and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` names a valid collector
 - **THEN** the app starts and exports to that collector
-
-#### Scenario: Enum values in another case
-- **WHEN** an endpoint is configured and `OTEL_TRACES_EXPORTER` is ` NONE `
-- **THEN** no span is exported
-
-#### Scenario: A list naming another exporter
-- **WHEN** `OTEL_TRACES_EXPORTER` is `otlp,console`
-- **THEN** startup fails with the unsupported-exporter error, naming `console`
 
 ### Requirement: A disabled tracer still carries trace context forward
 
@@ -180,7 +184,7 @@ The sampler setting SHALL accept `always_on`, `always_off`, `traceidratio`, `par
 
 ### Requirement: Invalid configuration fails at load or startup
 
-Validating the config, as configuration loading does, SHALL fail with an error naming the config key for: an endpoint that isn't an `http` or `https` URL with a host; a header name or value that isn't a valid HTTP field name or value, without the value appearing in the error; TLS enabled without an `https` endpoint in the same config; invalid TLS settings; a sampler outside the accepted names; a sampler argument without a sampler, with a sampler that takes none, or that isn't a ratio between 0 and 1. Every cause other than the endpoint's shape SHALL match an exported sentinel. For a config that skipped validation, a sampler the module can't build, and TLS files it can't read, SHALL fail startup.
+Validating the config, as configuration loading does, SHALL fail with an error naming the config key for: an endpoint that isn't an `http` or `https` URL with a host; a header name or value that isn't a valid HTTP field name or value, without the value appearing in the error; TLS enabled without an `https` endpoint in the same config; or invalid TLS settings. Every cause other than the endpoint's shape SHALL match an exported sentinel.
 
 #### Scenario: An endpoint without a scheme
 - **WHEN** the config sets the endpoint to `collector:4318`
@@ -194,6 +198,10 @@ Validating the config, as configuration loading does, SHALL fail with an error n
 - **WHEN** the config enables TLS and sets the endpoint to `http://collector:4318`
 - **THEN** validating the config fails with the TLS-without-HTTPS error
 
+### Requirement: An invalid sampler fails validation
+
+Validating the config, as configuration loading does, SHALL fail with an error naming the config key and matching an exported sentinel for a sampler outside the accepted names, or for a sampler argument without a sampler, with a sampler that takes none, or that isn't a ratio between 0 and 1.
+
 #### Scenario: A ratio out of range
 - **WHEN** the config sets the sampler to `traceidratio` with argument `1.5`
 - **THEN** validating the config fails with the invalid-sampler-argument error, and an app given that config without validating it fails to start with the same error
@@ -201,6 +209,10 @@ Validating the config, as configuration loading does, SHALL fail with an error n
 #### Scenario: An argument without a sampler
 - **WHEN** the config sets a sampler argument and no sampler
 - **THEN** validating the config fails with the sampler-argument-without-sampler error
+
+### Requirement: Settings the module can't build fail startup
+
+For a config that skipped validation, a sampler the module can't build and TLS files it can't read SHALL fail startup.
 
 #### Scenario: A CA file that doesn't exist
 - **WHEN** the config enables TLS with a CA file that doesn't exist, beside an `https` endpoint
@@ -236,7 +248,7 @@ Startup SHALL succeed when the collector is unreachable. Failed exports SHALL be
 
 ### Requirement: OpenTelemetry's own errors and logs go to the app's logger
 
-Errors the OpenTelemetry SDK reports, and its internal log messages, SHALL be written through the app's injected logger from when the app starts until it stops: errors reported through its error handler and its warnings at warning level, an error carrying the error as an attribute, errors its internal logger reports at error level, informational and debug messages at or below debug level. This SHALL hold whether or not the globals are installed, and SHALL cover errors from flushing on stop, in whatever order the app lists its modules. After the app stops, they SHALL no longer reach its logger; while another app in the process is still running, they SHALL reach that app's logger, and with none running, errors and warnings SHALL go to standard error.
+Errors the OpenTelemetry SDK reports, and its internal log messages, SHALL be written through the app's injected logger from when the app starts until it stops: errors reported through its error handler and its warnings at warning level, an error carrying the error as an attribute, errors its internal logger reports at error level, informational and debug messages at or below debug level.
 
 #### Scenario: An export failure
 - **WHEN** an export fails because the collector refuses the connection
@@ -246,9 +258,17 @@ Errors the OpenTelemetry SDK reports, and its internal log messages, SHALL be wr
 - **WHEN** the app logs at Info and the SDK logs a warning
 - **THEN** the app's logger writes it at warning level
 
+### Requirement: OpenTelemetry's errors reach the app's logger with or without the globals, and on stop
+
+Writing the OpenTelemetry SDK's errors and internal log messages through the app's logger SHALL hold whether or not the globals are installed, and SHALL cover errors from flushing on stop, in whatever order the app lists its modules.
+
 #### Scenario: A flush failure on stop
 - **WHEN** a module listed before the telemetry module builds the tracer provider, and the final flush on stop fails
 - **THEN** the app's logger receives the error
+
+### Requirement: OpenTelemetry's errors and logs leave a stopped app's logger
+
+After the app stops, the OpenTelemetry SDK's errors and internal log messages SHALL no longer reach its logger. While another app in the process is still running, they SHALL reach that app's logger; with none running, errors and warnings SHALL go to standard error.
 
 #### Scenario: After stop
 - **WHEN** the SDK reports an error after the app has stopped, with no other app running

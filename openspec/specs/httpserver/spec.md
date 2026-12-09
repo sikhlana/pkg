@@ -8,7 +8,7 @@ Serves HTTP for an fx app: named servers provided once for every command, bound 
 
 ### Requirement: Config defaults and validation
 
-A server's config SHALL take a host, a hostname or IP address that MAY be empty to listen on every interface, and a port from 0 to 65535, where 0 picks a free port. A host or port outside those forms SHALL make the config invalid, naming its field. Each timeout (read, read header, write, idle and shutdown) SHALL fall back to its default when zero: 5s, 5s, 10s, 60s and 10s. A negative timeout SHALL make the config invalid with an error matching an exported sentinel that names the field. The TLS section SHALL be validated as tlsconfig defines for a server, and its problems SHALL be reported under the config's own key. A config loaded through configloader SHALL be validated at startup.
+A server config SHALL take a host, a hostname or IP address that MAY be empty to listen on every interface, and a port from 0 to 65535, where 0 picks a free port; any other host or port SHALL make the config invalid, naming its field. A zero timeout (read, read header, write, idle or shutdown) SHALL fall back to its default. A negative one SHALL make it invalid with an error matching an exported sentinel naming the field. A config loaded through configloader SHALL be validated at startup.
 
 #### Scenario: Zero timeouts use the defaults
 - **WHEN** a server is built from a config that sets only a host
@@ -21,6 +21,10 @@ A server's config SHALL take a host, a hostname or IP address that MAY be empty 
 #### Scenario: A negative timeout
 - **WHEN** a config sets `shutdown_timeout` to `-1s`
 - **THEN** validating it fails with an error matching the negative-timeout sentinel, naming `shutdown_timeout`
+
+### Requirement: The TLS section is validated through tlsconfig
+
+A server config's TLS section SHALL be validated as tlsconfig defines for a server, and its problems SHALL be reported under the config's own key.
 
 #### Scenario: An incomplete TLS section
 - **WHEN** a config enables TLS without a key file
@@ -56,7 +60,7 @@ Building a server SHALL NOT open a socket, and SHALL fail for a nil handler rath
 
 ### Requirement: Servers are named and run only where a command opts in
 
-Under fx, every server SHALL be provided under a name, and a server provided under a name SHALL be injectable by that name. Providing a server SHALL NOT run it. A command SHALL run a named server only when it opts in to that name, and in a command that neither runs nor injects a named server, that server's constructor, its middleware constructors and its TLS files SHALL NOT be touched. A server that is built but not run SHALL NOT bind a socket. A running server's runner SHALL be named `httpserver:<name>`. A server's constructor SHALL say what the server serves, its config and its handler, and the module SHALL build the server from them through the app's Provider; a constructor that gives no handler, or a nil pointer or function as one, SHALL fail startup with an error matching the nil-handler sentinel that names the server, and every other failure to build the server SHALL name it too. Server and middleware constructors SHALL accept annotations for their inputs and hooks, applied after the helper's own, so they can take dependencies provided under name tags.
+Under fx, every server SHALL be provided under a name, and SHALL be injectable by that name. Providing a server SHALL NOT run it. A command SHALL run a named server only when it opts in to that name, and in a command that neither runs nor injects a named server, that server's constructor, its middleware constructors and its TLS files SHALL NOT be touched. A server that is built but not run SHALL NOT bind a socket. A running server's runner SHALL be named `httpserver:<name>`.
 
 #### Scenario: Provided for every command, run by one
 - **WHEN** servers `api` and `admin` are provided in options shared by every command, the `serve` command opts in to both, and the `migrate` command opts in to neither
@@ -74,9 +78,17 @@ Under fx, every server SHALL be provided under a name, and a server provided und
 - **WHEN** the running server `api` fails while serving
 - **THEN** the app's error names the runner `httpserver:api`
 
+### Requirement: A server's constructor gives its config and handler
+
+A server's constructor SHALL say what the server serves, its config and its handler, and the module SHALL build the server from them through the app's Provider; a constructor that gives no handler, or a nil pointer or function as one, SHALL fail startup with an error matching the nil-handler sentinel that names the server, and every other failure to build the server SHALL name it too.
+
 #### Scenario: A constructor returns no server
 - **WHEN** the constructor for server `api` gives a config and no handler, so no server can be built, and a command runs `api`
 - **THEN** startup fails with an error matching the nil-handler sentinel, naming `api`
+
+### Requirement: Constructors accept annotations
+
+Server and middleware constructors SHALL accept annotations for their inputs and hooks, applied after the helper's own, so they can take dependencies provided under name tags.
 
 #### Scenario: Constructors take tagged dependencies
 - **WHEN** server `api`'s constructor takes its config through an annotation naming the tag it's provided under, and a middleware constructor for `api` takes a string the same way
@@ -120,11 +132,7 @@ With TLS enabled, a server SHALL serve TLS using the `tls.Config` tlsconfig buil
 
 ### Requirement: Middleware runs in order around the handler
 
-A named server's handler SHALL be wrapped in every middleware provided for that name, and in no other server's. Middleware SHALL run from the lowest order, outermost, to the highest, innermost, with the handler inside them all. A middleware that declares an order SHALL use it, one wrapped with an order at wiring time SHALL use that order instead of its own, and any other SHALL count as order 0. Middleware with equal orders SHALL run in an unspecified relative order, and SHALL NOT fail startup. Each middleware SHALL receive, as the next handler, the rest of the chain for its position: built once, the same for every request, and safe for concurrent use. A middleware that doesn't call the next handler SHALL end the request there. A middleware constructor SHALL run only when its server is built. One that returns no middleware, as a nil value or as a nil pointer, function, map, slice or channel, wrapped with an order or not, SHALL leave its middleware out, and the server SHALL serve without it. The same ordering and the same leaving out SHALL apply to a chain built by hand, outside fx.
-
-#### Scenario: A constructor returns no middleware
-- **WHEN** server `api` has a middleware constructor that returns nil because its feature is off, one that returns a nil pointer, and one that returns a middleware
-- **THEN** a request to `api` succeeds and passes through only the returned middleware
+A named server's handler SHALL be wrapped in every middleware provided for that name, and in no other server's, running from the lowest order, outermost, to the highest, innermost, with the handler inside them all. A middleware SHALL use the order it's wrapped with at wiring time, else the order it declares, else 0. Middleware with equal orders SHALL run in an unspecified relative order, and SHALL NOT fail startup. The same ordering SHALL apply to a chain built by hand, outside fx.
 
 #### Scenario: Lower orders run outer
 - **WHEN** server `api` has middleware with orders 200, 10 and 100, each recording its order before calling the next handler
@@ -146,6 +154,10 @@ A named server's handler SHALL be wrapped in every middleware provided for that 
 - **WHEN** a middleware is provided for server `admin` only
 - **THEN** requests to `api` don't pass through it
 
+### Requirement: Each middleware receives the rest of the chain
+
+Each middleware SHALL receive, as the next handler, the rest of the chain for its position: built once, the same for every request, and safe for concurrent use. A middleware that doesn't call the next handler SHALL end the request there.
+
 #### Scenario: Short-circuiting
 - **WHEN** a middleware writes a 401 response without calling the next handler
 - **THEN** the client receives the 401 and the handler and later middleware don't run
@@ -154,17 +166,17 @@ A named server's handler SHALL be wrapped in every middleware provided for that 
 - **WHEN** a middleware records the next handler it receives across many concurrent requests
 - **THEN** it receives the same next handler every time
 
+### Requirement: A constructor that returns no middleware leaves it out
+
+A middleware constructor SHALL run only when its server is built. One that returns no middleware, as a nil value or as a nil pointer, function, map, slice or channel, wrapped with an order or not, SHALL leave its middleware out, and the server SHALL serve without it. The same leaving out SHALL apply to a chain built by hand, outside fx.
+
+#### Scenario: A constructor returns no middleware
+- **WHEN** server `api` has a middleware constructor that returns nil because its feature is off, one that returns a nil pointer, and one that returns a middleware
+- **THEN** a request to `api` succeeds and passes through only the returned middleware
+
 ### Requirement: Names that match no server fail startup
 
-Providing middleware for a name, or opting a command in to running a name, when no server is provided under that name SHALL fail startup with an error matching the unknown-server sentinel that names it. The check SHALL NOT build any server or middleware. A name SHALL be non-empty and hold only ASCII letters, digits, `-`, `_` and `.`; providing a server, providing middleware or opting in to running under any other name SHALL fail startup with an error matching the invalid-name sentinel that names it. Every valid name SHALL work, whatever words it holds.
-
-#### Scenario: An invalid name
-- **WHEN** a server is provided as `a b`, or middleware is provided for `a:b`, or a command opts in to running the empty name
-- **THEN** startup fails with an error matching the invalid-name sentinel, naming the name
-
-#### Scenario: A name that matches an internal word
-- **WHEN** a server is provided as `built` and a command runs it
-- **THEN** the server binds and serves like any other
+Providing middleware for a name, or opting a command in to running a name, when no server is provided under that name SHALL fail startup with an error matching the unknown-server sentinel that names it. The check SHALL NOT build any server or middleware.
 
 #### Scenario: A misspelled middleware name
 - **WHEN** a server is provided as `api` and middleware is provided for `apii`
@@ -178,16 +190,28 @@ Providing middleware for a name, or opting a command in to running a name, when 
 - **WHEN** a command neither runs nor injects any server, and every name used matches a provided server
 - **THEN** startup succeeds without building any server or middleware
 
+### Requirement: Names hold only safe characters
+
+A name SHALL be non-empty and hold only ASCII letters, digits, `-`, `_` and `.`; providing a server, providing middleware or opting in to running under any other name SHALL fail startup with an error matching the invalid-name sentinel that names it. Every valid name SHALL work, whatever words it holds.
+
+#### Scenario: An invalid name
+- **WHEN** a server is provided as `a b`, or middleware is provided for `a:b`, or a command opts in to running the empty name
+- **THEN** startup fails with an error matching the invalid-name sentinel, naming the name
+
+#### Scenario: A name that matches an internal word
+- **WHEN** a server is provided as `built` and a command runs it
+- **THEN** the server binds and serves like any other
+
 ### Requirement: Logging through the injected logger
 
-A server SHALL log through the injected logger, with the server's name on every record it logs when it has one, tlsconfig's records about its key pair and client CAs included. Under fx every server has its name; a server built by hand has one when it's given one. It SHALL log at Info when it starts listening, with the bound address, and when it starts draining. net/http's own error reports, such as a failed TLS handshake, SHALL be logged at Debug through the injected logger, and SHALL NOT be written through the standard library's `log` package.
+A server SHALL log through the injected logger, with the server's name on every record it logs when it has one, tlsconfig's records about its key pair and client CAs included. Under fx every server has one; a server built by hand has one when it's given one. It SHALL log at Info when it starts listening, with the bound address, and when it starts draining. net/http's own error reports SHALL be logged at Debug through the same logger, never through the standard library's `log` package.
 
 #### Scenario: Listening
 - **WHEN** server `api` binds `127.0.0.1:0`
 - **THEN** an Info record names the server `api` and the bound address with its real port
 
 #### Scenario: A failed handshake
-- **WHEN** a client sends plaintext to a server with TLS enabled
+- **WHEN** a client sends plaintext to a server with TLS enabled, so net/http reports a failed TLS handshake
 - **THEN** a Debug record from the injected logger names the server and the handshake error, and nothing is written to the standard library's log output
 
 #### Scenario: Key pair records name the server
@@ -200,7 +224,7 @@ A server SHALL log through the injected logger, with the server's name on every 
 
 ### Requirement: A decoration of the Provider applies to every server
 
-Every server the module builds under fx SHALL be built through the app's Provider as the app provides it, so a decoration of the Provider applies to every named server within its reach: one declared at the app's root, or in a module that encloses the server's registration. A decoration declared in a sibling module SHALL NOT apply, as fx scopes decorations. A decoration that wraps the handler SHALL see the handler already wrapped in the server's middleware, and its wrap SHALL run outside that middleware. A decoration that passes the build's options on SHALL keep the server's name on its records.
+Every server the module builds under fx SHALL be built through the app's Provider as the app provides it, so a decoration of the Provider applies to every named server within its reach: one declared at the app's root, or in a module that encloses the server's registration. A decoration declared in a sibling module SHALL NOT apply. A decoration that wraps the handler SHALL see it already wrapped in the server's middleware, and its wrap SHALL run outside that middleware.
 
 #### Scenario: Metrics around every server
 - **WHEN** an app decorates the Provider to wrap each handler in a counter, and runs servers `api` and `admin`
@@ -212,7 +236,11 @@ Every server the module builds under fx SHALL be built through the app's Provide
 
 #### Scenario: A decoration in a sibling module
 - **WHEN** a decoration of the Provider is declared in one module and server `api` is registered in a sibling module
-- **THEN** requests to `api` don't pass through the decoration
+- **THEN** the decoration doesn't apply, as fx scopes decorations, and requests to `api` don't pass through it
+
+### Requirement: A decoration keeps the server's name
+
+A decoration of the Provider that passes the build's options on SHALL keep the server's name on its records.
 
 #### Scenario: The name survives a decoration
 - **WHEN** a decoration passes the build's options on, and server `api` binds

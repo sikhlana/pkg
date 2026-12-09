@@ -71,7 +71,7 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: lint
-          tools: golangci-lint
+          tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint
       # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
       - name: Register problem matchers
         run: |
@@ -209,7 +209,7 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: tools-release
-          tools: golangci-lint go:golang.org/x/vuln/cmd/govulncheck go:golang.org/x/exp/cmd/gorelease
+          tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint go:golang.org/x/vuln/cmd/govulncheck go:golang.org/x/exp/cmd/gorelease
       # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
       - name: Register problem matchers
         run: |
@@ -243,7 +243,7 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: generated
-          tools: buf go:google.golang.org/protobuf/cmd/protoc-gen-go
+          tools: go:github.com/bufbuild/buf/cmd/buf go:google.golang.org/protobuf/cmd/protoc-gen-go
       - name: Check generated protobuf code
         run: make check-generated
 
@@ -284,8 +284,7 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: lint-ci
-          tools: actionlint shellcheck
-          go: "false"
+          tools: go:github.com/rhysd/actionlint/cmd/actionlint shellcheck
       - name: Run actionlint and shellcheck
         run: make lint-ci
 

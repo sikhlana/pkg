@@ -45,7 +45,7 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: generated
-          tools: buf go:google.golang.org/protobuf/cmd/protoc-gen-go
+          tools: go:github.com/bufbuild/buf/cmd/buf go:google.golang.org/protobuf/cmd/protoc-gen-go
       - name: Check generated protobuf code
         run: make check-generated
 

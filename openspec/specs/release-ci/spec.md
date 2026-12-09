@@ -495,15 +495,15 @@ On every pull request, and on every push to main before any release is created, 
 
 ### Requirement: The tools mise pins are scanned for vulnerabilities
 
-CI SHALL scan the binary of every Go-built tool `mise.toml` pins with the scanner it pins, reporting the vulnerable symbols each binary links. A pull request SHALL scan, and fail on findings in, only the `go:`-backend tools, which build with `.go-version`: those whose pin it changes, or all of them when it changes `.go-version`. Prebuilt upstream tools SHALL be scanned only weekly. The weekly scan SHALL scan them all.
+CI SHALL scan the binary of every Go-built tool `mise.toml` pins with the scanner it pins, reporting the vulnerable symbols each binary links. Every tool written in Go SHALL be pinned with the `go:` backend, so it builds with `.go-version`. A pull request SHALL scan, and fail on findings in, only the `go:`-backend tools whose pin it changes, or all of them when it changes `.go-version`. The weekly scan SHALL scan them all.
 
 #### Scenario: A bumped tool with a vulnerable build
 - **WHEN** a pull request bumps a `go:`-backend tool in `mise.toml` to a version whose binary links a vulnerable symbol
 - **THEN** that tool's scan fails, and the overall status fails
 
-#### Scenario: A prebuilt tool bumped
-- **WHEN** a pull request bumps golangci-lint, whose upstream binary links a vulnerable standard-library symbol
-- **THEN** golangci-lint isn't scanned on the pull request, and the weekly issue lists it
+#### Scenario: golangci-lint bumped
+- **WHEN** a pull request bumps golangci-lint in `mise.toml`
+- **THEN** golangci-lint is built with the Go `.go-version` pins and scanned on the pull request
 
 #### Scenario: An advisory in a tool the pull request didn't touch
 - **WHEN** a pull request bumps shellcheck, and golangci-lint's pinned binary links a vulnerable standard-library symbol
@@ -511,7 +511,7 @@ CI SHALL scan the binary of every Go-built tool `mise.toml` pins with the scanne
 
 #### Scenario: Go bumped
 - **WHEN** a pull request changes `.go-version`
-- **THEN** every `go:`-backend tool is scanned, and prebuilt tools such as golangci-lint aren't
+- **THEN** every `go:`-backend tool is scanned, golangci-lint, buf and actionlint among them
 
 #### Scenario: A pull request not touching the pins
 - **WHEN** a pull request changes only `logger`

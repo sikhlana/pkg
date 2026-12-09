@@ -8,7 +8,7 @@ Turns cobra commands into running apps: a root command with the logging flags, a
 
 ### Requirement: The root command carries the logging flags
 
-The root command SHALL carry `cli`'s root flags and three persistent flags: `--debug`, `--quiet` (shorthand `-q`) and `--format`. Passing `--debug` and `--quiet` together SHALL fail before any app is built. `--format` SHALL accept `json` and `text`, reject any other value before any app is built, default to the format the program chose, and show a value placeholder in help. A program choosing a default format other than `json` or `text` SHALL fail as it builds its commands, with an error matching the log module's unknown-format error, rather than at every run.
+The root command SHALL carry `cli`'s root flags and three persistent flags: `--debug`, `--quiet` (shorthand `-q`) and `--format`. Passing `--debug` and `--quiet` together SHALL fail before any app is built. `--format` SHALL accept `json` and `text`, reject any other value before any app is built, default to the format the program chose, and show a value placeholder in help.
 
 #### Scenario: Inherited by a subcommand
 - **WHEN** a subcommand runs with `-q`
@@ -30,13 +30,17 @@ The root command SHALL carry `cli`'s root flags and three persistent flags: `--d
 - **WHEN** a command's help is printed
 - **THEN** it shows `--format` with a value placeholder
 
+### Requirement: An invalid default format fails as the program builds
+
+A program choosing a default format other than `json` or `text` SHALL fail as it builds its commands, with an error matching the log module's unknown-format error, rather than at every run.
+
 #### Scenario: An invalid default
 - **WHEN** the program chooses a default format that's neither `json` nor `text`
 - **THEN** building the program fails with an error matching the unknown-format error
 
 ### Requirement: Each command's app is built from the flags
 
-Running a command SHALL build its app with the logger from the flags (level and format), rendering text with the text handler the program chose, or tint when it chose none. fx's own events SHALL be logged through that logger. When the program loads config, its config loading SHALL be part of every command's app, given `--config`'s path, or an empty path when the operator passed none; when it doesn't, nothing of config loading SHALL be part of the app. The program's shared options SHALL be part of every command's app, followed by the command's own.
+Running a command SHALL build its app with the logger from the flags (level and format), rendering text with the text handler the program chose, or tint when it chose none. fx's own events SHALL be logged through that logger. The program's shared options SHALL be part of every command's app, followed by the command's own.
 
 #### Scenario: The level
 - **WHEN** a command runs with `--debug` and its runner logs at Debug
@@ -54,6 +58,14 @@ Running a command SHALL build its app with the logger from the flags (level and 
 - **WHEN** a command runs with `--debug`
 - **THEN** records for fx's provides, invokes and lifecycle hooks are written through the app's logger
 
+#### Scenario: Shared and own options
+- **WHEN** the program shares a module and a command adds a runner that uses it
+- **THEN** the runner gets the shared module's value
+
+### Requirement: The program's config loading is part of every command's app
+
+When the program loads config, its config loading SHALL be part of every command's app, given `--config`'s path, or an empty path when the operator passed none; when it doesn't, nothing of config loading SHALL be part of the app.
+
 #### Scenario: The config file
 - **WHEN** the program loads config and a command runs with `--config ./app.yaml`
 - **THEN** the program's config loading is given `./app.yaml`, and the config is read from it
@@ -65,10 +77,6 @@ Running a command SHALL build its app with the logger from the flags (level and 
 #### Scenario: Config loading that adds nothing
 - **WHEN** the program's config loading returns no option for a path
 - **THEN** the command's app is built and runs without it
-
-#### Scenario: Shared and own options
-- **WHEN** the program shares a module and a command adds a runner that uses it
-- **THEN** the runner gets the shared module's value
 
 ### Requirement: --config exists only when the program loads config
 

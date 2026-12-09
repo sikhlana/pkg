@@ -28,7 +28,7 @@ A module's tag for a version SHALL be `<dir>/v<version>`, except that a module i
 
 ### Requirement: Pull requests select the modules they change
 
-For a pull request, CI SHALL treat a library module as changed when its files, other than the `Makefile` at its root, differ between merge base and head. A file counts for its owning module in each layout, so one whose owner changes, as a go.mod is added or removed below it, changes both. A change to root configuration (`.go-version`, `.golangci.yml`, `go.work`, `mise.toml`, `make/module.mk`) SHALL select every module, and one to a module's root `Makefile` that module, for lint and test with no version rules.
+For a pull request, CI SHALL treat a library module as changed when its files, except its root `Makefile`, differ between merge base and head. A file counts for its owner in each layout, so one whose owner changes, as a go.mod is added or removed below it, changes both. A change to root configuration (`.go-version`, `.golangci.yml`, `go.work`, `mise.toml`, `make/module.mk`) SHALL select every module, and one to a module's root `Makefile` that module, for lint and test with no version rules.
 
 #### Scenario: One module changed
 - **WHEN** a pull request edits only files under `logger/`
@@ -300,22 +300,27 @@ CI SHALL scan every library module it selects for lint and test, and `tools/rele
 
 ### Requirement: A weekly scan reports vulnerabilities in a single issue
 
-A scheduled workflow SHALL scan every library module in `go.work`, every tool under `tools/`, and every Go-built tool `mise.toml` pins, once a week, and SHALL also be runnable on demand. The issue tracks the default branch: a run on any other branch SHALL report its findings without touching the issue tracker. Its findings, counting for a module only those reachable from its code, SHALL be reported in at most one open issue carrying the `govulncheck` label:
+A scheduled workflow SHALL scan every library module in `go.work`, every tool under `tools/`, and every Go-built tool `mise.toml` pins, once a week, and SHALL also be runnable on demand. Its findings, counting for a module only those reachable from its code, SHALL be reported in at most one open issue carrying the `govulncheck` label. A run that finds vulnerabilities and reports them SHALL succeed.
 
-- with findings and no such open issue, it SHALL open one listing, per affected module or tool, each advisory's ID, summary, affected dependency and fixed version;
-- with findings and such an open issue, it SHALL replace the issue's body with the new report, and SHALL comment on the issue only when the advisories found in each module or tool differ from the previous report's, so an advisory reaching another module, or an advisory gaining or losing a fixed version, counts as a change; when the issue's body no longer records a previous report, it SHALL replace the body without commenting;
-- with no findings and such an open issue, it SHALL close the issue with a comment linking the run;
-- with no findings and no such issue, it SHALL leave the issue tracker untouched.
+#### Scenario: A pinned tool's advisory
+- **WHEN** the weekly scan finds a vulnerable symbol linked into the binary of a tool `mise.toml` pins
+- **THEN** the issue lists that tool with the advisory, as it lists a module
 
-When any scan fails to run, the workflow SHALL fail and SHALL leave the issue tracker untouched, and its report SHALL still show the other modules' findings, marked incomplete. A run that finds vulnerabilities and reports them SHALL succeed.
+### Requirement: The weekly scan opens and closes its issue
+
+With findings and no open issue carrying the `govulncheck` label, the weekly scan SHALL open one listing, per affected module or tool, each advisory's ID, summary, affected dependency and fixed version. With no findings and such an open issue, it SHALL close the issue with a comment linking the run. With no findings and no such issue, it SHALL leave the issue tracker untouched.
 
 #### Scenario: A new advisory
 - **WHEN** the weekly scan finds a reachable vulnerability in `kernel` and no open issue has the `govulncheck` label
 - **THEN** an issue labelled `govulncheck` is opened listing `kernel` with the advisory's ID, summary, affected dependency and fixed version, and the run succeeds
 
-#### Scenario: A pinned tool's advisory
-- **WHEN** the weekly scan finds a vulnerable symbol linked into the binary of a tool `mise.toml` pins
-- **THEN** the issue lists that tool with the advisory, as it lists a module
+#### Scenario: Everything is fixed
+- **WHEN** a scan finds no reachable vulnerabilities and the issue is open
+- **THEN** the issue is closed with a comment linking the run
+
+### Requirement: The weekly scan updates an open issue
+
+With findings and an open issue carrying the `govulncheck` label, the weekly scan SHALL replace the issue's body with the new report, and SHALL comment on the issue only when the advisories found in each module or tool differ from the previous report's, so an advisory reaching another module, or an advisory gaining or losing a fixed version, counts as a change. When the issue's body no longer records a previous report, it SHALL replace the body without commenting.
 
 #### Scenario: The same findings a week later
 - **WHEN** the next weekly scan finds the same advisories
@@ -333,10 +338,6 @@ When any scan fails to run, the workflow SHALL fail and SHALL leave the issue tr
 - **WHEN** an advisory the report listed for `kernel` with no fix now has a fixed version
 - **THEN** the issue's body is replaced, and a comment says a fix is available, naming the fixed version
 
-#### Scenario: A run on another branch
-- **WHEN** the workflow is started by hand on a branch other than the default
-- **THEN** its findings appear in the run's report, and the issue isn't opened, edited, commented on or closed
-
 #### Scenario: A hand-edited body
 - **WHEN** someone rewrote the issue's body so it no longer records the previous report, and a scan finds the same advisories
 - **THEN** the body is replaced with the new report, and no comment is added
@@ -345,9 +346,13 @@ When any scan fails to run, the workflow SHALL fail and SHALL leave the issue tr
 - **WHEN** the findings are too many to list in an issue body
 - **THEN** the body is cut down to fit, and a later scan still comments when the findings change
 
-#### Scenario: Everything is fixed
-- **WHEN** a scan finds no reachable vulnerabilities and the issue is open
-- **THEN** the issue is closed with a comment linking the run
+### Requirement: The weekly scan's issue tracks a complete run on the default branch
+
+The issue tracks the default branch: a run of the weekly scan on any other branch SHALL report its findings without touching the issue tracker. When any scan fails to run, the workflow SHALL fail and SHALL leave the issue tracker untouched, and its report SHALL still show the other modules' findings, marked incomplete.
+
+#### Scenario: A run on another branch
+- **WHEN** the workflow is started by hand on a branch other than the default
+- **THEN** its findings appear in the run's report, and the issue isn't opened, edited, commented on or closed
 
 #### Scenario: The scanner can't run
 - **WHEN** a module's scan fails, for example because the vulnerability database is unreachable

@@ -56,7 +56,7 @@ When the caller supplies a config file path, the loader SHALL read that file, wi
 
 ### Requirement: Without one, a config file is searched for
 
-Without an explicit path, the loader SHALL search, most specific place first, and SHALL read the first file it finds: `config.<ext>` in each of the caller's extra search directories, in the order given; then `.<name>.<ext>` in the working directory; then `config.<ext>` in `$HOME/.config/<name>/`, `$HOME/.<name>/` and `/etc/<name>/`. Each place SHALL be tried with every format the loader can decode, and a file in any other format SHALL be passed over. An explicit path SHALL be the only file read. Finding none SHALL NOT be an error; the config then comes from the defaults and the environment. A file it finds but can't read or parse SHALL fail the load, with an error naming that file's path.
+Without an explicit path, the loader SHALL search, most specific place first, and SHALL read the first file it finds: `config.<ext>` in each of the caller's extra search directories, in the order given; then `.<name>.<ext>` in the working directory; then `config.<ext>` in `$HOME/.config/<name>/`, `$HOME/.<name>/` and `/etc/<name>/`. Each place SHALL be tried with every format the loader can decode, and a file in any other format SHALL be passed over. An explicit path SHALL be the only file read.
 
 #### Scenario: Extra directory comes first
 - **WHEN** the caller adds a search directory containing `config.toml` and the working directory holds `.my-svc.toml`
@@ -81,6 +81,10 @@ Without an explicit path, the loader SHALL search, most specific place first, an
 #### Scenario: Explicit path alone
 - **WHEN** the caller supplies a config file path and the working directory also holds `.my-svc.yaml`
 - **THEN** only the supplied file is read
+
+### Requirement: Finding no config file is not an error, but a broken one fails the load
+
+Finding no config file SHALL NOT be an error; the config then comes from the defaults and the environment. A file the loader finds but can't read or parse SHALL fail the load, with an error naming that file's path.
 
 #### Scenario: No file anywhere
 - **WHEN** no search directory has a config file and the environment sets `http.port`
@@ -112,7 +116,7 @@ The loader SHALL fail when the name is empty, starts with a digit, or contains a
 
 ### Requirement: Every key is settable from the environment
 
-Every leaf the config struct declares SHALL be settable through its env name, whether or not the defaults or the file mention it. A leaf is a field whose type is neither a struct nor a map, or a field whose type decodes itself from text. Nested structs and pointers to structs SHALL contribute their leaves under their own key, and squashed embedded structs under their parent's key. Unexported fields and fields excluded from decoding SHALL contribute none. A map field SHALL contribute, for each entry the file or the defaults define, the leaves of the map's value type under the map's key and the entry's key, or the entry itself when the value type is a leaf type. An entry that neither the file nor the defaults define SHALL NOT be created from the environment.
+Every leaf the config struct declares SHALL be settable through its env name, whether or not the defaults or the file mention it. A leaf is a field whose type is neither a struct nor a map, or a field whose type decodes itself from text. Nested structs and pointers to structs SHALL contribute their leaves under their own key, and squashed embedded structs under their parent's key. Unexported fields and fields excluded from decoding SHALL contribute none.
 
 #### Scenario: Nested leaf with no default or file entry
 - **WHEN** neither the defaults nor the file mention `cache.ttl` and `MY_SVC_CACHE_TTL` is `60s`
@@ -125,6 +129,10 @@ Every leaf the config struct declares SHALL be settable through its env name, wh
 #### Scenario: Text-decoded leaf
 - **WHEN** a `time.Time` field `cutoff` and a `netip.Prefix` field `trusted` exist and their env names are set
 - **THEN** both fields are loaded from the environment
+
+### Requirement: Map entries are settable from the environment only when defined
+
+A map field SHALL contribute, for each entry the file or the defaults define, the leaves of the map's value type under the map's key and the entry's key, or the entry itself when the value type is a leaf type. An entry that neither the file nor the defaults define SHALL NOT be created from the environment.
 
 #### Scenario: Map entry from the file is overridden
 - **WHEN** the file defines `databases.reporting.password` and `MY_SVC_DATABASES_REPORTING_PASSWORD` is set
@@ -256,7 +264,7 @@ A load SHALL NOT modify the process environment or any state shared with other l
 
 ### Requirement: Loading is reported through the caller's logger
 
-The loader SHALL report through the logger it's given, or under fx through the app's logger when the app provides one. It SHALL report at Info which config file it read, or that the search found none, naming the directories it searched. It SHALL report at Debug each key set from its env variable, naming the key and the variable. It SHALL report at Warn each unknown file key it ignores because unknown keys are allowed, naming the key. No record SHALL contain a config value. Failures SHALL be returned, not logged. Without a logger, the loader SHALL load the same way and report nothing.
+The loader SHALL report through the logger it's given, or under fx through the app's logger when the app provides one: at Info, which config file it read, or that the search found none, naming the directories it searched; at Debug, each key set from its env variable, naming the key and the variable; at Warn, each unknown file key it ignores because unknown keys are allowed, naming the key. No record SHALL contain a config value. Failures SHALL be returned, not logged.
 
 #### Scenario: File read
 - **WHEN** the search finds a config file
@@ -282,13 +290,17 @@ The loader SHALL report through the logger it's given, or under fx through the a
 - **WHEN** the loaded `http.port` fails its `min=1024` rule
 - **THEN** the violation is in the returned error, and no record mentions it
 
-#### Scenario: No logger
-- **WHEN** the caller gives no logger
-- **THEN** the load behaves the same and writes nothing
-
 #### Scenario: The fx app's logger
 - **WHEN** an fx app provides a `*slog.Logger` and loads its config through the loader's provider
 - **THEN** the loader reports through that logger
+
+### Requirement: Without a logger, loading reports nothing
+
+Without a logger, the loader SHALL load the same way and report nothing.
+
+#### Scenario: No logger
+- **WHEN** the caller gives no logger
+- **THEN** the load behaves the same and writes nothing
 
 ### Requirement: An fx app loads its config once, from the path it supplies
 

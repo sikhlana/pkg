@@ -8,7 +8,7 @@ Gives a Cobra program's `main` what every command-line binary needs: shutdown on
 
 ### Requirement: The first signal cancels, a second one terminates
 
-The signal-aware context SHALL be cancelled when the process receives SIGINT or SIGTERM, when its parent is done, or when its stop function is called, whichever comes first. When a signal cancels it, its cause SHALL be an error that carries the signal and matches context.Canceled. The module SHALL stop diverting those signals before the context is marked done, so by the time anything observes the cancellation, a second SIGINT or SIGTERM gets the action the process started with. That action is normally the default one, which ends the process. A signal the process started with ignored SHALL be ignored again. A signal that something else in the process also subscribes to SHALL keep reaching that subscriber.
+The signal-aware context SHALL be cancelled when the process receives SIGINT or SIGTERM, when its parent is done, or when its stop function is called, whichever comes first. When a signal cancels it, its cause SHALL be an error that carries the signal and matches context.Canceled.
 
 #### Scenario: Starts live
 - **WHEN** a caller creates the context and no signal has arrived
@@ -18,6 +18,14 @@ The signal-aware context SHALL be cancelled when the process receives SIGINT or 
 - **WHEN** the process receives SIGINT or SIGTERM
 - **THEN** the context is done, the program keeps running, and the context's cause carries that signal and matches context.Canceled
 
+#### Scenario: Parent cancellation propagates
+- **WHEN** the parent context is cancelled
+- **THEN** the signal-aware context is done too
+
+### Requirement: A second signal gets the action the process started with
+
+The module SHALL stop diverting SIGINT and SIGTERM before the signal-aware context is marked done, so by the time anything observes the cancellation, a second SIGINT or SIGTERM gets the action the process started with. That action is normally the default one, which ends the process. A signal the process started with ignored SHALL be ignored again. A signal that something else in the process also subscribes to SHALL keep reaching that subscriber.
+
 #### Scenario: Second signal terminates
 - **WHEN** the process receives SIGINT, sees the context done, and then receives SIGTERM while still shutting down
 - **THEN** the process is terminated by SIGTERM, with no delay needed between observing the cancellation and sending the second signal
@@ -25,10 +33,6 @@ The signal-aware context SHALL be cancelled when the process receives SIGINT or 
 #### Scenario: Started with SIGINT ignored
 - **WHEN** a process started with SIGINT ignored, such as a background job in a script, receives SIGINT
 - **THEN** the first SIGINT still cancels the context, and later SIGINTs are ignored again
-
-#### Scenario: Parent cancellation propagates
-- **WHEN** the parent context is cancelled
-- **THEN** the signal-aware context is done too
 
 ### Requirement: Execute turns a command's error into an exit code
 
@@ -124,7 +128,7 @@ A root command built by the module SHALL add no flags of its own beyond cobra's 
 
 ### Requirement: One version line
 
-A root command built by the module SHALL accept `--version`, and the module's version subcommand SHALL print the same single line, even after the program changes the root command's version. The line SHALL be the root command's display name and the root command's version, which starts as the build info version, followed by a parenthesised, comma-separated list of the revision, the time, and the word `modified`, each included only when known or true. The parentheses SHALL be omitted when none of them is.
+A root command built by the module SHALL accept `--version`, and the module's version subcommand SHALL print the same single line, even after the program changes the root command's version. The line SHALL be the root command's display name and its version, which starts as the build info version, followed by a parenthesised, comma-separated list of the revision, the time, and the word `modified`, each included only when known or true. The parentheses SHALL be omitted when none of them is.
 
 #### Scenario: Flag and subcommand agree
 - **WHEN** a user runs `myapp --version` and then `myapp version`

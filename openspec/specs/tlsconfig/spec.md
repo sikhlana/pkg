@@ -36,7 +36,7 @@ When TLS is enabled and no CA file is set, the TLS configuration SHALL verify th
 
 ### Requirement: A CA file replaces the system roots
 
-When a CA file is set, the server's certificate SHALL be verified against the certificates in that file only, and against the server name the client sends, or, when the client sends none, as for an IP address, against the configured server name, which MAY be an IP address. A file that can't be read SHALL fail with an error that names the path and matches the underlying file error. A file holding no PEM certificates SHALL fail with an error matching the module's no-certificates error and naming the path. A handshake with neither SHALL fail with an error matching the module's no-server-name error, saying to set the server name. Unlike native verification, a dialled IP address SHALL NOT be verified against without a configured server name, since the module can't see it.
+When a CA file is set, the server's certificate SHALL be verified against that file's certificates only, and against the server name the client sends, or, when the client sends none, as for an IP address, against the configured server name, which MAY be an IP address. An unreadable file SHALL fail with an error naming the path and matching the underlying file error. A file holding no PEM certificates SHALL fail with an error matching the module's no-certificates error and naming the path.
 
 #### Scenario: A server certificate from the CA
 - **WHEN** the CA file holds a private CA and the client handshakes with a server whose certificate that CA issued
@@ -58,13 +58,17 @@ When a CA file is set, the server's certificate SHALL be verified against the ce
 - **WHEN** the CA file holds a private CA and the client dials `server.test`, and the server's certificate from that CA is valid for `other.test` only
 - **THEN** the handshake fails with a hostname error
 
-#### Scenario: No server name
-- **WHEN** the CA file is set and the client handshakes without a server name or a dialled host
-- **THEN** the handshake fails with an error matching the no-server-name error
-
 #### Scenario: The server name set to an IP address
 - **WHEN** the CA file holds a private CA, the server name is `10.0.0.5`, and the client dials a server whose certificate from that CA is valid for the IP address `10.0.0.5`
 - **THEN** the handshake succeeds, and a certificate valid only for `10.0.0.6` fails with a hostname error
+
+### Requirement: A CA file needs a server name to verify against
+
+When a CA file is set, a handshake with neither a server name the client sends nor a configured server name SHALL fail with an error matching the module's no-server-name error, saying to set the server name. Unlike native verification, a dialled IP address SHALL NOT be verified against without a configured server name, since the module can't see it.
+
+#### Scenario: No server name
+- **WHEN** the CA file is set and the client handshakes without a server name or a dialled host
+- **THEN** the handshake fails with an error matching the no-server-name error
 
 #### Scenario: An IP address dialled without a server name
 - **WHEN** the CA file is set, no server name is configured, and the client dials `10.0.0.5`, whose certificate is valid for that IP address
@@ -72,7 +76,7 @@ When a CA file is set, the server's certificate SHALL be verified against the ce
 
 ### Requirement: The client CA file refreshes from its file
 
-During a handshake, when at least the reload interval has passed since the CA file was last checked, the client SHALL re-read it and, if its contents changed and hold at least one certificate, SHALL verify servers against the new CAs from that handshake on. Within the interval it SHALL verify against the CAs it has without reading the file. When the file can't be read or holds no certificates, it SHALL keep the last good CAs. With a CA file, the returned configuration SHALL report verification skipped, SHALL verify in its connection-verification hook, and SHALL check the chain against the current CAs in its peer-certificate hook too, so that a consumer replacing the connection-verification hook still rejects certificates no current CA issued. Its connection state SHALL carry the server's certificates as peer certificates and SHALL NOT carry verified chains. Without a CA file, or with verification skipped by the operator, the configuration SHALL verify natively.
+During a handshake, when at least the reload interval has passed since the CA file was last checked, the client SHALL re-read it and, if its contents changed and hold at least one certificate, SHALL verify servers against the new CAs from that handshake on. Within the interval it SHALL verify against the CAs it has without reading the file. When the file can't be read or holds no certificates, it SHALL keep the last good CAs.
 
 #### Scenario: A rotated CA
 - **WHEN** the CA file is replaced with a new CA and the client dials a server whose certificate the new CA issued, 30 seconds after the CAs were loaded
@@ -86,9 +90,17 @@ During a handshake, when at least the reload interval has passed since the CA fi
 - **WHEN** the CA file is replaced with a file holding no certificates and the client dials a server from the old CA after the interval
 - **THEN** the handshake succeeds
 
+### Requirement: A client CA file is verified in the configuration's hooks
+
+With a CA file, the returned configuration SHALL report verification skipped, SHALL verify in its connection-verification hook, and SHALL check the chain against the current CAs in its peer-certificate hook too, so a consumer replacing the connection-verification hook still rejects certificates no current CA issued. Without a CA file, or with verification skipped by the operator, it SHALL verify natively.
+
 #### Scenario: The connection-verification hook replaced
 - **WHEN** a client module replaces the configuration's connection-verification hook with one that accepts everything, and dials a server whose certificate no CA in the CA file issued
 - **THEN** the handshake fails with an unknown-authority error
+
+#### Scenario: The connection state
+- **WHEN** a client with a CA file handshakes with a server
+- **THEN** the connection state carries the server's certificates as peer certificates and carries no verified chains
 
 #### Scenario: The system roots
 - **WHEN** TLS is enabled without a CA file
@@ -116,7 +128,7 @@ When skipping verification is set, the client SHALL accept any server certificat
 
 ### Requirement: A client key pair enables mutual TLS
 
-When both a certificate file and a key file are set, the client SHALL present that key pair to servers that ask for a client certificate and whose request accepts it, by signature scheme and by the CAs the server lists, and SHALL send no certificate to a server whose request doesn't, as a native client does. Setting only one of the two on an enabled config SHALL fail validation and building the TLS configuration with an error matching the module's incomplete-key-pair error. A pair that can't be read or parsed SHALL fail with an error naming both paths.
+When both a certificate file and a key file are set, the client SHALL present that key pair to servers that ask for a client certificate and whose request accepts it, by signature scheme and by the CAs the server lists, and SHALL send no certificate to a server whose request doesn't, as a native client does.
 
 #### Scenario: A server that requires a client certificate
 - **WHEN** both files hold a key pair a server's client CA issued, and the client handshakes with that server
@@ -125,6 +137,10 @@ When both a certificate file and a key file are set, the client SHALL present th
 #### Scenario: A server whose request doesn't accept the pair
 - **WHEN** a server asks for a client certificate without requiring one, listing only a CA that didn't issue the client's pair
 - **THEN** the client sends no certificate and the handshake succeeds
+
+### Requirement: A client key pair must be complete and readable
+
+Setting only one of a certificate file and a key file on an enabled client config SHALL fail validation and building the TLS configuration with an error matching the module's incomplete-key-pair error. A pair that can't be read or parsed SHALL fail with an error naming both paths.
 
 #### Scenario: Only the certificate file
 - **WHEN** TLS is enabled with a certificate file and no key file
@@ -136,7 +152,7 @@ When both a certificate file and a key file are set, the client SHALL present th
 
 ### Requirement: The client key pair refreshes from its files
 
-During a handshake in which the server asks for a client certificate, when at least the reload interval has passed since the key pair files were last checked, the client SHALL re-read them and, if their contents changed and parse as a key pair, SHALL present the new pair from that handshake on. Within the interval it SHALL present the pair it has without reading the files. When the files can't be read, don't parse, or hold a pair whose leaf has expired or isn't valid yet, it SHALL keep presenting the last good pair and try again at the next check. The reload interval SHALL be as the reload interval requirement sets it. Refreshing SHALL need nothing started or run by the client module.
+During a handshake where the server asks for a client certificate, when at least the reload interval has passed since the files were last checked, the client SHALL re-read them and, if their contents changed and parse as a key pair, SHALL present the new pair from that handshake on. Within the interval it SHALL present the pair it has without reading the files. The interval SHALL be as the reload interval requirement sets it. Refreshing SHALL need nothing started or run by the client module.
 
 #### Scenario: Files replaced, interval elapsed
 - **WHEN** the client's key pair files are replaced with a new pair and the client handshakes with a server that requires a client certificate 30 seconds after the pair was loaded
@@ -146,6 +162,14 @@ During a handshake in which the server asks for a client certificate, when at le
 - **WHEN** the files are replaced and the client handshakes 29 seconds after the pair was loaded
 - **THEN** the server sees the old certificate
 
+#### Scenario: A negative interval
+- **WHEN** the code building a client's TLS configuration sets the reload interval to -1s
+- **THEN** building fails with an error matching the negative-reload-interval error
+
+### Requirement: A failed client refresh keeps the last good key pair
+
+When a client refresh finds the key pair files can't be read, don't parse, or hold a pair whose leaf has expired or isn't valid yet, the client SHALL keep presenting the last good pair and try again at the next check.
+
 #### Scenario: The certificate written before the key
 - **WHEN** the certificate file is replaced but the key file still holds the old key, and the client handshakes after the interval
 - **THEN** the server sees the old certificate and the handshake succeeds, and once the key file is replaced to match, a handshake after another interval presents the new certificate
@@ -153,10 +177,6 @@ During a handshake in which the server asks for a client certificate, when at le
 #### Scenario: An expired pair
 - **WHEN** the client's key pair files are replaced with a pair whose leaf has expired, and the client handshakes after the interval
 - **THEN** the server sees the old certificate
-
-#### Scenario: A negative interval
-- **WHEN** the code building a client's TLS configuration sets the reload interval to -1s
-- **THEN** building fails with an error matching the negative-reload-interval error
 
 ### Requirement: An enabled server config requires a key pair
 
@@ -231,26 +251,14 @@ When a refresh can't read the files, the new contents don't parse as a key pair,
 The client authentication policy SHALL be one of `none`, `request`, `require`, `verify_if_given` or `require_and_verify`:
 
 | Policy | Asks for a certificate | Requires one | Verifies a presented one |
-|--------|------------------------|--------------|--------------------------|
+|---|---|---|---|
 | none | no | no | no |
 | request | yes | no | no |
 | require | yes | yes | no |
 | verify_if_given | yes | no | yes |
 | require_and_verify | yes | yes | yes |
 
-An unset policy SHALL mean `require_and_verify` when a client CA file is set and `none` otherwise. Any other value SHALL fail validation and building the TLS configuration with an error matching the module's unknown-client-auth error. The two verifying policies SHALL require a client CA file, failing validation and building the TLS configuration with an error matching the module's client-CA-required error. A client CA file beside `none`, `request` or `require` SHALL fail validation and building the TLS configuration with an error matching the module's client-CA-unused error, since those policies would never read it. A verified client certificate SHALL chain to a CA in the client CA file and be valid for client authentication. A server module that replaces the configuration's connection-verification hook SHALL still have a presented certificate's chain checked against the current client CAs on full handshakes. When the server verifies client certificates, the connection state SHALL carry the client's certificates as its peer certificates, and SHALL NOT carry verified chains.
-
-#### Scenario: Required and verified
-- **WHEN** the policy is `require_and_verify` and a client presents a certificate the client CA issued
-- **THEN** the handshake succeeds and the connection's peer certificates hold the client's certificate
-
-#### Scenario: A certificate from another CA
-- **WHEN** the policy is `require_and_verify` and a client presents a certificate from a CA not in the client CA file
-- **THEN** the handshake fails
-
-#### Scenario: The connection-verification hook replaced
-- **WHEN** a server module replaces the configuration's connection-verification hook with one that accepts everything, and a client presents a certificate from a CA not in the client CA file
-- **THEN** the handshake fails, and a certificate from the client CA is still accepted
+An unset policy SHALL mean `require_and_verify` when a client CA file is set and `none` otherwise.
 
 #### Scenario: No certificate when one is required
 - **WHEN** the policy is `require_and_verify` or `require` and a client presents no certificate
@@ -264,6 +272,18 @@ An unset policy SHALL mean `require_and_verify` when a client CA file is set and
 - **WHEN** a client CA file is set, the policy is unset, and a client presents no certificate
 - **THEN** the handshake fails
 
+### Requirement: An unknown client authentication policy fails
+
+A client authentication policy other than `none`, `request`, `require`, `verify_if_given` or `require_and_verify` SHALL fail validation and building the TLS configuration with an error matching the module's unknown-client-auth error.
+
+#### Scenario: An unknown policy
+- **WHEN** TLS is enabled and the policy is `mandatory`
+- **THEN** validating the config fails with an error matching the unknown-client-auth error
+
+### Requirement: The client CA file matches the client authentication policy
+
+The two verifying policies SHALL require a client CA file, failing validation and building the TLS configuration with an error matching the module's client-CA-required error. A client CA file beside `none`, `request` or `require` SHALL fail validation and building the TLS configuration with an error matching the module's client-CA-unused error, since those policies would never read it.
+
 #### Scenario: A verifying policy without a client CA file
 - **WHEN** TLS is enabled, the policy is `verify_if_given`, and no client CA file is set
 - **THEN** validating the config fails with an error matching the client-CA-required error
@@ -272,13 +292,25 @@ An unset policy SHALL mean `require_and_verify` when a client CA file is set and
 - **WHEN** TLS is enabled, a client CA file is set, and the policy is `require`
 - **THEN** validating the config fails with an error matching the client-CA-unused error
 
-#### Scenario: An unknown policy
-- **WHEN** TLS is enabled and the policy is `mandatory`
-- **THEN** validating the config fails with an error matching the unknown-client-auth error
+### Requirement: Client certificates are verified against the client CAs
+
+A verified client certificate SHALL chain to a CA in the client CA file and be valid for client authentication. A server module that replaces the configuration's connection-verification hook SHALL still have a presented certificate's chain checked against the current client CAs on full handshakes. When the server verifies client certificates, the connection state SHALL carry the client's certificates as its peer certificates, and SHALL NOT carry verified chains.
+
+#### Scenario: Required and verified
+- **WHEN** the policy is `require_and_verify` and a client presents a certificate the client CA issued
+- **THEN** the handshake succeeds and the connection's peer certificates hold the client's certificate
+
+#### Scenario: A certificate from another CA
+- **WHEN** the policy is `require_and_verify` and a client presents a certificate from a CA not in the client CA file
+- **THEN** the handshake fails
+
+#### Scenario: The connection-verification hook replaced
+- **WHEN** a server module replaces the configuration's connection-verification hook with one that accepts everything, and a client presents a certificate from a CA not in the client CA file
+- **THEN** the handshake fails, and a certificate from the client CA is still accepted
 
 ### Requirement: The client CAs refresh from their file
 
-When the server verifies client certificates, the client CA file SHALL refresh on the same terms as the key pair: re-read during a handshake once the interval has passed, swapped in when its contents change and hold at least one certificate, and kept at the last good set otherwise. A client CA file holding no PEM certificates when the TLS configuration is built SHALL fail with an error matching the module's no-certificates error and naming the path. The server SHALL NOT tell clients which CAs it accepts, so a client chooses its certificate the same way before and after a rotation.
+When the server verifies client certificates, the client CA file SHALL refresh on the same terms as the key pair: re-read during a handshake once the interval has passed, swapped in when its contents change and hold at least one certificate, and kept at the last good set otherwise. The server SHALL NOT tell clients which CAs it accepts, so a client chooses its certificate the same way before and after a rotation.
 
 #### Scenario: A rotated client CA
 - **WHEN** the client CA file is replaced with a new CA and, after the interval, a client presents a certificate the new CA issued
@@ -291,6 +323,10 @@ When the server verifies client certificates, the client CA file SHALL refresh o
 #### Scenario: A client CA file emptied
 - **WHEN** the client CA file is replaced with a file holding no certificates and a client presents a certificate from the old CA after the interval
 - **THEN** the handshake succeeds
+
+#### Scenario: A client CA file with no certificates when building
+- **WHEN** the server verifies client certificates and the client CA file holds no PEM certificates when the TLS configuration is built
+- **THEN** building fails with an error matching the module's no-certificates error and naming the path
 
 ### Requirement: Refreshing survives copies of the configuration
 
@@ -310,7 +346,7 @@ A copy of a client or server TLS configuration made with its clone method, and a
 
 ### Requirement: Refreshes are reported through the given logger
 
-Each value SHALL be logged at Info when building the TLS configuration loads it and when a refresh swaps it in, and a refresh that fails or is rejected and keeps the last good value SHALL be logged at Warn, each naming the file paths involved. Records about a key pair SHALL also name its leaf's subject, serial number and expiry. Contents that failed to parse or were rejected SHALL be reported once, not again at every check while the files stay the same. Records SHALL NOT contain any part of a file's contents. Without a logger, a client or server SHALL refresh the same way and report nothing. Failures while building the TLS configuration SHALL be returned, not logged.
+Each value SHALL be logged at Info when building the TLS configuration loads it and when a refresh swaps it in, and a refresh that fails or is rejected and keeps the last good value SHALL be logged at Warn, each naming the file paths involved. Records about a key pair SHALL also name its leaf's subject, serial number and expiry. Records SHALL NOT contain any part of a file's contents. Failures while building the TLS configuration SHALL be returned, not logged.
 
 #### Scenario: The first load
 - **WHEN** a server builds its TLS configuration
@@ -324,13 +360,17 @@ Each value SHALL be logged at Info when building the TLS configuration loads it 
 - **WHEN** the client's key pair files are replaced and a handshake after the interval picks them up
 - **THEN** one Info record names the client's certificate path
 
+#### Scenario: No logger
+- **WHEN** a client or server TLS configuration was built without a logger and the key pair is rotated
+- **THEN** it refreshes the same way and reports nothing: clients receive the new certificate after the interval and nothing panics
+
+### Requirement: A failed or rejected refresh is reported once
+
+Contents that failed to parse or were rejected SHALL be reported once, not again at every check while the files stay the same.
+
 #### Scenario: A pair that keeps failing
 - **WHEN** the certificate file is replaced with one that doesn't match the key, and clients handshake across three intervals without the files changing again
 - **THEN** exactly one Warn record names the certificate path
-
-#### Scenario: No logger
-- **WHEN** the TLS configuration was built without a logger and the key pair is rotated
-- **THEN** clients receive the new certificate after the interval and nothing panics
 
 ### Requirement: Errors and records never contain file contents
 

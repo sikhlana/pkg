@@ -188,6 +188,17 @@ func TestClientInsecureSkipVerify(t *testing.T) {
 	require.NoError(t, res.ServerErr)
 }
 
+func TestClientRejectsACABesideSkippedVerification(t *testing.T) {
+	t.Parallel()
+
+	ca := newAuthority(t, "private")
+
+	cfg, err := tlsconfig.ClientConfig{Enabled: true, CA: fileURI(t, ca.File), InsecureSkipVerify: true}.TLSConfig(nil)
+
+	require.ErrorIs(t, err, tlsconfig.ErrCAUnused)
+	assert.Nil(t, cfg)
+}
+
 func TestClientKeyPair(t *testing.T) {
 	t.Parallel()
 
@@ -559,10 +570,7 @@ func TestClientCARefresh(t *testing.T) {
 			assert.Nil(t, native.VerifyConnection)
 			assert.Nil(t, native.VerifyPeerCertificate)
 
-			skipped := s.cfg
-			skipped.InsecureSkipVerify = true
-
-			insecure, err := skipped.TLSConfig(nil)
+			insecure, err := tlsconfig.ClientConfig{Enabled: true, InsecureSkipVerify: true}.TLSConfig(nil)
 			require.NoError(t, err)
 
 			assert.True(t, insecure.InsecureSkipVerify)

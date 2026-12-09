@@ -127,3 +127,61 @@ func TestDecodesText(t *testing.T) {
 		})
 	}
 }
+
+func TestHasTagOption(t *testing.T) {
+	tests := []struct {
+		name   string
+		tag    reflect.StructTag
+		option string
+		want   bool
+	}{
+		{name: "the only option", tag: `mapstructure:",remain"`, option: "remain", want: true},
+		{name: "among others", tag: `mapstructure:"base,omitempty,squash"`, option: "squash", want: true},
+		{name: "absent", tag: `mapstructure:"base,omitempty"`, option: "squash", want: false},
+		{name: "the name, not an option", tag: `mapstructure:"squash"`, option: "squash", want: false},
+		{name: "no tag", option: "squash", want: false},
+		{name: "another tag's option", tag: `json:",squash"`, option: "squash", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			field := reflect.StructField{Name: "Base", Tag: tt.tag}
+
+			assert.Equal(t, tt.want, configvalidator.HasTagOption(field, tt.option))
+		})
+	}
+}
+
+// displayed has a String method written for display, which an entry's name must not use.
+type displayed int
+
+func (d displayed) String() string {
+	return "display"
+}
+
+func TestEntryName(t *testing.T) {
+	hidden := struct{ level slog.Level }{level: slog.LevelWarn}
+
+	tests := []struct {
+		name string
+		key  reflect.Value
+		want string
+	}{
+		{name: "string", key: reflect.ValueOf("eu-west"), want: "eu-west"},
+		{name: "bool", key: reflect.ValueOf(true), want: "true"},
+		{name: "int", key: reflect.ValueOf(-3), want: "-3"},
+		{name: "uint", key: reflect.ValueOf(uint8(7)), want: "7"},
+		{name: "float", key: reflect.ValueOf(1.5), want: "1.5"},
+		{name: "text form", key: reflect.ValueOf(slog.LevelWarn), want: "WARN"},
+		{name: "display ignored", key: reflect.ValueOf(displayed(2)), want: "2"},
+		{name: "through an interface", key: reflect.ValueOf(map[any]int{"a": 1}).MapKeys()[0], want: "a"},
+		{name: "the zero Value", key: reflect.Value{}, want: ""},
+		{name: "through an unexported field", key: reflect.ValueOf(hidden).Field(0), want: "4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, configvalidator.EntryName(tt.key))
+		})
+	}
+}

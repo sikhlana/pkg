@@ -205,7 +205,7 @@ func (c *tagChecker) index(v reflect.Value) map[string]entry {
 	entries := make(map[string]entry, v.Len())
 
 	for k, value := range v.Seq2() {
-		entries[fmt.Sprint(k)] = entry{name: entryName(k), value: value}
+		entries[fmt.Sprint(k)] = entry{name: EntryName(k), value: value}
 	}
 
 	if c.entries == nil {

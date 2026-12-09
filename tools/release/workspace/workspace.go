@@ -85,20 +85,6 @@ func Load(root string) (Workspace, error) {
 	return ws, nil
 }
 
-// Owner returns the library module that owns file, a slash-separated path relative to the root: the module with the
-// deepest directory containing it.
-func (w Workspace) Owner(file string) (Module, bool) {
-	dir, ok := OwnerDir(w.Dirs(), file)
-
-	if !ok {
-		return Module{}, false
-	}
-
-	i := slices.IndexFunc(w.Modules, func(m Module) bool { return m.Dir == dir })
-
-	return w.Modules[i], true
-}
-
 // Dirs returns the library modules' directories, sorted.
 func (w Workspace) Dirs() []string {
 	dirs := make([]string, 0, len(w.Modules))

@@ -373,14 +373,8 @@ func problem(m workspace.Module, file, message string) report.Problem {
 
 // majorMismatch explains a VERSION whose major the module path doesn't take, and where a v2 or later belongs instead.
 func majorMismatch(m workspace.Module, v string) string {
-	takes := "v0 and v1"
-
-	if major := module.PathMajorPrefix(m.PathMajor()); major != "" {
-		takes = major
-	}
-
 	message := fmt.Sprintf("%s VERSION %s is a %s, but module path %s only takes %s versions",
-		m.Dir, version.Plain(v), semver.Major(v), m.Path, takes)
+		m.Dir, version.Plain(v), semver.Major(v), m.Path, m.MajorsTaken())
 
 	if major := semver.Major(v); major != "v0" && major != "v1" {
 		message += fmt.Sprintf("; %s lives in %s", major, path.Join(m.TagPrefix(), major))

@@ -14,7 +14,7 @@ A read-only review on 2026-10-20 parked a backlog of smells across the foundatio
 - amqpclient: one test case built a client config with both `ca` and `insecure_skip_verify`; it drops the CA so it passes under either tlsconfig version.
 - telemetry: the README gains the missing `trace.Exporter` and `metric.Exporter` field rows and missing Params fields, corrects `ErrUnsupportedExporter`'s description and a repeated phrase; the `fx.Invoke(func(ErrorSink){})` gets a comment saying it builds and installs the sink even when no signal depends on it.
 - cli: the README's With fx section uses `kernelrun.Run` instead of hand-written Start/wait/Stop; the re-exec test setup is shared.
-- tools/release: one "which majors" helper; the test-only `Workspace.Owner` goes; `"%w, not %q"` errors take the constitution's `"%w: %q"` shape; a shadowed `marker` is renamed; `serialGuard`'s 20ms sleep becomes a deterministic barrier.
+- tools/release: one "which majors" helper; the test-only `Workspace.Owner` goes; `"%w, not %q"` errors take the constitution's `"%w: %q"` shape; a shadowed `marker` is renamed.
 
 ## Capabilities
 

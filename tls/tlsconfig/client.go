@@ -19,22 +19,14 @@ import (
 // certificate is verified in VerifyConnection against the current CAs and the connection's server name: wrap
 // VerifyConnection rather than replace it, since the VerifyPeerCertificate backstop doesn't check the server name. A
 // client dialling an IP address must set ServerName to it, or every handshake fails with ErrNoServerName. Expiry is
-// checked against the Time of the configuration returned here, read at each handshake: set Time on this
-// configuration, not on a copy. ConnectionState.VerifiedChains stays empty; once the handshake succeeds,
+// checked against the Time of the configuration returned here, read at each handshake: set Time on this configuration,
+// not on a copy. ConnectionState.VerifiedChains stays empty; once the handshake succeeds,
 // ConnectionState.PeerCertificates holds the verified server chain.
 func (c ClientConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Config, error) {
-	if !c.Enabled {
-		return nil, nil //nolint:nilnil // nil is the "no TLS settings" every consumer understands
-	}
+	o, ok, err := prepare(c.Enabled, c, opts)
 
-	if err := c.Validate(); err != nil {
+	if !ok {
 		return nil, err
-	}
-
-	o := buildOptions(opts)
-
-	if o.interval < 0 {
-		return nil, ErrNegativeReloadInterval
 	}
 
 	cfg := &tls.Config{
@@ -42,8 +34,8 @@ func (c ClientConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Confi
 		InsecureSkipVerify: c.InsecureSkipVerify, //nolint:gosec // operator opt-in for development, documented as unsafe
 	}
 
-	if c.CA.IsSet() && !c.InsecureSkipVerify {
-		if err := c.verifyWithCA(cfg, logger, o); err != nil {
+	if c.CA.IsSet() {
+		if err = c.verifyWithCA(cfg, logger, o); err != nil {
 			return nil, err
 		}
 	}
@@ -62,11 +54,11 @@ func (c ClientConfig) TLSConfig(logger *slog.Logger, opts ...Option) (*tls.Confi
 
 		// crypto/tls sends no certificate when none in Certificates suits the request, so a server that only asks
 		// for one can still complete the handshake. The hook replaces that choice, so it makes it too.
-		if supported := info.SupportsCertificate(cert) == nil; !supported {
-			return new(tls.Certificate), nil
+		if info.SupportsCertificate(cert) == nil {
+			return cert, nil
 		}
 
-		return cert, nil
+		return new(tls.Certificate), nil
 	}
 
 	return cfg, nil

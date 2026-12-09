@@ -23,13 +23,13 @@ var (
 //
 // These are the rules every key in an *Error follows.
 func KeySegment(f reflect.StructField) (string, bool) {
-	name, options, _ := strings.Cut(f.Tag.Get("mapstructure"), ",")
+	name, _, _ := strings.Cut(f.Tag.Get("mapstructure"), ",")
 
 	if name == "-" {
 		return "", false
 	}
 
-	squash := slices.Contains(strings.Split(options, ","), "squash")
+	squash := HasTagOption(f, "squash")
 
 	switch {
 	case squash && (f.IsExported() || f.Anonymous):
@@ -41,6 +41,13 @@ func KeySegment(f reflect.StructField) (string, bool) {
 	default:
 		return name, true
 	}
+}
+
+// HasTagOption reports whether struct field f's mapstructure tag carries option, as in ",squash" or ",remain".
+func HasTagOption(f reflect.StructField, option string) bool {
+	_, options, _ := strings.Cut(f.Tag.Get("mapstructure"), ",")
+
+	return slices.Contains(strings.Split(options, ","), option)
 }
 
 // DecodesText reports whether t, or a pointer to t, implements encoding.TextUnmarshaler. Such a type is a single
@@ -176,7 +183,7 @@ func sortedEntries(v reflect.Value) []entry {
 	entries := make([]entry, 0, v.Len())
 
 	for k, value := range v.Seq2() {
-		entries = append(entries, entry{name: entryName(k), value: value})
+		entries = append(entries, entry{name: EntryName(k), value: value})
 	}
 
 	slices.SortFunc(entries, func(a, b entry) int {
@@ -186,11 +193,18 @@ func sortedEntries(v reflect.Value) []entry {
 	return entries
 }
 
-// entryName returns the name a config file gives map key k: its text form when its type has one, and otherwise its
-// underlying value, so a String method written for display can't stand in for the key the operator wrote.
-func entryName(k reflect.Value) string {
+// EntryName returns the name a config file gives map key k: its text form when its type has one, and otherwise its
+// underlying value, so a String method written for display can't stand in for the key the operator wrote. A key
+// reached through an unexported field is named by its underlying value, and the zero Value by "".
+//
+// Every map entry's segment in an *Error is named this way.
+func EntryName(k reflect.Value) string {
+	if !k.IsValid() {
+		return ""
+	}
+
 	if k.Kind() == reflect.Interface && !k.IsNil() {
-		return entryName(k.Elem())
+		return EntryName(k.Elem())
 	}
 
 	if k.CanInterface() && k.Type().Implements(textMarshaler) {

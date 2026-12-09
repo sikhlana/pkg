@@ -24,7 +24,7 @@ func TestJobsBelowOneIsRejectedBeforeAnyWork(t *testing.T) {
 
 			err := root.ExecuteContext(t.Context())
 			require.ErrorIs(t, err, errJobs)
-			require.ErrorContains(t, err, "--jobs must be at least 1, not 0")
+			require.ErrorContains(t, err, "--jobs must be at least 1: 0")
 		})
 	}
 }
@@ -37,7 +37,7 @@ func TestJobsMustBeANumber(t *testing.T) {
 
 	err := root.ExecuteContext(t.Context())
 	require.ErrorIs(t, err, errJobs)
-	require.ErrorContains(t, err, `--jobs must be at least 1, not "many"`)
+	require.ErrorContains(t, err, `--jobs must be at least 1: "many"`)
 }
 
 func TestJobsDefaultsToGOMAXPROCS(t *testing.T) {
@@ -62,7 +62,7 @@ func TestGoreleaseMemoryBelowOneIsRejectedBeforeAnyWork(t *testing.T) {
 
 			err := root.ExecuteContext(t.Context())
 			require.ErrorIs(t, err, errGoreleaseMemory)
-			require.ErrorContains(t, err, "--gorelease-memory-mib must be at least 1, not "+value)
+			require.ErrorContains(t, err, "--gorelease-memory-mib must be at least 1: "+value)
 		})
 	}
 }

@@ -14,6 +14,8 @@ import (
 // read the operator's Config from the app themselves.
 var Module = fx.Module("telemetry",
 	fx.Provide(NewResource, NewPropagator, NewErrorSink),
+	// Builds the ErrorSink, and so installs it, even in an app with no signal depending on it. Each signal's ErrorSink
+	// Params field orders its stop hooks before the uninstall.
 	fx.Invoke(func(ErrorSink) {}),
 )
 

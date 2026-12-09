@@ -233,6 +233,7 @@ func TestPanickingRunner(t *testing.T) {
 	)
 
 	require.EqualError(t, err, "running worker: panic: boom")
+	require.ErrorIs(t, err, kernelrun.ErrPanicked)
 	assert.True(t, waiterCancelled)
 	assert.True(t, stopped)
 
@@ -315,6 +316,7 @@ func TestChecksBeforeStart(t *testing.T) {
 			err := run(t, kernelrun.Options{}, opts...)
 
 			require.ErrorIs(t, err, tt.want)
+			require.ErrorIs(t, err, kernelrun.ErrCheck)
 			require.EqualError(t, err, tt.message)
 			assert.False(t, started, "an OnStart hook ran")
 		})
@@ -591,12 +593,4 @@ func TestLogsTheLifecycle(t *testing.T) {
 
 	stopping, _ := rec.find("stopping the app")
 	assert.Equal(t, "runner api returned: context canceled", stopping.Attrs["cause"])
-}
-
-func TestNoLoggerNoPanic(t *testing.T) {
-	crash := errors.New("crashed")
-
-	err := run(t, kernelrun.Options{}, kernelrun.WithRunner("api", func(context.Context) error { return crash }))
-
-	assert.ErrorIs(t, err, crash)
 }

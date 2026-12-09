@@ -25,6 +25,8 @@ func TestMajorVersionTagsAndOwnership(t *testing.T) {
 
 	assert.Empty(t, v1.PathMajor())
 	assert.Equal(t, "/v2", v2.PathMajor())
+	assert.Equal(t, "v0 and v1", v1.MajorsTaken())
+	assert.Equal(t, "v2", v2.MajorsTaken())
 
 	assert.Equal(t, "logger", v2.TagPrefix(), "the go command drops the major directory from tags")
 	assert.Equal(t, "logger/v2.1.0", v2.Tag("2.1.0"))

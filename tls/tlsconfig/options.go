@@ -17,6 +17,26 @@ func WithReloadInterval(d time.Duration) Option {
 	}
 }
 
+// prepare starts both TLSConfig methods: it reports false and no error for a disabled config, and otherwise runs v's
+// Validate and builds opts, reporting false with the first failure.
+func prepare(enabled bool, v interface{ Validate() error }, opts []Option) (options, bool, error) {
+	if !enabled {
+		return options{}, false, nil
+	}
+
+	if err := v.Validate(); err != nil {
+		return options{}, false, err
+	}
+
+	o := buildOptions(opts)
+
+	if o.interval < 0 {
+		return options{}, false, ErrNegativeReloadInterval
+	}
+
+	return o, true, nil
+}
+
 func buildOptions(opts []Option) options {
 	var o options
 

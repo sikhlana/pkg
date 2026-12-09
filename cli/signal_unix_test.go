@@ -83,12 +83,7 @@ func TestSignalContextSecondSignalTerminates(t *testing.T) {
 		return
 	}
 
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	child := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
-
-	child.Env = append(os.Environ(), signalChildEnv+"=1")
+	child := reexec(t, signalChildEnv)
 
 	stdout, err := child.StdoutPipe()
 	require.NoError(t, err)

@@ -16,6 +16,7 @@ Constraints the review surfaced: `make sweep` runs in workspace mode, so a tier-
 - tools/release keeps its two GitHub adapters: they implement different interfaces (`Releases`, `Tracker`) with their own mocks and share only a constructor over the already-shared `repository.Parse`.
 - configvalue's "1 MiB" text stays written out: the limit appears in prose in several places and nobody changes it.
 - telemetry's `sync.Once` sink, the `enabledErr` names and tools/release's `check.module` repack: judged fine on a second look.
+- tools/release's `serialGuard` keeps its 20ms sleep. `testing/synctest` can't host `publish.Run`: `parallel.Map`'s pond `pool.Stop` submits to pond's process-wide default pool, so a run inside a bubble crashes with `sync: WaitGroup.Add called from inside and outside synctest bubble`. A channel barrier can't prove calls didn't overlap without a timeout, since serial code never makes a second call while the first is held.
 
 ## Decisions
 
@@ -43,7 +44,7 @@ The comment on `fx.Invoke(func(ErrorSink){})` says what it does: it forces the s
 
 ### 6. tools/release
 
-`pathTakes` and `majorMismatch` share one helper; `serialGuard` uses `testing/synctest` (in the repo's Go toolchain) or a channel barrier so overlap is detected without timing.
+`pathTakes` and `majorMismatch` share one helper. `serialGuard` stays timed; Non-Goals says why.
 
 ## Risks / Trade-offs
 
@@ -55,3 +56,15 @@ The comment on `fx.Invoke(func(ErrorSink){})` says what it does: it forces the s
 1. Pull request 1: kernelrun, configvalidator, tlsconfig, amqpclient, telemetry, cli, tools/release.
 2. Pull request 2, once kernelrun/v0.6.0 and configvalidator/v0.4.0 are tagged: kernel and configloader, and the archive.
 3. Later, outside this change: amqpclient requires tlsconfig 0.4.0 and drops `verifiesWithCA`.
+
+## Review fixes
+
+Round 1 of the implementation review (2026-12-09) found only nits, fixed in tier one (task 1.9):
+
+1. configvalidator's `EntryName` returns "" for the zero `reflect.Value` rather than panicking, with a test case.
+2. amqpclient's "several IP addresses with verification skipped" case is deleted: without its CA it duplicated the system-roots case. The CA-and-skip case returns with `ErrCAUnused` when amqpclient requires tlsconfig 0.4.0.
+3. kernelrun's `ErrCheck` reads "runner check failed", a claim rather than a gerund; `checkError` still reads "checking runners: <cause>", so kernel's exact-text test is unaffected.
+4. cli's shared test helpers, `reexec` and `quietCommand`, live in `helpers_test.go`.
+5. The tlsconfig spec delta says "a CA", inline or a file, matching `ClientConfig.Validate`.
+6. telemetry's README gains the `Params.Lifecycle` rows for trace and metric.
+7. proposal.md no longer promises a deterministic `serialGuard`, per the Non-Goals entry.

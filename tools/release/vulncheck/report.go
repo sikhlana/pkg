@@ -121,7 +121,7 @@ func Body(results []Result, runURL string) string {
 	}
 
 	ids := IDs(results)
-	marker := markerLine(MarkerEntries(results))
+	hidden := markerLine(MarkerEntries(results))
 
 	var b strings.Builder
 
@@ -145,7 +145,7 @@ func Body(results []Result, runURL string) string {
 		line := "- " + r.Dir + ": " + strings.Join(advisories, ", ") + "\n"
 
 		// The marker follows a blank line.
-		if b.Len()+len(line)+len(cut)+len("\n")+len(marker) > MaxBody {
+		if b.Len()+len(line)+len(cut)+len("\n")+len(hidden) > MaxBody {
 			b.WriteString(cut)
 
 			break
@@ -154,7 +154,7 @@ func Body(results []Result, runURL string) string {
 		b.WriteString(line)
 	}
 
-	b.WriteString("\n" + marker)
+	b.WriteString("\n" + hidden)
 
 	return b.String()
 }

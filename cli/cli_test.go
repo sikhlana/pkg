@@ -63,29 +63,8 @@ func TestMainExitsWithTheCode(t *testing.T) {
 		})
 	}
 
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	child := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
-
-	child.Env = append(os.Environ(), mainChildEnv+"=1")
-
-	exitErr, ok := errors.AsType[*exec.ExitError](child.Run())
+	exitErr, ok := errors.AsType[*exec.ExitError](reexec(t, mainChildEnv).Run())
 	require.True(t, ok, "child exited 0")
 
 	assert.Equal(t, 7, exitErr.ExitCode())
-}
-
-// quietCommand returns a root command that runs runE with no arguments and leaves error printing to the test.
-func quietCommand(runE func(*cobra.Command, []string) error) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:           "myapp",
-		RunE:          runE,
-		SilenceErrors: true,
-	}
-
-	// A nil slice makes cobra parse the test binary's own arguments.
-	cmd.SetArgs([]string{})
-
-	return cmd
 }

@@ -243,12 +243,37 @@ func TestEndToEnd(t *testing.T) {
 	f.trust(t, []authority{nextServerCA}, []authority{nextClientCA})
 	assert.Equal(t, e2eResult{ServerCN: "third", ClientCN: "third", Proto: 2}, settle())
 
-	_, _, err = request(t, staleClient)
-	require.Error(t, err, "a client certificate from the dropped CA was accepted")
 	assert.ErrorContains(
 		t,
-		err,
+		rejection(t, staleTLS, addr),
 		"remote error: tls: bad certificate",
 		"want the server's rejection, not another failure",
 	)
+}
+
+// rejection handshakes with the server at addr as server.test using tlsCfg, then reads, returning the error the
+// handshake or the read reports. Under TLS 1.3 the client's handshake finishes before the server has checked its
+// certificate, so the server's alert only arrives on that read; over HTTP the client could instead report a broken pipe
+// on its write or HTTP/2's "client conn could not be established", depending on timing.
+func rejection(t *testing.T, tlsCfg *tls.Config, addr string) error {
+	t.Helper()
+
+	cfg := tlsCfg.Clone()
+	cfg.ServerName = "server.test"
+
+	dialer := tls.Dialer{Config: cfg}
+
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	_, err = conn.Read(make([]byte, 1))
+	require.Error(t, err, "a client certificate from the dropped CA was accepted")
+
+	return err
 }

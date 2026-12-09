@@ -1,0 +1,57 @@
+# Design
+
+## Context
+
+The backlog lives in memory as `code-smell-backlog` (2026-10-20). A read-only sweep on 2026-12-08 against main at 5158840 confirmed each item below with its current file and line; item numbers follow that sweep. Item 1 (gorelease reporting a parent cancel as a rule failure) is already fixed and isn't carried.
+
+Constraints the review surfaced: `make sweep` runs in workspace mode, so a tier-one module's change is seen by tier-two modules' tests before they're updated (kernel asserts `"checking runners: no runners"` exactly; amqpclient's config test builds a client config with `ca` and `insecure_skip_verify`). tlsconfig doesn't import configvalidator; its server reports `ErrClientCAUnused` as a bare sentinel. log's `handler_test.go` asserts zero allocations per record.
+
+## Goals / Non-Goals
+
+**Goals:** every documented failure matchable with `errors.Is`; no copied helpers between config modules; READMEs that match the code; the constitution's error and declaration rules met; the tier-one sweep green.
+
+**Non-Goals**, each with its reason:
+
+- log's `hasDuplicateGroups` and `duplicateGroups` stay split: a `slog.Record` isn't a slice, and merging them over an `iter.Seq` costs 17 allocations per record on a path the zero-alloc test guards (measured in review).
+- tools/release keeps its two GitHub adapters: they implement different interfaces (`Releases`, `Tracker`) with their own mocks and share only a constructor over the already-shared `repository.Parse`.
+- configvalue's "1 MiB" text stays written out: the limit appears in prose in several places and nobody changes it.
+- telemetry's `sync.Once` sink, the `enabledErr` names and tools/release's `check.module` repack: judged fine on a second look.
+
+## Decisions
+
+### 1. kernelrun's sentinels keep their messages
+
+Both are matched through `Is` methods on unexported error types, so no message changes. The existing panic error gains `Is(ErrPanicked)`; its text (`running <name>: panic: <value>`) and the stack logging stay. A new unexported `checkError{err}` replaces `fmt.Errorf("checking runners: %w", err)`: `Error()` returns `"checking runners: " + err.Error()`, `Is(target)` reports `target == ErrCheck`, and `Unwrap()` returns `err`, so both `ErrCheck` and the specific check sentinel match and kernel's exact-text test still passes in the tier-one sweep. kernel then tests `errors.Is(err, kernelrun.ErrCheck)`. `TestProvideRunnerRejectsARepeatedResultTag` asserts the error says `building the app` and carries fx's result-tag message, since there's no sentinel for it.
+
+### 2. configloader's sentinels cover each failure's whole class
+
+- `ErrUnsupportedFormat`: both the `fileError` branch (an extension viper lists but has no decoder for, like `.ini`) and `viper.UnsupportedConfigError` (an extension it doesn't know, like `.xyz`).
+- `ErrUndecodableValue`: `decode()` wraps the unmarshal error when it holds the scrubbed hook's error (durations, text-decoded types), a `*mapstructure.ParseError` (numbers, bools) or a `*mapstructure.UnconvertibleTypeError`; still never containing the value.
+- `ErrUnexportedEmbedded` and `ErrInvalidEntryName`: the existing messages become `"%w: ..."`-shaped.
+
+### 3. One entry-name rule
+
+configvalidator exports `EntryName(reflect.Value) string` and `HasTagOption(reflect.StructField, option string) bool`, the functions configloader copies today; configloader calls them, and docs/config.md names them where it says key rules come from configvalidator. Exporting from configvalidator keeps the dependency direction configloader already has.
+
+### 4. tlsconfig's client CA
+
+`ClientConfig.Validate` rejects `ca` set with `insecure_skip_verify` true with the bare `ErrCAUnused`, exactly as the server returns `ErrClientCAUnused`; the section key comes from configvalidator's `ValidateField` in the module embedding it, as for every tlsconfig failure. With that check in place, the `&& !c.InsecureSkipVerify` guard on `c.CA.IsSet()` in `client.go` can't be reached and goes. The shared prologue becomes one unexported function both halves call. amqpclient's test case "several IP addresses with a CA and verification skipped" drops its CA, so it passes against both tlsconfig versions; amqpclient's `verifiesWithCA` and its README's "insecure_skip_verify off" wording become redundant once it requires tlsconfig 0.4.0, a later simplification noted here, not done now.
+
+### 5. telemetry's invoke
+
+The comment on `fx.Invoke(func(ErrorSink){})` says what it does: it forces the sink to be built and installed when no signal depends on it. The flush-before-uninstall ordering comes from each signal's `ErrorSink` Params field. The backlog's "revisit when metrics adds a second signal" has fired (metric exists) and changes nothing: the invoke is still needed for an app that lists `telemetry.Module` with neither signal.
+
+### 6. tools/release
+
+`pathTakes` and `majorMismatch` share one helper; `serialGuard` uses `testing/synctest` (in the repo's Go toolchain) or a channel barrier so overlap is detected without timing.
+
+## Risks / Trade-offs
+
+- [A deployed client config with both `ca` and `insecure_skip_verify` stops loading after the upgrade] → the README and release notes name it; the fix is deleting one key. Pre-1.0 minor.
+- [Many modules in one change] → two tiers, each module's own verification chain, and a review per pull request.
+
+## Migration Plan
+
+1. Pull request 1: kernelrun, configvalidator, tlsconfig, amqpclient, telemetry, cli, tools/release.
+2. Pull request 2, once kernelrun/v0.6.0 and configvalidator/v0.4.0 are tagged: kernel and configloader, and the archive.
+3. Later, outside this change: amqpclient requires tlsconfig 0.4.0 and drops `verifiesWithCA`.

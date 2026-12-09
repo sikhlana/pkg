@@ -5,7 +5,7 @@ context: |
   reusable Go modules built around Uber fx. Each subdirectory with its
   own go.mod is an independently versioned module; there is no root
   go.mod. A committed root go.work ties the modules together for local
-  development. This block is the constitution: CLAUDE.md and README.md
+  development. This block is the constitution: AGENTS.md and README.md
   point here rather than restating it.
 
   Principles:

@@ -1,4 +1,5 @@
-# Go
+# Go: go.work is committed, go.work.sum is local-only (openspec/config.yaml)
+go.work.sum
 *.exe
 *.exe~
 *.dll
@@ -7,7 +8,6 @@
 *.test
 *.out
 coverage.html
-go.work.sum
 
 # Secrets live outside the repo
 *.pem
@@ -23,9 +23,18 @@ go.work.sum
 .idea/
 .vscode/
 *.swp
+*.swo
 *~
 
 # OS
 .DS_Store
 ._*
 Thumbs.db
+
+# Logs, runtime droppings, tool caches and build output
+*.log
+tmp/
+.cache/
+dist/
+build/
+out/

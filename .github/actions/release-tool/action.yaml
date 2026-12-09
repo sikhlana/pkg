@@ -1,4 +1,4 @@
-name: Release tool
+name: Release Tool
 description: >-
   Restore the release tool from the cache, or build it with the Go mise.toml pins and cache it, keyed on the Go patch
   it's built with. gorelease and govulncheck aren't built here: jobs needing them install them from mise.toml.
@@ -21,7 +21,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Resolve paths
+    - name: Resolve Paths
       id: paths
       shell: bash
       run: |
@@ -38,7 +38,7 @@ runs:
       with:
         job: release-tool
 
-    - name: Resolve the Go patch
+    - name: Resolve the Go Patch
       id: go
       shell: bash
       env:
@@ -52,7 +52,7 @@ runs:
         fi
         echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-    - name: Restore from cache
+    - name: Restore from Cache
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -61,7 +61,7 @@ runs:
         # action, whose Build step says how.
         key: release-tool-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('.github/actions/release-tool/action.yaml', 'tools/release/go.mod', 'tools/release/go.sum', 'tools/release/**/*.go', '!tools/release/**/*_test.go') }}
 
-    - name: Build
+    - name: Build the Release Tool
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       working-directory: tools/release
@@ -72,7 +72,7 @@ runs:
         go build -o "${RELEASE}" .
 
     # Saved straight away rather than in a post step, so a job that fails later still fills the cache.
-    - name: Save to cache
+    - name: Save to Cache
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

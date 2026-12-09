@@ -19,13 +19,13 @@ env:
 jobs:
   # Generated code that doesn't match its sources stops this run before any release is created.
   generated:
-    name: Generated code
+    name: Check Generated Code
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -40,33 +40,33 @@ jobs:
           key: generated-${{ runner.os }}-${{ hashFiles('**/buf.lock', '**/go.sum', '.go-version', 'mise.toml') }}
           restore-keys: |
             generated-${{ runner.os }}-
-      - name: Install tools
+      - name: Install Tools
         id: tools
         uses: ./.github/actions/mise-tools
         with:
           job: generated
           tools: go:github.com/bufbuild/buf/cmd/buf go:google.golang.org/protobuf/cmd/protoc-gen-go
-      - name: Check generated protobuf code
+      - name: Check Generated Protobuf Code
         run: make check-generated
 
   publish:
-    name: Publish releases
+    name: Publish Releases
     needs: generated
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - name: Check out
+      - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Get the release tool
+      - name: Get the Release Tool
         id: tool
         uses: ./.github/actions/release-tool
       # publish tags the checked-out commit, the pushed one.
-      - name: Create missing releases
+      - name: Create Missing Releases
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
           GITHUB_TOKEN: ${{ github.token }}

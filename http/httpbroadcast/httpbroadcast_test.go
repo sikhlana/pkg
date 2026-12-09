@@ -13,9 +13,11 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/broadcast"
+	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // runnersParams collects a test app's kernelrun runners.
@@ -147,6 +149,60 @@ func TestTwoAppsExchangeBroadcastsAndHeartbeats(t *testing.T) {
 	// posted to its own address, has long been dropped.
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, []string{"from a"}, gotA.values(), "the sender's own subscriber ran once")
+	require.NoError(t, a.receiver.HeartbeatCheck()(t.Context()))
+	require.NoError(t, b.receiver.HeartbeatCheck()(t.Context()))
+}
+
+func TestTwoAppsBroadcastOverTLS(t *testing.T) {
+	t.Parallel()
+
+	// One certificate for the shared name alone serves both halves of every replica, as one issued for a headless
+	// service would: the publisher verifies each peer against publish.tls.server_name, whatever address it dialled,
+	// and the subscriber authenticates the publisher's client certificate by peer_name, with no pre-shared key.
+	const shared = "peers"
+
+	ca := newAuthority(t)
+	certPEM, keyPEM := ca.issueFor(t, nil, shared)
+
+	_, hc := replicaConfig("http")
+	hc.Publish.PreSharedKeys = nil
+	hc.Publish.TLS = tlsconfig.ClientConfig{
+		Enabled:    true,
+		CA:         configvalue.Literal(ca.certPEM),
+		ServerName: shared,
+		Cert:       configvalue.Literal(certPEM),
+		Key:        configvalue.Literal(keyPEM),
+	}
+	hc.Subscribe.PreSharedKeys = nil
+	hc.Subscribe.PeerName = shared
+	hc.Subscribe.TLS = tlsconfig.ServerConfig{
+		Enabled:    true,
+		Cert:       configvalue.Literal(certPEM),
+		Key:        configvalue.Literal(keyPEM),
+		ClientCA:   configvalue.Literal(ca.certPEM),
+		ClientAuth: tlsconfig.ClientAuthRequireAndVerify,
+	}
+
+	var gotA, gotB collected
+
+	n, res := newNetwork(), &resolver{}
+	overTLS := fx.Options(fx.Replace(hc), fx.Replace(n.realClients()))
+	builtA, builtB := &capture{}, &capture{}
+	a := buildApp(t, "http", builtA, n, res, gotA.subscribe(), overTLS)
+	b := buildApp(t, "http", builtB, n, res, gotB.subscribe(), overTLS)
+
+	n.route("10.0.0.1", builtA.addrs()[0])
+	n.route("10.0.0.2", builtB.addrs()[0])
+	res.set("10.0.0.1", "10.0.0.2")
+	a.run(t)
+	b.run(t)
+
+	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "from a"))
+	require.Eventually(t, func() bool { return slices.Equal(gotB.values(), []string{"from a"}) }, 5*time.Second,
+		time.Millisecond)
+
+	// Heartbeats every 20ms, over the same TLS, keep both checks passing well past their 300ms timeout.
+	time.Sleep(500 * time.Millisecond)
 	require.NoError(t, a.receiver.HeartbeatCheck()(t.Context()))
 	require.NoError(t, b.receiver.HeartbeatCheck()(t.Context()))
 }

@@ -36,6 +36,49 @@ func TestTwoAppsOnOneRedis(t *testing.T) {
 	assert.Equal(t, int32(4), builds.Load(), "each half of each app built its own client")
 }
 
+func TestPublishThroughOneClusterNodeReachesAnother(t *testing.T) {
+	t.Parallel()
+
+	nodes := startCluster(t)
+
+	var a, b collector
+
+	var builds atomic.Int32
+
+	// Each app's client targets one node alone, so the publisher's PUBLISH goes to node 1 and the subscriber's
+	// SUBSCRIBE to node 2: the cluster carries the message between them.
+	ra := start(t, "redis", nodes[0].config("orders"), &builds, a.subscribe())
+
+	start(t, "redis", nodes[1].config("orders"), &builds, b.subscribe())
+
+	for _, v := range []string{"k1", "k2", "k3"} {
+		require.NoError(t, ra.Sender.Broadcast(t.Context(), "cache.evict", v))
+	}
+
+	assert.Equal(t, []string{"k1", "k2", "k3"}, b.waitFor(t, 3))
+}
+
+func TestClientsInClusterMode(t *testing.T) {
+	t.Parallel()
+
+	srv := startOneNodeCluster(t)
+
+	cfg := srv.config("orders")
+	cfg.Client.Topology.Cluster = true
+
+	var a, b collector
+
+	var builds atomic.Int32
+
+	ra := start(t, "redis", cfg, &builds, a.subscribe())
+
+	start(t, "redis", cfg, &builds, b.subscribe())
+
+	require.NoError(t, ra.Sender.Broadcast(t.Context(), "cache.evict", "k"))
+	assert.Equal(t, []string{"k"}, b.waitFor(t, 1))
+	assert.Equal(t, []string{"k"}, a.waitFor(t, 1), "the sender's own subscriber ran, its echo dropped")
+}
+
 func TestPrefixesDontCross(t *testing.T) {
 	t.Parallel()
 

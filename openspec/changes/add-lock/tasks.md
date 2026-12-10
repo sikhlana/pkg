@@ -99,26 +99,64 @@ VERSION bump tasks. No existing mocked interface changes.
 
 ## 5. locktest (after lock is published)
 
-- [ ] 5.1 Waits for `lock/v0.1.0` to be published. Create `testing/locktest/` with a `go.mod` requiring the published
+- [x] 5.1 Waits for `lock/v0.1.0` to be published. Create `testing/locktest/` with a `go.mod` requiring the published
   `lock`, fx and testify, a `VERSION` containing `0.1.0`, a `Makefile` including `make/module.mk`, and `make gowork`.
   Done when `go build ./...` passes and `go.work` lists the module.
-- [ ] 5.2 `conformance.go`: `Conformance(t, func(t *testing.T) lock.Connector)` running the ten cases of design
+- [x] 5.2 `conformance.go`: `Conformance(t, func(t *testing.T) lock.Connector)` running the ten cases of design
   Decision 13 as named subtests, with fresh random names per subtest, the store closed through `t.Cleanup`, and expiry
   by `assert.Eventually` with TTLs of a few hundred milliseconds. Test "The conformance suite proves a connector's
   contract" (passing against `lock.Local`; a connector whose release ignores the owner fails the stale-release case,
   observed by re-running the test binary in a subprocess gated by an environment variable and asserting `--- FAIL`
   for that subtest), "The suite runs isolated from other users of the store" (two parallel runs over one `Local`) and
   "The suite tolerates slow connectors" (a 20ms-latency wrapper over `Local`). Done when they run and pass.
-- [ ] 5.3 `fake.go`: `Fake`, `New(t)`, `Hold`, `Free`, `Fail`, and `Fake.Option()` registering the fake with
+- [x] 5.3 `fake.go`: `Fake`, `New(t)`, `Hold`, `Free`, `Fail`, and `Fake.Option()` registering the fake with
   `lock.ProvideConnector("locktest", ...)` and decorating `lock.Config` to select it, with the one-decoration-per-scope
   caveat in its godoc (Decision 13). Test "The fake replaces the app's connector" (with the app's config selecting
   `local`), "The fake can hold a name for another owner" and "The fake can fail the store" under `fxtest.New`. Done
   when they run and pass.
-- [ ] 5.4 `testing/locktest/README.md` and its root README row; add a Test Helpers section to `lock/README.md`, point
+- [x] 5.4 `testing/locktest/README.md` and its root README row; add a Test Helpers section to `lock/README.md`, point
   its "Writing a connector" section at `locktest.Conformance`, and bump `lock`'s VERSION as a patch for it. Done when
   the README lists every export.
-- [ ] 5.5 Run the chain on `testing/locktest` and on `lock` (fix, lint, test, vulncheck), then `make sweep`, repeating
+- [x] 5.5 Run the chain on `testing/locktest` and on `lock` (fix, lint, test, vulncheck), then `make sweep`, repeating
   until all pass.
+
+- [x] 5.6 Review round 1 fixes (design.md, Review fixes, tier 2): bound each call of the cancelled-context case by a
+  goroutine and a one-second timer, naming the operation; stop a case when a lease never expires; build the case list
+  in a function; start the app in `lock`'s Test Helpers snippet and say `Fail` covers acquire, refresh and release.
+  Test the broken connectors (blocking on a cancelled context, leases never expiring) through the subprocess re-run.
+  Done when they run and pass, then repeat 5.5.
+
+- [x] 5.7 Review round 2 fixes (design.md, Review fixes, tier 2): fold a check that a refresh keeps the name for the
+  refresh's TTL into "a held name is not taken by another owner", the name still held 300ms after its refresh to a
+  minute, on the caller's clock. Test a connector whose refresh doesn't extend the lease and one leasing a thousandth
+  of the TTL through the subprocess re-run. Done when they run and pass, then repeat 5.5.
+
+- [x] 5.8 Review round 3 fixes (design.md, Review fixes, tier 2): give the held-name case's first lease a one-second
+  `heldTTL` and check the name a second after the refresh was sent, so a store with 160ms round trips passes. Test a
+  connector adding 80ms before and after every call, skipped under `-short`, with the noextend and short re-runs still
+  failing. Done when they run and pass, then repeat 5.5.
+
+- [x] 5.9 Review round 4 fixes (design.md, Review fixes, tier 2): bound opening the connector and closing its store by
+  five seconds, failing the case naming the step; pass the subtest's `*testing.T` to the broken connector; test a
+  handle's refresh and release under `Fake.Fail`, and the lease kept; link `[lock.Local]` in `Fake`'s godoc. Test a
+  store whose Close waits for a call left blocked, an Open that never returns and an unknown kind through the
+  subprocess re-run. Done when they run and pass, then repeat 5.5.
+
+- [x] 5.10 Review round 5 fixes (design.md, Review fixes, tier 2): give the re-acquire case a one-second first lease
+  checked a second after the re-acquire was sent; recover a panic in Open, Close or a cancelled-context call and fail
+  the case naming the step; check each broken connector's failure message; reword the case list to what's checked;
+  document the 5s Open and Close bound and the call Close may race. Test a store whose re-acquire doesn't reset the
+  TTL, bare and behind 160ms round trips, and an Open that panics, through the subprocess re-run. Done when they run
+  and pass, then repeat 5.5.
+
+- [x] 5.11 Review round 6 fixes (design.md, Review fixes, tier 2): scale only the refresh in the hundredth-TTL test
+  store; report an Open that exits its goroutine without returning, and fail an Open returning no store; skip the
+  fake's conformance run under `-short`. Test the Goexit and nil-store connectors through the subprocess re-run. Done
+  when they run and pass, then repeat 5.5.
+
+- [x] 5.12 Review round 7 fixes (design.md, Review fixes, tier 2): end Open's context as soon as Open returns, as fx's
+  start context does, and say so in the godoc and README; re-wrap the godoc lines past 120 columns. Test a store
+  that keeps Open's context for its calls through the subprocess re-run. Done when it runs and passes, then repeat 5.5.
 
 ## 6. redislock (after locktest is published)
 

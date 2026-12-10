@@ -10,9 +10,10 @@ fake that can hold names and fail the store on demand.
 ### Requirement: The conformance suite proves a connector's contract
 
 The suite SHALL fail the test, naming the case, unless: a free name is acquired; re-acquiring by its holder succeeds
-and resets the TTL; a held name isn't taken by another owner; an expired lease can be taken; refresh and release by a
-non-owner change nothing; refresh never takes back an expired lease; a stale release leaves the new owner holding;
-racing owners give one winner; names are independent; a cancelled context returns promptly.
+and resets the TTL; a held name isn't taken by another owner, before or after its holder refreshes it; an expired
+lease can be taken; refresh and release by a non-owner change nothing; refresh never takes back an expired lease; a
+stale release leaves the new owner holding; racing owners give one winner; names are independent; a cancelled context
+returns promptly.
 
 #### Scenario: The local connector passes
 
@@ -23,6 +24,11 @@ racing owners give one winner; names are independent; a cancelled context return
 
 - **WHEN** the suite runs against a connector that deletes a name on release whoever holds it
 - **THEN** the stale-release case fails, naming the case
+
+#### Scenario: A connector whose refresh doesn't extend the lease fails
+
+- **WHEN** the suite runs against a connector whose refresh reports success but leaves the lease's original expiry
+- **THEN** the held-name case fails, naming the case
 
 ### Requirement: The suite runs isolated from other users of the store
 
@@ -66,7 +72,8 @@ until the test frees it.
 
 ### Requirement: The fake can fail the store
 
-A test SHALL be able to make every store call fail with an error it chooses, so the app's error paths can be tested.
+A test SHALL be able to make every acquire, refresh and release fail with an error it chooses, so the app's error
+paths can be tested; opening and closing the store keep working, so the app still starts and stops.
 
 #### Scenario: A failing store reaches the caller
 

@@ -343,6 +343,107 @@ Round 6 (2026-12-10), nits only; round 5's finding 4 accepted as recorded:
    on it.
 4. Expiry tests slept the TTL plus 10ms; they now sleep twice the TTL.
 
+Tier 2 (testing/locktest), round 1 (2026-12-10), each now covered by a test in `locktest` that re-runs its test
+binary against a broken connector:
+
+1. The cancelled-context case timed each call only after it returned, so a connector blocking on a cancelled context
+   hung the test binary until go test's timeout, naming no case. Each call now runs in a goroutine, and the case fails,
+   naming the operation, when it hasn't returned within a second; the stuck call is left behind.
+2. Waiting for a lease to expire continued after the wait ran out, so a lease that never expired piled further failures
+   on the real one. The wait now stops the case at "never expired".
+3. The case list was a package-level variable; `Conformance` now ranges over a function's result, as the constitution
+   asks of global state.
+4. `lock`'s Test Helpers snippet never started its app, so copied code got `ErrNotStarted`; it now starts it and stops
+   it through `t.Cleanup`.
+5. That snippet said `Fake.Fail` fails every store call. `Fail` covers the three lease calls (acquire, refresh and
+   release) only, never `Open` or `Close`, so an app under test still starts and stops; the snippet now says so.
+
+Noted, not acted on: `Fake.Hold` keeps its own copy of lock's name rule, so a hold on a name lock would reject fails
+the test; lock's rule is stable and unexported, as httpclienttest's input checks are its own.
+
+Tier 2, round 2 (2026-12-10), each covered by a broken connector in `locktest`'s subprocess re-run:
+
+1. The suite passed a connector whose refresh confirmed the owner but never extended the lease: every refresh hit a
+   lease still live, so in production `Run`'s keep-alive would succeed while the lease ended at its first TTL.
+2. It also passed a connector leasing names for a thousandth of their TTL, since every "still held" check ran straight
+   after acquiring.
+
+Both fold into "a held name is not taken by another owner", keeping the spec's ten cases: the holder refreshes its
+300ms lease to a minute, and the name must still be its own 300ms after that refresh was sent. The review suggested
+timing that by a sentinel name's expiry; a store that scales every TTL down expires the sentinel early too, which the
+thousandth-TTL connector proved, so the wait is a 300ms sleep on the caller's clock. It waits for no expiry, only
+bounds how short a minute's lease may be, so it doesn't conflict with the spec's polling for expiry, and a slow store
+still passes.
+
+Tier 2, round 3 (2026-12-10):
+
+1. Round 2's held-name check gave its first lease 300ms to outlive an acquire, another owner's acquire and the
+   refresh's arrival, so a correct connector over a store with round trips of about 160ms failed it, against the
+   slow-connector requirement; a loaded runner could hit the same window. A `lock.Local` wrapper adding 80ms before and
+   after each call reproduced it. The first lease is now `heldTTL`, one second, and the case checks the name is still
+   held a second after the refresh was sent. The non-extending refresh and the thousandth-TTL lease still fail it, and
+   the 160ms wrapper passes in `locktest`'s tests, skipped under `-short`.
+
+Tier 2, round 4 (2026-12-10):
+
+1. Opening the connector and closing its store had no time limit. The call the cancelled-context case leaves behind is
+   still running when the store closes, so a store whose `Close` waits for calls in flight (a connection pool's)
+   hung the binary until go test's timeout, as did an `Open` that never returned, naming no case; broken connectors
+   for both reproduced the hang. Both now run in a goroutine bounded by five seconds, failing the case with
+   "locktest: opening the connector" or "locktest: closing the store", through the helper the cancelled-context case
+   now shares.
+2. The broken-connector test handed its parent's `*testing.T` to the connector it built, so an unknown kind called
+   `FailNow` on the parent from a subtest; it now uses the subtest's.
+3. `Fake.Fail` was tested through an acquire only; a test now shows a handle's refresh and release failing with the
+   test's error and the lease still held once `Fail(nil)`.
+4. `Fake`'s godoc links `[lock.Local]`.
+
+Noted, not acted on: the held-name case failing at round trips of about 500ms, and `Fake` not pruning expired leases.
+
+Tier 2, round 5 (2026-12-10):
+
+1. The re-acquire case had round 3's flaw: behind round trips of about 160ms its 300ms first lease had expired before
+   the re-acquire arrived, so a store whose re-acquire didn't reset the TTL passed. It now takes the same shape as the
+   held-name case: a one-second first lease, and the name still held a second after the re-acquire was sent. A
+   broken store whose re-acquire leaves the lease fails it bare and behind the 160ms round trips.
+2. Running Open, Close and the cancelled-context calls on goroutines of their own (rounds 1 and 4) turned a panic in
+   one into a crash naming no case. The goroutine now recovers it and the case fails naming the step, with the panic's
+   value and stack.
+3. The broken-connector re-runs now also check each failure's message, so each proves the check meant to catch it
+   does. The thousandth-TTL store failed the held-name case at its plain second-owner check, since its one-second
+   lease lasted 1ms; it now leases a hundredth of the TTL, so its first lease survives and a minute's lease, 600ms,
+   fails the check after the refresh.
+4. The case list in the godoc and README said a refresh keeps the name for the refresh's TTL; it now says what is
+   checked: the name is still held a second after the refresh, or re-acquire, was sent.
+5. The godoc and README now say Open and Close must each return within 5s, and that Close may run while a call the
+   cancelled-context case left behind is still in flight.
+
+Tier 2, round 6 (2026-12-10):
+
+1. The hundredth-TTL test store gave the held-name case a 10ms first lease, a window a loaded runner could miss, so
+   the case would stop before the check its re-run asserts; unreproduced, but structural. It now scales only the
+   refresh's TTL, so the first lease is a real second and only the post-refresh check fails it.
+2. An `Open` leaving its goroutine through `runtime.Goexit` read as returned, and an `Open` returning neither a store
+   nor an error got through; either way the case then panicked on a nil store. The call helper now reports "exited
+   without returning", and a nil store fails "locktest: opening the connector returned no store". Broken connectors
+   for both are in the re-run test.
+3. The suite ran twice under `-short`; the fake's run now skips there, leaving `Local`'s.
+
+Noted, not acted on: a panic in an acquire inside an expiry poll or a racing goroutine still crashes the binary, with
+the connector's stack, so its author sees it.
+
+Tier 2, round 7 (2026-12-10):
+
+1. `Open` got the subtest's context, live for the whole case, where an app's `Locker` opens the store on fx's start
+   context, cancelled once start returns, so a store that kept Open's context for its calls passed the suite and then
+   failed every call after startup. A broken store doing that reproduced it. Open's context now ends as soon as Open
+   returns, and the godoc and README say so.
+2. Three godoc lines ran past 120 columns; they're re-wrapped.
+
+Tier 2, spec edits (2026-12-10, Saif's call): the locktest spec now says `Fail` fails acquire, refresh and release
+while opening and closing keep working, and the held-name case covers a refresh, with a scenario for a connector whose
+refresh doesn't extend the lease.
+
 ## Rollup at archive
 
 Durable rationale for `docs/lock.md`: why locks are separate from caching (Decision 1), why `Refresh` never re-takes

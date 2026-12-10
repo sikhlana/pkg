@@ -1,0 +1,107 @@
+# testing/locktest
+
+Test helpers for [lock](../../lock/README.md): a conformance suite that proves a connector honours lock's store contract, for connector authors, and a fake connector that lets an app's tests hold a name for another owner or make the store fail.
+
+## Configuration
+
+None. The helpers take no settings: under fx the fake replaces whichever connector the app's own lock config selects.
+
+## Exported Members
+
+| Name | Description |
+|------|-------------|
+| Conformance | Runs lock's store contract against a connector as subtests, one per case, so a failure names the case. Each subtest opens the connector, closes its store when the subtest ends, and uses fresh random names and owners. Open and Close must each return within 5s without error or panic, Open must return a store, Open's context ends when Open returns, and Close may run while a call the cancelled-context case left behind is still in flight. |
+| New | Returns a Fake belonging to a test, holding no names and failing nothing. |
+| Fake | A lock connector for app tests, and its own lock.Store: it locks within the process, as lock.Local does, until a test holds a name or makes the store fail. Safe for concurrent use. |
+| Fake.Option | Returns an fx option that registers the fake with lock.ProvideConnector and decorates lock.Config to select it, so it replaces whichever connector the app's mode selects. |
+| Fake.Hold | Marks a name as held by another owner, taking it from any holder, so every acquire of it reports not acquired and a holder's refresh reports the lease lost, until Free. A name lock would reject fails the test. |
+| Fake.Free | Ends a hold Hold made on a name. Does nothing to a name that isn't held that way. |
+| Fake.Fail | Makes every Acquire, Refresh and Release fail with an error, changing nothing; nil makes them work again. Open and Close never fail. |
+| Fake.Open | Returns the fake. |
+| Fake.Acquire | Takes a name as lock.Store.Acquire does, unless the name is held or Fail set an error. |
+| Fake.Refresh | Resets a name's lease as lock.Store.Refresh does, unless Fail set an error. |
+| Fake.Release | Frees a name as lock.Store.Release does, unless Fail set an error. |
+| Fake.Close | Does nothing: the leases and holds stay. |
+
+## Usage
+
+### Standalone
+
+A connector's own tests run the suite against it, opening a fresh connector for each case; pgConnector is the sketch from lock's Writing a connector. The connectors may share a store with other tests, since every case uses names of its own:
+
+```go
+func TestConformance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Postgres")
+	}
+
+	db := openTestDB(t)
+
+	locktest.Conformance(t, func(*testing.T) lock.Connector {
+		return &pgConnector{cfg: PostgresLockConfig{Table: "locks"}, db: db}
+	})
+}
+```
+
+The suite checks that:
+
+- a free name is acquired;
+- re-acquiring a name by its holder succeeds, and the name is still held a second after that re-acquire was sent, past the end of its first, one-second lease;
+- a held name isn't taken by another owner, and is still held a second after its holder's refresh of a one-second lease to a minute was sent;
+- an expired lease can be taken;
+- refresh and release by a non-owner change nothing;
+- refresh never takes back an expired or free name;
+- a release by an owner whose lease expired and was re-taken leaves the new owner holding;
+- owners racing for one name give exactly one winner;
+- names are independent;
+- a call with a cancelled context returns within a second.
+
+Cases that wait for a lease to expire use TTLs of 300ms and poll for up to 10s, so a store that adds latency passes. The re-acquire and held-name cases take a one-second lease and check it is still held a second after a re-acquire or refresh to a minute was sent, timed on the caller's clock, so a re-acquire that doesn't reset the TTL, a refresh that doesn't extend the lease, or a TTL read in the wrong unit fails them. Expire leases on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes. Open gets a context that ends as soon as Open returns, as an app's start context does, so a store must not keep it for its calls. Open and Close must each return within 5s, without error or panic, and Open must return a store, or the case fails naming the step. Close may run while a call the cancelled-context case left behind, blocked on its ended context, is still in flight, so a Close that waits for calls in flight must not wait on that one. Subtests run one after another and finish before Conformance returns, so a store torn down in a t.Cleanup outlives them.
+
+The fake works without fx too, as the connector handed to lock.New:
+
+```go
+fake := locktest.New(t)
+lc := fxtest.NewLifecycle(t)
+
+locker, err := lock.New(lock.Params{Lifecycle: lc, Connector: fake})
+require.NoError(t, err)
+lc.RequireStart()
+t.Cleanup(lc.RequireStop)
+```
+
+### With fx
+
+List the fake's Option beside the app's modules. It registers the fake as a connector and decorates lock.Config to select it, so the app's own config, whatever mode it names, stays as it is:
+
+```go
+func TestNightlySkipsWhenHeld(t *testing.T) {
+	fake := locktest.New(t)
+
+	var job *Nightly
+
+	app := fxtest.New(t, appModules, fake.Option(), fx.Populate(&job))
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	fake.Hold("nightly")
+
+	ran, err := job.Tick(t.Context())
+	require.NoError(t, err)
+	assert.False(t, ran)
+}
+```
+
+Make the store fail to test the app's error paths:
+
+```go
+errDown := errors.New("store down")
+fake.Fail(errDown)
+
+_, err := job.Tick(t.Context())
+require.ErrorIs(t, err, errDown)
+```
+
+Hold takes the name from whoever holds it, so a function running under it sees its lease lost at the next refresh, and its context cancelled with lock.ErrLeaseLost. Free ends only a hold, leaving the app's own leases as they are.
+
+fx allows one decoration of a type per scope: an app decorating lock.Config itself puts either decoration in an fx.Module. A decoration applies to its scope and beneath, so list Option at or above the scope listing lock.Module.

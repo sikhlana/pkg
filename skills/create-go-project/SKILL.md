@@ -72,16 +72,16 @@ module's README (Step 7) before writing:
 
 | Module | Verified | http-service | cli-tool |
 |--------|----------|--------------|----------|
-| go.saifmahmud.name/pkg/cli | v0.5.0 | yes | yes |
-| go.saifmahmud.name/pkg/kernel | v0.5.0 | yes | yes |
-| go.saifmahmud.name/pkg/kernelrun | v0.5.0 | yes (tests) | yes |
-| go.saifmahmud.name/pkg/config/configloader | v0.4.0 | yes | add with a Config |
-| go.saifmahmud.name/pkg/config/configvalidator | v0.3.0 | yes | add with a Config |
+| go.saifmahmud.name/pkg/cli | v0.5.1 | yes | yes |
+| go.saifmahmud.name/pkg/kernel | v0.6.0 | yes | yes |
+| go.saifmahmud.name/pkg/kernelrun | v0.6.0 | yes (tests) | yes |
+| go.saifmahmud.name/pkg/config/configloader | v0.5.0 | yes | add with a Config |
+| go.saifmahmud.name/pkg/config/configvalidator | v0.4.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/log | v0.4.0 | yes | yes |
-| go.saifmahmud.name/pkg/http/httpserver | v0.8.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httpserver | v0.9.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httprouter | v0.11.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httphealth | v0.3.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httpnegotiation | v0.3.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httpnegotiation | v0.5.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpvalidation | v0.4.0 | yes | no |
 | go.saifmahmud.name/pkg/telemetry | v0.7.0 | yes | yes |
 | github.com/labstack/echo/v5 | v5.4.7 | yes | no |
@@ -1277,7 +1277,8 @@ func TestServeDrains(t *testing.T) {
 	require.Eventually(t, func() bool {
 		rec = readiness(t, s.probes)
 
-		return rec.Code == http.StatusServiceUnavailable && strings.Contains(rec.Body.String(), "httpserver:"+public.Name)
+		return rec.Code == http.StatusServiceUnavailable &&
+			strings.Contains(rec.Body.String(), "httpserver:"+public.Name)
 	}, app.DrainDelay, 20*time.Millisecond, "readiness never answered 503 for the public server")
 
 	// A new connection: the listener still accepts through the drain delay, and the router answers.
@@ -2557,16 +2558,16 @@ untrusted config) yourself either: if mise reports `mise.toml` untrusted, tell t
    ```sh
    export GOTOOLCHAIN=local
    # http-service
-   go get go.saifmahmud.name/pkg/cli@v0.5.0 go.saifmahmud.name/pkg/kernel@v0.5.0 \
-     go.saifmahmud.name/pkg/kernelrun@v0.5.0 go.saifmahmud.name/pkg/log@v0.4.0 \
-     go.saifmahmud.name/pkg/config/configloader@v0.4.0 go.saifmahmud.name/pkg/config/configvalidator@v0.3.0 \
-     go.saifmahmud.name/pkg/http/httpserver@v0.8.0 go.saifmahmud.name/pkg/http/httprouter@v0.11.0 \
-     go.saifmahmud.name/pkg/http/httphealth@v0.3.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.3.0 \
+   go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \
+     go.saifmahmud.name/pkg/kernelrun@v0.6.0 go.saifmahmud.name/pkg/log@v0.4.0 \
+     go.saifmahmud.name/pkg/config/configloader@v0.5.0 go.saifmahmud.name/pkg/config/configvalidator@v0.4.0 \
+     go.saifmahmud.name/pkg/http/httpserver@v0.9.0 go.saifmahmud.name/pkg/http/httprouter@v0.11.0 \
+     go.saifmahmud.name/pkg/http/httphealth@v0.3.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.5.0 \
      go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.7.0 \
      github.com/labstack/echo/v5@v5.4.7
    # cli-tool
-   go get go.saifmahmud.name/pkg/cli@v0.5.0 go.saifmahmud.name/pkg/kernel@v0.5.0 \
-     go.saifmahmud.name/pkg/kernelrun@v0.5.0 go.saifmahmud.name/pkg/log@v0.4.0 \
+   go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \
+     go.saifmahmud.name/pkg/kernelrun@v0.6.0 go.saifmahmud.name/pkg/log@v0.4.0 \
      go.saifmahmud.name/pkg/telemetry@v0.7.0
    # both
    go get -tool go.uber.org/mock/mockgen@v0.6.0

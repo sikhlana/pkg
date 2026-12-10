@@ -445,6 +445,21 @@ Release in tiers, one pull request each: `cache`; then `testing/cachetest` (requ
 `redis/rediscache` and `cache/cachetiered` (their tests require published `cachetest`), together or apart. The change
 archives on the last tier's branch.
 
+## What happened
+
+- Shipped in three tiers as planned: `cache` 0.1.0 (#119); `testing/cachetest` 0.1.0 with `cache` 0.1.1 (#120);
+  `redis/rediscache` 0.1.0 and `cache/cachetiered` 0.1.0 together with `cache` 0.1.2, archived on that branch. The
+  tiers took 5, 2 and 4 review rounds; every fix is listed above.
+- Deviations from the plan: `cache` requires `configvalidator` (constitution rule for mode-specific config); `Increment`
+  takes only canonical decimal integers, enforced from `cache` 0.1.1, with the suite keeping only rows every published
+  store met; rediscache keys moved from `<key_prefix>:cache:<key>` to `<key_prefix>/cache/<key>`, since redislock
+  names may contain `:`; tiered writes drop the L1 copy rather than writing it, broadcast in the background, and guard
+  copies with per-stripe generations; cachetiered gained `ErrOpenedAlone` and `Connector.Subscriber()`.
+- Specs edited during review to match decisions: the write-failure counter, flush isolation, canonical integers,
+  tiered broadcasts only when something may have changed, the lock-collision scenario.
+- Open follow-ups: `Memo`, a database store, and a cluster flush that follows `MOVED` during a reshard are not done;
+  the rate limiter is the next consumer.
+
 ## Rollup at archive
 
 Durable rationale for a new `docs/cache.md`: why the API follows Laravel Go and where it differs (Decision 1), why

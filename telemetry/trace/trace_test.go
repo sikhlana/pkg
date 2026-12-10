@@ -42,27 +42,34 @@ func TestExportsOverHTTP(t *testing.T) {
 func TestSamplers(t *testing.T) {
 	tests := []struct {
 		name   string
-		cfg    trace.Config
+		env    map[string]string
 		parent *oteltrace.SpanContext
 		want   bool
 	}{
-		{name: "always on", cfg: trace.Config{Sampler: trace.SamplerAlwaysOn}, want: true},
-		{name: "always off", cfg: trace.Config{Sampler: trace.SamplerAlwaysOff}, want: false},
-		{name: "ratio 1", cfg: trace.Config{Sampler: trace.SamplerTraceIDRatio, SamplerArg: "1"}, want: true},
-		{name: "ratio 0", cfg: trace.Config{Sampler: trace.SamplerTraceIDRatio, SamplerArg: "0"}, want: false},
-		{name: "ratio unset", cfg: trace.Config{Sampler: trace.SamplerTraceIDRatio}, want: true},
-		{name: "parent-based always on", cfg: trace.Config{Sampler: trace.SamplerParentBasedAlwaysOn}, want: true},
-		{name: "parent-based always off", cfg: trace.Config{Sampler: trace.SamplerParentBasedAlwaysOff}, want: false},
-		{
-			name: "parent-based ratio 0",
-			cfg:  trace.Config{Sampler: trace.SamplerParentBasedTraceIDRatio, SamplerArg: "0"},
-			want: false,
-		},
+		{name: "always on", env: sampler("always_on", ""), want: true},
+		{name: "always off", env: sampler("always_off", ""), want: false},
+		{name: "always off, in another case with spaces", env: sampler(" Always_Off ", ""), want: false},
+		{name: "ratio 1", env: sampler("traceidratio", "1"), want: true},
+		{name: "ratio 0", env: sampler("traceidratio", "0"), want: false},
+		{name: "ratio 0 with spaces", env: sampler("traceidratio", " 0 "), want: false},
+		{name: "ratio unset", env: sampler("traceidratio", ""), want: true},
+		{name: "parent-based always on", env: sampler("parentbased_always_on", ""), want: true},
+		{name: "parent-based always off", env: sampler("parentbased_always_off", ""), want: false},
+		{name: "parent-based ratio 0", env: sampler("parentbased_traceidratio", "0"), want: false},
 		{
 			name:   "parent-based ratio 0 under a sampled parent",
-			cfg:    trace.Config{Sampler: trace.SamplerParentBasedTraceIDRatio, SamplerArg: "0"},
+			env:    sampler("parentbased_traceidratio", "0"),
 			parent: remoteParent(oteltrace.FlagsSampled),
 			want:   true,
+		},
+		{name: "an argument the sampler doesn't take", env: sampler("always_on", "bogus"), want: true},
+		{name: "an argument without a sampler", env: sampler("", "0"), want: true},
+		{name: "a blank sampler is parent-based, a root", env: sampler("   ", ""), want: true},
+		{
+			name:   "a blank sampler is parent-based, under an unsampled parent",
+			env:    sampler("   ", ""),
+			parent: remoteParent(0),
+			want:   false,
 		},
 		{name: "parent-based by default, under an unsampled parent", parent: remoteParent(0), want: false},
 		{name: "parent-based by default, a root", want: true},
@@ -71,6 +78,10 @@ func TestSamplers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setup(t)
+
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
 
 			c := newCollector(t)
 
@@ -81,7 +92,6 @@ func TestSamplers(t *testing.T) {
 				trace.Module,
 				fx.Supply(slog.New(slog.DiscardHandler)),
 				fx.Supply(telemetry.Config{Endpoint: c.URL}),
-				fx.Supply(tt.cfg),
 				fx.Populate(&tp),
 			)
 			app.RequireStart()
@@ -106,43 +116,168 @@ func TestSamplers(t *testing.T) {
 	}
 }
 
-func TestSamplerLayers(t *testing.T) {
-	t.Run("the sampler and its argument come from the same layer", func(t *testing.T) {
+func TestSamplerAndArgumentFromTheEnvironmentBesideTheConfigsEndpoint(t *testing.T) {
+	tests := []struct {
+		arg  string
+		want []string
+	}{
+		{arg: "1", want: []string{"served"}},
+		{arg: "0"},
+	}
+
+	for _, tt := range tests {
+		t.Run("ratio "+tt.arg, func(t *testing.T) {
+			setup(t)
+			t.Setenv("OTEL_TRACES_SAMPLER", "traceidratio")
+			t.Setenv("OTEL_TRACES_SAMPLER_ARG", tt.arg)
+
+			fromConfig, fromEnv := newCollector(t), newCollector(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", fromEnv.URL)
+
+			run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: fromConfig.URL}))
+
+			assert.Equal(t, tt.want, fromConfig.spans())
+			assert.Empty(t, fromEnv.all())
+		})
+	}
+}
+
+func TestInvalidSamplerFailsStartup(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      map[string]string
+		want     error
+		variable string
+	}{
+		{
+			name:     "an unknown sampler",
+			env:      sampler("sometimes", ""),
+			want:     trace.ErrInvalidSampler,
+			variable: `OTEL_TRACES_SAMPLER is "sometimes"`,
+		},
+		{
+			name:     "an unknown sampler with spaces, quoted trimmed",
+			env:      sampler(" sometimes ", ""),
+			want:     trace.ErrInvalidSampler,
+			variable: `OTEL_TRACES_SAMPLER is "sometimes"`,
+		},
+		{
+			name:     "a ratio with spaces, quoted trimmed",
+			env:      sampler("traceidratio", " 1.5 "),
+			want:     trace.ErrInvalidSamplerArg,
+			variable: `OTEL_TRACES_SAMPLER_ARG is "1.5"`,
+		},
+		{
+			name:     "a ratio out of range",
+			env:      sampler("traceidratio", "1.5"),
+			want:     trace.ErrInvalidSamplerArg,
+			variable: `OTEL_TRACES_SAMPLER_ARG is "1.5"`,
+		},
+		{
+			name:     "a negative ratio",
+			env:      sampler("parentbased_traceidratio", "-0.1"),
+			want:     trace.ErrInvalidSamplerArg,
+			variable: `OTEL_TRACES_SAMPLER_ARG is "-0.1"`,
+		},
+		{
+			name:     "a ratio that isn't a number",
+			env:      sampler("traceidratio", "half"),
+			want:     trace.ErrInvalidSamplerArg,
+			variable: `OTEL_TRACES_SAMPLER_ARG is "half"`,
+		},
+		{
+			name:     "NaN",
+			env:      sampler("traceidratio", "NaN"),
+			want:     trace.ErrInvalidSamplerArg,
+			variable: `OTEL_TRACES_SAMPLER_ARG is "NaN"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			c := newCollector(t)
+
+			err := startErr(fx.Supply(telemetry.Config{Endpoint: c.URL}))
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Contains(t, err.Error(), tt.variable)
+		})
+	}
+}
+
+func TestInvalidSamplerNothingReads(t *testing.T) {
+	t.Run("export off", func(t *testing.T) {
 		setup(t)
-		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0")
+		t.Setenv("OTEL_TRACES_SAMPLER", "sometimes")
 
-		c := newCollector(t)
-
-		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}),
-			fx.Supply(trace.Config{Sampler: trace.SamplerTraceIDRatio, SamplerArg: "1"}),
-		)
-
-		assert.Equal(t, []string{"served"}, c.spans())
+		require.NoError(t, startErr())
 	})
 
-	t.Run("the environment applies when the config names no sampler", func(t *testing.T) {
+	t.Run("a supplied provider", func(t *testing.T) {
 		setup(t)
-		t.Setenv("OTEL_TRACES_SAMPLER", "always_off")
+		t.Setenv("OTEL_TRACES_SAMPLER", "sometimes")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", newCollector(t).URL+"/v1/traces")
 
-		c := newCollector(t)
+		supplied := noop.NewTracerProvider()
 
-		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+		var tp oteltrace.TracerProvider
 
-		assert.Empty(t, c.spans())
+		require.NoError(t, startErr(trace.WithTracerProvider(supplied), fx.Populate(&tp)))
+		assert.Equal(t, supplied, tp)
 	})
+}
 
-	t.Run("the config wins over the environment", func(t *testing.T) {
+// TestSamplersTheSDKAccepts keeps checkSampler's accepted names and ratios in step with the SDK's: each builds a
+// provider through the module, and the SDK must report nothing through otel.Handle.
+func TestSamplersTheSDKAccepts(t *testing.T) {
+	tests := []map[string]string{
+		sampler("always_on", ""),
+		sampler("always_off", ""),
+		sampler("traceidratio", ""),
+		sampler("traceidratio", "0.5"),
+		sampler("parentbased_always_on", ""),
+		sampler("parentbased_always_off", ""),
+		sampler("parentbased_traceidratio", ""),
+		sampler("parentbased_traceidratio", "0.5"),
+	}
+
+	for _, env := range tests {
+		t.Run(env["OTEL_TRACES_SAMPLER"]+" "+env["OTEL_TRACES_SAMPLER_ARG"], func(t *testing.T) {
+			setup(t)
+
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+
+			rec := &recorder{}
+			t.Cleanup(telemetry.InstallErrorSink(slog.New(rec)))
+
+			require.NoError(t, startErr(fx.Supply(telemetry.Config{Endpoint: newCollector(t).URL})))
+			assert.Empty(t, rec.warnings())
+		})
+	}
+
+	t.Run("the SDK's reports are captured", func(t *testing.T) {
 		setup(t)
-		t.Setenv("OTEL_TRACES_SAMPLER", "always_off")
+		t.Setenv("OTEL_TRACES_SAMPLER", "sometimes")
 
-		c := newCollector(t)
+		rec := &recorder{}
+		t.Cleanup(telemetry.InstallErrorSink(slog.New(rec)))
 
-		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}),
-			fx.Supply(trace.Config{Sampler: trace.SamplerAlwaysOn}),
-		)
-
-		assert.Equal(t, []string{"served"}, c.spans())
+		require.NoError(t, sdktrace.NewTracerProvider().Shutdown(t.Context()))
+		assert.Len(t, rec.warnings(), 1)
 	})
+}
+
+// sampler returns the sampler variables set to name and arg.
+func sampler(name, arg string) map[string]string {
+	return map[string]string{"OTEL_TRACES_SAMPLER": name, "OTEL_TRACES_SAMPLER_ARG": arg}
 }
 
 func TestDisabled(t *testing.T) {
@@ -225,50 +360,30 @@ func TestSuppliedProvider(t *testing.T) {
 
 	assert.Equal(t, []string{"served", "after stop"}, names, "still usable after the app stops")
 	assert.Empty(t, c.all())
-	require.Len(t, rec.warnings(), 1)
-	assert.Contains(t, rec.warnings()[0].Message, "settings are unused")
-	assert.Equal(t, "endpoint", attrValue(rec.warnings()[0], "unused"))
+	assert.Empty(t, rec.warnings())
 }
 
-func TestSuppliedProviderUnusedSettings(t *testing.T) {
+func TestSuppliedProviderLogsNothing(t *testing.T) {
 	tests := []struct {
 		name string
 		opts []fx.Option
 		env  map[string]string
-		want string
 	}{
-		{
-			name: "a sampler",
-			opts: []fx.Option{fx.Supply(trace.Config{Sampler: trace.SamplerAlwaysOff})},
-			want: "sampler",
-		},
-		{
-			name: "the config's endpoint and a sampler",
-			opts: []fx.Option{
-				fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"}),
-				fx.Supply(trace.Config{Sampler: trace.SamplerAlwaysOff}),
-			},
-			want: "sampler",
-		},
-		{
-			name: "the config's endpoint alone",
-			opts: []fx.Option{fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"})},
-			want: "",
-		},
 		{
 			name: "the trace endpoint and sampler variables",
 			env: map[string]string{
 				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://c:4318/v1/traces",
 				"OTEL_TRACES_SAMPLER":                "always_off",
 			},
-			want: "endpoint, sampler",
 		},
 		{
-			name: "the generic endpoint variable doesn't count",
+			name: "the shared endpoint variable alone",
 			env:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318"},
-			want: "",
 		},
-		{name: "nothing", want: ""},
+		{
+			name: "the config's endpoint alone",
+			opts: []fx.Option{fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"})},
+		},
 	}
 
 	for _, tt := range tests {
@@ -283,14 +398,7 @@ func TestSuppliedProviderUnusedSettings(t *testing.T) {
 
 			run(t, rec, append(tt.opts, trace.WithTracerProvider(noop.NewTracerProvider()))...)
 
-			if tt.want == "" {
-				assert.Empty(t, rec.warnings())
-
-				return
-			}
-
-			require.Len(t, rec.warnings(), 1)
-			assert.Equal(t, tt.want, attrValue(rec.warnings()[0], "unused"))
+			assert.Empty(t, rec.warnings())
 		})
 	}
 }
@@ -340,18 +448,6 @@ func TestFlushErrorsReachTheLoggerWhateverTheOrder(t *testing.T) {
 	}
 
 	assert.Positive(t, sunk, "the failed flush went through the error sink before it was uninstalled")
-}
-
-func TestUnvalidatedSamplerFailsStartup(t *testing.T) {
-	setup(t)
-
-	err := startErr(
-		fx.Supply(telemetry.Config{Endpoint: newCollector(t).URL}),
-		fx.Supply(trace.Config{Sampler: trace.SamplerTraceIDRatio, SamplerArg: "1.5"}),
-	)
-
-	require.ErrorIs(t, err, trace.ErrInvalidSamplerArg)
-	assert.Contains(t, err.Error(), "building sampler: sampler_arg: ")
 }
 
 func TestExporterBuiltOnStart(t *testing.T) {

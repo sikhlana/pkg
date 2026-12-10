@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
-	"strings"
 
 	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -42,23 +40,20 @@ type Params struct {
 	Supplied otelmetric.MeterProvider `name:"telemetry/metric:provider::supplied" optional:"true"`
 }
 
-// New returns the app's meter provider. With Supplied, it returns that, logging a warning when
-// OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_METRIC_EXPORT_INTERVAL or OTEL_METRIC_EXPORT_TIMEOUT is set too. Otherwise,
-// when Telemetry doesn't enable metrics, it returns a noop provider. Otherwise it builds the exporter and returns an
-// SDK provider with Resource that aggregates from the first measurement. Before start nothing is exported, nothing
-// connects and New starts no goroutine. A gRPC exporter's client holds idle goroutines from when it's built, which end
-// on stop. On start, a periodic export begins at the environment's interval, and measurements recorded before then go
-// out with the first export. On stop, it collects and exports once more within the stop hook's deadline and shuts the
-// exporter down. A failed export or shutdown is logged at Warn, never returned. Metrics go out only on the export
-// interval and on stop: the returned provider's ForceFlush doesn't export.
+// New returns the app's meter provider. With Supplied, it returns that. Otherwise, when Telemetry doesn't enable
+// metrics, it returns a noop provider. Otherwise it builds the exporter and returns an SDK provider with Resource that
+// aggregates from the first measurement. Before start nothing is exported, nothing connects and New starts no
+// goroutine. A gRPC exporter's client holds idle goroutines from when it's built, which end on stop. On start, a
+// periodic export begins at the environment's interval, and measurements recorded before then go out with the first
+// export. On stop, it collects and exports once more within the stop hook's deadline and shuts the exporter down. A
+// failed export or shutdown is logged at Warn, never returned. Metrics go out only on the export interval and on stop:
+// the returned provider's ForceFlush doesn't export.
 //
-// New fails with telemetry.Config.Enabled's errors for a bad OTEL_METRICS_EXPORTER or endpoint variable, with
-// telemetry.ErrUnsupportedProtocol when the environment's protocol isn't one Exporter speaks, and with the exporter's
+// New fails with [telemetry.Config.Enabled]'s errors for a bad OTEL_METRICS_EXPORTER or endpoint variable, with
+// [telemetry.ErrUnsupportedProtocol] when the environment's protocol isn't one [Exporter] speaks, and with the exporter's
 // build error, such as a TLS file it can't read, so those fail building the app rather than starting it.
 func New(p Params) (otelmetric.MeterProvider, error) {
 	if p.Supplied != nil {
-		warnUnused(p.Logger)
-
 		return p.Supplied, nil
 	}
 
@@ -146,26 +141,4 @@ func (b bridge) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, error) 
 	}
 
 	return rm.ScopeMetrics, nil
-}
-
-// warnUnused logs a warning naming the settings a supplied provider leaves unused, counting only settings no other
-// signal reads: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_METRIC_EXPORT_INTERVAL and OTEL_METRIC_EXPORT_TIMEOUT. The
-// shared Config's endpoint and OTEL_EXPORTER_OTLP_ENDPOINT don't count, since other signals export through them.
-func warnUnused(logger *slog.Logger) {
-	var unused []string
-
-	for _, name := range []string{
-		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-		"OTEL_METRIC_EXPORT_INTERVAL",
-		"OTEL_METRIC_EXPORT_TIMEOUT",
-	} {
-		if os.Getenv(name) != "" {
-			unused = append(unused, name)
-		}
-	}
-
-	if len(unused) > 0 {
-		logger.Warn("telemetry settings are unused, since the app supplied a meter provider",
-			slog.String("unused", strings.Join(unused, ", ")))
-	}
 }

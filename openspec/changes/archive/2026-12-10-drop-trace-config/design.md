@@ -96,3 +96,21 @@ Removing exports is breaking. Before 1.0 the constitution takes that as a minor 
 4. Rollback: pin telemetry v0.6.1 and restore the `trace:` section.
 
 Durable rationale for docs/telemetry.md is written in this change, not at archive: why the sampler is environment-only, why the module checks the sampler variables, and why a supplied provider gets no warning (tasks 1.3 and 2.4).
+
+## Review fixes
+
+Implementation review, round 1 (2026-12-10), all nits:
+
+1. `checkSampler` trims `OTEL_TRACES_SAMPLER` once, before the switch, so `ErrInvalidSampler` quotes the trimmed name as `ErrInvalidSamplerArg` quotes the trimmed argument. Two test cases with surrounding spaces pin both messages.
+2. `TestInvalidSamplerFailsStartup` no longer asserts that the collector received nothing: the app is only built, never started, so that assertion couldn't fail. The sentinel and the variable in the message carry the test.
+3. The godoc of both `New`s, `checkSampler` and trace's `ErrUnsupportedProtocol` links the symbols it names, as the constitution asks of touched code.
+4. telemetry/README.md's intro and the Configuration section's opening sentence say the sampler comes only from the environment.
+5. docs/telemetry.md no longer calls the sampler check the one copy of the SDK's parsing: the endpoint and exporter checks copy some too, and it says so.
+
+## Outcome
+
+Shipped as designed. These are the points not covered above:
+
+- The review raised one more point: `OTEL_TRACES_SAMPLER_ARG` set without a sampler is ignored, so an operator who forgets the sampler gets `parentbased_always_on` and samples every root span, with no log line. Saif decided on 2026-12-10 to keep it as specified, ignored without a warning, as OpenTelemetry says. A warning would land on standard error, logged before the app's logger is installed.
+- Deviation: the README's migration note says "the trace package's Config" instead of naming the type, so task 2.4's grep for the removed type comes back empty.
+- Open follow-up: move `skills/create-go-project` to telemetry v0.7.0 and drop `Trace trace.Config` from its scaffold, once this releases.

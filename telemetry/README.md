@@ -1,16 +1,18 @@
 # telemetry
 
-Sets OpenTelemetry up for an fx app: who the app is, how trace context propagates, where spans and metrics are exported, and how spans are sampled, configured by an operator for a service or by a developer for a CLI tool. Nothing is exported until something configures an endpoint, and OpenTelemetry's own errors go to the app's logger.
+Sets OpenTelemetry up for an fx app: who the app is, how trace context propagates and where spans and metrics are exported, configured by an operator for a service or by a developer for a CLI tool, and samples spans as `OTEL_TRACES_SAMPLER` says. Nothing is exported until something configures an endpoint, and OpenTelemetry's own errors go to the app's logger.
 
 ## Configuration
 
-Each setting comes from the Config when it's set there, and otherwise from the OpenTelemetry environment variables listed for it. A set field reaches the exporter as an explicit option, which beats the variables; an empty one reaches it as no option, and the SDK reads the variables itself, so their own syntax and precedence apply: a per-signal variable such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` beats its generic form, and a per-signal endpoint is used as-is, without `/v1/traces` appended.
+Each setting comes from the Config when it's set there, and otherwise from the OpenTelemetry environment variables listed for it; the sampler, below, comes only from the environment. A set field reaches the exporter as an explicit option, which beats the variables; an empty one reaches it as no option, and the SDK reads the variables itself, so their own syntax and precedence apply: a per-signal variable such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` beats its generic form, and a per-signal endpoint is used as-is, without `/v1/traces` appended.
 
 Export is on when the Config or the environment sets an endpoint, `OTEL_SDK_DISABLED` isn't `true` (any case) and `OTEL_TRACES_EXPORTER` isn't `none` (any case). Without one, nothing is exported and nothing connects; the module doesn't fall back to OTLP's localhost default. `OTEL_TRACES_EXPORTER` is read as a comma-separated list: with export on, any entry other than `otlp` fails startup with `ErrUnsupportedExporter`. The endpoint variable the exporter would read (the `TRACES_` one when it's set, otherwise the generic one, and neither when the Config sets an endpoint) fails startup with `ErrInvalidEndpointVariable` when it isn't an http or https URL with a host, since the SDK would otherwise drop it for localhost. An http endpoint in the Config means plaintext even when `OTEL_EXPORTER_OTLP_CERTIFICATE` or its siblings are set.
 
 Metrics follow the same rules with their own variables: `OTEL_METRICS_EXPORTER`, and the `METRICS_` forms such as `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, whose endpoint is used as-is, without `/v1/metrics` appended. They have no Config of their own: the shared Config applies, and the SDK reads `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds between exports, 60000 by default), `OTEL_METRIC_EXPORT_TIMEOUT` (milliseconds per export, 30000 by default) and `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` (cumulative by default). A malformed interval or timeout is logged at Error and the default used.
 
-configloader validates the Config when it loads it, tags included. For a Config built by hand, call `configloader.Validate` (or `configvalidator.Validate`) yourself: the modules trust what they're given, except that a sampler they can't build fails startup and TLS is never sent to a plaintext endpoint.
+Spans are sampled as `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` say, which the SDK reads; no Config has a sampler. The sampler is always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off or parentbased_traceidratio, trimmed and compared case-insensitively, and unset or blank means parentbased_always_on. The argument is the ratio, from 0 to 1, for traceidratio and parentbased_traceidratio, 1 when unset; beside any other sampler, or without one, it's ignored. When the module builds the tracer provider, an unknown sampler fails startup with `ErrInvalidSampler`, and a ratio sampler's argument that isn't a number from 0 to 1 with `ErrInvalidSamplerArg`, since the SDK would otherwise fall back to a default and, for a bad ratio, sample everything.
+
+configloader validates the Config when it loads it, tags included. For a Config built by hand, call `configloader.Validate` (or `configvalidator.Validate`) yourself: the modules trust what they're given, except that TLS files they can't read fail startup and TLS is never sent to a plaintext endpoint.
 
 ### Config
 
@@ -22,16 +24,9 @@ Shared by every signal.
 | headers | map of string to string | OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_TRACES_HEADERS, OTEL_EXPORTER_OTLP_METRICS_HEADERS | Sent with every export request. Names and values must be valid HTTP field names and values. |
 | tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY, OTEL_EXPORTER_OTLP_INSECURE and their TRACES_ and METRICS_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
 
-Migrating from an earlier version: `headers` entries can no longer come from `_FILE` variables, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION_FILE`, since `config/configloader` dropped its `_FILE` twin. Set them in the config file, or override an entry the file defines through its env name, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION`. In the `tls` section, `reload_interval`, `ca_file`, `cert_file` and `key_file` now fail the load: drop the first, and move each path to `ca`, `cert` or `key` as a `file:` URI.
+Timeouts, compression, batching, the protocol and the sampler have no Config fields; set them with their `OTEL_*` variables.
 
-### trace.Config
-
-| Field | Type | Variables | Description |
-|-------|------|-----------|-------------|
-| sampler | string | OTEL_TRACES_SAMPLER | always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off or parentbased_traceidratio. Unset here and in the environment means parentbased_always_on. |
-| sampler_arg | string | OTEL_TRACES_SAMPLER_ARG | The ratio, from 0 to 1, for traceidratio and parentbased_traceidratio; unset means 1. Passed only with sampler, so it's rejected without one or beside a sampler that takes none. |
-
-Timeouts, compression, batching and the protocol have no Config fields; set them with their `OTEL_*` variables.
+Migrating from an earlier version: `headers` entries can no longer come from `_FILE` variables, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION_FILE`, since `config/configloader` dropped its `_FILE` twin. Set them in the config file, or override an entry the file defines through its env name, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION`. In the `tls` section, `reload_interval`, `ca_file`, `cert_file` and `key_file` now fail the load: drop the first, and move each path to `ca`, `cert` or `key` as a `file:` URI. The trace package's Config is gone: move the `trace` section's `sampler` and `sampler_arg`, and any `<APP>_TRACE_SAMPLER` or `<APP>_TRACE_SAMPLER_ARG`, to `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`, and drop the field holding it from the app's config, with its validation. A `trace` section left in the config file fails the load, but `<APP>_TRACE_*` variables left behind are silently ignored.
 
 ## Exported Members
 
@@ -77,29 +72,17 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 | Name | Description |
 |------|-------------|
 | Module | Provides the app's trace.TracerProvider, built by New. Needs telemetry.Module and a *slog.Logger. |
-| Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Config, Exporter and Supplied. |
+| Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Exporter and Supplied. |
 | Params.Lifecycle | Takes New's start hook, which builds the span exporter, and its stop hook, which shuts the provider down. |
-| Params.Logger | Receives shutdown failures, the exporter's tlsconfig records, and the warning naming the settings a Supplied provider leaves unused. |
+| Params.Logger | Receives shutdown failures and the exporter's tlsconfig records. |
 | Params.Resource | The resource every span carries: telemetry.Module's under fx. |
 | Params.ErrorSink | Orders New's stop hook before the error sink is uninstalled, so errors from the final flush are logged. |
 | Params.Telemetry | The shared export settings, which decide whether traces export and reach the exporter. Optional: the zero value leaves everything to the environment. |
-| Params.Config | The sampler settings. Optional: the zero value leaves the sampler to the environment. |
 | Params.Exporter | Builds the span exporter, wired with AsExporter or WithExporter. Optional: without one, spans go over OTLP HTTP. |
 | Params.Supplied | A provider New returns unchanged and never shuts down, wired with AsTracerProvider or WithTracerProvider. Optional. |
-| New | Returns the supplied provider, a noop provider when export is off, or an SDK provider whose exporter is built on start and which is shut down on stop. Checks the environment's protocol and fails on a sampler it can't build. |
-| Config | The operator's trace settings. |
-| Config.Validate | Returns the problem under its config key: ErrInvalidSampler, ErrInvalidSamplerArg, ErrSamplerArgWithoutSampler or ErrSamplerArgUnused. |
-| Sampler | A sampler name. A named string, so it decodes from config with no hook. |
-| SamplerAlwaysOn | always_on. |
-| SamplerAlwaysOff | always_off. |
-| SamplerTraceIDRatio | traceidratio. |
-| SamplerParentBasedAlwaysOn | parentbased_always_on, the default. |
-| SamplerParentBasedAlwaysOff | parentbased_always_off. |
-| SamplerParentBasedTraceIDRatio | parentbased_traceidratio. |
-| ErrInvalidSampler | A sampler other than the Sampler constants. |
-| ErrInvalidSamplerArg | A sampler_arg that isn't a ratio from 0 to 1. |
-| ErrSamplerArgWithoutSampler | A sampler_arg without a sampler. |
-| ErrSamplerArgUnused | A sampler_arg beside a sampler that takes none. |
+| New | Returns the supplied provider, a noop provider when export is off, or an SDK provider, sampling as OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG say, whose exporter is built on start and which is shut down on stop. Checks the environment's protocol, and fails on a sampler variable the SDK would replace with a default. |
+| ErrInvalidSampler | An OTEL_TRACES_SAMPLER other than always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off and parentbased_traceidratio, compared trimmed and case-insensitively. Names the variable and its value. |
+| ErrInvalidSamplerArg | An OTEL_TRACES_SAMPLER_ARG beside traceidratio or parentbased_traceidratio that isn't a ratio from 0 to 1. Names the variable and its value. |
 | ErrUnsupportedProtocol | telemetry.ErrUnsupportedProtocol, so errors.Is matches either name. |
 | ProtocolHTTPProtobuf | telemetry.ProtocolHTTPProtobuf. |
 | ProtocolHTTPJSON | telemetry.ProtocolHTTPJSON. |
@@ -128,7 +111,7 @@ Timeouts, compression, batching and the protocol have no Config fields; set them
 | Module | Provides the app's metric.MeterProvider, built by New. Needs telemetry.Module and a *slog.Logger. |
 | Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Exporter and Supplied. |
 | Params.Lifecycle | Takes New's start hook, which begins the periodic export, and its stop hook, which exports once more and shuts the provider down. |
-| Params.Logger | Receives shutdown failures, the exporter's tlsconfig records, and the warning naming the settings a Supplied provider leaves unused. |
+| Params.Logger | Receives shutdown failures and the exporter's tlsconfig records. |
 | Params.Resource | The resource every metric carries: telemetry.Module's under fx. |
 | Params.ErrorSink | Orders New's stop hook before the error sink is uninstalled, so errors from the final export are logged. |
 | Params.Telemetry | The shared export settings, which decide whether metrics export and reach the exporter. Optional: the zero value leaves everything to the environment. |
@@ -172,7 +155,7 @@ defer uninstall()
 tp, err := trace.New(trace.Params{Lifecycle: lc, Logger: logger, Resource: res, Telemetry: cfg})
 ```
 
-`metric.New` takes the same inputs, without a Config:
+`metric.New` takes the same inputs:
 
 ```go
 mp, err := metric.New(metric.Params{Lifecycle: lc, Logger: logger, Resource: res, Telemetry: cfg})
@@ -196,14 +179,13 @@ fx.Invoke(func(tp oteltrace.TracerProvider, mp otelmetric.MeterProvider, propaga
 
 #### A service
 
-Hand the Config sections over from configloader, with `fx.Out`, so the operator sets them in the config file or through configloader's env names. `OTEL_*` still works for whatever the config file leaves unset:
+Hand the Config section over from configloader, with `fx.Out`, so the operator sets it in the config file or through configloader's env names. `OTEL_*` still works for whatever the config file leaves unset, and the sampler comes only from `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`:
 
 ```go
 type Config struct {
 	fx.Out
 
 	Telemetry telemetry.Config `mapstructure:"telemetry"`
-	Trace     trace.Config     `mapstructure:"trace"`
 }
 
 app := fx.New(
@@ -225,9 +207,6 @@ telemetry:
   tls:
     enabled: true
     ca: file:///etc/otel/ca.pem
-trace:
-  sampler: parentbased_traceidratio
-  sampler_arg: "0.1"
 ```
 
 #### A CLI tool
@@ -247,7 +226,6 @@ A tool that should export somewhere specific supplies a Config. Its fields then 
 
 ```go
 fx.Supply(telemetry.Config{Endpoint: "http://localhost:4318"}),
-fx.Supply(trace.Config{Sampler: trace.SamplerAlwaysOn}),
 ```
 
 #### Trace ids in the logs
@@ -290,14 +268,14 @@ The metric HTTP exporter sends only protobuf, so with metrics enabled an `OTEL_E
 
 #### Your own provider
 
-Supply a provider, such as a vendor's bridge or a test recorder, and `trace.Module` provides it unchanged and builds no exporter. Its lifecycle is yours: the module never shuts it down. If `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, or a sampler is configured (in the Config or through `OTEL_TRACES_SAMPLER`), a warning names the settings that are unused. The shared endpoint, in the Config or `OTEL_EXPORTER_OTLP_ENDPOINT`, doesn't count, since other signals export through it.
+Supply a provider, such as a vendor's bridge or a test recorder, and `trace.Module` provides it unchanged and builds no exporter. Its lifecycle is yours: the module never shuts it down. Nothing is logged about the settings it might leave unused, since the module can't know which `OTEL_*` variables your provider reads itself.
 
 ```go
 trace.WithTracerProvider(tp)
 trace.AsTracerProvider(func(lc fx.Lifecycle) *sdktrace.TracerProvider { /* ... */ })
 ```
 
-`metric.WithMeterProvider(mp)` and `metric.AsMeterProvider` do the same for metrics, warning when `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` or `OTEL_METRIC_EXPORT_TIMEOUT` is set.
+`metric.WithMeterProvider(mp)` and `metric.AsMeterProvider` do the same for metrics.
 
 #### Starting and stopping
 

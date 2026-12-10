@@ -83,7 +83,7 @@ module's README (Step 7) before writing:
 | go.saifmahmud.name/pkg/http/httphealth | v0.3.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpnegotiation | v0.3.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpvalidation | v0.4.0 | yes | no |
-| go.saifmahmud.name/pkg/telemetry | v0.6.0 | yes | yes |
+| go.saifmahmud.name/pkg/telemetry | v0.7.0 | yes | yes |
 | github.com/labstack/echo/v5 | v5.4.7 | yes | no |
 | go.uber.org/mock (mockgen tool) | v0.6.0 | yes | yes |
 | golang.org/x/vuln (govulncheck tool) | v1.10.0 | yes | yes |
@@ -1642,7 +1642,6 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httphealth"
 	"go.saifmahmud.name/pkg/telemetry"
-	"go.saifmahmud.name/pkg/telemetry/trace"
 
 	"{{MODULE}}/internal/private"
 	"{{MODULE}}/internal/public"
@@ -1657,7 +1656,6 @@ type Config struct {
 	Private   private.Config    `mapstructure:"private"`
 	Health    httphealth.Config `mapstructure:"health"`
 	Telemetry telemetry.Config  `mapstructure:"telemetry"`
-	Trace     trace.Config      `mapstructure:"trace"`
 }
 
 // Validate owns the whole tree's checks: configvalidator calls only the outermost Validate in each branch, so this one
@@ -1669,7 +1667,6 @@ func (c Config) Validate() error {
 		configvalidator.ValidateField(&c, &c.Private),
 		configvalidator.ValidateField(&c, &c.Health),
 		configvalidator.ValidateField(&c, &c.Telemetry),
-		configvalidator.ValidateField(&c, &c.Trace),
 	}
 
 	seen := map[int]bool{}
@@ -2565,12 +2562,12 @@ untrusted config) yourself either: if mise reports `mise.toml` untrusted, tell t
      go.saifmahmud.name/pkg/config/configloader@v0.4.0 go.saifmahmud.name/pkg/config/configvalidator@v0.3.0 \
      go.saifmahmud.name/pkg/http/httpserver@v0.8.0 go.saifmahmud.name/pkg/http/httprouter@v0.11.0 \
      go.saifmahmud.name/pkg/http/httphealth@v0.3.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.3.0 \
-     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.6.0 \
+     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.7.0 \
      github.com/labstack/echo/v5@v5.4.7
    # cli-tool
    go get go.saifmahmud.name/pkg/cli@v0.5.0 go.saifmahmud.name/pkg/kernel@v0.5.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.5.0 go.saifmahmud.name/pkg/log@v0.4.0 \
-     go.saifmahmud.name/pkg/telemetry@v0.6.0
+     go.saifmahmud.name/pkg/telemetry@v0.7.0
    # both
    go get -tool go.uber.org/mock/mockgen@v0.6.0
    go get -tool golang.org/x/vuln/cmd/govulncheck@v1.10.0

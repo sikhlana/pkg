@@ -1,0 +1,655 @@
+package locktest_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.saifmahmud.name/pkg/lock"
+	"go.saifmahmud.name/pkg/testing/locktest"
+)
+
+// brokenEnv names the broken connector TestConformanceFailsBrokenConnectors runs the suite against itself, in the
+// subprocess each of its subtests starts, one of brokenConnector's kinds.
+const brokenEnv = "LOCKTEST_BROKEN_CONNECTOR"
+
+// lag is what the laggy connectors add before and after every call, a 160ms round trip.
+const lag = 80 * time.Millisecond
+
+// rerunTimeout bounds each re-run of the test binary, well under go test's own timeout.
+const rerunTimeout = time.Minute
+
+func TestConformanceLocal(t *testing.T) {
+	locktest.Conformance(t, func(*testing.T) lock.Connector { return &lock.Local{} })
+}
+
+func TestConformanceSharedStore(t *testing.T) {
+	t.Parallel()
+
+	if testing.Short() {
+		t.Skip("runs the suite twice; skipped under -short")
+	}
+
+	shared := &lock.Local{}
+
+	for _, run := range []string{"first", "second"} {
+		t.Run(run, func(t *testing.T) {
+			t.Parallel()
+
+			locktest.Conformance(t, func(*testing.T) lock.Connector { return shared })
+		})
+	}
+}
+
+func TestConformanceSlowConnector(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the suite with 20ms added to every call; skipped under -short")
+	}
+
+	locktest.Conformance(t, func(*testing.T) lock.Connector {
+		return &slowStore{inner: &lock.Local{}, before: 20 * time.Millisecond}
+	})
+}
+
+func TestConformanceLaggyConnector(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the suite with 80ms added before and after every call; skipped under -short")
+	}
+
+	locktest.Conformance(t, func(*testing.T) lock.Connector {
+		return &slowStore{inner: &lock.Local{}, before: lag, after: lag}
+	})
+}
+
+func TestConformanceFailsBrokenConnectors(t *testing.T) {
+	t.Parallel()
+
+	if kind := os.Getenv(brokenEnv); kind != "" {
+		locktest.Conformance(t, func(t *testing.T) lock.Connector { return brokenConnector(t, kind) })
+
+		return
+	}
+
+	if testing.Short() {
+		t.Skip("re-runs the test binary; skipped under -short")
+	}
+
+	tests := []struct {
+		name     string
+		kind     string
+		only     string
+		fails    string
+		mentions string
+		absent   string
+	}{
+		{
+			name:     "release ignoring the owner",
+			kind:     "release",
+			fails:    "a_stale_release_leaves_the_new_owner_holding",
+			mentions: "the old owner releasing after its lease expired and was re-taken",
+		},
+		{
+			name:     "blocking on a cancelled context",
+			kind:     "blocking",
+			fails:    "a_cancelled_context_returns_promptly",
+			mentions: "with a cancelled context didn't return within",
+		},
+		{
+			name:     "refresh not extending the lease",
+			kind:     "noextend",
+			fails:    "a_held_name_is_not_taken_by_another_owner",
+			mentions: "after the holder refreshed it",
+		},
+		{
+			name:     "refresh leasing a hundredth of its TTL",
+			kind:     "short",
+			fails:    "a_held_name_is_not_taken_by_another_owner",
+			mentions: "after the holder refreshed it",
+		},
+		{
+			name:     "re-acquire not resetting the TTL",
+			kind:     "noreset",
+			fails:    "re-acquiring_by_the_holder_resets_the_TTL",
+			mentions: "so re-acquiring didn't reset the TTL",
+		},
+		{
+			name:     "re-acquire not resetting the TTL, behind 160ms round trips",
+			kind:     "noreset-laggy",
+			only:     "re-acquiring_by_the_holder_resets_the_TTL",
+			fails:    "re-acquiring_by_the_holder_resets_the_TTL",
+			mentions: "so re-acquiring didn't reset the TTL",
+		},
+		{
+			name:     "close waiting for a call left blocked",
+			kind:     "draining",
+			fails:    "a_cancelled_context_returns_promptly",
+			mentions: "Close didn't return within",
+		},
+		{
+			name:     "open never returning",
+			kind:     "unreachable",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "Open didn't return within",
+		},
+		{
+			name:     "open panicking",
+			kind:     "panicking",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "Open panicked: unreachable store",
+		},
+		{
+			name:     "open exiting its goroutine",
+			kind:     "goexit",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "Open exited without returning",
+		},
+		{
+			name:     "open returning no store",
+			kind:     "nilstore",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "locktest: opening the connector returned no store",
+			absent:   "nil pointer dereference",
+		},
+		{
+			name:     "store keeping open's context",
+			kind:     "keepsctx",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "context canceled",
+		},
+		{
+			name:     "an unknown kind",
+			kind:     "unknown",
+			only:     "a_free_name_is_acquired",
+			fails:    "a_free_name_is_acquired",
+			mentions: "unknown broken connector",
+			absent:   "FailNow on a parent test",
+		},
+		{
+			name:     "leases never expiring",
+			kind:     "immortal",
+			only:     "an_expired_lease_can_be_taken",
+			fails:    "an_expired_lease_can_be_taken",
+			mentions: "never expired",
+			absent:   "the new owner refreshing the lease it took",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			out := rerunBroken(t, tt.kind, tt.only)
+
+			assert.Contains(t, out, "--- FAIL: TestConformanceFailsBrokenConnectors/"+tt.fails)
+
+			if tt.mentions != "" {
+				assert.Contains(t, out, tt.mentions)
+			}
+
+			if tt.absent != "" {
+				assert.NotContains(t, out, tt.absent, "the re-run's output")
+			}
+		})
+	}
+}
+
+// rerunBroken re-runs TestConformanceFailsBrokenConnectors against the broken connector kind names, only the subtest
+// only names when it's set, and returns its output, failing t unless the run fails within rerunTimeout.
+func rerunBroken(t *testing.T, kind, only string) string {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), rerunTimeout)
+	defer cancel()
+
+	run := "^TestConformanceFailsBrokenConnectors$"
+
+	if only != "" {
+		run += "/^" + only + "$"
+	}
+
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+run, "-test.v", "-test.count=1",
+		"-test.timeout="+rerunTimeout.String())
+
+	cmd.Env = append(os.Environ(), brokenEnv+"="+kind)
+
+	out, err := cmd.CombinedOutput()
+
+	require.NoError(t, ctx.Err(), "the re-run didn't finish within %s:\n%s", rerunTimeout, out)
+	require.Error(t, err, "the suite passed a %s connector:\n%s", kind, out)
+
+	return string(out)
+}
+
+// brokenConnector returns the broken connector kind names, failing t for an unknown kind.
+func brokenConnector(t *testing.T, kind string) lock.Connector {
+	t.Helper()
+
+	switch kind {
+	case "release":
+		return &releaseIgnoringOwner{}
+	case "blocking":
+		return &blockingStore{}
+	case "immortal":
+		return &immortalStore{}
+	case "noextend":
+		return &noExtendStore{}
+	case "short":
+		return &shortLeaseStore{}
+	case "draining":
+		return &drainingStore{}
+	case "unreachable":
+		return unreachableConnector{}
+	case "panicking":
+		return panickingConnector{}
+	case "goexit":
+		return goexitConnector{}
+	case "nilstore":
+		return nilStoreConnector{}
+	case "keepsctx":
+		return &openContextStore{}
+	case "noreset":
+		return &noResetStore{}
+	case "noreset-laggy":
+		return &slowStore{inner: &noResetStore{}, before: lag, after: lag}
+	default:
+		require.FailNow(t, "unknown broken connector", "%s=%q", brokenEnv, kind)
+
+		return nil
+	}
+}
+
+// slowStore is its own store: inner, whose calls wait before before reaching it and after after it replies, as a
+// store's request and reply would, returning early with the context's error once it ends.
+type slowStore struct {
+	inner  lock.Store
+	before time.Duration
+	after  time.Duration
+}
+
+func (s *slowStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *slowStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	return s.call(ctx, func() (bool, error) { return s.inner.Acquire(ctx, name, owner, ttl) })
+}
+
+func (s *slowStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	return s.call(ctx, func() (bool, error) { return s.inner.Refresh(ctx, name, owner, ttl) })
+}
+
+func (s *slowStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	return s.call(ctx, func() (bool, error) { return s.inner.Release(ctx, name, owner) })
+}
+
+func (s *slowStore) Close(ctx context.Context) error {
+	return s.inner.Close(ctx)
+}
+
+// call runs op between the two waits.
+func (s *slowStore) call(ctx context.Context, op func() (bool, error)) (bool, error) {
+	if err := pause(ctx, s.before); err != nil {
+		return false, err
+	}
+
+	ok, err := op()
+
+	if pauseErr := pause(ctx, s.after); pauseErr != nil {
+		return false, pauseErr
+	}
+
+	return ok, err
+}
+
+// pause waits for d, or returns ctx's error once ctx ends first.
+func pause(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// releaseIgnoringOwner is its own store: a [lock.Local] whose release frees a name whoever holds it.
+type releaseIgnoringOwner struct {
+	local lock.Local
+
+	mu      sync.Mutex
+	holders map[string]string
+}
+
+func (c *releaseIgnoringOwner) Open(context.Context) (lock.Store, error) {
+	return c, nil
+}
+
+func (c *releaseIgnoringOwner) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	ok, err := c.local.Acquire(ctx, name, owner, ttl)
+
+	if ok {
+		if c.holders == nil {
+			c.holders = map[string]string{}
+		}
+
+		c.holders[name] = owner
+	}
+
+	return ok, err
+}
+
+func (c *releaseIgnoringOwner) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	return c.local.Refresh(ctx, name, owner, ttl)
+}
+
+// Release frees name as its latest holder, ignoring owner.
+func (c *releaseIgnoringOwner) Release(ctx context.Context, name, _ string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.local.Release(ctx, name, c.holders[name])
+}
+
+func (c *releaseIgnoringOwner) Close(ctx context.Context) error {
+	return c.local.Close(ctx)
+}
+
+// blockingStore is its own store: a [lock.Local] whose calls block for an hour once their context has ended.
+type blockingStore struct {
+	local lock.Local
+}
+
+func (s *blockingStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *blockingStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	stall(ctx)
+
+	return s.local.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *blockingStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	stall(ctx)
+
+	return s.local.Refresh(ctx, name, owner, ttl)
+}
+
+func (s *blockingStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	stall(ctx)
+
+	return s.local.Release(ctx, name, owner)
+}
+
+func (s *blockingStore) Close(ctx context.Context) error {
+	return s.local.Close(ctx)
+}
+
+// stall sleeps for an hour when ctx has ended.
+func stall(ctx context.Context) {
+	if ctx.Err() != nil {
+		time.Sleep(time.Hour)
+	}
+}
+
+// immortalStore is its own store: a [lock.Local] that leases every name for an hour, whatever TTL it's given.
+type immortalStore struct {
+	local lock.Local
+}
+
+func (s *immortalStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *immortalStore) Acquire(ctx context.Context, name, owner string, _ time.Duration) (bool, error) {
+	return s.local.Acquire(ctx, name, owner, time.Hour)
+}
+
+func (s *immortalStore) Refresh(ctx context.Context, name, owner string, _ time.Duration) (bool, error) {
+	return s.local.Refresh(ctx, name, owner, time.Hour)
+}
+
+func (s *immortalStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	return s.local.Release(ctx, name, owner)
+}
+
+func (s *immortalStore) Close(ctx context.Context) error {
+	return s.local.Close(ctx)
+}
+
+// noExtendStore is its own store: a [lock.Local] whose refresh confirms the owner holds the name but leaves the lease
+// ending when its acquire set it to.
+type noExtendStore struct {
+	local lock.Local
+
+	mu       sync.Mutex
+	expiries map[string]time.Time
+}
+
+func (s *noExtendStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *noExtendStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	expiry := time.Now().Add(ttl)
+
+	ok, err := s.local.Acquire(ctx, name, owner, ttl)
+
+	if ok {
+		if s.expiries == nil {
+			s.expiries = map[string]time.Time{}
+		}
+
+		s.expiries[name] = expiry
+	}
+
+	return ok, err
+}
+
+// Refresh refreshes name for the time its acquire left, so the lease ends no later than it did.
+func (s *noExtendStore) Refresh(ctx context.Context, name, owner string, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.local.Refresh(ctx, name, owner, time.Until(s.expiries[name]))
+}
+
+func (s *noExtendStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	return s.local.Release(ctx, name, owner)
+}
+
+func (s *noExtendStore) Close(ctx context.Context) error {
+	return s.local.Close(ctx)
+}
+
+// shortLeaseStore is its own store: a [lock.Local] whose refresh leases a name for a hundredth of the TTL it's given,
+// so a refresh to a minute ends before a second; an acquire leases it for the full TTL.
+type shortLeaseStore struct {
+	local lock.Local
+}
+
+func (s *shortLeaseStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *shortLeaseStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	return s.local.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *shortLeaseStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	return s.local.Refresh(ctx, name, owner, ttl/100)
+}
+
+func (s *shortLeaseStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	return s.local.Release(ctx, name, owner)
+}
+
+func (s *shortLeaseStore) Close(ctx context.Context) error {
+	return s.local.Close(ctx)
+}
+
+// drainingStore is a blockingStore whose Close waits for every call in flight to return, as a connection pool's does.
+type drainingStore struct {
+	blocking blockingStore
+	calls    sync.WaitGroup
+}
+
+func (s *drainingStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+func (s *drainingStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.calls.Add(1)
+	defer s.calls.Done()
+
+	return s.blocking.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *drainingStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.calls.Add(1)
+	defer s.calls.Done()
+
+	return s.blocking.Refresh(ctx, name, owner, ttl)
+}
+
+func (s *drainingStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	s.calls.Add(1)
+	defer s.calls.Done()
+
+	return s.blocking.Release(ctx, name, owner)
+}
+
+// Close waits for every call in flight.
+func (s *drainingStore) Close(ctx context.Context) error {
+	s.calls.Wait()
+
+	return s.blocking.Close(ctx)
+}
+
+// unreachableConnector opens a store that never answers: Open blocks for an hour, whatever its context.
+type unreachableConnector struct{}
+
+func (unreachableConnector) Open(context.Context) (lock.Store, error) {
+	time.Sleep(time.Hour)
+
+	return nil, errors.New("unreachable")
+}
+
+// panickingConnector panics when it opens.
+type panickingConnector struct{}
+
+func (panickingConnector) Open(context.Context) (lock.Store, error) {
+	panic("unreachable store")
+}
+
+// noResetStore is its own store: a noExtendStore whose re-acquire by the holder succeeds without resetting the TTL,
+// and whose refresh does extend the lease.
+type noResetStore struct {
+	noExtendStore
+}
+
+func (s *noResetStore) Open(context.Context) (lock.Store, error) {
+	return s, nil
+}
+
+// Acquire reports a name its holder already holds as acquired, leaving its lease as it was.
+func (s *noResetStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	if ok, err := s.noExtendStore.Refresh(ctx, name, owner, ttl); err != nil || ok {
+		return ok, err
+	}
+
+	return s.noExtendStore.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *noResetStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	expiry := time.Now().Add(ttl)
+
+	ok, err := s.local.Refresh(ctx, name, owner, ttl)
+
+	if ok {
+		s.expiries[name] = expiry
+	}
+
+	return ok, err
+}
+
+// goexitConnector exits its goroutine when it opens, as a require on a captured *testing.T would.
+type goexitConnector struct{}
+
+func (goexitConnector) Open(context.Context) (lock.Store, error) {
+	runtime.Goexit()
+
+	return nil, errors.New("unreachable")
+}
+
+// nilStoreConnector opens no store, and no error.
+type nilStoreConnector struct{}
+
+func (nilStoreConnector) Open(context.Context) (lock.Store, error) {
+	return nil, nil //nolint:nilnil // The broken connector the suite must catch.
+}
+
+// openContextStore is its own store: a [lock.Local] whose calls fail once the context its Open was given ends, as a
+// client built on that context would.
+type openContextStore struct {
+	local lock.Local
+	open  context.Context //nolint:containedctx // The broken connector the suite must catch.
+}
+
+func (s *openContextStore) Open(ctx context.Context) (lock.Store, error) {
+	s.open = ctx
+
+	return s, nil
+}
+
+func (s *openContextStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	if err := s.open.Err(); err != nil {
+		return false, err
+	}
+
+	return s.local.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *openContextStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	if err := s.open.Err(); err != nil {
+		return false, err
+	}
+
+	return s.local.Refresh(ctx, name, owner, ttl)
+}
+
+func (s *openContextStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	if err := s.open.Err(); err != nil {
+		return false, err
+	}
+
+	return s.local.Release(ctx, name, owner)
+}
+
+func (s *openContextStore) Close(ctx context.Context) error {
+	return s.local.Close(ctx)
+}

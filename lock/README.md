@@ -193,3 +193,20 @@ Every registered connector is built, so its constructor only keeps its inputs; O
 - Return false with a nil error for "not yours" or "not free", and an error whenever the outcome is unknown.
 - Expire leases on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes.
 - Honour the context: a call with a cancelled context returns promptly.
+
+Prove the connector honours these with [testing/locktest](../testing/locktest/README.md)'s Conformance, run from the connector's own tests: it opens the connector for each case and fails the test naming any case it breaks.
+
+## Test Helpers
+
+[testing/locktest](../testing/locktest/README.md) holds two helpers. Conformance runs this contract against a connector, for connector authors. Fake is a connector that locks within the process until a test holds a name for another owner or makes the store fail; its Option registers it with ProvideConnector and decorates Config to select it, so it replaces whichever connector the app's mode selects:
+
+```go
+fake := locktest.New(t)
+
+app := fxtest.New(t, appModules, fake.Option(), fx.Populate(&job))
+app.RequireStart()
+t.Cleanup(app.RequireStop)
+
+fake.Hold("nightly")          // every acquire of nightly reports not acquired until fake.Free("nightly")
+fake.Fail(errors.New("down")) // every acquire, refresh and release fails until fake.Fail(nil)
+```

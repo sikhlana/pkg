@@ -209,7 +209,9 @@ context: |
   - Operator config reaches a module through configloader, with one
     exception: telemetry also honours OpenTelemetry's OTEL_*
     environment variables, below its Config, because operators and the
-    OpenTelemetry ecosystem expect them to work. No other module reads
+    OpenTelemetry ecosystem expect them to work, and takes the trace
+    sampler only from OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG,
+    which no Config duplicates. No other module reads
     the environment itself, but one checks it: postgresclient refuses
     to build while PGSERVICE or PGSERVICEFILE is set, because pgx would
     read the service file they name whatever its config says.

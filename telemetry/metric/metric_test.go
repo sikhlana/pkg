@@ -426,34 +426,27 @@ func TestSuppliedProvider(t *testing.T) {
 	assert.Equal(t, int64(2), sum.DataPoints[0].Value, "recorded during and after the app")
 
 	assert.Empty(t, c.all())
-
-	warnings := rec.at(slog.LevelWarn)
-	require.Len(t, warnings, 1)
-	assert.Contains(t, warnings[0].Message, "settings are unused")
-	assert.Equal(t, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", attrValue(warnings[0], "unused"))
+	assert.Empty(t, rec.at(slog.LevelWarn))
 }
 
-func TestSuppliedProviderUnusedSettings(t *testing.T) {
+func TestSuppliedProviderLogsNothing(t *testing.T) {
 	tests := []struct {
 		name string
 		opts []fx.Option
 		env  map[string]string
-		want string
 	}{
 		{
-			name: "the interval and timeout variables",
-			env:  map[string]string{"OTEL_METRIC_EXPORT_INTERVAL": "1000", "OTEL_METRIC_EXPORT_TIMEOUT": "500"},
-			want: "OTEL_METRIC_EXPORT_INTERVAL, OTEL_METRIC_EXPORT_TIMEOUT",
+			name: "the metric variables",
+			env: map[string]string{
+				"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://127.0.0.1:4318/v1/metrics",
+				"OTEL_METRIC_EXPORT_INTERVAL":         "1000",
+				"OTEL_METRIC_EXPORT_TIMEOUT":          "500",
+			},
 		},
 		{
-			name: "the shared endpoint in the config alone",
+			name: "the config's endpoint alone",
 			opts: []fx.Option{fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"})},
 		},
-		{
-			name: "the shared endpoint variable alone",
-			env:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"},
-		},
-		{name: "nothing"},
 	}
 
 	for _, tt := range tests {
@@ -468,14 +461,7 @@ func TestSuppliedProviderUnusedSettings(t *testing.T) {
 
 			run(t, rec, append(tt.opts, metric.WithMeterProvider(noop.NewMeterProvider()))...)
 
-			if tt.want == "" {
-				assert.Empty(t, rec.at(slog.LevelWarn))
-
-				return
-			}
-
-			require.Len(t, rec.at(slog.LevelWarn), 1)
-			assert.Equal(t, tt.want, attrValue(rec.at(slog.LevelWarn)[0], "unused"))
+			assert.Empty(t, rec.at(slog.LevelWarn))
 		})
 	}
 }

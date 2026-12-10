@@ -1,13 +1,15 @@
 // Package trace provides the app's OpenTelemetry tracer provider, exporting spans over OTLP with telemetry's shared
-// settings and sampling them as its Config says, or the provider the app supplies. Without an endpoint, the provider
-// records and exports nothing.
+// settings, or the provider the app supplies. Without an endpoint, the provider records and exports nothing. The
+// sampler comes from OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG, which the SDK reads.
 package trace
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -33,8 +35,6 @@ type Params struct {
 
 	Telemetry telemetry.Config `optional:"true"`
 
-	Config Config `optional:"true"`
-
 	// Exporter builds the span exporter. Without one, spans go over OTLP HTTP.
 	Exporter Exporter `name:"telemetry/trace:exporter::wired" optional:"true"`
 
@@ -42,21 +42,19 @@ type Params struct {
 	Supplied oteltrace.TracerProvider `name:"telemetry/trace:provider::supplied" optional:"true"`
 }
 
-// New returns the app's tracer provider. With Supplied, it returns that, logging a warning when
-// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or a sampler is configured too. Otherwise, when Telemetry doesn't enable traces,
-// it returns a noop provider that carries an incoming span context forward and exports nothing. Otherwise it returns an
-// SDK provider with Resource and the sampler Config names: on start it builds the span exporter and attaches it through
-// a batch span processor, and on stop it shuts the provider down, flushing buffered spans within the stop hook's
-// deadline. Spans ended before start are dropped, and nothing runs in the background before start. A failed export or
-// shutdown is logged at Warn, never returned.
+// New returns the app's tracer provider. With Supplied, it returns that. Otherwise, when Telemetry doesn't enable
+// traces, it returns a noop provider that carries an incoming span context forward and exports nothing. Otherwise it
+// returns an SDK provider with Resource, sampling as OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG say: on start it
+// builds the span exporter and attaches it through a batch span processor, and on stop it shuts the provider down,
+// flushing buffered spans within the stop hook's deadline. Spans ended before start are dropped, and nothing runs in
+// the background before start. A failed export or shutdown is logged at Warn, never returned.
 //
-// New fails with telemetry.Config.Enabled's errors for a bad OTEL_TRACES_EXPORTER or endpoint variable, with
-// ErrUnsupportedProtocol when the environment's protocol isn't one Exporter speaks, and with Config's validation
-// errors for a sampler it can't build. Building the exporter, which reads the TLS files, fails start.
+// New fails with [telemetry.Config.Enabled]'s errors for a bad OTEL_TRACES_EXPORTER or endpoint variable, with
+// [ErrUnsupportedProtocol] when the environment's protocol isn't one [Exporter] speaks, and with [ErrInvalidSampler]
+// or [ErrInvalidSamplerArg] for a sampler variable the SDK would replace with a default. The sampler variables are checked
+// only when New builds the provider. Building the exporter, which reads the TLS files, fails start.
 func New(p Params) (oteltrace.TracerProvider, error) {
 	if p.Supplied != nil {
-		warnUnused(p.Logger, p.Config)
-
 		return p.Supplied, nil
 	}
 
@@ -79,20 +77,11 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 		return nil, err
 	}
 
-	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(p.Resource)}
-
-	// Passing a sampler stops the SDK reading OTEL_TRACES_SAMPLER and its argument, so one is passed only when the
-	// Config names one.
-	if p.Config.Sampler != "" {
-		sampler, err := p.Config.sampler()
-		if err != nil {
-			return nil, fmt.Errorf("building sampler: %w", err)
-		}
-
-		opts = append(opts, sdktrace.WithSampler(sampler))
+	if err := checkSampler(); err != nil {
+		return nil, err
 	}
 
-	tp := sdktrace.NewTracerProvider(opts...)
+	tp := sdktrace.NewTracerProvider(sdktrace.WithResource(p.Resource))
 
 	p.Lifecycle.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -122,25 +111,34 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 	return tp, nil
 }
 
-// warnUnused logs a warning naming the settings a supplied provider leaves unused, counting only settings no other
-// signal reads: the endpoint when OTEL_EXPORTER_OTLP_TRACES_ENDPOINT sets one, and the sampler when Config or
-// OTEL_TRACES_SAMPLER names one. The shared Config's endpoint and OTEL_EXPORTER_OTLP_ENDPOINT don't count, since other
-// signals export through them.
-func warnUnused(logger *slog.Logger, cfg Config) {
-	var unused []string
+// checkSampler fails with [ErrInvalidSampler] when OTEL_TRACES_SAMPLER names no sampler the SDK knows, and with
+// [ErrInvalidSamplerArg] when OTEL_TRACES_SAMPLER_ARG beside a ratio sampler isn't a ratio from 0 to 1. It reads both as
+// the SDK does, which would otherwise fall back to a default; see docs/telemetry.md, "Config over the environment".
+func checkSampler() error {
+	const samplerVar, argVar = "OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"
 
-	if os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
-		unused = append(unused, "endpoint")
+	sampler := strings.TrimSpace(os.Getenv(samplerVar))
+
+	switch strings.ToLower(sampler) {
+	case "", "always_on", "always_off", "parentbased_always_on", "parentbased_always_off":
+		return nil
+	case "traceidratio", "parentbased_traceidratio":
+	default:
+		return fmt.Errorf("%w: %s is %q", ErrInvalidSampler, samplerVar, sampler)
 	}
 
-	if cfg.Sampler != "" || os.Getenv("OTEL_TRACES_SAMPLER") != "" {
-		unused = append(unused, "sampler")
+	arg := strings.TrimSpace(os.Getenv(argVar))
+
+	if arg == "" {
+		return nil
 	}
 
-	if len(unused) > 0 {
-		logger.Warn("telemetry settings are unused, since the app supplied a tracer provider",
-			slog.String("unused", strings.Join(unused, ", ")))
+	// The SDK accepts NaN, which passes both of its range checks.
+	if r, err := strconv.ParseFloat(arg, 64); err != nil || math.IsNaN(r) || r < 0 || r > 1 {
+		return fmt.Errorf("%w: %s is %q", ErrInvalidSamplerArg, argVar, arg)
 	}
+
+	return nil
 }
 
 // AsTracerProvider annotates v, a tracer provider or a constructor returning one of any concrete type, as the provider

@@ -26,6 +26,12 @@ A hung store isn't taken for a busy name: redislock's acquire at its deadline fa
 
 A lease can't stop a holder paused past its TTL, by a long GC pause or a stopped VM, from writing afterwards; only a fencing token the protected resource checks can. The first version leaves it out. If it's needed, an optional FencingStore interface with AcquireFenced, detected by the core, and a Lock.AcquireFenced that fails on a connector without it, add it without breaking a connector or a caller. Its cost is a per-name counter that must outlive leases, and two API paths.
 
+## local: an unbounded otter cache, nothing in the background
+
+The local connector keeps leases in an otter cache rather than a hand-rolled map, since a concurrent map with per-entry expiry is a solved problem, and the cache module will build on the same library. Each acquire, refresh and release is one Compute on the name's key, so the check and the write are atomic per name. The cache is never bounded: a size bound evicts, and an evicted lease is a freed lock, two holders at once.
+
+otter's documented clock is the wall clock, so `Local` hands it a monotonic one of its own: a clock step can't end or extend every lease at once. The clock gives no ticks and otter's maintenance runs on the caller, so a `Local` runs nothing in the background, and a consumer's leak checks and synctest bubbles see no goroutine of its. Expired names are cleared by later acquires instead, up to about a second after their TTL as otter's timer wheel turns. Close stays a no-op, so a `Local` reopened by another app keeps its leases and goes on clearing expired ones ([use-otter-local-lock](../openspec/changes/archive/2026-12-10-use-otter-local-lock/design.md)).
+
 ## redislock: one key per call
 
 Every Redis call is one Lua script touching one key, the prefix, a colon and the lock name, so Redis Cluster routes it to the node owning the key and the check and the write happen atomically there. The prefix is limited to plain characters so no prefix and name can make another service's key. Expiry is Redis's own key expiry, with the TTL rounded up to whole milliseconds, so no process's clock decides who holds a name. Redis must run with `maxmemory-policy noeviction`: an evicted key is a freed lock.

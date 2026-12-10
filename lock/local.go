@@ -4,20 +4,56 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/maypok86/otter/v2"
 )
 
 // Local is the connector [Module] registers as local: a store in the process's memory, honouring the whole [Store]
 // contract within the process and excluding nothing across processes. It's for tests, development and
-// single-process tools. Its zero value is ready, it's its own [Store], and it's safe for concurrent use.
+// single-process tools. Its zero value is ready, it's its own [Store], and it's safe for concurrent use. Expired
+// names are cleared by later acquires, so they don't accumulate in a long-lived process.
 type Local struct {
-	mu     sync.Mutex
-	leases map[string]localLease
+	once   sync.Once
+	leases *otter.Cache[string, localLease]
 }
 
-// localLease is a name's holder and when its lease ends, on the monotonic clock.
+// localLease is a name's holder and the TTL its last write gave it; the cache expires the entry that long after the
+// write. A lease whose TTL isn't positive is never stored.
 type localLease struct {
-	owner  string
-	expiry time.Time
+	owner string
+	ttl   time.Duration
+}
+
+// monotonicClock times leases on the monotonic clock, so a wall-clock step can't end or extend one. It gives no
+// ticks, so the cache does no periodic clean-up; acquires clean it up instead.
+type monotonicClock struct {
+	start time.Time
+}
+
+func (c monotonicClock) NowNano() int64 {
+	return int64(time.Since(c.start))
+}
+
+func (monotonicClock) Tick(time.Duration) <-chan time.Time {
+	return nil
+}
+
+// cache returns l's leases, building the cache on first use. It's unbounded, since an evicted lease would be a freed
+// lock.
+func (l *Local) cache() *otter.Cache[string, localLease] {
+	l.once.Do(func() {
+		l.leases = otter.Must(&otter.Options[string, localLease]{
+			ExpiryCalculator: otter.ExpiryWritingFunc(func(e otter.Entry[string, localLease]) time.Duration {
+				return e.Value.ttl
+			}),
+			Clock: monotonicClock{start: time.Now()},
+			// Maintenance runs on the caller, so nothing runs in the background. Safe, since no Compute function
+			// calls back into the cache and there's no OnDeletion.
+			Executor: func(fn func()) { fn() },
+		})
+	})
+
+	return l.leases
 }
 
 // Open returns l.
@@ -25,36 +61,29 @@ func (l *Local) Open(context.Context) (Store, error) {
 	return l, nil
 }
 
-// Acquire takes name for owner when it's free, expired or already owner's, first dropping every expired lease, so
-// names don't accumulate in a long-lived process. It fails with ctx's error once ctx has ended.
+// Acquire takes name for owner when it's free, expired or already owner's, first clearing expired names. It fails
+// with ctx's error once ctx has ended.
 func (l *Local) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	c := l.cache()
+	c.CleanUp()
 
-	// Read after the lock, so a call that waited for it judges expiry by the time it runs.
-	now := time.Now()
+	var taken bool
 
-	for n, lease := range l.leases {
-		if !now.Before(lease.expiry) {
-			delete(l.leases, n)
+	c.Compute(name, func(old localLease, found bool) (localLease, otter.ComputeOp) {
+		if found && old.owner != owner {
+			return old, otter.CancelOp
 		}
-	}
 
-	if lease, ok := l.leases[name]; ok && lease.owner != owner {
-		return false, nil
-	}
+		taken = true
 
-	if l.leases == nil {
-		l.leases = map[string]localLease{}
-	}
+		return writeLease(owner, ttl)
+	})
 
-	l.leases[name] = localLease{owner: owner, expiry: now.Add(ttl)}
-
-	return true, nil
+	return taken, nil
 }
 
 // Refresh resets name's lease to ttl from now while owner holds it. It fails with ctx's error once ctx has ended.
@@ -63,19 +92,19 @@ func (l *Local) Refresh(ctx context.Context, name, owner string, ttl time.Durati
 		return false, err
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	var refreshed bool
 
-	// Read after the lock, so a call that waited for it judges expiry by the time it runs.
-	now := time.Now()
+	l.cache().Compute(name, func(old localLease, found bool) (localLease, otter.ComputeOp) {
+		if !found || old.owner != owner {
+			return old, otter.CancelOp
+		}
 
-	if !l.holds(now, name, owner) {
-		return false, nil
-	}
+		refreshed = true
 
-	l.leases[name] = localLease{owner: owner, expiry: now.Add(ttl)}
+		return writeLease(owner, ttl)
+	})
 
-	return true, nil
+	return refreshed, nil
 }
 
 // Release frees name while owner holds it. It fails with ctx's error once ctx has ended.
@@ -84,29 +113,32 @@ func (l *Local) Release(ctx context.Context, name, owner string) (bool, error) {
 		return false, err
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	var released bool
 
-	// Read after the lock, so a call that waited for it judges expiry by the time it runs.
-	now := time.Now()
+	l.cache().Compute(name, func(old localLease, found bool) (localLease, otter.ComputeOp) {
+		if !found || old.owner != owner {
+			return old, otter.CancelOp
+		}
 
-	if !l.holds(now, name, owner) {
-		return false, nil
+		released = true
+
+		return old, otter.InvalidateOp
+	})
+
+	return released, nil
+}
+
+// writeLease stores owner's lease for ttl, or drops the name for a ttl that isn't positive: otter would keep the
+// entry's deadline for one, and a lease expiring at once is no lease.
+func writeLease(owner string, ttl time.Duration) (localLease, otter.ComputeOp) {
+	if ttl <= 0 {
+		return localLease{}, otter.InvalidateOp
 	}
 
-	delete(l.leases, name)
-
-	return true, nil
+	return localLease{owner: owner, ttl: ttl}, otter.WriteOp
 }
 
 // Close does nothing: the leases stay, so a [Local] reopened by another app keeps them.
 func (*Local) Close(context.Context) error {
 	return nil
-}
-
-// holds reports whether owner holds an unexpired lease on name at now. The caller holds l.mu.
-func (l *Local) holds(now time.Time, name, owner string) bool {
-	lease, ok := l.leases[name]
-
-	return ok && lease.owner == owner && now.Before(lease.expiry)
 }

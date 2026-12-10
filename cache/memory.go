@@ -1,0 +1,273 @@
+package cache
+
+import (
+	"bytes"
+	"context"
+	"math"
+	"strconv"
+	"time"
+
+	"github.com/maypok86/otter/v2"
+	"go.uber.org/fx"
+)
+
+// Memory is a store in the process's memory, bounded by a byte budget, the one the memory connector [Module] registers
+// opens. Each entry weighs its key plus its value; the budget excludes otter's own overhead per entry, roughly 100
+// bytes, so many small entries use well over it. When the budget is full, otter's eviction policy decides what goes.
+// It runs nothing in the background: expired entries are cleared by later writes and maintenance on the caller. It's
+// its own [Connector] and [Store], and safe for concurrent use.
+type Memory struct {
+	clock   monotonicClock
+	entries *otter.Cache[string, memoryEntry]
+}
+
+// memoryEntry is a value and its absolute deadline on the store's clock, in nanoseconds.
+type memoryEntry struct {
+	value    []byte
+	deadline int64
+}
+
+// monotonicClock times entries on the monotonic clock, so a wall-clock step can't end or extend a lifetime. It gives
+// no ticks, so the cache does no periodic clean-up of its own.
+type monotonicClock struct {
+	start time.Time
+}
+
+// NowNano returns the nanoseconds since the clock started.
+func (c monotonicClock) NowNano() int64 {
+	return int64(time.Since(c.start))
+}
+
+// Tick returns nil: the cache gets no ticks.
+func (monotonicClock) Tick(time.Duration) <-chan time.Time {
+	return nil
+}
+
+// deadlineExpiry expires each entry at its deadline, whatever wrote it, so an increment, which keeps the deadline,
+// keeps the lifetime too. A deadline already passed gives a nanosecond: otter keeps an entry's current expiry for a
+// duration of zero or less, which would leave a lapsed write live.
+type deadlineExpiry struct {
+	clock monotonicClock
+}
+
+func (e deadlineExpiry) remaining(entry otter.Entry[string, memoryEntry]) time.Duration {
+	return max(time.Duration(entry.Value.deadline-e.clock.NowNano()), 1)
+}
+
+func (e deadlineExpiry) ExpireAfterCreate(entry otter.Entry[string, memoryEntry]) time.Duration {
+	return e.remaining(entry)
+}
+
+func (e deadlineExpiry) ExpireAfterUpdate(entry otter.Entry[string, memoryEntry], _ memoryEntry) time.Duration {
+	return e.remaining(entry)
+}
+
+func (deadlineExpiry) ExpireAfterRead(entry otter.Entry[string, memoryEntry]) time.Duration {
+	return entry.ExpiresAfter()
+}
+
+// memoryParams is the input of the memory connector [Module] registers.
+type memoryParams struct {
+	fx.In
+
+	Config Config
+}
+
+// memoryConnector is the connector [Module] registers as memory. It builds its [Memory] when it opens, so in any
+// other mode it costs nothing.
+type memoryConnector struct {
+	config MemoryConfig
+}
+
+// newMemoryConnector returns the memory connector over p's memory section.
+func newMemoryConnector(p memoryParams) Connector {
+	return memoryConnector{config: p.Config.Memory}
+}
+
+// Open returns a new [Memory] bounded by the section's byte budget.
+func (c memoryConnector) Open(context.Context) (Store, error) {
+	return NewMemory(c.config), nil
+}
+
+// NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxBytes] when it's zero or less.
+func NewMemory(c MemoryConfig) *Memory {
+	clock := monotonicClock{start: time.Now()}
+
+	return &Memory{
+		clock: clock,
+		entries: otter.Must(&otter.Options[string, memoryEntry]{
+			MaximumWeight: uint64(c.maxBytes()), //nolint:gosec // maxBytes is always positive.
+			Weigher: func(key string, e memoryEntry) uint32 {
+				return uint32(min(uint64(len(key))+uint64(len(e.value)), math.MaxUint32))
+			},
+			ExpiryCalculator: deadlineExpiry{clock: clock},
+			Clock:            clock,
+			// Maintenance runs on the caller, so nothing runs in the background. Safe, since no Compute function
+			// calls back into the cache and there's no OnDeletion.
+			Executor: func(fn func()) { fn() },
+		}),
+	}
+}
+
+// Open returns m.
+func (m *Memory) Open(context.Context) (Store, error) {
+	return m, nil
+}
+
+// Get returns key's value and the lifetime it has left. It fails with ctx's error once ctx has ended.
+func (m *Memory) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	e, ok := m.entries.GetIfPresent(key)
+
+	if !ok {
+		return nil, 0, nil
+	}
+
+	ttl := time.Duration(e.deadline - m.clock.NowNano())
+
+	if ttl <= 0 {
+		return nil, 0, nil
+	}
+
+	return e.value, ttl, nil
+}
+
+// Put stores a copy of value under key for ttl. It fails with ctx's error once ctx has ended.
+func (m *Memory) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if ttl <= 0 {
+		m.entries.Invalidate(key)
+
+		return nil
+	}
+
+	m.entries.Set(key, m.entry(value, ttl))
+
+	return nil
+}
+
+// CompareAndSwap replaces key's value with a copy of value, for ttl, only when it holds old, as one Compute. It fails
+// with ctx's error once ctx has ended.
+func (m *Memory) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	var swapped bool
+
+	m.entries.Compute(key, func(cur memoryEntry, found bool) (memoryEntry, otter.ComputeOp) {
+		found = m.live(cur, found)
+
+		if found != (old != nil) || (found && !bytes.Equal(cur.value, old)) {
+			return cur, otter.CancelOp
+		}
+
+		swapped = true
+
+		if value == nil || ttl <= 0 {
+			return cur, otter.InvalidateOp
+		}
+
+		return m.entry(value, ttl), otter.WriteOp
+	})
+
+	return swapped, nil
+}
+
+// Increment adds by to the decimal integer key holds, keeping its deadline, as one Compute. It fails with ctx's error
+// once ctx has ended.
+func (m *Memory) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+
+	var (
+		n     int64
+		found bool
+		err   error
+	)
+
+	m.entries.Compute(key, func(cur memoryEntry, ok bool) (memoryEntry, otter.ComputeOp) {
+		if !m.live(cur, ok) {
+			return cur, otter.CancelOp
+		}
+
+		found = true
+
+		n, err = increment(cur.value, by)
+		if err != nil {
+			return cur, otter.CancelOp
+		}
+
+		return memoryEntry{value: strconv.AppendInt(nil, n, 10), deadline: cur.deadline}, otter.WriteOp
+	})
+
+	return n, found, err
+}
+
+// Forget removes key. It fails with ctx's error once ctx has ended.
+func (m *Memory) Forget(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	m.entries.Invalidate(key)
+
+	return nil
+}
+
+// Flush removes every key. It fails with ctx's error once ctx has ended.
+func (m *Memory) Flush(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	m.entries.InvalidateAll()
+
+	return nil
+}
+
+// Close does nothing: the values stay until m is garbage.
+func (*Memory) Close(context.Context) error {
+	return nil
+}
+
+// live reports whether an entry otter found is within its deadline, as [Memory.Get] judges it, so a write racing its
+// lapse can't find a value a read reports missing.
+func (m *Memory) live(e memoryEntry, found bool) bool {
+	return found && e.deadline > m.clock.NowNano()
+}
+
+// entry returns a copy of value with a deadline ttl from now, saturating at the clock's end, as otter does, so a
+// lifetime near the largest duration (a way to say "forever") doesn't wrap into the past.
+func (m *Memory) entry(value []byte, ttl time.Duration) memoryEntry {
+	now := m.clock.NowNano()
+	deadline := int64(math.MaxInt64)
+
+	if int64(ttl) < math.MaxInt64-now {
+		deadline = now + int64(ttl)
+	}
+
+	return memoryEntry{value: bytes.Clone(value), deadline: deadline}
+}
+
+// increment returns the decimal integer value holds plus by, failing with [ErrNotInteger] when value isn't one and
+// [ErrOverflow] when the sum wouldn't fit an int64.
+func increment(value []byte, by int64) (int64, error) {
+	n, err := strconv.ParseInt(string(value), 10, 64)
+	if err != nil {
+		return 0, ErrNotInteger
+	}
+
+	if (by > 0 && n > math.MaxInt64-by) || (by < 0 && n < math.MinInt64-by) {
+		return 0, ErrOverflow
+	}
+
+	return n + by, nil
+}

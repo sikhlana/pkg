@@ -14,9 +14,9 @@ import (
 // mode is the name [Fake.Option] registers the fake under, and selects.
 const mode = "cachetest"
 
-// Fake is a cache connector for app tests, and its own [cache.Store]. It keeps values within the process, as
-// [cache.Memory] does, until a test makes every store call fail with [Fake.Fail]. Under fx, [Fake.Option] puts it in
-// place of whichever store the app's mode selects. It's safe for concurrent use.
+// Fake is a [cache.Store] for app tests. It keeps values within the process, and across the app's stops, unlike
+// [cache.Memory], until a test makes every store call fail with [Fake.Fail]. Under fx, [Fake.Option] puts it in place
+// of whichever store the app's mode selects. It's safe for concurrent use.
 type Fake struct {
 	memory *cache.Memory
 
@@ -31,7 +31,7 @@ func New(t testing.TB) *Fake {
 	return &Fake{memory: cache.NewMemory(cache.MemoryConfig{})}
 }
 
-// Option returns an fx option that registers the fake with [cache.ProvideConnector] and decorates [cache.Config] to
+// Option returns an fx option that registers the fake with [cache.ProvideStore] and decorates [cache.Config] to
 // select it, so it replaces whichever store the app's mode selects without the app's config changing.
 //
 // fx allows one decoration of a type per scope: an app decorating [cache.Config] itself puts either decoration in an
@@ -39,7 +39,7 @@ func New(t testing.TB) *Fake {
 // [cache.Module].
 func (f *Fake) Option() fx.Option {
 	return fx.Options(
-		cache.ProvideConnector(mode, func() cache.Connector { return f }),
+		cache.ProvideStore(mode, func() cache.Store { return f }),
 		fx.Decorate(func(c cache.Config) cache.Config {
 			c.Mode = mode
 
@@ -57,9 +57,9 @@ func (f *Fake) Fail(err error) {
 	f.mu.Unlock()
 }
 
-// Open returns f.
-func (f *Fake) Open(context.Context) (cache.Store, error) {
-	return f, nil
+// Open does nothing: the fake is ready once built.
+func (*Fake) Open(context.Context) error {
+	return nil
 }
 
 // Get returns key's value and the lifetime it has left, as [cache.Memory.Get] does, unless [Fake.Fail] set an error.

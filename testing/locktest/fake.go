@@ -18,10 +18,9 @@ const mode = "locktest"
 // maxNameLength is the longest lock name lock accepts, in bytes.
 const maxNameLength = 200
 
-// Fake is a lock connector for app tests, and its own [lock.Store]. It locks within the process, as [lock.Local]
-// does, until a test holds a name for another owner with [Fake.Hold] or makes the store fail with
-// [Fake.Fail]. Under fx, [Fake.Option] puts it in place of whichever connector the app's mode selects. It's safe for
-// concurrent use.
+// Fake is a [lock.Store] for app tests. It locks within the process, as [lock.Local] does, until a test holds a name
+// for another owner with [Fake.Hold] or makes the store fail with [Fake.Fail]. Under fx, [Fake.Option] puts it in
+// place of whichever store the app's mode selects. It's safe for concurrent use.
 type Fake struct {
 	t testing.TB
 
@@ -45,15 +44,15 @@ func New(t testing.TB) *Fake {
 	return &Fake{t: t, leases: map[string]fakeLease{}}
 }
 
-// Option returns an fx option that registers the fake with [lock.ProvideConnector] and decorates [lock.Config] to
-// select it, so it replaces whichever connector the app's mode selects without the app's config changing.
+// Option returns an fx option that registers the fake with [lock.ProvideStore] and decorates [lock.Config] to select
+// it, so it replaces whichever store the app's mode selects without the app's config changing.
 //
 // fx allows one decoration of a type per scope: an app decorating [lock.Config] itself puts either decoration in an
 // [fx.Module]. A decoration applies to its scope and beneath, so list Option at or above the scope listing
 // [lock.Module].
 func (f *Fake) Option() fx.Option {
 	return fx.Options(
-		lock.ProvideConnector(mode, func() lock.Connector { return f }),
+		lock.ProvideStore(mode, func() lock.Store { return f }),
 		fx.Decorate(func(c lock.Config) lock.Config {
 			c.Mode = mode
 
@@ -102,9 +101,9 @@ func (f *Fake) Fail(err error) {
 	f.mu.Unlock()
 }
 
-// Open returns f.
-func (f *Fake) Open(context.Context) (lock.Store, error) {
-	return f, nil
+// Open does nothing: the fake is ready once built.
+func (*Fake) Open(context.Context) error {
+	return nil
 }
 
 // Acquire takes name for owner when it's free, expired or already owner's. It fails with the error [Fake.Fail] set,

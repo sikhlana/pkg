@@ -32,11 +32,11 @@ const rerunTimeout = time.Minute
 // var _ checks the test stores are the stores they stand for.
 var (
 	_ cache.ManyStore = (*manyStore)(nil)
-	_ cache.Layered   = layeredConnector{}
+	_ cache.Layered   = (*layeredStore)(nil)
 )
 
 func TestConformanceMemory(t *testing.T) {
-	cachetest.Conformance(t, func(*testing.T) cache.Connector { return cache.NewMemory(cache.MemoryConfig{}) })
+	cachetest.Conformance(t, func(*testing.T) cache.Store { return cache.NewMemory(cache.MemoryConfig{}) })
 }
 
 func TestConformanceSharedStore(t *testing.T) {
@@ -52,7 +52,7 @@ func TestConformanceSharedStore(t *testing.T) {
 		t.Run(run, func(t *testing.T) {
 			t.Parallel()
 
-			cachetest.Conformance(t, func(*testing.T) cache.Connector { return newPrefixStore(shared) })
+			cachetest.Conformance(t, func(*testing.T) cache.Store { return newPrefixStore(shared) })
 		})
 	}
 }
@@ -62,28 +62,28 @@ func TestConformanceSlowStore(t *testing.T) {
 		t.Skip("runs the suite with 20ms added to every call; skipped under -short")
 	}
 
-	cachetest.Conformance(t, func(*testing.T) cache.Connector {
+	cachetest.Conformance(t, func(*testing.T) cache.Store {
 		return &slowStore{Store: cache.NewMemory(cache.MemoryConfig{}), delay: 20 * time.Millisecond}
 	})
 }
 
 func TestConformanceManyStore(t *testing.T) {
-	cachetest.Conformance(t, func(*testing.T) cache.Connector {
+	cachetest.Conformance(t, func(*testing.T) cache.Store {
 		return &manyStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	})
 }
 
 func TestConformanceLayered(t *testing.T) {
-	cachetest.Conformance(t, func(*testing.T) cache.Connector { return layeredConnector{} })
+	cachetest.Conformance(t, func(*testing.T) cache.Store { return &layeredStore{} })
 }
 
 func TestConformanceFailsBrokenStore(t *testing.T) {
 	t.Parallel()
 
 	if kind := os.Getenv(brokenEnv); kind != "" {
-		shared := cache.NewMemory(cache.MemoryConfig{})
+		shared, same := cache.NewMemory(cache.MemoryConfig{}), cache.NewMemory(cache.MemoryConfig{})
 
-		cachetest.Conformance(t, func(t *testing.T) cache.Connector { return brokenStore(t, kind, shared) })
+		cachetest.Conformance(t, func(t *testing.T) cache.Store { return brokenStore(t, kind, shared, same) })
 
 		return
 	}
@@ -126,6 +126,28 @@ func TestConformanceFailsBrokenStore(t *testing.T) {
 			only:     "increment_keeps_the_lifetime",
 			fails:    []string{"increment_keeps_the_lifetime"},
 			mentions: "read missing",
+		},
+		{
+			name:     "open returning no store",
+			kind:     "nilstore",
+			only:     "a_missing_key_reads_as_missing",
+			fails:    []string{"a_missing_key_reads_as_missing"},
+			mentions: "cachetest: open returned no store",
+			absent:   "nil pointer dereference",
+		},
+		{
+			name:     "open returning the same store twice",
+			kind:     "same",
+			only:     "flush_removes_the_store's_keys_and_no_one_else's",
+			fails:    []string{"flush_removes_the_store's_keys_and_no_one_else's"},
+			mentions: "cachetest: open returned the same store twice",
+		},
+		{
+			name:     "a closed store failing once opened again",
+			kind:     "noreopen",
+			only:     "a_closed_store_opens_again_and_works",
+			fails:    []string{"a_closed_store_opens_again_and_works"},
+			mentions: "store closed for good",
 		},
 		{
 			// Under -race, as make test runs, a result the suite read before abandoning a late call and the late call's
@@ -185,9 +207,9 @@ func rerunBroken(t *testing.T, kind, only string) string {
 	return string(out)
 }
 
-// brokenStore returns the broken store kind names, over shared when it shares a store across calls, failing t for an
-// unknown kind.
-func brokenStore(t *testing.T, kind string, shared *cache.Memory) cache.Connector {
+// brokenStore returns the broken store kind names, over shared when it shares a store across calls, or same itself
+// when it returns one store from every call, failing t for an unknown kind.
+func brokenStore(t *testing.T, kind string, shared, same *cache.Memory) cache.Store {
 	t.Helper()
 
 	switch kind {
@@ -199,6 +221,12 @@ func brokenStore(t *testing.T, kind string, shared *cache.Memory) cache.Connecto
 		return &putDeletingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "incrmissing":
 		return &incrementMissingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
+	case "nilstore":
+		return nil
+	case "same":
+		return same
+	case "noreopen":
+		return &closedForGoodStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "late":
 		return &lateStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	default:
@@ -208,16 +236,12 @@ func brokenStore(t *testing.T, kind string, shared *cache.Memory) cache.Connecto
 	}
 }
 
-// slowStore is its own connector: Store, whose calls wait delay before reaching it, returning early with the
+// slowStore is a store over Store, whose calls wait delay before reaching it, returning early with the
 // context's error once it ends.
 type slowStore struct {
 	cache.Store
 
 	delay time.Duration
-}
-
-func (s *slowStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (s *slowStore) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
@@ -286,13 +310,9 @@ func (s *slowStore) pause(ctx context.Context) error {
 	}
 }
 
-// manyStore is its own connector: a [cache.Memory] that batches by making one call per key.
+// manyStore is a store: a [cache.Memory] that batches by making one call per key.
 type manyStore struct {
 	*cache.Memory
-}
-
-func (s *manyStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (s *manyStore) GetMany(ctx context.Context, keys []string) ([]cache.Entry, error) {
@@ -320,44 +340,40 @@ func (s *manyStore) PutMany(ctx context.Context, values map[string][]byte, ttl t
 	return nil
 }
 
-// errOpenedLayered is what layeredConnector's Open fails with: cache never opens a layered connector that way.
-var errOpenedLayered = errors.New("a layered connector opened with Open")
+// errOpenedLayered is what layeredStore's Open fails with: cache never opens a layered store that way.
+var errOpenedLayered = errors.New("a layered store opened with Open")
 
-// layeredConnector is a [cache.Layered] connector whose store passes every call to the store beneath, except Close.
-type layeredConnector struct{}
-
-func (layeredConnector) Open(context.Context) (cache.Store, error) {
-	return nil, errOpenedLayered
-}
-
-func (layeredConnector) Under() string {
-	return "memory"
-}
-
-func (layeredConnector) OpenOver(_ context.Context, under cache.Store) (cache.Store, error) {
-	if under == nil {
-		return nil, errors.New("no store beneath")
-	}
-
-	return layerStore{Store: under}, nil
-}
-
-// layerStore passes every call to the store beneath, which it doesn't own, so its Close leaves that store open.
-type layerStore struct {
+// layeredStore is a [cache.Layered] store that passes every call to the store beneath, which it doesn't own, so its
+// Close leaves that store open.
+type layeredStore struct {
 	cache.Store
 }
 
-func (layerStore) Close(context.Context) error {
+func (*layeredStore) Open(context.Context) error {
+	return errOpenedLayered
+}
+
+func (*layeredStore) Under() string {
+	return "memory"
+}
+
+func (s *layeredStore) OpenOver(_ context.Context, under cache.Store) error {
+	if under == nil {
+		return errors.New("no store beneath")
+	}
+
+	s.Store = under
+
 	return nil
 }
 
-// casIgnoringOld is its own connector: a [cache.Memory] whose compare-and-swap writes whatever the key holds.
-type casIgnoringOld struct {
-	*cache.Memory
+func (*layeredStore) Close(context.Context) error {
+	return nil
 }
 
-func (s *casIgnoringOld) Open(context.Context) (cache.Store, error) {
-	return s, nil
+// casIgnoringOld is a store: a [cache.Memory] whose compare-and-swap writes whatever the key holds.
+type casIgnoringOld struct {
+	*cache.Memory
 }
 
 // CompareAndSwap writes value, or deletes the key for a nil value, ignoring old.
@@ -374,7 +390,7 @@ func (s *casIgnoringOld) CompareAndSwap(
 	return true, s.Put(ctx, key, value, ttl)
 }
 
-// prefixStore is its own connector: a namespace of its own over a store it shares, keeping its keys under a random
+// prefixStore is a store: a namespace of its own over a store it shares, keeping its keys under a random
 // prefix and tracking the keys it wrote, so its Flush removes only those.
 type prefixStore struct {
 	shared *cache.Memory
@@ -389,8 +405,9 @@ func newPrefixStore(shared *cache.Memory) *prefixStore {
 	return &prefixStore{shared: shared, prefix: rand.Text() + ":", keys: map[string]struct{}{}}
 }
 
-func (s *prefixStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
+// Open does nothing: the shared store is open already.
+func (*prefixStore) Open(context.Context) error {
+	return nil
 }
 
 func (s *prefixStore) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
@@ -454,28 +471,20 @@ func (s *prefixStore) track(key string) {
 	s.mu.Unlock()
 }
 
-// flushAllStore is its own connector: a [prefixStore] whose Flush removes every key in the shared store, as FLUSHDB
+// flushAllStore is a store: a [prefixStore] whose Flush removes every key in the shared store, as FLUSHDB
 // would.
 type flushAllStore struct {
 	*prefixStore
-}
-
-func (s *flushAllStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (s *flushAllStore) Flush(ctx context.Context) error {
 	return s.shared.Flush(ctx)
 }
 
-// putDeletingStore is its own connector: a [cache.Memory] whose Put of a key holding a value deletes it rather than
+// putDeletingStore is a store: a [cache.Memory] whose Put of a key holding a value deletes it rather than
 // replacing it.
 type putDeletingStore struct {
 	*cache.Memory
-}
-
-func (s *putDeletingStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (s *putDeletingStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
@@ -486,20 +495,40 @@ func (s *putDeletingStore) Put(ctx context.Context, key string, value []byte, tt
 	return s.Memory.Put(ctx, key, value, ttl)
 }
 
-// incrementMissingStore is its own connector: a [cache.Memory] whose Increment reports every key missing.
+// incrementMissingStore is a store: a [cache.Memory] whose Increment reports every key missing.
 type incrementMissingStore struct {
 	*cache.Memory
-}
-
-func (s *incrementMissingStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (*incrementMissingStore) Increment(context.Context, string, int64) (int64, bool, error) {
 	return 0, false, nil
 }
 
-// lateStore is its own connector: a [cache.Memory] whose first compare-and-swap and first increment take lateBy before
+// errClosedForGood is what closedForGoodStore's Put fails with once it has been closed.
+var errClosedForGood = errors.New("store closed for good")
+
+// closedForGoodStore is a store: a [cache.Memory] whose Put fails once it has been closed, opened again or not.
+type closedForGoodStore struct {
+	*cache.Memory
+
+	closed atomic.Bool
+}
+
+func (s *closedForGoodStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if s.closed.Load() {
+		return errClosedForGood
+	}
+
+	return s.Memory.Put(ctx, key, value, ttl)
+}
+
+func (s *closedForGoodStore) Close(ctx context.Context) error {
+	s.closed.Store(true)
+
+	return s.Memory.Close(ctx)
+}
+
+// lateStore is a store: a [cache.Memory] whose first compare-and-swap and first increment take lateBy before
 // they act and return, and whose Close waits for calls in flight, so the late ones return before the test binary
 // exits.
 type lateStore struct {
@@ -508,10 +537,6 @@ type lateStore struct {
 	swapped     atomic.Bool
 	incremented atomic.Bool
 	calls       sync.WaitGroup
-}
-
-func (s *lateStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
 }
 
 func (s *lateStore) CompareAndSwap(

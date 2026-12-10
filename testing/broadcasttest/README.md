@@ -4,7 +4,7 @@ Test doubles for code that uses [broadcast](../../broadcast/README.md): a spy th
 
 ## Configuration
 
-None. The doubles take no settings: an app on a hub selects its connector with broadcast's own mode, as production does.
+None. The doubles take no settings: an app on a hub selects its backend with broadcast's own mode, as production does.
 
 ## Exported Members
 
@@ -15,9 +15,9 @@ None. The doubles take no settings: an app on a hub selects its connector with b
 | Spy.Calls | Every broadcast recorded so far, in order. |
 | Spy.SetError | Makes every later broadcast fail with an error; nil clears it. |
 | Call | One recorded broadcast: Topic and Value. |
-| Hub | An in-memory transport whose connectors all reach each other, so apps that register one act as replicas. Delivers each frame, before Publish returns, to every subscription on its topic, the sender's own included, so the core's echo drop runs. Safe for concurrent use. |
+| Hub | An in-memory transport whose backends all reach each other, so apps that register one act as replicas. Delivers each frame, before Publish returns, to every subscription on its topic, the sender's own included, so the core's echo drop runs. Safe for concurrent use. |
 | NewHub | Returns an empty Hub. |
-| Hub.Connector | Returns a connector on the Hub, for broadcast.ProvideConnector. |
+| Hub.Backend | Returns a backend on the Hub, for broadcast.ProvideBackend. |
 
 ## Usage
 
@@ -54,7 +54,7 @@ app := fxtest.New(t,
 )
 ```
 
-To run several apps as replicas, give each the same Hub's connector under a name and select it with mode. Each app runs broadcast's runner, so the apps exchange broadcasts through the real core: framing, origins, per-topic ordering, queues, codecs, and the drop of a sender's own echo, which the Hub always delivers.
+To run several apps as replicas, give each the same Hub's backend under a name and select it with mode. Each app runs broadcast's runner, so the apps exchange broadcasts through the real core: framing, origins, per-topic ordering, queues, codecs, and the drop of a sender's own echo, which the Hub always delivers.
 
 ```go
 hub := broadcasttest.NewHub()
@@ -64,7 +64,7 @@ replica := func() fx.Option {
 		broadcast.Module,
 		broadcast.ProvideRunner(),
 		fx.Supply(broadcast.Config{Mode: "memory"}),
-		broadcast.ProvideConnector("memory", hub.Connector),
+		broadcast.ProvideBackend("memory", hub.Backend),
 		cacheModule,
 	)
 }

@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/stretchr/testify v1.12.1
-	go.saifmahmud.name/pkg/cache v0.1.0
+	go.saifmahmud.name/pkg/cache v0.2.0
 	go.uber.org/fx v1.24.0
 )
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"runtime/debug"
 	"strconv"
 	"sync"
@@ -29,8 +30,8 @@ const (
 	promptReturn = time.Second
 )
 
-// callWait bounds opening the connector, closing its store and every store call a case makes, so a store that never
-// answers fails the case, naming the step, rather than hanging the test binary.
+// callWait bounds opening and closing the store and every store call a case makes, so a store that never answers
+// fails the case, naming the step, rather than hanging the test binary.
 const callWait = 5 * time.Second
 
 // racers is how many callers race on one key in the racing cases, and increments how many times each adds one in the
@@ -40,38 +41,44 @@ const (
 	increments = 10
 )
 
-// conformanceCase is one case of the contract, run as a subtest under its name.
+// conformanceCase is one case of the contract, run as a subtest under its name on the store the subtest opened.
 type conformanceCase struct {
 	name string
-	run  func(t *testing.T, s cache.Store)
+	run  func(t *testing.T, o *openedStore)
 }
 
-// cases returns the contract [Conformance] checks, in the order it runs it. openAnother opens a second store for the
-// flush case.
-func cases(openAnother func(t *testing.T) cache.Store) []conformanceCase {
+// onStore adapts a case that only uses the opened store.
+func onStore(run func(t *testing.T, s cache.Store)) func(t *testing.T, o *openedStore) {
+	return func(t *testing.T, o *openedStore) { run(t, o.store) }
+}
+
+// cases returns the contract [Conformance] checks, in the order it runs it. openAnother opens a second store, other
+// than first, for the flush case.
+func cases(openAnother func(t *testing.T, first cache.Store) cache.Store) []conformanceCase {
 	return []conformanceCase{
-		{"a stored value reads back with its remaining lifetime", storedValueReadsBack},
-		{"a missing key reads as missing", missingKeyReadsMissing},
-		{"a value expires after its lifetime", valueExpires},
-		{"forget removes one key", forgetRemovesOneKey},
-		{"batched reads and writes match single ones", batchedMatchSingle},
-		{"keys are independent", keysAreIndependent},
-		{"compare-and-swap writes only when the value matches", compareAndSwapMatches},
-		{"compare-and-swap to no value deletes", compareAndSwapDeletes},
-		{"racing swaps give one winner", racingSwapsGiveOneWinner},
-		{"increment is atomic", incrementIsAtomic},
-		{"increment takes negative amounts", incrementTakesNegative},
-		{"increment keeps the lifetime", incrementKeepsLifetime},
-		{"increment doesn't create a missing key", incrementDoesNotCreate},
-		{"increment reads integers and refuses a non-integer and an overflow", incrementReadsIntegers},
-		{"a cancelled context returns promptly", cancelledContextReturnsPromptly},
-		{"flush removes the store's keys and no one else's", func(t *testing.T, s cache.Store) {
-			flushRemovesKeys(t, s, openAnother(t))
-		}},
+		{"a stored value reads back with its remaining lifetime", onStore(storedValueReadsBack)},
+		{"a missing key reads as missing", onStore(missingKeyReadsMissing)},
+		{"a value expires after its lifetime", onStore(valueExpires)},
+		{"forget removes one key", onStore(forgetRemovesOneKey)},
+		{"batched reads and writes match single ones", onStore(batchedMatchSingle)},
+		{"keys are independent", onStore(keysAreIndependent)},
+		{"compare-and-swap writes only when the value matches", onStore(compareAndSwapMatches)},
+		{"compare-and-swap to no value deletes", onStore(compareAndSwapDeletes)},
+		{"racing swaps give one winner", onStore(racingSwapsGiveOneWinner)},
+		{"increment is atomic", onStore(incrementIsAtomic)},
+		{"increment takes negative amounts", onStore(incrementTakesNegative)},
+		{"increment keeps the lifetime", onStore(incrementKeepsLifetime)},
+		{"increment doesn't create a missing key", onStore(incrementDoesNotCreate)},
+		{"increment reads integers and refuses a non-integer and an overflow", onStore(incrementReadsIntegers)},
+		{"a cancelled context returns promptly", onStore(cancelledContextReturnsPromptly)},
+		{"flush removes the store's keys and no one else's", onStore(func(t *testing.T, s cache.Store) {
+			flushRemovesKeys(t, s, openAnother(t, s))
+		})},
+		{"a closed store opens again and works", closedStoreReopens},
 	}
 }
 
-// Conformance runs cache's [cache.Store] contract against the connector open returns, as subtests of t, one per case,
+// Conformance runs cache's [cache.Store] contract against the store open returns, as subtests of t, one per case,
 // so a failure names the case it broke:
 //
 //   - a stored value reads back with the lifetime it has left, and a put replaces the value and its lifetime;
@@ -92,82 +99,134 @@ func cases(openAnother func(t *testing.T) cache.Store) []conformanceCase {
 //     ("abc", "1.5"), and with [cache.ErrOverflow] for a result that wouldn't fit an int64, changing nothing;
 //   - a call with a cancelled context returns within a second;
 //   - flush removes the store's keys and leaves those of a second store opened with open, and a flush with a
-//     cancelled context returns within a second.
+//     cancelled context returns within a second;
+//   - a store opened, closed and opened again reads back a value put after reopening, as when an app starts again.
 //
-// Each subtest calls open with its own [testing.T] and opens the connector, closing its store when the subtest ends.
-// A [cache.Layered] connector is opened with [cache.Layered.OpenOver] over a fresh [cache.Memory], as cache would open
-// it over the store beneath, and that store is closed after the layer's. [cache.Connector.Open] and OpenOver get a
-// context that ends as soon as they return, as an app's start context does, so a store must not keep it for its calls.
-// Opening and [cache.Store.Close] must each return within 5s, without error or panic, and must return a store, or the
-// case fails naming the step; so must every other store call. Close may run while a call the cancelled-context case
-// left behind is still in flight, so a Close that waits for calls in flight must not wait on one blocked by its ended
-// context.
+// Each subtest calls open with its own [testing.T] and opens the store, closing it when the subtest ends; open must
+// return a store, not nil. A [cache.Layered] store is opened with [cache.Layered.OpenOver] over a fresh [cache.Memory],
+// opened first, as cache opens it over the store beneath, and that store is closed after the layer. [cache.Store.Open] and OpenOver get a context that
+// ends as soon as they return, as an app's start context does, so a store must not keep it for its calls. Opening and
+// [cache.Store.Close] must each return within 5s, without error or panic, or the case fails naming the step; so must
+// every other store call. Close may run while a call the cancelled-context case left behind is still in flight, so a
+// Close that waits for calls in flight must not wait on one blocked by its ended context.
 //
-// Each call of open must return a connector whose store's Flush removes only the keys written through it: over a
+// Each call of open must return a store whose Flush removes only the keys written through it: over a
 // backend shared across calls or with other tests, give each call a namespace of its own, such as a fresh key prefix.
 // The flush case opens a second store with open, puts a key in each, flushes the first and checks the second's key
-// survives. Keys are random and fresh in every subtest, so the suite can otherwise run against a backend shared with
+// survives; open returning the same store twice fails the case, saying so. For a layered store it doesn't check what a
+// flush does to the store beneath, since each opened layer sits on a fresh memory store of its own. Keys are random and fresh in every subtest, so the suite can otherwise run against a backend shared with
 // other tests, or in parallel with itself. Cases that wait for a value to expire use lifetimes of 300ms and poll for
 // the expiry for up to 10s, so a store adding latency passes; expiry must follow the store's own clock, and a value
 // must read back until its lifetime, timed from before the write was sent, has passed. Subtests run one after another
 // and finish before Conformance returns.
-func Conformance(t *testing.T, open func(t *testing.T) cache.Connector) {
+func Conformance(t *testing.T, open func(t *testing.T) cache.Store) {
 	t.Helper()
 
-	openAnother := func(t *testing.T) cache.Store {
+	openAnother := func(t *testing.T, first cache.Store) cache.Store {
 		t.Helper()
 
-		return openStore(t, open)
+		s := build(t, open)
+
+		if reflect.TypeOf(s) == reflect.TypeOf(first) && reflect.TypeOf(s).Comparable() && s == first {
+			require.FailNow(t, "cachetest: open returned the same store twice",
+				"each call of open must return a store of its own, for the flush case to open a second one")
+		}
+
+		return openStore(t, s).store
 	}
 
 	for _, c := range cases(openAnother) {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(t, openStore(t, open))
+			c.run(t, openStore(t, build(t, open)))
 		})
 	}
 }
 
-// openStore opens the connector open returns, over a fresh [cache.Memory] when it's [cache.Layered], on a context that
-// ends when opening returns, and closes its store, then the one beneath it, when t ends, failing t, naming the step,
-// when either errors, panics, returns no store or doesn't return within callWait.
-func openStore(t *testing.T, open func(t *testing.T) cache.Connector) cache.Store {
+// build returns the store open returns, failing t when it's nil.
+func build(t *testing.T, open func(t *testing.T) cache.Store) cache.Store {
 	t.Helper()
 
-	c := open(t)
+	s := open(t)
+	require.NotNil(t, s, "cachetest: open returned no store")
 
-	var under cache.Store
+	return s
+}
 
-	layered, isLayered := c.(cache.Layered)
+// openedStore is a store a subtest opened, the fresh [cache.Memory] beneath it when it's [cache.Layered], and whether
+// they're open now, so the subtest's cleanup closes them only then.
+type openedStore struct {
+	store  cache.Store
+	under  cache.Store
+	isOpen bool
+}
 
-	if isLayered {
-		under = cache.NewMemory(cache.MemoryConfig{})
+// openStore opens s, over a fresh [cache.Memory] when it's [cache.Layered], and closes it, then the store beneath it,
+// while they're open, when t ends.
+func openStore(t *testing.T, s cache.Store) *openedStore {
+	t.Helper()
+
+	o := &openedStore{store: s}
+
+	if _, isLayered := s.(cache.Layered); isLayered {
+		o.under = cache.NewMemory(cache.MemoryConfig{})
 	}
+
+	o.open(t, "opening")
+
+	t.Cleanup(func() {
+		if o.isOpen {
+			o.close(t)
+		}
+	})
+
+	return o
+}
+
+// open opens the store beneath o's store, if any, then o's store, over it when it's [cache.Layered], each on a context
+// that ends when opening returns, failing t, naming step, when either errors, panics or doesn't return within
+// callWait.
+func (o *openedStore) open(t *testing.T, step string) {
+	t.Helper()
 
 	// The open context ends when opening returns, as fx's start context does once the app has started.
 	openCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
-	s, err := call("opening", func() (cache.Store, error) {
-		if isLayered {
-			return layered.OpenOver(openCtx, under)
+	if o.under != nil {
+		_, err := call(step, func() (struct{}, error) { return struct{}{}, o.under.Open(openCtx) })
+		require.NoError(t, err, "cachetest: %s the store beneath", step)
+	}
+
+	_, err := call(step, func() (struct{}, error) {
+		if layered, isLayered := o.store.(cache.Layered); isLayered {
+			return struct{}{}, layered.OpenOver(openCtx, o.under)
 		}
 
-		return c.Open(openCtx)
+		return struct{}{}, o.store.Open(openCtx)
 	})
 
 	cancel()
 
-	require.NoError(t, err, "cachetest: opening the connector")
-	require.NotNil(t, s, "cachetest: opening the connector returned no store")
+	if err != nil && o.under != nil {
+		closeStore(t, o.under, "the store beneath")
+	}
 
-	t.Cleanup(func() {
-		closeStore(t, s, "the store")
+	require.NoError(t, err, "cachetest: %s the store", step)
 
-		if under != nil {
-			closeStore(t, under, "the store beneath")
-		}
-	})
+	o.isOpen = true
+}
 
-	return s
+// close closes o's store, then the store beneath it, if any.
+func (o *openedStore) close(t *testing.T) {
+	t.Helper()
+
+	o.isOpen = false
+
+	closeStore(t, o.store, "the store")
+
+	if o.under != nil {
+		closeStore(t, o.under, "the store beneath")
+	}
 }
 
 // closeStore closes s, failing t, naming what s is, when Close errors, panics or doesn't return within callWait.
@@ -620,6 +679,25 @@ func cancelledContextReturnsPromptly(t *testing.T, s cache.Store) {
 type operation struct {
 	name string
 	call func()
+}
+
+// closedStoreReopens checks a store closed and opened again, as an app stopped and started again opens it, reads back
+// a value put after reopening.
+func closedStoreReopens(t *testing.T, o *openedStore) {
+	o.close(t)
+
+	if t.Failed() {
+		return
+	}
+
+	o.open(t, "reopening")
+
+	key := newKey()
+
+	put(t, o.store, key, []byte("reopened"), longTTL)
+
+	value, _ := get(t, o.store, key)
+	assert.Equal(t, "reopened", string(value), "reading a value put after reopening")
 }
 
 // flushRemovesKeys checks flush removes every key s holds and none of other's, a second store opened with open, and a

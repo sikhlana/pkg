@@ -17,21 +17,18 @@ import (
 	"go.saifmahmud.name/pkg/testing/locktest"
 )
 
-// var _ checks Fake is a connector and its own store.
-var (
-	_ lock.Connector = (*locktest.Fake)(nil)
-	_ lock.Store     = (*locktest.Fake)(nil)
-)
+// var _ checks Fake is a store.
+var _ lock.Store = (*locktest.Fake)(nil)
 
 func TestFakeConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the suite; TestConformanceLocal runs it under -short")
 	}
 
-	locktest.Conformance(t, func(t *testing.T) lock.Connector { return locktest.New(t) })
+	locktest.Conformance(t, func(t *testing.T) lock.Store { return locktest.New(t) })
 }
 
-func TestFakeReplacesAppConnector(t *testing.T) {
+func TestFakeReplacesAppStore(t *testing.T) {
 	fake := locktest.New(t)
 	locker := startApp(t, fake)
 
@@ -167,7 +164,7 @@ func TestFakeFailChangesNothing(t *testing.T) {
 	assert.False(t, ok, "another handle acquiring a name whose refresh and release failed")
 }
 
-// startApp starts an app on lock's Module with its config selecting the local connector and fake's Option, stops it
+// startApp starts an app on lock's Module with its config selecting the local store and fake's Option, stops it
 // when t ends, and returns its Locker.
 func startApp(t *testing.T, fake *locktest.Fake) *lock.Locker {
 	t.Helper()

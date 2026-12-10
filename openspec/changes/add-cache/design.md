@@ -72,7 +72,8 @@ type Store interface {
 - The core never passes a lifetime of zero or less with a value to store: it turns such a write into `Forget`. A
   `CompareAndSwap` to a nil value deletes, and its lifetime is ignored.
 - `Increment` fails with `ErrNotInteger` when the value isn't a decimal integer and `ErrOverflow` when the result
-  wouldn't fit an `int64`, changing nothing.
+  wouldn't fit an `int64`, changing nothing. A decimal integer is Redis's canonical form: an optional `-`, then `0`
+  alone or digits not starting with `0`, with no `+` and no spaces (defined in cachetest review round 1).
 - An optional `ManyStore` (`GetMany`, `PutMany`) lets a store batch; the core falls back to one call per key.
 - Counters are stored as decimal integers (`strconv.AppendInt`), which is also valid JSON, so `Get[int64]` reads them.
 
@@ -208,8 +209,9 @@ core, since `redisclient` already traces Redis commands.
 ### 12. cachetest: conformance suite and fake
 
 `cachetest.Conformance(t, func(t *testing.T) cache.Connector)` runs the store contract as named subtests, with fresh
-random keys, expiry by polling, each call bounded, and the flush case on a connector opened for it alone, as
-locktest's suite does. It covers the cases in its spec, including the remaining lifetime `Get` reports, delete by
+random keys, expiry by polling, each call bounded, and the flush case opening a second store with the caller's `open`
+and checking a flush of the first leaves the second's key (replaced in cachetest review round 1), as locktest's suite
+does. It covers the cases in its spec, including the remaining lifetime `Get` reports, delete by
 nil-value swap, negative and failing increments, and `ManyStore` when the store has it. Given a `Layered`
 connector, it opens it with `OpenOver` over a fresh `cache.Memory` per case, as the core would over a real store.
 `cachetest.Fake` is a `cache.Memory` with `Fail(err)`; `Fake.Option()` registers it as `cachetest` and decorates
@@ -317,6 +319,32 @@ connector, it opens it with `OpenOver` over a fresh `cache.Memory` per case, as 
 5. A panicking loader's `cache.load` span ended without an error, since the panic was recovered outside it. The loader
    now runs through the recovery inside the span, which records `ErrLoaderPanic` with an error status; the flight
    still recovers its whole call, so a panicking store write fails the load too.
+
+### Review fixes, cachetest round 1
+
+1. Decision 12 amended: the flush case relied on the caller's `open` recognising it by subtest name, and never checked
+   that a flush leaves other stores' keys, so a `FLUSHDB` store passed. Each call of `open` must now return a store
+   whose `Flush` removes only the keys written through it (over a shared backend, a namespace of its own per call,
+   such as a fresh key prefix). The flush case opens a second store with `open`, puts a key in each, flushes the first
+   and checks the second's key survives. The shared-store test gives each call its own namespace over one memory store
+   through a test-only prefixing wrapper. Confirmed first with a store whose `Flush` empties the shared memory store:
+   the suite passed it before the fix and fails it after.
+2. The replaced-value and incremented-counter checks were skipped whenever a read came back empty, so a `Put` that
+   deletes rather than replaces, or an `Increment` reporting a stored counter missing, passed. Each write is now timed
+   from before it was sent, and a missing read fails the case while less than the short lifetime has passed. Confirmed
+   first with both broken stores, which passed before the fix.
+3. The racing-swap and atomic-increment cases wrote a call's results into variables the case had already read when
+   the call outlived its 5s bound, a data race under `-race`. Every store call now hands its result back through a
+   buffered channel (`call[T]`), so a call left behind writes nothing the suite reads. Confirmed first with a store
+   whose first swap and first increment return after the bound: `-race` reported the race before the fix.
+4. Decision 3 amended: "decimal integer" was undefined, and `cache.Memory`'s `strconv.ParseInt` accepted `+5`, `007` and
+   `-0`, which Redis's `INCRBY` rejects. `cache.Memory` now refuses anything but the canonical form with
+   `ErrNotInteger`, the `Store` and `ErrNotInteger` godoc and the README say so, and cache's own memory tests check the
+   refusals. It rides on `cache`'s 0.1.1 patch in this tier's pull request. Coordinator's decision, to avoid an interim
+   `cache` release: the suite keeps only the integer rows every published store already meets (it reads `0` and `-5`
+   and refuses `abc` and `1.5`), so `testing/cachetest` requires the published `cache` v0.1.0 and passes with `GOWORK`
+   off. rediscache's own tests check the canonical refusals (`+5`, `007`, ` 5`) directly (task 5.3).
+5. The batched case didn't check that a missing key's `Entry.TTL` is zero; it does, matching `Get`'s `(nil, 0)`.
 
 ## Migration Plan
 

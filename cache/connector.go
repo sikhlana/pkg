@@ -56,7 +56,9 @@ type Layered interface {
 // Store keeps bytes by key, each with a lifetime that runs on the store's own clock. The [Cache] checks keys, encodes
 // values and never passes a lifetime of zero or less with a value to store, so a [Store] only sees valid input. Its
 // methods are called concurrently. A value a [Store] returns must not be changed by the caller; a value passed to it
-// may be kept, and isn't changed by the caller afterwards.
+// may be kept, and isn't changed by the caller afterwards. Lifetimes have millisecond precision: a store keeps a value
+// for its lifetime to the millisecond and reports what remains to the millisecond, so a store with whole-second expiry
+// doesn't meet the contract.
 type Store interface {
 	// Get returns key's value and the lifetime it has left, or nil, 0 and a nil error when key holds none.
 	Get(ctx context.Context, key string) (value []byte, ttl time.Duration, err error)
@@ -71,8 +73,9 @@ type Store interface {
 
 	// Increment adds by, which may be negative, to the decimal integer key holds, in one atomic step, keeping its
 	// lifetime, and returns the result. It reports false, creating nothing, when key holds no value. It fails with
-	// [ErrNotInteger] for a value that isn't a decimal integer and [ErrOverflow] for a result that wouldn't fit an
-	// int64, changing nothing.
+	// [ErrNotInteger] for a value that isn't a decimal integer in canonical form (an optional "-", then "0" alone or
+	// digits not starting with "0", with no "+" and no spaces, as Redis's INCRBY reads them) and [ErrOverflow] for a
+	// result that wouldn't fit an int64, changing nothing.
 	Increment(ctx context.Context, key string, by int64) (int64, bool, error)
 
 	// Forget removes key. Removing a missing key succeeds.

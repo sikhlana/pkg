@@ -89,22 +89,30 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
 
 ## 4. cachetest (after cache is published)
 
-- [ ] 4.1 Waits for `cache/v0.1.0` to be published. Create `testing/cachetest/` with a `go.mod` requiring the
+- [x] 4.1 Waits for `cache/v0.1.0` to be published. Create `testing/cachetest/` with a `go.mod` requiring the
   published `cache`, fx and testify, a `VERSION` containing `0.1.0`, a `Makefile` including `make/module.mk`, and
   `make gowork`. Done when `go build ./...` passes and `go.work` lists the module.
-- [ ] 4.2 `conformance.go`: `Conformance(t, func(t *testing.T) cache.Connector)` with the cases of "The conformance
+- [x] 4.2 `conformance.go`: `Conformance(t, func(t *testing.T) cache.Connector)` with the cases of "The conformance
   suite proves a store's contract" and "The conformance suite proves a store's atomic operations" (Decision 12), fresh
   random keys, polling expiry, bounded calls, the flush case on its own connector, and a `Layered` connector opened
   over a fresh `cache.Memory`. Test it passing against `cache.Memory`, two parallel runs over one memory store, a
   20ms-latency wrapper, and a store whose compare-and-swap ignores the old value failing that case, observed by
   re-running the test binary in a subprocess. Done when they run and pass.
-- [ ] 4.3 `fake.go`: `Fake`, `New(t)`, `Fail`, and `Fake.Option()` registering it as `cachetest` and decorating
+- [x] 4.3 `fake.go`: `Fake`, `New(t)`, `Fail`, and `Fake.Option()` registering it as `cachetest` and decorating
   `cache.Config` to select it, with the one-decoration-per-scope caveat in its godoc. Test "The fake replaces the
   app's store" under `fxtest.New`, and run `Conformance` against the fake. Done when they run and pass.
-- [ ] 4.4 `testing/cachetest/README.md` and its root README row; add a Test Helpers section to `cache/README.md`
+- [x] 4.4 `testing/cachetest/README.md` and its root README row; add a Test Helpers section to `cache/README.md`
   pointing at both helpers, and bump `cache`'s VERSION as a patch for it. Done when the README lists every export.
-- [ ] 4.5 Verification on `testing/cachetest` and `cache` (fix, lint, test, vulncheck), then `make sweep`, repeating
+- [x] 4.5 Verification on `testing/cachetest` and `cache` (fix, lint, test, vulncheck), then `make sweep`, repeating
   until all pass.
+- [x] 4.6 Review round 1 fixes, recorded in design.md: the flush case opens a second store and checks a flush leaves
+  its key, with each call of `open` owing a store whose flush removes only its own keys; replaced and incremented
+  values must read back while their lifetime runs; store calls hand results back through a channel, so a call left
+  behind races nothing; `cache.Memory` reads only canonical decimal integers (`cache` 0.1.1), while the suite keeps the
+  integer rows every published store meets, so `cachetest` stays on `cache` v0.1.0; a missing
+  key's batched lifetime is zero. Broken stores for each (a flush emptying the shared store, a put deleting, an
+  increment reporting missing, calls returning past the bound under `-race`) fail through the subprocess re-run, the
+  shared-store test runs over a prefixing wrapper, and the 4.5 gates re-run. Done when they run and pass.
 
 ## 5. rediscache (after cachetest is published)
 
@@ -120,7 +128,9 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
   against a testcontainers Redis, standalone and Cluster, skipped under `-short`, and test "The redis store is
   registered for cache's mode", "A key prefix keeps services apart" (including a redislock lease under the same prefix
   and name surviving a put and a flush), "Flush deletes only the prefix's keys", "The store meets the cache contract
-  on every topology" and "Lifetimes follow Redis's own clock". Done when they run and pass.
+  on every topology" and "Lifetimes follow Redis's own clock", and that an increment refuses the values outside the
+  canonical form ("+5", "007", " 5") with `cache.ErrNotInteger`, which `cachetest.Conformance` leaves to the store's
+  own tests. Done when they run and pass.
 - [ ] 5.4 `redis/rediscache/README.md`, including the flush cost and a Redis of the cache's own with
   `maxmemory-policy volatile-lru`, never the Redis holding redislock's leases, and its root README row. Done when the
   README lists every export and the tables carry no backticks.

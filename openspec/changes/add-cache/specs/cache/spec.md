@@ -145,6 +145,17 @@ changing nothing.
 - **WHEN** a missing key is incremented
 - **THEN** it's reported missing and the key stays missing
 
+### Requirement: A counter is a decimal integer in canonical form
+
+An integer, for incrementing, SHALL be a decimal in canonical form: an optional `-`, then `0` alone or digits not
+starting with `0`, with no `+` and no spaces. Incrementing any other value SHALL fail with `ErrNotInteger`, changing
+nothing.
+
+#### Scenario: Incrementing a non-canonical integer fails
+
+- **WHEN** the store holds "+5" under a key and the key is incremented
+- **THEN** the call fails with `ErrNotInteger` and the value is unchanged
+
 ### Requirement: Touch renews a lifetime without rewriting the value
 
 Touching SHALL give a key that holds a value a new lifetime, keep its value, and report whether there was a value to

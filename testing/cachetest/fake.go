@@ -1,0 +1,131 @@
+package cachetest
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/cache"
+)
+
+// mode is the name [Fake.Option] registers the fake under, and selects.
+const mode = "cachetest"
+
+// Fake is a cache connector for app tests, and its own [cache.Store]. It keeps values within the process, as
+// [cache.Memory] does, until a test makes every store call fail with [Fake.Fail]. Under fx, [Fake.Option] puts it in
+// place of whichever store the app's mode selects. It's safe for concurrent use.
+type Fake struct {
+	memory *cache.Memory
+
+	mu  sync.Mutex
+	err error
+}
+
+// New returns a [Fake] for t, holding no values and failing nothing.
+func New(t testing.TB) *Fake {
+	t.Helper()
+
+	return &Fake{memory: cache.NewMemory(cache.MemoryConfig{})}
+}
+
+// Option returns an fx option that registers the fake with [cache.ProvideConnector] and decorates [cache.Config] to
+// select it, so it replaces whichever store the app's mode selects without the app's config changing.
+//
+// fx allows one decoration of a type per scope: an app decorating [cache.Config] itself puts either decoration in an
+// [fx.Module]. A decoration applies to its scope and beneath, so list Option at or above the scope listing
+// [cache.Module].
+func (f *Fake) Option() fx.Option {
+	return fx.Options(
+		cache.ProvideConnector(mode, func() cache.Connector { return f }),
+		fx.Decorate(func(c cache.Config) cache.Config {
+			c.Mode = mode
+
+			return c
+		}),
+	)
+}
+
+// Fail makes every [Fake.Get], [Fake.Put], [Fake.CompareAndSwap], [Fake.Increment], [Fake.Forget] and [Fake.Flush]
+// fail with err, changing nothing, until it's called again; Fail(nil) makes them work again. [Fake.Open] and
+// [Fake.Close] never fail, so the app still starts and stops.
+func (f *Fake) Fail(err error) {
+	f.mu.Lock()
+	f.err = err
+	f.mu.Unlock()
+}
+
+// Open returns f.
+func (f *Fake) Open(context.Context) (cache.Store, error) {
+	return f, nil
+}
+
+// Get returns key's value and the lifetime it has left, as [cache.Memory.Get] does, unless [Fake.Fail] set an error.
+func (f *Fake) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
+	if err := f.failure(); err != nil {
+		return nil, 0, err
+	}
+
+	return f.memory.Get(ctx, key)
+}
+
+// Put stores value under key for ttl, as [cache.Memory.Put] does, unless [Fake.Fail] set an error.
+func (f *Fake) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if err := f.failure(); err != nil {
+		return err
+	}
+
+	return f.memory.Put(ctx, key, value, ttl)
+}
+
+// CompareAndSwap replaces key's value when it holds old, as [cache.Memory.CompareAndSwap] does, unless [Fake.Fail] set
+// an error.
+func (f *Fake) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+	if err := f.failure(); err != nil {
+		return false, err
+	}
+
+	return f.memory.CompareAndSwap(ctx, key, old, value, ttl)
+}
+
+// Increment adds by to the counter key holds, as [cache.Memory.Increment] does, unless [Fake.Fail] set an error.
+func (f *Fake) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	if err := f.failure(); err != nil {
+		return 0, false, err
+	}
+
+	return f.memory.Increment(ctx, key, by)
+}
+
+// Forget removes key, unless [Fake.Fail] set an error.
+func (f *Fake) Forget(ctx context.Context, key string) error {
+	if err := f.failure(); err != nil {
+		return err
+	}
+
+	return f.memory.Forget(ctx, key)
+}
+
+// Flush removes every key, unless [Fake.Fail] set an error.
+func (f *Fake) Flush(ctx context.Context) error {
+	if err := f.failure(); err != nil {
+		return err
+	}
+
+	return f.memory.Flush(ctx)
+}
+
+// Close does nothing: the values stay.
+func (*Fake) Close(context.Context) error {
+	return nil
+}
+
+// failure returns the error [Fake.Fail] set.
+func (f *Fake) failure() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.err
+}

@@ -96,7 +96,7 @@ cache:
 | ErrLayeredUnder | A Layered connector beneath another Layered connector. Carries both names. |
 | ErrInvalidKey | A key that is empty, longer than 1024 bytes, or holds the hash sign. The store isn't called. Carries the key. |
 | ErrInvalidLifetime | A Flexible fresh window that isn't above zero and below the lifetime. The store isn't called. |
-| ErrNotInteger | An increment of a value that isn't a decimal integer. The value is unchanged. |
+| ErrNotInteger | An increment of a value that isn't a decimal integer in canonical form: an optional minus sign, then 0 alone or digits not starting with 0, with no plus sign and no spaces, as Redis reads them. The value is unchanged. |
 | ErrOverflow | An increment whose result wouldn't fit an int64. The value is unchanged. |
 | ErrContended | A Touch, Pull or IncrementOrAdd that kept losing to concurrent writes. |
 | ErrLoaderPanic | A Remember or Flexible loader that panicked, returned to every caller waiting on it, with nothing stored. Carries the panic's value and stack. |
@@ -183,6 +183,8 @@ A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through a
 
 A connector that sits in front of another store implements Layered. Under names the connector beneath; the core opens that one first, from the same registrations, and passes its store to OpenOver, never calling the layered connector's Open. The core owns the store beneath and closes it after the layer's store, so the layer's Close never closes it. An unknown connector beneath fails startup with ErrUnknownMode, and a layered one with ErrLayeredUnder.
 
+Prove the store honours this contract with [testing/cachetest](../testing/cachetest/README.md)'s Conformance, run from the store's own tests: it opens the connector for each case, over a fresh memory store when it's layered, and fails the test naming any case it breaks.
+
 #### Differences from Laravel Go
 
 The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted to this repo's rules:
@@ -195,3 +197,17 @@ The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted
 | a debug log line per key read or written | a counter per operation and outcome, and no per-key logs |
 | an unbounded memory store | a memory store bounded by bytes |
 | RememberForever, tags, Memo, a failover store | left out: every value has a lifetime |
+
+## Test Helpers
+
+[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a connector, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option registers it with ProvideConnector and decorates Config to select it, so it replaces whichever store the app's mode selects:
+
+```go
+fake := cachetest.New(t)
+
+app := fxtest.New(t, appModules, fake.Option(), fx.Populate(&reports))
+app.RequireStart()
+t.Cleanup(app.RequireStop)
+
+fake.Fail(errors.New("down")) // every store call fails until fake.Fail(nil)
+```

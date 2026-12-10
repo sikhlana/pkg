@@ -11,7 +11,7 @@ store that can fail on demand.
 
 The suite SHALL fail the test, naming the case, unless: a stored value reads back with its remaining lifetime; a
 missing key reads as missing; a value expires after its lifetime; forget removes one key; flush removes the store's
-keys; batched reads and writes match single ones when the store offers them; keys are independent; a cancelled
+keys and no one else's; batched reads and writes match single ones when the store offers them; keys are independent; a cancelled
 context returns promptly.
 
 #### Scenario: The memory store passes
@@ -34,13 +34,22 @@ negative amounts, keeps the lifetime, doesn't create a missing key and refuses a
 
 The suite SHALL open the connector it's given, over a fresh memory store when it layers over another, close the
 store when the test ends, use fresh random keys in every case, and wait for expiry by polling rather than fixed
-sleeps, so it can share a store with other tests and pass against a store that adds latency. Its flush case SHALL run
-against a store of its own.
+sleeps, so it can share a store with other tests and pass against a store that adds latency.
 
 #### Scenario: A store adding latency passes
 
 - **WHEN** the suite runs against a store that adds 20 milliseconds to every call and otherwise meets the contract
 - **THEN** every case passes
+
+### Requirement: Each opened store flushes only its own keys
+
+Each call of the caller's open SHALL return a store whose flush removes only its own keys, and the flush case SHALL
+check that a key in another store opened that way survives the flush.
+
+#### Scenario: A store whose flush empties the whole backend fails
+
+- **WHEN** the suite runs against stores over one backend whose flush removes every key in it
+- **THEN** the flush case fails, naming the case
 
 ### Requirement: The fake replaces the app's store
 

@@ -23,7 +23,7 @@ import (
 func TestWorkerTimeout(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	causes := make(chan error, 1)
 
 	start(t, receiving(f, queue.Config{}, handle("orders", func(ctx context.Context, _ order) error {
@@ -41,13 +41,13 @@ func TestWorkerTimeout(t *testing.T) {
 	assert.Equal(t, settled{kind: "retry", after: queue.DefaultRetryDelay}, d.wait(t))
 	require.ErrorIs(t, <-causes, queue.ErrHandlerTimeout)
 	assert.Equal(t, 50*time.Millisecond+queue.SettleTimeout, f.options("orders").HandlerTimeout,
-		"the connector is told the longest the worker holds a message")
+		"the backend is told the longest the worker holds a message")
 }
 
 func TestWorkerTimeoutResolution(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	noop := func(context.Context, order) error { return nil }
 
 	start(t, receiving(f, queue.Config{
@@ -69,7 +69,7 @@ func TestWorkerTimeoutResolution(t *testing.T) {
 func TestWorkerLeaseRenewedThroughALongHandler(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	release := make(chan struct{})
 	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error {
@@ -103,7 +103,7 @@ func TestWorkerLeaseRenewedThroughALongHandler(t *testing.T) {
 func TestWorkerLeaseLost(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	logs := &recorder{}
@@ -137,7 +137,7 @@ func TestWorkerLeaseLost(t *testing.T) {
 func TestWorkerLeaseLapsesWithoutARenewal(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	causes := make(chan error, 1)
 	a := build(t, receiving(f, queue.Config{}, handle("orders", func(ctx context.Context, _ order) error {
@@ -169,7 +169,7 @@ func TestWorkerLeaseLapsesWithoutARenewal(t *testing.T) {
 func TestWorkerSettlementLosingTheLeaseIsCounted(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	m := newMeter(t)
 
 	start(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(context.Context, order) error {
@@ -188,7 +188,7 @@ func TestWorkerSettlementLosingTheLeaseIsCounted(t *testing.T) {
 func TestWorkerConcurrency(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	release := make(chan struct{})
 
 	var running, peak atomic.Int32
@@ -233,7 +233,7 @@ func TestWorkerConcurrency(t *testing.T) {
 func TestWorkerPerQueueOverride(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	failing := func(context.Context, order) error { return errBroken }
 
 	start(t, receiving(f, queue.Config{
@@ -256,7 +256,7 @@ func TestWorkerPerQueueOverride(t *testing.T) {
 func TestWorkerUnknownQueue(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, receiving(newFakeConn(), queue.Config{Queues: map[string]queue.Policy{"oders": {}}},
+	err := buildErr(t, receiving(newFakeBackend(), queue.Config{Queues: map[string]queue.Policy{"oders": {}}},
 		handle("orders", func(context.Context, order) error { return nil })))
 
 	require.ErrorIs(t, err, queue.ErrUnknownQueue)
@@ -266,14 +266,14 @@ func TestWorkerUnknownQueue(t *testing.T) {
 func TestWorkerUnknownQueueIgnoredWithoutTheRunner(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, buildErr(t, on(newFakeConn(), queue.Config{Queues: map[string]queue.Policy{"oders": {}}},
+	require.NoError(t, buildErr(t, on(newFakeBackend(), queue.Config{Queues: map[string]queue.Policy{"oders": {}}},
 		handle("orders", func(context.Context, order) error { return nil }))))
 }
 
 func TestWorkerPolicyUnsupported(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	f.openRecvs["renders"] = fmt.Errorf("%w: handler timeout 13h beyond 12h", queue.ErrPolicyUnsupported)
 	err := buildErr(t, receiving(f, queue.Config{},
 		handle("orders", func(context.Context, order) error { return nil }),
@@ -290,7 +290,7 @@ func TestWorkerPolicyUnsupported(t *testing.T) {
 func TestWorkerCheck(t *testing.T) {
 	t.Parallel()
 
-	a := build(t, receiving(newFakeConn(), queue.Config{},
+	a := build(t, receiving(newFakeBackend(), queue.Config{},
 		handle("orders", func(context.Context, order) error { return nil })))
 	check := a.Worker.Check()
 
@@ -308,7 +308,7 @@ func TestWorkerCheck(t *testing.T) {
 func TestWorkerReceiveFailuresAreLoggedOnceAndRetried(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	logs := &recorder{}
 
 	f.receiveFailures.Store(3)
@@ -326,10 +326,10 @@ func TestWorkerReceiveFailuresAreLoggedOnceAndRetried(t *testing.T) {
 
 // stopping builds an app on f with the runner, a stop timeout of SettleTimeout plus margin and a hook that
 // records into stopped when it stops, appended before the runner's hooks so it runs after them.
-func stopping(t *testing.T, connector fx.Option, margin time.Duration, stopped *atomic.Bool, opts ...fx.Option) *app {
+func stopping(t *testing.T, backend fx.Option, margin time.Duration, stopped *atomic.Bool, opts ...fx.Option) *app {
 	t.Helper()
 
-	return build(t, fx.StopTimeout(queue.SettleTimeout+margin), connector,
+	return build(t, fx.StopTimeout(queue.SettleTimeout+margin), backend,
 		fx.Invoke(func(lc fx.Lifecycle) {
 			lc.Append(fx.Hook{OnStop: func(context.Context) error {
 				stopped.Store(true)
@@ -343,7 +343,7 @@ func stopping(t *testing.T, connector fx.Option, margin time.Duration, stopped *
 func TestWorkerStopLetsAQuickHandlerFinish(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	started := make(chan struct{}, 2)
 
 	var calls atomic.Int32
@@ -425,7 +425,7 @@ func TestWorkerStopAcksAHandlerReturningNil(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	started := make(chan struct{})
 	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
@@ -452,7 +452,7 @@ func TestWorkerStopReleasesAFailedCutOffAttempt(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	started := make(chan struct{})
 	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
@@ -483,8 +483,8 @@ func TestWorkerByHand(t *testing.T) {
 
 	got := make(chan order, 1)
 	w, err := queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: memMode},
-		Connector: &m,
+		Config:  queue.Config{Mode: memMode},
+		Backend: &m,
 		Handlers: []queue.Handler{queue.NewHandler("orders", func(_ context.Context, o order) error {
 			got <- o
 
@@ -518,8 +518,8 @@ func TestWorkerByHandUnknownQueue(t *testing.T) {
 	t.Parallel()
 
 	w, err := queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: fakeMode, Queues: map[string]queue.Policy{"oders": {}}},
-		Connector: newFakeConn(),
+		Config:  queue.Config{Mode: fakeMode, Queues: map[string]queue.Policy{"oders": {}}},
+		Backend: newFakeBackend(),
 	})
 
 	require.NoError(t, err)
@@ -529,7 +529,7 @@ func TestWorkerByHandUnknownQueue(t *testing.T) {
 func TestWorkerCountsAttempts(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	m := newMeter(t)
 
 	start(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(context.Context, order) error {
@@ -551,7 +551,7 @@ func TestWorkerCountsAttempts(t *testing.T) {
 func TestWorkerLeaseLostAfterTheTimeoutSettlesNothing(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	timedOut, release := make(chan struct{}), make(chan struct{})
@@ -605,7 +605,7 @@ func (d lateLost) Renew(context.Context) (time.Time, error) {
 func TestWorkerLeaseLostAsTheHandlerReturnsSettlesNothing(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	renewing, returned := make(chan struct{}), make(chan struct{})
 	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error {
@@ -649,7 +649,7 @@ func TestWorkerHangingSettlementIsBounded(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	handled := make(chan struct{})
 	a := stopping(t, receiving(f, queue.Config{}), 2*time.Second, &stopped,
 		handle("orders", func(context.Context, order) error {
@@ -673,7 +673,7 @@ func TestWorkerHangingSettlementIsBounded(t *testing.T) {
 func TestWorkerSettlementBoundedOutsideStop(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error { return nil })))
 
 	a.run()
@@ -712,7 +712,7 @@ func TestWorkerRenewsWhileACutOffHandlerWindsDown(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	cut, finish := make(chan struct{}), make(chan struct{})
@@ -763,7 +763,7 @@ func TestWorkerStopLeavesAHandlerIgnoringCancellationBehind(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	logs := &recorder{}
@@ -824,7 +824,7 @@ func (d hangingRenew) Renew(ctx context.Context) (time.Time, error) {
 func TestWorkerHangingRenewalLosesTheLeaseAtExpiry(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	causes := make(chan error, 1)
@@ -858,7 +858,7 @@ func TestWorkerHangingRenewalLosesTheLeaseAtExpiry(t *testing.T) {
 func TestWorkerStopsRenewingAStuckHandlerAfterItsTimeout(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	timedOut, unblock := make(chan struct{}), make(chan struct{})
@@ -915,7 +915,7 @@ func (d stuckRenew) Renew(context.Context) (time.Time, error) {
 func TestWorkerLeaseLapsingAsTheHandlerReturnsSettlesNothing(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	renewing, unblock := make(chan struct{}), make(chan struct{})
@@ -965,11 +965,11 @@ func (d ctxRelease) Release(ctx context.Context) error {
 func TestWorkerStopWithoutADeadlineStillReleases(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	started := make(chan struct{})
 	w, err := queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: fakeMode},
-		Connector: f,
+		Config:  queue.Config{Mode: fakeMode},
+		Backend: f,
 		Handlers: []queue.Handler{queue.NewHandler("orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
@@ -1008,7 +1008,7 @@ func TestWorkerStopDeadLettersARequestedDeadLetterDuringWindDown(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	started := make(chan struct{})
 	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
@@ -1034,7 +1034,7 @@ func TestWorkerLeaseLostDuringStopWindDownSettlesNothing(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	clock := newFakeClock()
 	m := newMeter(t)
 	cut, finish := make(chan struct{}), make(chan struct{})
@@ -1077,12 +1077,12 @@ func TestWorkerLeaseLostDuringStopWindDownSettlesNothing(t *testing.T) {
 func TestWorkerStopWithoutADeadlineClosesOnALiveContext(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	f.closeNeedsLiveContext = true
 	w, err := queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: fakeMode},
-		Connector: f,
-		Handlers:  []queue.Handler{queue.NewHandler("orders", func(context.Context, order) error { return nil })},
+		Config:   queue.Config{Mode: fakeMode},
+		Backend:  f,
+		Handlers: []queue.Handler{queue.NewHandler("orders", func(context.Context, order) error { return nil })},
 	})
 
 	require.NoError(t, err)
@@ -1101,7 +1101,7 @@ func TestWorkerPanicDuringStopIsLoggedWithItsStack(t *testing.T) {
 
 	var stopped atomic.Bool
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	logs := &recorder{}
 	started := make(chan struct{})
 	a := stopping(t, receiving(f, queue.Config{}, logs.option()), 300*time.Millisecond, &stopped,
@@ -1131,7 +1131,7 @@ func TestWorkerPanicDuringStopIsLoggedWithItsStack(t *testing.T) {
 func TestWorkerFailedSettlementIsNotCountedAsDone(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	m := newMeter(t)
 	logs := &recorder{}
 
@@ -1158,7 +1158,7 @@ func TestWorkerFailedSettlementIsNotCountedAsDone(t *testing.T) {
 func TestWorkerReceiveFailuresLogOncePerQueueWhateverTheConcurrency(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	logs := &recorder{}
 
 	f.receiveFailures.Store(8)
@@ -1177,7 +1177,7 @@ func TestWorkerReceiveFailuresLogOncePerQueueWhateverTheConcurrency(t *testing.T
 func TestWorkerFailedSettlementShowsOnTheSpan(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	spans := tracetest.NewSpanRecorder()
 
 	start(
@@ -1210,5 +1210,5 @@ func TestWorkerFailedSettlementShowsOnTheSpan(t *testing.T) {
 
 	assert.Contains(t, span.Attributes(), attribute.String("queue.settlement", "none"))
 	assert.Equal(t, codes.Error, span.Status().Code)
-	assert.Contains(t, span.Status().Description, "settling: broken connector")
+	assert.Contains(t, span.Status().Description, "settling: broken backend")
 }

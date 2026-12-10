@@ -241,16 +241,15 @@ func TestLocalLeasesOutliveClose(t *testing.T) {
 
 	require.NoError(t, l.Close(t.Context()))
 
-	store, err := l.Open(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, l.Open(t.Context()))
 
-	ok, err = store.Acquire(t.Context(), "job", "b", time.Minute)
+	ok, err = l.Acquire(t.Context(), "job", "b", time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "a lease taken before Close still excludes")
 
 	time.Sleep(400 * time.Millisecond) // Past the lease's TTL, with room for a slow runner.
 
-	ok, err = store.Acquire(t.Context(), "job", "b", time.Minute)
+	ok, err = l.Acquire(t.Context(), "job", "b", time.Minute)
 	require.NoError(t, err)
 	assert.True(t, ok, "a lease taken before Close still expires")
 }

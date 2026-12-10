@@ -24,11 +24,11 @@ func startLocker(t *testing.T) *lock.Locker {
 	return startOn(t, &lock.Local{})
 }
 
-// startOn returns a started Locker over conn, stopped when the test ends.
-func startOn(t *testing.T, conn lock.Connector) *lock.Locker {
+// startOn returns a started Locker over store, stopped when the test ends.
+func startOn(t *testing.T, store lock.Store) *lock.Locker {
 	t.Helper()
 
-	return startWith(t, lock.Params{Connector: conn})
+	return startWith(t, lock.Params{Store: store})
 }
 
 // startWith returns a Locker built from p, with a lifecycle of its own, started and stopped when the test ends.
@@ -47,18 +47,16 @@ func startWith(t *testing.T, p lock.Params) *lock.Locker {
 	return l
 }
 
-// mockStore returns a mock store and a connector that opens it, expecting it to be closed.
-func mockStore(t *testing.T) (*MockConnector, *MockStore) {
+// mockStore returns a mock store, expecting it to be opened and closed.
+func mockStore(t *testing.T) *MockStore {
 	t.Helper()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
-	store := NewMockStore(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
-	return conn, store
+	return store
 }
 
 // logs is a logger's output, safe for concurrent use.
@@ -92,7 +90,7 @@ func (l *logs) logger() *slog.Logger {
 func startMock(t *testing.T) (*lock.Locker, *MockStore) {
 	t.Helper()
 
-	conn, store := mockStore(t)
+	store := mockStore(t)
 
-	return startOn(t, conn), store
+	return startOn(t, store), store
 }

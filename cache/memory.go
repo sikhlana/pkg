@@ -5,18 +5,27 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maypok86/otter/v2"
 	"go.uber.org/fx"
 )
 
-// Memory is a store in the process's memory, bounded by a byte budget, the one the memory connector [Module] registers
-// opens. Each entry weighs its key plus its value; the budget excludes otter's own overhead per entry, roughly 100
-// bytes, so many small entries use well over it. When the budget is full, otter's eviction policy decides what goes.
-// It runs nothing in the background: expired entries are cleared by later writes and maintenance on the caller. It's
-// its own [Connector] and [Store], and safe for concurrent use.
+// Memory is a store in the process's memory, bounded by a byte budget, the one [Module] registers as memory. Each entry
+// weighs its key plus its value; the budget excludes otter's own overhead per entry, roughly 100 bytes, so many small
+// entries use well over it. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the
+// background: expired entries are cleared by later writes and maintenance on the caller. It builds its entries on
+// first use, so one built but never used costs nothing, and opening it does nothing; closing it empties it, though a
+// write racing the close may survive into the next start. It's safe for concurrent use.
 type Memory struct {
+	config MemoryConfig
+
+	once sync.Once
+
+	// built is set once the entries exist, so closing a Memory never used doesn't build them.
+	built   atomic.Bool
 	clock   monotonicClock
 	entries *otter.Cache[string, memoryEntry]
 }
@@ -66,52 +75,48 @@ func (deadlineExpiry) ExpireAfterRead(entry otter.Entry[string, memoryEntry]) ti
 	return entry.ExpiresAfter()
 }
 
-// memoryParams is the input of the memory connector [Module] registers.
+// memoryParams is the input of the memory store [Module] registers.
 type memoryParams struct {
 	fx.In
 
 	Config Config
 }
 
-// memoryConnector is the connector [Module] registers as memory. It builds its [Memory] when it opens, so in any
-// other mode it costs nothing.
-type memoryConnector struct {
-	config MemoryConfig
+// newMemoryStore returns the memory store over p's memory section.
+func newMemoryStore(p memoryParams) Store {
+	return NewMemory(p.Config.Memory)
 }
 
-// newMemoryConnector returns the memory connector over p's memory section.
-func newMemoryConnector(p memoryParams) Connector {
-	return memoryConnector{config: p.Config.Memory}
-}
-
-// Open returns a new [Memory] bounded by the section's byte budget.
-func (c memoryConnector) Open(context.Context) (Store, error) {
-	return NewMemory(c.config), nil
-}
-
-// NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxBytes] when it's zero or less.
+// NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxBytes] when it's zero or less. It builds
+// nothing until first used.
 func NewMemory(c MemoryConfig) *Memory {
-	clock := monotonicClock{start: time.Now()}
+	return &Memory{config: c}
+}
 
-	return &Memory{
-		clock: clock,
-		entries: otter.Must(&otter.Options[string, memoryEntry]{
-			MaximumWeight: uint64(c.maxBytes()), //nolint:gosec // maxBytes is always positive.
+// cache returns m's entries, building them on first use. m.clock is set once it has returned.
+func (m *Memory) cache() *otter.Cache[string, memoryEntry] {
+	m.once.Do(func() {
+		m.clock = monotonicClock{start: time.Now()}
+		m.entries = otter.Must(&otter.Options[string, memoryEntry]{
+			MaximumWeight: uint64(m.config.maxBytes()), //nolint:gosec // maxBytes is always positive.
 			Weigher: func(key string, e memoryEntry) uint32 {
 				return uint32(min(uint64(len(key))+uint64(len(e.value)), math.MaxUint32))
 			},
-			ExpiryCalculator: deadlineExpiry{clock: clock},
-			Clock:            clock,
+			ExpiryCalculator: deadlineExpiry{clock: m.clock},
+			Clock:            m.clock,
 			// Maintenance runs on the caller, so nothing runs in the background. Safe, since no Compute function
 			// calls back into the cache and there's no OnDeletion.
 			Executor: func(fn func()) { fn() },
-		}),
-	}
+		})
+		m.built.Store(true)
+	})
+
+	return m.entries
 }
 
-// Open returns m.
-func (m *Memory) Open(context.Context) (Store, error) {
-	return m, nil
+// Open does nothing: m builds its entries on first use.
+func (*Memory) Open(context.Context) error {
+	return nil
 }
 
 // Get returns key's value and the lifetime it has left. It fails with ctx's error once ctx has ended.
@@ -120,7 +125,7 @@ func (m *Memory) Get(ctx context.Context, key string) ([]byte, time.Duration, er
 		return nil, 0, err
 	}
 
-	e, ok := m.entries.GetIfPresent(key)
+	e, ok := m.cache().GetIfPresent(key)
 
 	if !ok {
 		return nil, 0, nil
@@ -141,13 +146,15 @@ func (m *Memory) Put(ctx context.Context, key string, value []byte, ttl time.Dur
 		return err
 	}
 
+	c := m.cache()
+
 	if ttl <= 0 {
-		m.entries.Invalidate(key)
+		c.Invalidate(key)
 
 		return nil
 	}
 
-	m.entries.Set(key, m.entry(value, ttl))
+	c.Set(key, m.entry(value, ttl))
 
 	return nil
 }
@@ -161,7 +168,7 @@ func (m *Memory) CompareAndSwap(ctx context.Context, key string, old, value []by
 
 	var swapped bool
 
-	m.entries.Compute(key, func(cur memoryEntry, found bool) (memoryEntry, otter.ComputeOp) {
+	m.cache().Compute(key, func(cur memoryEntry, found bool) (memoryEntry, otter.ComputeOp) {
 		found = m.live(cur, found)
 
 		if found != (old != nil) || (found && !bytes.Equal(cur.value, old)) {
@@ -193,7 +200,7 @@ func (m *Memory) Increment(ctx context.Context, key string, by int64) (int64, bo
 		err   error
 	)
 
-	m.entries.Compute(key, func(cur memoryEntry, ok bool) (memoryEntry, otter.ComputeOp) {
+	m.cache().Compute(key, func(cur memoryEntry, ok bool) (memoryEntry, otter.ComputeOp) {
 		if !m.live(cur, ok) {
 			return cur, otter.CancelOp
 		}
@@ -217,7 +224,7 @@ func (m *Memory) Forget(ctx context.Context, key string) error {
 		return err
 	}
 
-	m.entries.Invalidate(key)
+	m.cache().Invalidate(key)
 
 	return nil
 }
@@ -228,13 +235,17 @@ func (m *Memory) Flush(ctx context.Context) error {
 		return err
 	}
 
-	m.entries.InvalidateAll()
+	m.cache().InvalidateAll()
 
 	return nil
 }
 
-// Close does nothing: the values stay until m is garbage.
-func (*Memory) Close(context.Context) error {
+// Close empties m. A write in flight as the app stops can land after it and survive into the next start.
+func (m *Memory) Close(context.Context) error {
+	if m.built.Load() {
+		m.cache().InvalidateAll()
+	}
+
 	return nil
 }
 

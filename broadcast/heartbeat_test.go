@@ -167,7 +167,7 @@ func TestHeartbeatAgeComesFromTheMonotonicClock(t *testing.T) {
 	require.ErrorIs(t, check(t.Context()), broadcast.ErrNoHeartbeat)
 }
 
-func TestHeartbeatCheckPassesUnderTheLocalConnector(t *testing.T) {
+func TestHeartbeatCheckPassesUnderTheLocalBackend(t *testing.T) {
 	t.Parallel()
 
 	c := newClock()
@@ -196,7 +196,7 @@ func TestHeartbeatTimeoutNotLongerThanTheInterval(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := broadcast.NewReceiver(broadcast.ReceiverParams{Config: cfg, Connector: (&hub{}).connector()})
+			_, err := broadcast.NewReceiver(broadcast.ReceiverParams{Config: cfg, Backend: (&hub{}).backend()})
 
 			require.ErrorIs(t, err, broadcast.ErrHeartbeatTimeout)
 		})

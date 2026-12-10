@@ -3,17 +3,16 @@ package lock
 import "errors"
 
 var (
-	// ErrUnknownMode fails startup when [Config.Mode] names no registered connector, or is empty. The error carries the
+	// ErrUnknownMode fails startup when [Config.Mode] names no registered store, or is empty. The error carries the
 	// mode and the registered names.
 	ErrUnknownMode = errors.New("unknown lock mode")
 
-	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
-	// name.
-	ErrDuplicateConnector = errors.New("duplicate connector name")
+	// ErrDuplicateStore fails startup when two stores are registered under one name. The error carries the name.
+	ErrDuplicateStore = errors.New("duplicate store name")
 
-	// ErrInvalidName fails startup for a [ProvideConnector] given an empty name, or one with a character other than a
+	// ErrInvalidName fails startup for a [ProvideStore] given an empty name, or one with a character other than a
 	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid connector name")
+	ErrInvalidName = errors.New("invalid store name")
 
 	// ErrInvalidLockName is returned by every operation on a lock whose name is empty, longer than 200 bytes, or holds
 	// a character other than a letter, a digit, "-", "_", "." or ":". The store isn't called. The error carries the
@@ -24,8 +23,8 @@ var (
 	// called. The error carries the TTL.
 	ErrInvalidTTL = errors.New("invalid lock ttl")
 
-	// ErrNotStarted is returned by every lock operation while the selected connector's store isn't open, before the
-	// app has started or once it has stopped. The store isn't called.
+	// ErrNotStarted is returned by every lock operation while the selected store isn't open, before the app has
+	// started or once it has stopped. The store isn't called.
 	ErrNotStarted = errors.New("locker not started")
 
 	// ErrAlreadyHeld is returned by [Lock.TryAcquire], [Lock.Acquire], [Lock.Run] and [Lock.AcquireRun] on a handle that

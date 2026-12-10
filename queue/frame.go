@@ -8,7 +8,7 @@ import (
 	"go.saifmahmud.name/pkg/queue/framepb"
 )
 
-// MarshalFrame encodes m as a framepb.Frame, for a connector whose broker has no properties of its own to carry the
+// MarshalFrame encodes m as a framepb.Frame, for a backend whose broker has no properties of its own to carry the
 // message's ID, content type and metadata, or too few.
 func MarshalFrame(m Message) ([]byte, error) {
 	b, err := proto.Marshal(&framepb.Frame{

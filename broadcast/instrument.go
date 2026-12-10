@@ -50,7 +50,7 @@ type instruments struct {
 	missed     metric.Int64Counter
 }
 
-// newInstruments returns the instruments for the connector mode, each absent provider replaced by a no-op.
+// newInstruments returns the instruments for the backend mode, each absent provider replaced by a no-op.
 func newInstruments(
 	mode string,
 	tp trace.TracerProvider,
@@ -186,7 +186,7 @@ func (i *instruments) drop(ctx context.Context, topic, reason string) {
 }
 
 // errorType returns err's error.type: a short stable name for the broadcast failures a send or a subscriber call can
-// meet, and semconv.ErrorType's reading for anything else, such as a connector's or a handler's own error.
+// meet, and semconv.ErrorType's reading for anything else, such as a backend's or a handler's own error.
 func errorType(err error) attribute.KeyValue {
 	switch {
 	case errors.Is(err, ErrNotStarted):

@@ -14,10 +14,10 @@ const (
 	DefaultHeartbeatTimeoutIntervals = 3
 )
 
-// Config is broadcast's operator config. An app's broadcast section embeds it, squashed, beside each connector's
-// section, which it marks validate:"-" so a connector the mode doesn't select is never checked.
+// Config is broadcast's operator config. An app's broadcast section embeds it, squashed, beside each backend's
+// section, which it marks validate:"-" so a backend the mode doesn't select is never checked.
 type Config struct {
-	// Mode names the connector that carries broadcasts. It has no default, so a config that forgets it fails startup
+	// Mode names the backend that carries broadcasts. It has no default, so a config that forgets it fails startup
 	// rather than broadcasting to nobody.
 	Mode string `mapstructure:"mode" validate:"required"`
 

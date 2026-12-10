@@ -16,7 +16,7 @@ import (
 func TestRunnerName(t *testing.T) {
 	t.Parallel()
 
-	a := build(t, receiving(newFakeConn(), queue.Config{}))
+	a := build(t, receiving(newFakeBackend(), queue.Config{}))
 
 	require.Len(t, a.runners, 1)
 	assert.Equal(t, queue.DefaultRunnerName, a.runners[0].Name)
@@ -25,7 +25,7 @@ func TestRunnerName(t *testing.T) {
 func TestWithoutTheRunnerSendsButReceivesNothing(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	called := false
 	a := start(t, on(f, queue.Config{}, handle("orders", func(context.Context, order) error {
 		called = true
@@ -45,7 +45,7 @@ func TestWithoutTheRunnerSendsButReceivesNothing(t *testing.T) {
 func TestRunnerOpensTheSendHalfFirstAndClosesItLast(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	noop := func(context.Context, order) error { return nil }
 	a := start(t, receiving(f, queue.Config{}, handle("orders", noop), handle("invoices", noop)))
 

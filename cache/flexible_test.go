@@ -154,7 +154,7 @@ func TestFlexibleFailedRefreshKeepsTheStaleValue(t *testing.T) {
 
 	var out logs
 
-	c := startWith(t, cache.Params{Connector: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
 
 	seedStale(t, c)
 
@@ -235,7 +235,7 @@ func TestStoppingTheAppWaitsForARefresh(t *testing.T) {
 	t.Parallel()
 
 	lc := fxtest.NewLifecycle(t)
-	c, err := cache.New(cache.Params{Lifecycle: lc, Connector: cache.NewMemory(cache.MemoryConfig{})})
+	c, err := cache.New(cache.Params{Lifecycle: lc, Store: cache.NewMemory(cache.MemoryConfig{})})
 	require.NoError(t, err)
 
 	lc.RequireStart()
@@ -267,7 +267,7 @@ func TestFlexibleRefreshPanicKeepsTheStaleValue(t *testing.T) {
 
 	var out logs
 
-	c := startWith(t, cache.Params{Connector: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
 
 	seedStale(t, c)
 
@@ -375,7 +375,7 @@ func TestFlexibleFailingRefreshesLogOncePerRun(t *testing.T) {
 
 	var out logs
 
-	c := startWith(t, cache.Params{Connector: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), Logger: out.logger()})
 
 	seedStale(t, c)
 
@@ -438,10 +438,6 @@ type forgets struct {
 	counts map[string]int
 }
 
-func (f *forgets) Open(context.Context) (cache.Store, error) {
-	return f, nil
-}
-
 func (f *forgets) Forget(ctx context.Context, key string) error {
 	f.mu.Lock()
 	f.counts[key]++
@@ -482,10 +478,6 @@ type failingPuts struct {
 
 	key  string
 	fail atomic.Bool
-}
-
-func (f *failingPuts) Open(context.Context) (cache.Store, error) {
-	return f, nil
 }
 
 func (f *failingPuts) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {

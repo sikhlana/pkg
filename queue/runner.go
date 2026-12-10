@@ -18,14 +18,14 @@ type runnerParams struct {
 	Lifecycle fx.Lifecycle
 
 	// Producer is taken so its hooks come before the runner's: the send half opens before any receiving half and
-	// closes after them, since a connector may settle deliveries through it.
+	// closes after them, since a backend may settle deliveries through it.
 	Producer *Producer
 	Worker   *Worker
 }
 
 // ProvideRunner opts the command it's listed in in to receiving, as the kernelrun runner DefaultRunnerName. While the
 // app starts, it fails with ErrUnknownQueue when Config.Queues names a queue with no handler, then opens the selected
-// connector's receiving half for each queue with a handler, so a failure to open, ErrPolicyUnsupported among them,
+// backend's receiving half for each queue with a handler, so a failure to open, ErrPolicyUnsupported among them,
 // fails startup; the runner serves them until its context ends; and when the app stops, the worker drains its
 // attempts in flight, hands back what's unfinished shortly before the stop deadline, and closes the halves. A command
 // without it still sends, but receives nothing.

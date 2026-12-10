@@ -102,7 +102,7 @@ func (tel telemetry) acquires(t *testing.T) map[string]int64 {
 	return out
 }
 
-// startTelemetry returns a started Locker on the local connector, recording into tel, under fx.
+// startTelemetry returns a started Locker on the local store, recording into tel, under fx.
 func startTelemetry(t *testing.T, tel telemetry) *lock.Locker {
 	t.Helper()
 
@@ -179,8 +179,8 @@ func TestTelemetryStoreErrorsRecorded(t *testing.T) {
 	t.Parallel()
 
 	tel := newTelemetry(t)
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, TracerProvider: tel.tracer, MeterProvider: tel.meter})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, TracerProvider: tel.tracer, MeterProvider: tel.meter})
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), time.Minute).Return(false, errStore)
 	store.EXPECT().Release(gomock.Any(), "nightly", gomock.Any()).Return(false, nil)
@@ -205,8 +205,8 @@ func TestTelemetryLostLeaseCounted(t *testing.T) {
 	t.Parallel()
 
 	tel := newTelemetry(t)
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, TracerProvider: tel.tracer, MeterProvider: tel.meter})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, TracerProvider: tel.tracer, MeterProvider: tel.meter})
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(true, nil)
 	store.EXPECT().Refresh(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(false, nil)
@@ -241,8 +241,8 @@ func TestTelemetryEndedContextsCounted(t *testing.T) {
 	t.Parallel()
 
 	tel := newTelemetry(t)
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, TracerProvider: tel.tracer, MeterProvider: tel.meter})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, TracerProvider: tel.tracer, MeterProvider: tel.meter})
 	ctx, cancel := context.WithCancel(t.Context())
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), time.Minute).DoAndReturn(

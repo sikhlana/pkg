@@ -30,10 +30,10 @@ const (
 	onExhaustedDrop       = "drop"
 )
 
-// Config is queue's operator config. An app's queue section embeds it, squashed, beside each connector's section,
-// which it marks validate:"-" so a connector the mode doesn't select is never checked.
+// Config is queue's operator config. An app's queue section embeds it, squashed, beside each backend's section,
+// which it marks validate:"-" so a backend the mode doesn't select is never checked.
 type Config struct {
-	// Mode names the connector that carries messages. It has no default, so a config that forgets it fails startup
+	// Mode names the backend that carries messages. It has no default, so a config that forgets it fails startup
 	// rather than sending into memory.
 	Mode string `mapstructure:"mode" validate:"required"`
 

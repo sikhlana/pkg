@@ -232,7 +232,7 @@ func attemptOne(
 ) (settled, meter, *recorder) {
 	t.Helper()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	m := newMeter(t)
 	logs := &recorder{}
 
@@ -379,7 +379,7 @@ func TestHandlerUndecodableBody(t *testing.T) {
 func TestHandlerPanicIsRetried(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	logs := &recorder{}
 	calls := make(chan int, 2)
 
@@ -422,7 +422,7 @@ func TestHandlerPanicIsRetried(t *testing.T) {
 func TestHandlerBackoff(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	cfg := queue.Config{RetryDelay: time.Second, RetryMaxDelay: 5 * time.Second}
 
 	start(t, receiving(f, cfg, handle("orders", func(context.Context, order) error { return errBroken })))
@@ -511,7 +511,7 @@ func TestHandlerDeliveryFrom(t *testing.T) {
 func TestHandlerProtoMessageFromJSON(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	got := make(chan string, 1)
 
 	start(t, receiving(f, queue.Config{}, handle("types", func(_ context.Context, m *typepb.Type) error {
@@ -532,7 +532,7 @@ func TestHandlerDuplicateQueue(t *testing.T) {
 	t.Parallel()
 
 	noop := func(context.Context, order) error { return nil }
-	err := buildErr(t, on(newFakeConn(), queue.Config{}, handle("orders", noop), handle("orders", noop)))
+	err := buildErr(t, on(newFakeBackend(), queue.Config{}, handle("orders", noop), handle("orders", noop)))
 
 	require.ErrorIs(t, err, queue.ErrDuplicateHandler)
 	assert.Contains(t, err.Error(), `"orders"`)
@@ -547,7 +547,7 @@ func TestHandlerDuplicateQueueFailsWithoutBuildingHandlers(t *testing.T) {
 
 		return func(context.Context, order) error { return nil }
 	}
-	app := fx.New(fx.NopLogger, on(newFakeConn(), queue.Config{},
+	app := fx.New(fx.NopLogger, on(newFakeBackend(), queue.Config{},
 		queue.ProvideHandler[order]("orders", constructor),
 		queue.ProvideHandler[order]("orders", constructor),
 	))
@@ -559,7 +559,7 @@ func TestHandlerDuplicateQueueFailsWithoutBuildingHandlers(t *testing.T) {
 func TestHandlerInvalidQueue(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(newFakeConn(), queue.Config{}, handle("orders/eu", func(context.Context, order) error {
+	err := buildErr(t, on(newFakeBackend(), queue.Config{}, handle("orders/eu", func(context.Context, order) error {
 		return nil
 	})))
 
@@ -572,17 +572,17 @@ func TestNewWorkerChecksHandlers(t *testing.T) {
 	noop := func(context.Context, order) error { return nil }
 
 	_, err := queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: fakeMode},
-		Connector: newFakeConn(),
-		Handlers:  []queue.Handler{queue.NewHandler("orders", noop), queue.NewHandler("orders", noop)},
+		Config:   queue.Config{Mode: fakeMode},
+		Backend:  newFakeBackend(),
+		Handlers: []queue.Handler{queue.NewHandler("orders", noop), queue.NewHandler("orders", noop)},
 	})
 
 	require.ErrorIs(t, err, queue.ErrDuplicateHandler)
 
 	_, err = queue.NewWorker(queue.WorkerParams{
-		Config:    queue.Config{Mode: fakeMode},
-		Connector: newFakeConn(),
-		Handlers:  []queue.Handler{queue.NewHandler("", noop)},
+		Config:   queue.Config{Mode: fakeMode},
+		Backend:  newFakeBackend(),
+		Handlers: []queue.Handler{queue.NewHandler("", noop)},
 	})
 
 	require.ErrorIs(t, err, queue.ErrInvalidQueue)
@@ -599,11 +599,11 @@ func TestQueueNames(t *testing.T) {
 
 			require.ErrorIs(
 				t,
-				buildErr(t, on(newFakeConn(), queue.Config{}, handle(name, noop))),
+				buildErr(t, on(newFakeBackend(), queue.Config{}, handle(name, noop))),
 				queue.ErrInvalidQueue,
 			)
 
-			a := start(t, on(newFakeConn(), queue.Config{}))
+			a := start(t, on(newFakeBackend(), queue.Config{}))
 
 			require.ErrorIs(t, a.Sender.Send(t.Context(), name, order{}), queue.ErrInvalidQueue)
 		})
@@ -613,7 +613,7 @@ func TestQueueNames(t *testing.T) {
 		t.Run("accepted "+name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFakeConn()
+			f := newFakeBackend()
 			a := start(t, receiving(f, queue.Config{}, handle(name, noop)))
 
 			require.NoError(t, a.Sender.Send(t.Context(), name, order{}))

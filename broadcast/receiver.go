@@ -24,12 +24,12 @@ import (
 type ReceiverParams struct {
 	fx.In
 
-	// Config sizes the topic queues, paces the heartbeat and names the connector's mode, which labels the receiver's
+	// Config sizes the topic queues, paces the heartbeat and names the backend's mode, which labels the receiver's
 	// spans and metrics.
 	Config Config
 
-	// Connector is the connector Config.Mode selects. Module selects it from the registered connectors.
-	Connector Connector `name:"broadcast:connector::selected"`
+	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
+	Backend Backend `name:"broadcast:backend::selected"`
 
 	// Subscribers are the handlers messages are handed to, by topic.
 	Subscribers []Subscriber `group:"broadcast:subscriber"`
@@ -49,21 +49,21 @@ type ReceiverParams struct {
 	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// Receiver hands each message the connector delivers to every subscriber of its topic. Building it opens nothing:
-// Start opens the connector's subscribe half, Serve serves it and Stop closes it. ProvideRunner calls them, so a
+// Receiver hands each message the backend delivers to every subscriber of its topic. Building it opens nothing:
+// Start opens the backend's subscribe half, Serve serves it and Stop closes it. ProvideRunner calls them, so a
 // command without the runner subscribes to nothing and calls no subscriber, its own broadcasts' included; a Receiver
 // built by hand calls them itself. Within a process, a topic's subscribers are called one message at a time, in the
 // order the messages arrived, and each topic is handled apart from the others.
 type Receiver struct {
-	connector Connector
-	isLocal   bool
-	chain     codec.Chain
-	queues    map[string]*queue
-	topics    []string
-	logger    *slog.Logger
-	instr     *instruments
-	interval  time.Duration
-	timeout   time.Duration
+	backend  Backend
+	isLocal  bool
+	chain    codec.Chain
+	queues   map[string]*queue
+	topics   []string
+	logger   *slog.Logger
+	instr    *instruments
+	interval time.Duration
+	timeout  time.Duration
 
 	// origin is the process's own, and broadcaster the Broadcaster built over the Receiver, which sends its heartbeat.
 	// NewBroadcaster sets both before the app starts.
@@ -166,16 +166,16 @@ func NewReceiver(p ReceiverParams) (*Receiver, error) {
 	base := time.Now()
 
 	return &Receiver{
-		connector: p.Connector,
-		isLocal:   p.Config.Mode == localMode,
-		chain:     chain,
-		queues:    queues,
-		topics:    append(slices.Sorted(maps.Keys(queues)), heartbeatTopic),
-		logger:    logger,
-		instr:     instr,
-		interval:  interval,
-		timeout:   timeout,
-		elapsed:   func() time.Duration { return time.Since(base) },
+		backend:  p.Backend,
+		isLocal:  p.Config.Mode == localMode,
+		chain:    chain,
+		queues:   queues,
+		topics:   append(slices.Sorted(maps.Keys(queues)), heartbeatTopic),
+		logger:   logger,
+		instr:    instr,
+		interval: interval,
+		timeout:  timeout,
+		elapsed:  func() time.Duration { return time.Since(base) },
 		tick: func(d time.Duration) (<-chan time.Time, func()) {
 			t := time.NewTicker(d)
 
@@ -196,10 +196,10 @@ func (r *Receiver) Check() func(ctx context.Context) error {
 	}
 }
 
-// Start opens the connector's subscribe half for every subscribed topic and the heartbeat's, returning once it can
+// Start opens the backend's subscribe half for every subscribed topic and the heartbeat's, returning once it can
 // serve. ProvideRunner calls it while the app starts; a Receiver built by hand calls it before Serve.
 func (r *Receiver) Start(ctx context.Context) error {
-	sub, err := r.connector.OpenSubscriber(ctx, slices.Clone(r.topics))
+	sub, err := r.backend.OpenSubscriber(ctx, slices.Clone(r.topics))
 	if err != nil {
 		return fmt.Errorf("opening subscriber: %w", err)
 	}
@@ -211,7 +211,7 @@ func (r *Receiver) Start(ctx context.Context) error {
 	return nil
 }
 
-// Serve starts a worker per topic and, unless the connector is local, the heartbeat, then serves the subscription
+// Serve starts a worker per topic and, unless the backend is local, the heartbeat, then serves the subscription
 // Start opened until ctx ends, returning nil or ctx's error, or the subscription's own failure. The workers stop with
 // it, finishing the message in hand; queued messages are dropped, so a later Serve starts with empty queues. The heartbeat goes through the Broadcaster built
 // over the Receiver; one no Broadcaster was built over sends none, though it still counts its peers'. It fails with
@@ -258,7 +258,7 @@ func (r *Receiver) Serve(ctx context.Context) error {
 	return nil
 }
 
-// Stop closes the connector's subscribe half, if Start opened it. ProvideRunner calls it when the app stops; a
+// Stop closes the backend's subscribe half, if Start opened it. ProvideRunner calls it when the app stops; a
 // Receiver built by hand calls it once Serve has returned.
 func (r *Receiver) Stop(ctx context.Context) error {
 	r.mu.Lock()
@@ -277,7 +277,7 @@ func (r *Receiver) Stop(ctx context.Context) error {
 	return nil
 }
 
-// deliver unframes a frame the connector received and queues it for its topic's subscribers. It records a heartbeat,
+// deliver unframes a frame the backend received and queues it for its topic's subscribers. It records a heartbeat,
 // its own echo included, drops any other frame the process sent itself, and discards one on a topic nothing
 // subscribes to. A frame that doesn't decode is dropped and counted.
 func (r *Receiver) deliver(ctx context.Context, f []byte) {

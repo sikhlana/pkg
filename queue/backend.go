@@ -10,25 +10,25 @@ import (
 	"go.uber.org/fx"
 )
 
-// ConnectorGroup is the fx group tag connectors are registered in. ProvideConnector registers into it, under the name
-// Config.Mode selects a connector by.
-const ConnectorGroup = `group:"queue:connector"`
+// BackendGroup is the fx group tag backends are registered in. ProvideBackend registers into it, under the name
+// Config.Mode selects a backend by.
+const BackendGroup = `group:"queue:backend"`
 
-// builtConnector names a ProvideConnector constructor's result inside the private module that pairs it with its name,
-// and selectedConnector names the connector Config.Mode selects, which the Producer and the Worker take.
+// builtBackend names a ProvideBackend constructor's result inside the private module that pairs it with its name,
+// and selectedBackend names the backend Config.Mode selects, which the Producer and the Worker take.
 const (
-	builtConnector    = `name:"queue:connector::built"`
-	selectedConnector = `name:"queue:connector::selected"`
+	builtBackend    = `name:"queue:backend::built"`
+	selectedBackend = `name:"queue:backend::selected"`
 )
 
-// localMode is the name the local connector is registered under.
+// localMode is the name the local backend is registered under.
 const localMode = "local"
 
-// Connector carries queue messages to and from a broker. Its two halves open separately: the send half when the
+// Backend carries queue messages to and from a broker. Its two halves open separately: the send half when the
 // Producer starts, and a receiving half per queue with a handler only when the Worker's runner starts, so a command
-// that only sends never receives. Building a Connector opens nothing: clients are built and connections dialled when
-// a half opens, so a connector the mode doesn't select costs nothing.
-type Connector interface {
+// that only sends never receives. Building a Backend opens nothing: clients are built and connections dialled when
+// a half opens, so a backend the mode doesn't select costs nothing.
+type Backend interface {
 	// OpenSender opens the send half. An error fails startup.
 	OpenSender(ctx context.Context) (SendCloser, error)
 
@@ -39,16 +39,16 @@ type Connector interface {
 	OpenReceiver(ctx context.Context, name string, opts ReceiveOptions) (Receiver, error)
 }
 
-// ReceiveOptions is a queue's resolved policy, as far as a connector needs it to receive.
+// ReceiveOptions is a queue's resolved policy, as far as a backend needs it to receive.
 type ReceiveOptions struct {
 	// HandlerTimeout is how long the worker holds a delivered message when its handler honours its timeout: the
 	// queue's handler timeout plus SettleTimeout, for which the worker keeps renewing a winding-down attempt's lease.
-	// Winding down and settling can add up to SettleTimeout more, so a connector sizing a broker-side timeout from it
+	// Winding down and settling can add up to SettleTimeout more, so a backend sizing a broker-side timeout from it
 	// adds its own margin, as amqpqueue's extra minute does. A broker that can't hold a message this long fails
 	// OpenReceiver with ErrPolicyUnsupported.
 	HandlerTimeout time.Duration
 
-	// Concurrency is how many goroutines call Receive at once. A connector fetches no more messages ahead than this,
+	// Concurrency is how many goroutines call Receive at once. A backend fetches no more messages ahead than this,
 	// since a fetched message's lock runs while it waits.
 	Concurrency int
 
@@ -57,7 +57,7 @@ type ReceiveOptions struct {
 	MaxAttempts int
 }
 
-// Message is a queue message as it travels: a connector maps its fields onto its broker's own properties, or carries
+// Message is a queue message as it travels: a backend maps its fields onto its broker's own properties, or carries
 // it in a frame through MarshalFrame when the broker has none.
 type Message struct {
 	// ID identifies the message, the same on every attempt.
@@ -73,10 +73,10 @@ type Message struct {
 	Body []byte
 }
 
-// SendCloser is a connector's open send half.
+// SendCloser is a backend's open send half.
 type SendCloser interface {
 	// Send hands m to the broker for the queue name, returning once the broker has it. It fails, wrapping ErrNoRoute,
-	// when the broker has no destination for the queue and the connector can tell. It must return when ctx ends:
+	// when the broker has no destination for the queue and the backend can tell. It must return when ctx ends:
 	// stopping the Producer waits for sends in flight until its stop context ends, then cancels their contexts and
 	// calls Close, which may then run beside a Send still returning.
 	Send(ctx context.Context, name string, m Message) error
@@ -85,7 +85,7 @@ type SendCloser interface {
 	Close(ctx context.Context) error
 }
 
-// Receiver is a connector's open receiving half for one queue.
+// Receiver is a backend's open receiving half for one queue.
 type Receiver interface {
 	// Receive returns the queue's next delivery, waiting for one until ctx ends, when it returns ctx's error. The
 	// worker calls it from ReceiveOptions.Concurrency goroutines at once.
@@ -132,35 +132,35 @@ type Lease interface {
 	Renew(ctx context.Context) (time.Time, error)
 }
 
-// registration is a member of ConnectorGroup: a connector with the name it was registered under.
+// registration is a member of BackendGroup: a backend with the name it was registered under.
 type registration struct {
-	name      string
-	connector Connector
+	name    string
+	backend Backend
 }
 
-// registrationParams is the input of the adapter ProvideConnector registers to pair a built connector with its name.
+// registrationParams is the input of the adapter ProvideBackend registers to pair a built backend with its name.
 type registrationParams struct {
 	fx.In
 
-	Connector Connector `name:"queue:connector::built"`
+	Backend Backend `name:"queue:backend::built"`
 }
 
 // selectParams is the input of the selection Module runs.
 type selectParams struct {
 	fx.In
 
-	Config     Config
-	Connectors []registration `group:"queue:connector"`
+	Config   Config
+	Backends []registration `group:"queue:backend"`
 }
 
-// ProvideConnector registers the connector constructor builds from the graph under name, for Config.Mode to select.
-// constructor can take any parameters fx can supply, and returns any type that implements Connector, optionally
-// followed by an error. Every registered connector is built when queue is, so a constructor only keeps its inputs;
-// opening a half does the work. anns are applied to constructor after ProvideConnector's own fx.As and result tag,
+// ProvideBackend registers the backend constructor builds from the graph under name, for Config.Mode to select.
+// constructor can take any parameters fx can supply, and returns any type that implements Backend, optionally
+// followed by an error. Every registered backend is built when queue is, so a constructor only keeps its inputs;
+// opening a half does the work. anns are applied to constructor after ProvideBackend's own fx.As and result tag,
 // for its inputs and hooks: fx.ParamTags to take a tagged dependency, fx.From, fx.OnStart, fx.OnStop. One that repeats
-// what ProvideConnector sets, by converting or tagging the result, fails startup with fx's error. An invalid name
-// fails startup with ErrInvalidName, and a name registered twice with ErrDuplicateConnector.
-func ProvideConnector(name string, constructor any, anns ...fx.Annotation) fx.Option {
+// what ProvideBackend sets, by converting or tagging the result, fails startup with fx's error. An invalid name
+// fails startup with ErrInvalidName, and a name registered twice with ErrDuplicateBackend.
+func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	if !plain(name) {
 		return fx.Error(fmt.Errorf("%w: %q", ErrInvalidName, name))
 	}
@@ -169,20 +169,20 @@ func ProvideConnector(name string, constructor any, anns ...fx.Annotation) fx.Op
 		"queue",
 		fx.Provide(fx.Private, fx.Annotate(
 			constructor,
-			append([]fx.Annotation{fx.As(new(Connector)), fx.ResultTags(builtConnector)}, anns...)...,
+			append([]fx.Annotation{fx.As(new(Backend)), fx.ResultTags(builtBackend)}, anns...)...,
 		)),
 		fx.Provide(fx.Annotate(func(p registrationParams) registration {
-			return registration{name: name, connector: p.Connector}
-		}, fx.ResultTags(ConnectorGroup))),
+			return registration{name: name, backend: p.Backend}
+		}, fx.ResultTags(BackendGroup))),
 	)
 }
 
-// selectConnector returns the connector registered under p.Config.Mode. It fails with ErrDuplicateConnector for the
-// first name, in sorted order, registered twice, and with ErrUnknownMode when no connector has the mode's name.
-func selectConnector(p selectParams) (Connector, error) {
-	names := make([]string, 0, len(p.Connectors))
+// selectBackend returns the backend registered under p.Config.Mode. It fails with ErrDuplicateBackend for the
+// first name, in sorted order, registered twice, and with ErrUnknownMode when no backend has the mode's name.
+func selectBackend(p selectParams) (Backend, error) {
+	names := make([]string, 0, len(p.Backends))
 
-	for _, r := range p.Connectors {
+	for _, r := range p.Backends {
 		names = append(names, r.name)
 	}
 
@@ -190,13 +190,13 @@ func selectConnector(p selectParams) (Connector, error) {
 
 	for i := 1; i < len(names); i++ {
 		if names[i] == names[i-1] {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateConnector, names[i])
+			return nil, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
 		}
 	}
 
-	for _, r := range p.Connectors {
+	for _, r := range p.Backends {
 		if r.name == p.Config.Mode {
-			return r.connector, nil
+			return r.backend, nil
 		}
 	}
 

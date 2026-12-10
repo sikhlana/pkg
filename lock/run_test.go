@@ -25,11 +25,6 @@ type takingStore struct {
 	lock.Local
 }
 
-// Open returns s.
-func (s *takingStore) Open(context.Context) (lock.Store, error) {
-	return s, nil
-}
-
 // Acquire takes the name, then fails.
 func (s *takingStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	if _, err := s.Local.Acquire(ctx, name, owner, ttl); err != nil {
@@ -43,11 +38,6 @@ func (s *takingStore) Acquire(ctx context.Context, name, owner string, ttl time.
 // is lost after it applied the acquire.
 type ghostStore struct {
 	lock.Local
-}
-
-// Open returns s.
-func (s *ghostStore) Open(context.Context) (lock.Store, error) {
-	return s, nil
 }
 
 // Acquire takes the name, then fails once ctx ends.
@@ -68,11 +58,6 @@ type blipStore struct {
 	refreshes atomic.Int32
 }
 
-// Open returns s.
-func (s *blipStore) Open(context.Context) (lock.Store, error) {
-	return s, nil
-}
-
 // Refresh fails the first time, and refreshes on the Local after that.
 func (s *blipStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	if s.refreshes.Add(1) == 1 {
@@ -87,11 +72,6 @@ type slowStore struct {
 	lock.Local
 
 	delay time.Duration
-}
-
-// Open returns s.
-func (s *slowStore) Open(context.Context) (lock.Store, error) {
-	return s, nil
 }
 
 // Acquire acquires on the Local, then waits out the delay.
@@ -227,8 +207,8 @@ func TestRunCancelsFunctionWhenLeaseLost(t *testing.T) {
 
 	var out logs
 
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, Logger: out.logger()})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, Logger: out.logger()})
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 300*time.Millisecond).Return(true, nil)
 	store.EXPECT().Refresh(gomock.Any(), "nightly", gomock.Any(), 300*time.Millisecond).Return(false, nil)
@@ -258,8 +238,8 @@ func cancelledAfter(
 
 	const ttl = 3 * time.Second
 
-	conn, store := mockStore(t)
-	l := startOn(t, conn)
+	store := mockStore(t)
+	l := startOn(t, store)
 
 	var acquired time.Time
 
@@ -347,8 +327,8 @@ func TestRunJoinsAndLogsFailedRelease(t *testing.T) {
 
 	var out logs
 
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, Logger: out.logger()})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, Logger: out.logger()})
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), time.Minute).Return(true, nil)
 	store.EXPECT().Release(gomock.Any(), "nightly", gomock.Any()).DoAndReturn(
@@ -424,8 +404,8 @@ func TestRunReleasesAfterGoexit(t *testing.T) {
 func TestRunKeepsHandleClaimedUntilRelease(t *testing.T) {
 	t.Parallel()
 
-	conn, store := mockStore(t)
-	l := startOn(t, conn)
+	store := mockStore(t)
+	l := startOn(t, store)
 	k := l.Lock("nightly", 300*time.Millisecond)
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 300*time.Millisecond).Return(true, nil)
@@ -585,8 +565,8 @@ func TestRunReportsLostLeaseBeforeReturning(t *testing.T) {
 	t.Parallel()
 
 	h := &slowHandler{written: make(chan string, 10)}
-	conn, store := mockStore(t)
-	l := startWith(t, lock.Params{Connector: conn, Logger: slog.New(h)})
+	store := mockStore(t)
+	l := startWith(t, lock.Params{Store: store, Logger: slog.New(h)})
 
 	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(true, nil)
 	store.EXPECT().Refresh(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).AnyTimes().DoAndReturn(

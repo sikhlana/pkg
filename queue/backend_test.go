@@ -11,24 +11,24 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// Interface checks for the connectors the package exports.
+// Interface checks for the backends the package exports.
 var (
-	_ queue.Connector = (*queue.Memory)(nil)
-	_ queue.Connector = (*queue.Local)(nil)
-	_ queue.Sender    = (*queue.Producer)(nil)
+	_ queue.Backend = (*queue.Memory)(nil)
+	_ queue.Backend = (*queue.Local)(nil)
+	_ queue.Sender  = (*queue.Producer)(nil)
 )
 
-func TestConnectorUnknownMode(t *testing.T) {
+func TestBackendUnknownMode(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(newFakeConn(), queue.Config{Mode: "kafka"}))
+	err := buildErr(t, on(newFakeBackend(), queue.Config{Mode: "kafka"}))
 
 	require.ErrorIs(t, err, queue.ErrUnknownMode)
 	assert.Contains(t, err.Error(), `"kafka"`)
 	assert.Contains(t, err.Error(), "fake, local")
 }
 
-func TestConnectorEmptyMode(t *testing.T) {
+func TestBackendEmptyMode(t *testing.T) {
 	t.Parallel()
 
 	err := buildErr(t, queue.Module, fx.Supply(queue.Config{}))
@@ -36,17 +36,17 @@ func TestConnectorEmptyMode(t *testing.T) {
 	require.ErrorIs(t, err, queue.ErrUnknownMode)
 }
 
-func TestConnectorDuplicateName(t *testing.T) {
+func TestBackendDuplicateName(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
-	err := buildErr(t, on(f, queue.Config{}, queue.ProvideConnector(fakeMode, f.connector)))
+	f := newFakeBackend()
+	err := buildErr(t, on(f, queue.Config{}, queue.ProvideBackend(fakeMode, f.backend)))
 
-	require.ErrorIs(t, err, queue.ErrDuplicateConnector)
+	require.ErrorIs(t, err, queue.ErrDuplicateBackend)
 	assert.Contains(t, err.Error(), `"fake"`)
 }
 
-func TestConnectorInvalidName(t *testing.T) {
+func TestBackendInvalidName(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"", "a:b", "a b", "ä"} {
@@ -54,17 +54,17 @@ func TestConnectorInvalidName(t *testing.T) {
 			t.Parallel()
 
 			err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: "local"}),
-				queue.ProvideConnector(name, newFakeConn().connector))
+				queue.ProvideBackend(name, newFakeBackend().backend))
 
 			require.ErrorIs(t, err, queue.ErrInvalidName)
 		})
 	}
 }
 
-func TestConnectorUnselectedIsBuiltButNeverOpened(t *testing.T) {
+func TestBackendUnselectedIsBuiltButNeverOpened(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	a := start(t, receiving(f, queue.Config{Mode: "local"},
 		handle("orders", func(_ context.Context, _ order) error { return nil })))
 
@@ -72,18 +72,18 @@ func TestConnectorUnselectedIsBuiltButNeverOpened(t *testing.T) {
 	a.stop()
 
 	assert.Equal(t, int32(1), f.built.Load())
-	assert.Empty(t, f.recorded(), "an unselected connector opens nothing")
+	assert.Empty(t, f.recorded(), "an unselected backend opens nothing")
 }
 
-func TestConnectorBadModeFailsWithoutInjection(t *testing.T) {
+func TestBackendBadModeFailsWithoutInjection(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 
 	require.ErrorIs(t, fx.New(fx.NopLogger, queue.Module, fx.Supply(queue.Config{Mode: "kafka"})).Err(),
 		queue.ErrUnknownMode)
-	require.ErrorIs(t, fx.New(fx.NopLogger, on(f, queue.Config{}, queue.ProvideConnector(fakeMode, f.connector))).Err(),
-		queue.ErrDuplicateConnector)
+	require.ErrorIs(t, fx.New(fx.NopLogger, on(f, queue.Config{}, queue.ProvideBackend(fakeMode, f.backend))).Err(),
+		queue.ErrDuplicateBackend)
 
 	app := fx.New(fx.NopLogger, on(f, queue.Config{}))
 

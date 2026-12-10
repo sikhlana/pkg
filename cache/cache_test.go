@@ -188,10 +188,6 @@ type manyStore struct {
 	puts atomic.Int32
 }
 
-func (s *manyStore) Open(context.Context) (cache.Store, error) {
-	return s, nil
-}
-
 func (s *manyStore) GetMany(ctx context.Context, keys []string) ([]cache.Entry, error) {
 	s.gets.Add(1)
 
@@ -540,7 +536,7 @@ func TestNotStarted(t *testing.T) {
 	t.Parallel()
 
 	lc := fxtest.NewLifecycle(t)
-	c, err := cache.New(cache.Params{Lifecycle: lc, Connector: cache.NewMemory(cache.MemoryConfig{})})
+	c, err := cache.New(cache.Params{Lifecycle: lc, Store: cache.NewMemory(cache.MemoryConfig{})})
 	require.NoError(t, err)
 
 	require.ErrorIs(t, c.Put(t.Context(), "k", "v", time.Minute), cache.ErrNotStarted)

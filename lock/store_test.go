@@ -12,13 +12,10 @@ import (
 	"go.saifmahmud.name/pkg/lock"
 )
 
-// Interface checks for the connectors the package exports.
-var (
-	_ lock.Connector = (*lock.Local)(nil)
-	_ lock.Store     = (*lock.Local)(nil)
-)
+// Interface check for the store the package exports.
+var _ lock.Store = (*lock.Local)(nil)
 
-func TestConnectorUnknownMode(t *testing.T) {
+func TestStoreUnknownMode(t *testing.T) {
 	t.Parallel()
 
 	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "etcd"})).Err()
@@ -28,7 +25,7 @@ func TestConnectorUnknownMode(t *testing.T) {
 	assert.Contains(t, err.Error(), "registered: local")
 }
 
-func TestConnectorEmptyMode(t *testing.T) {
+func TestStoreEmptyMode(t *testing.T) {
 	t.Parallel()
 
 	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{})).Err()
@@ -36,56 +33,53 @@ func TestConnectorEmptyMode(t *testing.T) {
 	require.ErrorIs(t, err, lock.ErrUnknownMode)
 }
 
-func TestConnectorDuplicateName(t *testing.T) {
+func TestStoreDuplicateName(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
 	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "local"}),
-		lock.ProvideConnector("local", func() lock.Connector { return conn })).Err()
+		lock.ProvideStore("local", func() lock.Store { return store })).Err()
 
-	require.ErrorIs(t, err, lock.ErrDuplicateConnector)
+	require.ErrorIs(t, err, lock.ErrDuplicateStore)
 	assert.Contains(t, err.Error(), `"local"`)
 }
 
-func TestConnectorInvalidName(t *testing.T) {
+func TestStoreInvalidName(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"", "a:b", "a b", "ä"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			conn := NewMockConnector(ctrl)
+			store := NewMockStore(gomock.NewController(t))
 
 			err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "local"}),
-				lock.ProvideConnector(name, func() lock.Connector { return conn })).Err()
+				lock.ProvideStore(name, func() lock.Store { return store })).Err()
 
 			require.ErrorIs(t, err, lock.ErrInvalidName)
 		})
 	}
 }
 
-// dormantConfig is the config section of a connector the mode doesn't select.
+// dormantConfig is the config section of a store the mode doesn't select.
 type dormantConfig struct {
 	Addr string
 }
 
-func TestConnectorUnselectedStaysDormant(t *testing.T) {
+func TestStoreUnselectedStaysDormant(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 	built := false
 
 	app := fxtest.New(t,
 		lock.Module,
 		fx.Supply(lock.Config{Mode: "local"}, dormantConfig{}),
-		lock.ProvideConnector("dormant", func(dormantConfig) lock.Connector {
+		lock.ProvideStore("dormant", func(dormantConfig) lock.Store {
 			built = true
 
-			return conn
+			return store
 		}),
 		fx.Invoke(func(*lock.Locker) {}),
 	)
@@ -93,23 +87,21 @@ func TestConnectorUnselectedStaysDormant(t *testing.T) {
 	app.RequireStart()
 	app.RequireStop()
 
-	assert.True(t, built, "every registered connector is built")
+	assert.True(t, built, "every registered store is built")
 }
 
-func TestConnectorSelectedByMode(t *testing.T) {
+func TestStoreSelectedByMode(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
-	store := NewMockStore(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
 	app := fxtest.New(t,
 		lock.Module,
 		fx.Supply(lock.Config{Mode: "mock"}),
-		lock.ProvideConnector("mock", func() lock.Connector { return conn }),
+		lock.ProvideStore("mock", func() lock.Store { return store }),
 		fx.Invoke(func(*lock.Locker) {}),
 	)
 

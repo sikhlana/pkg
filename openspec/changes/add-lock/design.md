@@ -245,6 +245,104 @@ Release in three tiers, one pull request each, as the constitution requires: `lo
 published `lock`); then `redislock` (its tests require published `locktest`). The change archives on the last tier's
 branch. Nothing existing changes, so there is nothing to roll back beyond not adopting the modules.
 
+## Review fixes
+
+Round 1 of the implementation review (2026-12-10), each now covered by a test in `lock`:
+
+1. A function leaving `Run` through `runtime.Goexit` (`t.FailNow`, `require` in a test) skipped the keep-alive's stop
+   and the release, so the lease was refreshed until the process exited. The stop and release now run from a defer
+   around the function, which also covers a panic without recovering it.
+2. `Run` and `AcquireRun` gave the handle's claim back straight after acquiring, so once a refused refresh cleared the
+   handle's expiry, a second acquire on the same handle won through the same-owner rule and the run's release freed
+   it. The claim is now held until after the release (refines Decision 4).
+3. A context that had ended counted as a store error, outcome `error`, and sent an unneeded release. Now a context
+   ended before the call reaches no store and returns its error; a store call that fails because the context ended
+   counts as `cancelled` (Decision 9) and still gets the unknown-outcome release, since the store may have applied it.
+   Round 2 extends that release, Decision 8's, from `Run` and `AcquireRun` to all four acquire paths.
+4. `Acquire(ctx, wait)` checked the wait only between polls, so a store call blocked on the network could hold it
+   past the wait. Each call during a wait now runs on a context ending with the wait; that ending maps to
+   `ErrNotAcquired` and outcome `timeout`, and `AcquireRun` releases what it may have taken (refines Decision 6). A
+   wait no longer makes a last attempt at its deadline: the attempt would start with an ended context.
+5. The first refresh was scheduled TTL/3 after the keep-alive started, while the deadline was measured from the
+   acquire's send, so a slow reply ate into the first refresh's window and a healthy store could lose the lease. Each
+   refresh is now scheduled TTL/3 after the previous acquire or refresh was sent (refines Decision 7).
+6. Godoc in the new files now links every symbol it mentions with `[Name]`, as the constitution asks.
+
+Round 2 (2026-12-10):
+
+1. After a failed refresh, the keep-alive scheduled the next try a full interval after that refresh was sent, which is
+   the deadline, so one transient error cancelled the run with a third of the TTL left. A failed refresh is now retried
+   a quarter of the interval later, never past the deadline (refines Decision 7's "keeps trying").
+2. `TryAcquire` and `Acquire` returned after a store call with an unknown outcome (a store error, or the wait or the
+   context ending mid-call) without the owner-checked release `Run` and `AcquireRun` make, so the store could hold the
+   name for a full TTL with no handle believing it held it. The release now lives in the shared acquire path, so all
+   four acquire paths make it, each still returning what it did before (extends Decision 8).
+3. An acquire span was marked failed for outcomes `timeout` and `cancelled`, so a scheduler polling a busy name would
+   fill traces with error spans. Only outcome `error` marks the span; `lock.outcome` still says which (refines
+   Decision 9).
+4. `lock`'s README referred to redislock and locktest, which publish after it. Its examples now use mode `local` and a
+   hand-written connector sketch; tasks 5.4 and 6.4 add those references once the modules exist.
+
+Round 3 (2026-12-10):
+
+1. A failed store acquire counted as a timeout or a cancellation only when its error matched the ending context's, but
+   go-redis reports a context deadline as a socket's i/o timeout, so on redislock a wait running out mid-call came back
+   as a store error, outcome `error`. A failure is now classified by which context has ended, whatever the store says:
+   the caller's means `cancelled`, the error then matching the context's too; the wait's means `timeout`,
+   `ErrNotAcquired` (refines Decision 6 and round 1's finding 3).
+2. The releases the core makes on its own, after a run and after an acquire with an unknown outcome, were bounded only
+   by the TTL, so a cancelled caller against an unreachable store waited out the whole lease, an hour for a scheduler
+   leasing its interval. They are now bounded by the shorter of the TTL and 5s; the lease still frees itself at its
+   TTL (refines Decision 8).
+3. The keep-alive's stop didn't wait for a lost lease already being reported from the deadline timer, so `Run` could
+   return while that goroutine still cancelled, counted and logged. A test with a slow log handler showed it; stop now
+   waits for it.
+4. The `TryAcquire` and `Acquire` godoc are reflowed to 120 columns.
+
+Round 4 (2026-12-10):
+
+1. Once a failed refresh reached the deadline, the keep-alive reset its timer to the time left, zero or less, and
+   refreshed in a tight loop until the deadline's timer lost the lease: 73 refreshes across five 30ms runs against an
+   always-failing store, where four a run are due. A failed refresh now schedules no retry that can't start before
+   the deadline, leaving the timer to lose the lease (refines Decision 7 and round 2's finding 1).
+2. `Local` read the clock before taking its mutex, so a call that waited for it judged expiry by a stale time and
+   could refresh or re-take a lease that had expired meanwhile. Each method now reads the clock after the lock.
+3. The `TryAcquire` and `Acquire` godoc now say a call can return up to the shorter of the TTL and 5s after ctx ends,
+   the round-3 release bound, as `Run`'s godoc and the README already did.
+4. The tests that wait a second or more (the 5s release bound, the two 2s deadline tests and the waiter released
+   after 1.4s) skip under `-short`; `make test` still runs them.
+5. The fixed-sleep tests of a refresh and of a same-owner re-acquire left about 50ms of slack; they now use a 600ms TTL
+   with 300ms of slack.
+
+Round 5 (2026-12-10):
+
+1. `lock.acquire.duration` is in seconds but took the SDK's default buckets, made for milliseconds, so nearly every
+   acquire fell in the first. It now sets boundaries from 5ms to 60s.
+2. A store call failing after the wait's deadline came back as bare `ErrNotAcquired`, so a hung store looked like a
+   busy name. A store error other than the deadline itself is now wrapped beside `ErrNotAcquired`; the outcome stays
+   `timeout` (refines round 3's finding 1).
+3. A backoff sleep that ran to the deadline was followed by a call on a context about to end, which a networked store
+   fails with an i/o timeout and an unknown-outcome release. The wait now returns `timeout` when the sleep leaves no
+   time.
+4. A lost lease reported between fn returning and the keep-alive stopping: no change. `stop` is already the first
+   statement after fn returns and marks the keep-alive stopped under the lock `lose` checks; the instructions between
+   fn's return and that lock can't be removed, and an expiry winning that race is the deadline, a third of the TTL
+   before the lease ends, so reporting it errs on the safe side.
+5. The `AcquireRun` godoc now says fn's errors come back unchanged, so `ErrNotAcquired` alone doesn't prove fn didn't
+   run.
+6. The jittered backoff could reach 1.2s against a documented 1s; it's now capped at 1s, and the README says so.
+
+Round 6 (2026-12-10), nits only; round 5's finding 4 accepted as recorded:
+
+1. The `ProvideConnector` godoc suggested `fx.OnStart` and `fx.OnStop` annotations, but every registered constructor
+   is built, so such hooks would run for unselected connectors too. It now names only `fx.ParamTags` and `fx.From`,
+   and says a connector does its work in `Open` and `Close`.
+2. The `Acquire` and `AcquireRun` godoc and the README now say a wait of zero or less makes one attempt bounded only by
+   ctx, not by the wait. No behaviour change.
+3. The duration buckets were a package-level slice; they're now passed inline in `newInstruments`, whose godoc is back
+   on it.
+4. Expiry tests slept the TTL plus 10ms; they now sleep twice the TTL.
+
 ## Rollup at archive
 
 Durable rationale for `docs/lock.md`: why locks are separate from caching (Decision 1), why `Refresh` never re-takes

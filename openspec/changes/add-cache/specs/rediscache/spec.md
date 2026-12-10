@@ -29,9 +29,9 @@ under `redis.key_prefix`.
 - **WHEN** services with prefixes `billing` and `search` each store a different value under the key `count`
 - **THEN** each reads back its own value
 
-#### Scenario: A cache key spares a lock of the same name
+#### Scenario: A cache key spares a lock named for it
 
-- **WHEN** a redislock lease and a cache value share the prefix `billing` and the name `nightly`
+- **WHEN** a redislock lease named `cache:warm` and a cache value under the key `warm` share the prefix `billing`
 - **THEN** storing, flushing and reading the cache value leave the lease held
 
 ### Requirement: Flush deletes only the prefix's keys

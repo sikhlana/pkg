@@ -159,8 +159,9 @@ when the mode is `memory`.
 ### 9. rediscache: plain commands where atomic already, scripts where not
 
 `Config{KeyPrefix, Client redisclient.Config}`, validated on open as redislock's. Each key lives under
-`<key_prefix>:cache:<key>`. The fixed `cache` segment keeps cache keys apart from redislock's `<key_prefix>:<name>`
-even when a service gives both the same prefix, which it naturally would.
+`<key_prefix>/cache/<key>` (`<key_prefix>:cache:<key>` until rediscache review round 1). The `/` separators keep cache
+keys apart from redislock's `<key_prefix>:<name>` even when a service gives both the same prefix, which it naturally
+would: neither a prefix nor a lock name can hold `/`, and SCAN's glob treats it as a plain character.
 
 - `Get` is one Lua script returning the value and its `PTTL`, so the pair is consistent. A key with no expiry
   (written outside the cache) reports the largest lifetime, so a layer copies it for its own cap.
@@ -169,10 +170,13 @@ even when a service gives both the same prefix, which it naturally would.
   TTL, and its errors map to `ErrNotInteger` and `ErrOverflow`.
 - `GetMany` pipelines the `Get` script per key (`EVALSHA`), so it returns lifetimes too, and `PutMany` pipelines
   `SET PX`; go-redis splits pipelines by slot on a cluster.
-- `Flush` runs `SCAN MATCH <key_prefix>:cache:*` on every primary (`ForEachMaster` on a cluster) and `UNLINK`s in
+- `Flush` runs `SCAN MATCH <key_prefix>/cache/*` on every primary (`ForEachMaster` on a cluster) and `UNLINK`s in
   batches. That's slow on a big keyspace, but flush is rare and operator-driven. It touches only this service's cache
   keys, where `FLUSHDB` would also free every lease sharing the Redis, and Cluster has only database 0.
-- Calls return when their context ends, as redislock's do.
+- Calls return when their context ends, as redislock's do. A context with a deadline runs the command on the
+  caller's goroutine, since go-redis bounds it, its wait for a pooled connection included, by the deadline; only a
+  cancellable context with no deadline pays a goroutine and a channel per call, which a single node with no socket
+  timeout needs (per-call cost amended in rediscache review round 3).
 - Open pings Redis within the start context.
 
 ### 10. cachetiered: L1 memory over the layer beneath, broadcast drops
@@ -183,9 +187,15 @@ topic is the constant `cachetiered`, since broadcast's connectors already scope 
 
 - **Reads** check L1, then L2. An L2 hit is copied into L1 for the shorter of `MaxTTL` and the lifetime L2 reports as
   remaining, so a copy never outlives its value; that holds for Flexible's markers too.
-- **Writes and removals:** `Put`, `PutMany` and `Forget` go to L2, then L1, then broadcast `{key}`. `CompareAndSwap`
-  and `Increment` run on L2, drop the L1 copy and broadcast `{key}`. `Flush` flushes L2, clears L1 and broadcasts
-  `{all}`.
+- **Writes and removals:** `Put`, `PutMany` and `Forget` go to L2, then drop the L1 copy (`Put` and `PutMany` wrote
+  it into L1 until cachetiered review round 1), then broadcast `{key}`. `CompareAndSwap` and `Increment` run on L2,
+  drop the L1 copy and broadcast `{key}` when they may have written (amended in cachetiered review round 1). `Flush`
+  flushes L2, clears L1 and broadcasts `{all}`. Drops are broadcast on a context detached from the caller's, bounded by
+  5s, on a goroutine of their own the store's `Close` waits for, so a hung broadcast never holds up a write (amended
+  in cachetiered review round 3).
+- **Copies racing changes:** a read copying an L2 hit into L1 discards its copy when a change or a drop landed on its
+  key meanwhile, judged by a generation per stripe of 256 keys chosen by hash; a flush bumps every stripe (striped in
+  cachetiered review round 3).
 - **Drops:** a `broadcast.Subscriber` with `SkipSelf` drops L1 copies on the other replicas. The message is a small
   JSON struct through broadcast's codec chain; it stays within one service's replicas. The subscriber is registered
   whenever the module is listed and does nothing until a tiered store has opened. So listing the module needs
@@ -345,6 +355,89 @@ connector, it opens it with `OpenOver` over a fresh `cache.Memory` per case, as 
    and refuses `abc` and `1.5`), so `testing/cachetest` requires the published `cache` v0.1.0 and passes with `GOWORK`
    off. rediscache's own tests check the canonical refusals (`+5`, `007`, ` 5`) directly (task 5.3).
 5. The batched case didn't check that a missing key's `Entry.TTL` is zero; it does, matching `Get`'s `(nil, 0)`.
+
+### Implementation notes, rediscache and cachetiered
+
+Four calls made while implementing tier 3, accepted by the coordinator in review round 1:
+
+1. `cachetiered.ErrOpenedAlone`, a new sentinel: `Connector.Open` must exist to satisfy `cache.Connector`, cache never
+   calls it on a `Layered` connector, and the constitution wants every error an exported sentinel.
+2. `cachetiered.Connector.Subscriber()`, a new export, so an app building the connector without fx registers the drop
+   subscriber with broadcast itself. `Module` registers it through a private relay the connector shares, since the
+   connector takes broadcast's `Sender`, whose `Broadcaster` takes the `Receiver`, which takes the subscribers: taking
+   the connector in the subscriber's constructor made a cycle.
+3. cachetiered's section isn't validated: `max_bytes` and `max_ttl` of zero or less mean their defaults, as cache's
+   memory section's `maxBytes` does, so it needs no `configvalidator`, which this design didn't name for it. An unset
+   or unknown `under` still fails startup through cache's `ErrUnknownMode`.
+4. rediscache has no `ErrNoAnswer`: a call ended by its context fails with an error matching the context's. redislock's
+   sentinel exists so lock tells a hung Redis from a busy name, which a cache doesn't need to.
+
+### Review fixes, rediscache and cachetiered round 1
+
+1. Decision 9 amended: lock names may hold `:`, so a redislock lease named `cache:warm` lived at
+   `<key_prefix>:cache:warm`, the key of the cache value `warm`, and inside the flush's SCAN pattern; a put overwrote
+   the lease and a flush freed it. Keys live under `<key_prefix>/cache/<key>`. Confirmed first with a test holding a
+   lease named `cache:warm` across a put and a flush of `warm`: it failed on the old namespace and passes on the new.
+2. go-redis stamps a pipeline's transport error on every command, so `GetMany` read a timeout at its deadline as a
+   command's own failure and returned it without the context's error, unlike every other call. Any command error that
+   isn't a Redis reply (`redis.Nil` and `NOSCRIPT` are replies) now fails the pipeline and is classified as a single
+   call's is. Confirmed from go-redis's `pipelineErrShouldStamp`; a paused Redis looped 25 times never lost the race
+   to the context, so the test checks the classification directly with a stamped timeout, which failed before the fix.
+3. Decision 10 amended: `Put` and `PutMany` wrote L2, then L1, as separate steps, so two writers in one process could
+   interleave and leave L1 holding the value whose L2 write came first, until `max_ttl`, with `SkipSelf` leaving
+   nothing to repair it. A write now drops the L1 copy after L2, and the next read copies from L2, the generation check
+   guarding that copy against a racing change. Confirmed first with two goroutines putting in a loop under `-race`: L1
+   and L2 disagreed within 15 to 183 rounds before the fix, and never in 500 rounds after.
+4. Drops were broadcast on the caller's context, so a request ending right after L2 accepted its change left other
+   replicas stale and counted a drop failure. They're broadcast on `context.WithoutCancel`, bounded by 5s.
+5. Decision 10 and the cachetiered spec amended: `Increment` broadcast on `ErrNotInteger` and `ErrOverflow`, which
+   change nothing, while `CompareAndSwap` skipped a swap that didn't happen. Both now broadcast only when they may have
+   written: a swap that swapped, an increment that found its counter, or an unknown error.
+6. A rediscache read in a key's last millisecond, whose PTTL reads 0, returned the value with a lifetime of 0, which
+   `cache.Memory` reports missing; it reads as missing too.
+7. The registered-but-not-selected test couldn't fail. The idle replica's store beneath now counts opens, and the test
+   asserts after an observer replica has dropped its copy, so the idle one has had the same drop.
+8. cachetiered's fx tests moved to `module_test.go`, as rediscache's are.
+9. cache's README still called the Redis and tiered stores coming; it links both modules, published by this tier's
+   merge, and `cache` takes a patch, 0.1.2.
+
+### Review fixes, rediscache and cachetiered round 2
+
+1. On a cluster, a pipeline's Exec returns the first failed command in the order they were added, so a missing key's
+   `redis.Nil` early in a `GetMany` could hide another node's timeout, which then came back raw, without the context's
+   error. The pipeline now fails when Exec's error or any command's error isn't a Redis reply. Confirmed first with
+   stamped commands, a `redis.Nil` before a timeout: classified per command before the fix, as the pipeline's after.
+2. `PutMany` given no values still broadcast an empty drop, bumping every replica's generation for nothing; it returns
+   after the L2 call with no broadcast. Confirmed first with a spy counting broadcasts.
+3. `copy`'s godoc still said a write of this process may have put a copy in L1; writes only drop now, and it says the
+   compare-and-swap from no value keeps whichever concurrent read copied first.
+4. The rediscache spec's lease-and-value scenario used the lock name `nightly`, which never collided; it uses a lease
+   named `cache:warm` and the cache key `warm`, as the test does.
+5. rediscache's classification tests sat in `classify_test.go` with no `classify.go`; they're in `connector_test.go`.
+
+### Review fixes, rediscache and cachetiered round 3
+
+1. Decision 10 amended: with the broadcast context detached, every tiered write waited up to 5s on the broadcast
+   publish, even past the caller's deadline, so a hung broadcast Redis stalled every write in the service. Drops are
+   sent on goroutines of their own, on the detached 5s context, and `Close` waits for those in flight until its context
+   ends; drops are idempotent, so their order doesn't matter. Confirmed first with a broadcaster that blocks until
+   released: a `Put` on a 100ms context took 5s before the fix, and returns at once after, with `Close` waiting for the
+   drop. Tests reading broadcasts wait for them, through `Close` or until recorded.
+2. Decision 10 amended: one generation counter for every key, bumped by every local change, remote drop and no-op
+   drop, meant that under a steady fleet-wide write rate almost no L2 read survived to be copied, and `GetMany` lost
+   whole batches to unrelated keys. Each key now has the generation of its stripe, one of 256 chosen by `hash/maphash`
+   with a seed per store, and a flush bumps them all. Confirmed first with a store beneath that changes another key
+   between the read of L2 and the copy: the copy was discarded with one counter, forced back for the check, and
+   survives with stripes, for `Get` and `GetMany`.
+3. Decision 9 amended: every rediscache call on a cancellable context started a goroutine and allocated a channel on
+   the cache's hottest path. A context with a deadline now runs the command on the caller's goroutine, go-redis
+   bounding it by the deadline; only a cancellable context with no deadline keeps the goroutine. The deadline tests
+   now exercise the direct path and pass, five runs in a row. The trade-off, accepted for no goroutine per call on the
+   hot path: a call on a context with both a deadline and a cancellation ends at the deadline, even if cancelled
+   earlier, on a Redis that doesn't answer. The README and godocs say so (round 4).
+4. "tiers 3" read "tier 3", and task 5.3's namespace notes its amendment in 5.6.
+
+Noted, not acted on: a flush's UNLINK meeting MOVED during a cluster reshard, a rare overlap of two operator actions.
 
 ## Migration Plan
 

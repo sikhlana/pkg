@@ -116,14 +116,14 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
 
 ## 5. rediscache (after cachetest is published)
 
-- [ ] 5.1 Waits for `testing/cachetest/v0.1.0` to be published. Create `redis/rediscache/` with a `go.mod` requiring
+- [x] 5.1 Waits for `testing/cachetest/v0.1.0` to be published. Create `redis/rediscache/` with a `go.mod` requiring
   published `cache`, `redisclient`, `configvalidator`, go-redis and fx, and for tests `cachetest`, `redislock`,
   testify and testcontainers' Redis module; a `VERSION` containing `0.1.0`; a `Makefile`; `make gowork`. Done when
   `go build ./...` passes and `go.work` lists the module.
-- [ ] 5.2 `config.go`, `errors.go`: `Config` with required `key_prefix` and `client`, `ErrInvalidKeyPrefix`, every
+- [x] 5.2 `config.go`, `errors.go`: `Config` with required `key_prefix` and `client`, `ErrInvalidKeyPrefix`, every
   problem under `redis.`, following redislock's config. Test the config half of "A key prefix keeps services apart"
   and "The Redis client is built when the store opens". Done when they run and pass.
-- [ ] 5.3 `connector.go`, `module.go`: the store under `<key_prefix>:cache:<key>` (Decision 9), with calls returning
+- [x] 5.3 `connector.go`, `module.go`: the store under `<key_prefix>:cache:<key>` (Decision 9; amended in 5.6), with calls returning
   when their context ends as redislock's do, and `Module` registering it as `redis`. Run `cachetest.Conformance`
   against a testcontainers Redis, standalone and Cluster, skipped under `-short`, and test "The redis store is
   registered for cache's mode", "A key prefix keeps services apart" (including a redislock lease under the same prefix
@@ -131,17 +131,21 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
   on every topology" and "Lifetimes follow Redis's own clock", and that an increment refuses the values outside the
   canonical form ("+5", "007", " 5") with `cache.ErrNotInteger`, which `cachetest.Conformance` leaves to the store's
   own tests. Done when they run and pass.
-- [ ] 5.4 `redis/rediscache/README.md`, including the flush cost and a Redis of the cache's own with
+- [x] 5.4 `redis/rediscache/README.md`, including the flush cost and a Redis of the cache's own with
   `maxmemory-policy volatile-lru`, never the Redis holding redislock's leases, and its root README row. Done when the
   README lists every export and the tables carry no backticks.
-- [ ] 5.5 Verification on `redis/rediscache` (fix, lint, test, vulncheck), then `make sweep`, repeating until all pass.
+- [x] 5.5 Verification on `redis/rediscache` (fix, lint, test, vulncheck), then `make sweep`, repeating until all pass.
+- [x] 5.6 Review round 1 fixes, recorded in design.md: keys under `<key_prefix>/cache/<key>`, so a redislock lease
+  named `cache:<key>` survives a put and a flush of `<key>` (Decision 9 amended, README updated); a pipeline's
+  transport error stamped on every command fails `GetMany` as a single call's error does; a key in its last
+  millisecond reads as missing. Each with a test, and the 5.5 gates re-run. Done when they run and pass.
 
 ## 6. cachetiered (after cachetest is published)
 
-- [ ] 6.1 Waits for `testing/cachetest/v0.1.0` to be published. Create `cache/cachetiered/` with a `go.mod` requiring
+- [x] 6.1 Waits for `testing/cachetest/v0.1.0` to be published. Create `cache/cachetiered/` with a `go.mod` requiring
   published `cache`, `broadcast` and fx, and for tests `cachetest`, `broadcasttest` and testify; a `VERSION`
   containing `0.1.0`; a `Makefile`; `make gowork`. Done when `go build ./...` passes and `go.work` lists the module.
-- [ ] 6.2 `config.go`, `connector.go`, `module.go`: `Config` (`under`, `max_bytes`, `max_ttl` with `DefaultMaxTTL`),
+- [x] 6.2 `config.go`, `connector.go`, `module.go`: `Config` (`under`, `max_bytes`, `max_ttl` with `DefaultMaxTTL`),
   the `cachetiered` topic constant, the layered connector with a `cache.Memory` L1 copying for the shorter of
   `max_ttl` and the remaining lifetime, the drop subscriber with `SkipSelf` doing nothing until a tiered store opens,
   the `cache.tiered.drop_failures` counter and its warning through optional `MeterProvider` and `Logger` in `Params`,
@@ -150,8 +154,23 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
   (including registered but not selected), "L1 copies never outlive their value", "Changes drop stale copies on every
   replica" (including a failed broadcast) and "Counters and compare-and-swap go to L2" with two apps linked through
   broadcasttest's hub. Done when they run and pass.
-- [ ] 6.3 `cache/cachetiered/README.md`, including the stale-copy limit, the per-write broadcast cost, that a rate
+- [x] 6.3 `cache/cachetiered/README.md`, including the stale-copy limit, the per-write broadcast cost, that a rate
   limiter should point at L2's mode, and that the app lists broadcast's `Module` and `ProvideRunner`, and its root
   README row. Done when the README lists every export and the tables carry no backticks.
-- [ ] 6.4 Verification on `cache/cachetiered` (fix, lint, test, vulncheck), then `make sweep`, repeating until all
+- [x] 6.4 Verification on `cache/cachetiered` (fix, lint, test, vulncheck), then `make sweep`, repeating until all
   pass.
+- [x] 6.5 Review round 1 fixes, recorded in design.md with the four implementation calls: writes drop the L1 copy
+  after L2 rather than writing it (Decision 10 amended); drops broadcast on a detached context bounded by 5s; swaps and
+  increments broadcast only when they may have written (spec and README aligned); the registered-but-not-selected test
+  observable; fx tests in `module_test.go`; cache's README linking both modules, with `cache` at 0.1.2. Each with a
+  test, and the 6.4 gates re-run on `cache/cachetiered` and `cache`. Done when they run and pass.
+- [x] 6.6 Review round 2 fixes, recorded in design.md: rediscache's `GetMany` fails the pipeline when any command's
+  error isn't a Redis reply, not only Exec's; cachetiered's `PutMany` broadcasts nothing given no values; `copy`'s godoc
+  matches writes that only drop; the rediscache spec's lease scenario uses a lease named `cache:warm`; rediscache's
+  classification tests in `connector_test.go`. Tests for the first two, and the 5.5 and 6.4 gates re-run. Done when
+  they run and pass.
+- [x] 6.7 Review round 3 fixes, recorded in design.md: cachetiered sends drops on goroutines of their own that the
+  store's `Close` waits for; L1 copies guarded by a generation per stripe of keys, a flush bumping all; rediscache
+  calls on a context with a deadline run on the caller's goroutine (Decisions 9 and 10 amended); the "tier 3" typo and
+  task 5.3's namespace note. Tests for a hung broadcast not holding up a write and an unrelated change keeping a
+  concurrent read's copy, and the 5.5 and 6.4 gates re-run. Done when they run and pass.

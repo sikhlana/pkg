@@ -26,7 +26,7 @@ func newBroadcaster(t *testing.T, h *hub, spans *tracetest.SpanRecorder) *broadc
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle:      lc,
 		Config:         broadcast.Config{Mode: fakeMode},
-		Connector:      h.connector(),
+		Backend:        h.backend(),
 		TracerProvider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
 		Propagator:     propagation.TraceContext{},
 	})
@@ -66,7 +66,7 @@ func TestBroadcastFrame(t *testing.T) {
 	assert.Contains(t, frames[0].GetMetadata()["traceparent"], ended[0].SpanContext().TraceID().String())
 }
 
-func TestConnectorErrorReturnsAndMakesNoLocalCopy(t *testing.T) {
+func TestBackendErrorReturnsAndMakesNoLocalCopy(t *testing.T) {
 	t.Parallel()
 
 	var got collector[string]
@@ -109,7 +109,7 @@ func TestBroadcastBeforeStart(t *testing.T) {
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: fxtest.NewLifecycle(t),
 		Config:    broadcast.Config{Mode: fakeMode},
-		Connector: (&hub{}).connector(),
+		Backend:   (&hub{}).backend(),
 	})
 	require.NoError(t, err)
 
@@ -124,7 +124,7 @@ func TestBroadcastAndCloseOverlap(t *testing.T) {
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
 		Config:    broadcast.Config{Mode: fakeMode},
-		Connector: h.connector(),
+		Backend:   h.backend(),
 	})
 	require.NoError(t, err)
 
@@ -179,7 +179,7 @@ func TestEncodeFailureIsAFailedSend(t *testing.T) {
 }
 
 var (
-	_ broadcast.Connector    = broadcast.Local{}
+	_ broadcast.Backend      = broadcast.Local{}
 	_ broadcast.Publisher    = broadcast.Local{}
 	_ broadcast.Subscription = broadcast.Local{}
 )

@@ -25,15 +25,15 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// fakeMode is the name tests register a fake connector under.
+// fakeMode is the name tests register a fake backend under.
 const fakeMode = "fake"
 
-// errBroken is the failure tests make a fake connector return.
-var errBroken = errors.New("broken connector")
+// errBroken is the failure tests make a fake backend return.
+var errBroken = errors.New("broken backend")
 
-// fakeConn is a connector tests drive: it records what's opened, sent and closed, and hands each receiver the
+// fakeBackend is a backend tests drive: it records what's opened, sent and closed, and hands each receiver the
 // deliveries a test pushes on its queue.
-type fakeConn struct {
+type fakeBackend struct {
 	mu        sync.Mutex
 	events    []string
 	sent      []sentMessage
@@ -57,41 +57,41 @@ type fakeConn struct {
 	built atomic.Int32
 }
 
-// sentMessage is a message a fake connector's send half was given.
+// sentMessage is a message a fake backend's send half was given.
 type sentMessage struct {
 	name string
 	msg  queue.Message
 }
 
-// fakeSender is a fakeConn's send half.
+// fakeSender is a fakeBackend's send half.
 type fakeSender struct {
-	f *fakeConn
+	f *fakeBackend
 }
 
-// fakeReceiver is a fakeConn's receiving half for one queue.
+// fakeReceiver is a fakeBackend's receiving half for one queue.
 type fakeReceiver struct {
-	f    *fakeConn
+	f    *fakeBackend
 	name string
 }
 
-// newFakeConn returns a fake connector with no queues.
-func newFakeConn() *fakeConn {
-	return &fakeConn{
+// newFakeBackend returns a fake backend with no queues.
+func newFakeBackend() *fakeBackend {
+	return &fakeBackend{
 		opts:      map[string]queue.ReceiveOptions{},
 		queues:    map[string]chan queue.Delivery{},
 		openRecvs: map[string]error{},
 	}
 }
 
-// connector returns f, counting each time it's built.
-func (f *fakeConn) connector() queue.Connector {
+// backend returns f, counting each time it's built.
+func (f *fakeBackend) backend() queue.Backend {
 	f.built.Add(1)
 
 	return f
 }
 
 // record appends event to f's events.
-func (f *fakeConn) record(event string) {
+func (f *fakeBackend) record(event string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -99,7 +99,7 @@ func (f *fakeConn) record(event string) {
 }
 
 // recorded returns f's events so far.
-func (f *fakeConn) recorded() []string {
+func (f *fakeBackend) recorded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -107,7 +107,7 @@ func (f *fakeConn) recorded() []string {
 }
 
 // sends returns what f's send half was given so far.
-func (f *fakeConn) sends() []sentMessage {
+func (f *fakeBackend) sends() []sentMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -115,7 +115,7 @@ func (f *fakeConn) sends() []sentMessage {
 }
 
 // queue returns the channel the queue name's deliveries travel on.
-func (f *fakeConn) queue(name string) chan queue.Delivery {
+func (f *fakeBackend) queue(name string) chan queue.Delivery {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -130,12 +130,12 @@ func (f *fakeConn) queue(name string) chan queue.Delivery {
 }
 
 // push hands d to a receiver of the queue name.
-func (f *fakeConn) push(name string, d queue.Delivery) {
+func (f *fakeBackend) push(name string, d queue.Delivery) {
 	f.queue(name) <- d
 }
 
 // options returns the receive options the queue name was opened with.
-func (f *fakeConn) options(name string) queue.ReceiveOptions {
+func (f *fakeBackend) options(name string) queue.ReceiveOptions {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -143,7 +143,7 @@ func (f *fakeConn) options(name string) queue.ReceiveOptions {
 }
 
 // OpenSender opens the send half, or fails with openSenderErr.
-func (f *fakeConn) OpenSender(context.Context) (queue.SendCloser, error) {
+func (f *fakeBackend) OpenSender(context.Context) (queue.SendCloser, error) {
 	f.record("open-sender")
 
 	if f.openSenderErr != nil {
@@ -154,7 +154,7 @@ func (f *fakeConn) OpenSender(context.Context) (queue.SendCloser, error) {
 }
 
 // OpenReceiver opens receiving for the queue name, or fails with the error set for it.
-func (f *fakeConn) OpenReceiver(_ context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
+func (f *fakeBackend) OpenReceiver(_ context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
 	f.record("open-receiver:" + name)
 
 	f.mu.Lock()
@@ -551,8 +551,8 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on f: the Module, cfg with the fake mode unless cfg sets one, and f's connector.
-func on(f *fakeConn, cfg queue.Config, opts ...fx.Option) fx.Option {
+// on returns the options of an app on f: the Module, cfg with the fake mode unless cfg sets one, and f's backend.
+func on(f *fakeBackend, cfg queue.Config, opts ...fx.Option) fx.Option {
 	if cfg.Mode == "" {
 		cfg.Mode = fakeMode
 	}
@@ -560,12 +560,12 @@ func on(f *fakeConn, cfg queue.Config, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		queue.Module,
 		fx.Supply(cfg),
-		queue.ProvideConnector(fakeMode, f.connector),
+		queue.ProvideBackend(fakeMode, f.backend),
 	}, opts...)...)
 }
 
 // receiving is on with the runner.
-func receiving(f *fakeConn, cfg queue.Config, opts ...fx.Option) fx.Option {
+func receiving(f *fakeBackend, cfg queue.Config, opts ...fx.Option) fx.Option {
 	return on(f, cfg, append([]fx.Option{queue.ProvideRunner()}, opts...)...)
 }
 

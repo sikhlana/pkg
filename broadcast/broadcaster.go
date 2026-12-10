@@ -29,14 +29,14 @@ type Sender interface {
 type BroadcasterParams struct {
 	fx.In
 
-	// Lifecycle opens the connector's publish half when the app starts and closes it when the app stops.
+	// Lifecycle opens the backend's publish half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the connector's mode, which labels the broadcaster's spans and metrics.
+	// Config names the backend's mode, which labels the broadcaster's spans and metrics.
 	Config Config
 
-	// Connector is the connector Config.Mode selects. Module selects it from the registered connectors.
-	Connector Connector `name:"broadcast:connector::selected"`
+	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
+	Backend Backend `name:"broadcast:backend::selected"`
 
 	// Receiver gets the local copy of each broadcast, for the process's own subscribers, while it serves. Nil sends no
 	// local copies.
@@ -52,22 +52,22 @@ type BroadcasterParams struct {
 	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// Broadcaster sends values on topics to every replica of the service through the selected connector. It's safe for
+// Broadcaster sends values on topics to every replica of the service through the selected backend. It's safe for
 // concurrent use.
 type Broadcaster struct {
-	connector Connector
-	receiver  *Receiver
-	chain     codec.Chain
-	origin    string
-	instr     *instruments
+	backend  Backend
+	receiver *Receiver
+	chain    codec.Chain
+	origin   string
+	instr    *instruments
 
 	mu  sync.RWMutex
 	pub Publisher
 }
 
-// NewBroadcaster returns a Broadcaster that opens p.Connector's publish half when the app starts and closes it when
+// NewBroadcaster returns a Broadcaster that opens p.Backend's publish half when the app starts and closes it when
 // the app stops. It draws the process's origin, the identifier every frame it sends carries, and hands it to
-// p.Receiver, which drops frames carrying it when the connector echoes them back and sends its heartbeat through the
+// p.Receiver, which drops frames carrying it when the backend echoes them back and sends its heartbeat through the
 // Broadcaster. It fails when the codec chain can't
 // be built (ErrUnreadableCodec, or codec.NewChain's errors).
 func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
@@ -82,11 +82,11 @@ func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
 	}
 
 	b := &Broadcaster{
-		connector: p.Connector,
-		receiver:  p.Receiver,
-		chain:     chain,
-		origin:    rand.Text(),
-		instr:     instr,
+		backend:  p.Backend,
+		receiver: p.Receiver,
+		chain:    chain,
+		origin:   rand.Text(),
+		instr:    instr,
 	}
 
 	if p.Receiver != nil {
@@ -100,11 +100,11 @@ func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
 }
 
 // Broadcast encodes v through the first codec in the chain that can encode it and sends it on topic to every replica.
-// A nil error means the connector accepted the message, not that any replica received it: delivery is best-effort and
-// at most once. Once the connector accepts it, the process's own subscribers of topic get it too, through the local
+// A nil error means the backend accepted the message, not that any replica received it: delivery is best-effort and
+// at most once. Once the backend accepts it, the process's own subscribers of topic get it too, through the local
 // copy, while the receiver serves. It fails with ErrInvalidTopic or ErrReservedTopic for a topic applications can't
 // use, ErrEncodeFailed when the codec can't encode v, ErrNotStarted while the publish half isn't open, and the
-// connector's error, in which case no local copy is made.
+// backend's error, in which case no local copy is made.
 func (b *Broadcaster) Broadcast(ctx context.Context, topic string, v any) error {
 	if err := checkTopic(topic); err != nil {
 		return err
@@ -165,9 +165,9 @@ func (b *Broadcaster) publish(ctx context.Context, m message) error {
 	return nil
 }
 
-// open opens the connector's publish half.
+// open opens the backend's publish half.
 func (b *Broadcaster) open(ctx context.Context) error {
-	pub, err := b.connector.OpenPublisher(ctx)
+	pub, err := b.backend.OpenPublisher(ctx)
 	if err != nil {
 		return fmt.Errorf("opening publisher: %w", err)
 	}
@@ -179,7 +179,7 @@ func (b *Broadcaster) open(ctx context.Context) error {
 	return nil
 }
 
-// close closes the connector's publish half, if it's open, once the publishes in flight have returned: it waits for
+// close closes the backend's publish half, if it's open, once the publishes in flight have returned: it waits for
 // them whatever ctx says, relying on each Publish returning when its own context ends. Broadcasts after it fail with
 // ErrNotStarted.
 func (b *Broadcaster) close(ctx context.Context) error {

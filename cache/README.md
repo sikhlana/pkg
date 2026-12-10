@@ -1,17 +1,17 @@
 # cache
 
-Keeps values by key for a lifetime, encoded as JSON, with typed reads, read-through, stale-while-revalidate and counters. Key checks, encoding, lifetimes, shared loads and telemetry are the core's and the same whatever keeps the values; a connector the operator selects by name only keeps bytes by key in its store.
+Keeps values by key for a lifetime, encoded as JSON, with typed reads, read-through, stale-while-revalidate and counters. Key checks, encoding, lifetimes, shared loads and telemetry are the core's and the same whatever keeps the values; a store the operator selects by name only keeps bytes by key.
 
 ## Configuration
 
-cache's keys sit in the app's cache section, beside one section per connector the app registers.
+cache's keys sit in the app's cache section, beside one section per store the app registers.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the connector whose store keeps the values: memory, discard, or one registered with ProvideConnector. Required: an unset or unknown mode fails startup, naming the registered connectors. |
+| mode | string | The name of the store that keeps the values: memory, discard, or one registered with ProvideStore. Required: an unset or unknown mode fails startup, naming the registered stores. |
 | memory.max_bytes | int64 | The memory store's byte budget, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxBytes, 64 MiB. Checked only when mode is memory, where a negative budget fails validation; in any other mode it's ignored. |
 
-The app's cache section embeds Config, squashed, and holds each other connector's section under the connector's name, marked `validate:"-"`. A connector validates its own section when it opens, so a section the mode doesn't select is never checked. Two stores come as modules of their own: [redis/rediscache](../redis/rediscache/README.md), registered as redis, keeps values in Redis shared by a service's processes, and [cache/cachetiered](cachetiered/README.md), registered as tiered, puts an in-process copy in front of another registered store and keeps replicas' copies in step through broadcast.
+The app's cache section embeds Config, squashed, and holds each other store's section under the store's name, marked `validate:"-"`. A store validates its own section when it opens, so a section the mode doesn't select is never checked. Two stores come as modules of their own: [redis/rediscache](../redis/rediscache/README.md), registered as redis, keeps values in Redis shared by a service's processes, and [cache/cachetiered](cachetiered/README.md), registered as tiered, puts an in-process copy in front of another registered store and keeps replicas' copies in step through broadcast.
 
 ```go
 type CacheConfig struct {
@@ -34,10 +34,10 @@ cache:
 | Config.Validate | Checks the memory section, reporting each problem under memory., such as memory.max_bytes, only when mode is memory. |
 | MemoryConfig | The memory store's section: MaxBytes. |
 | DefaultMaxBytes | The memory store's byte budget when max_bytes is zero: 64 MiB. |
-| Module | Provides one Cache over the connector Config.Mode selects, and registers a connector opening a new Memory as memory, and Discard as discard. Takes Config from the graph. Fails startup with ErrUnknownMode, ErrDuplicateConnector or ErrLayeredUnder for a mode that selects no single connector, or a layered one with no plain connector beneath it, opening nothing. |
-| Cache | Keeps values by key on the selected connector's store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
-| New | Returns a Cache that opens the connector's store, over the one beneath it when the connector is Layered, when the app starts, and closes them when the app stops. |
-| Params | New's input: Lifecycle, the selected Connector, the Under connector beneath a Layered one, and optional Logger, TracerProvider and MeterProvider. |
+| Module | Provides one Cache over the store Config.Mode selects, and registers a Memory within the memory section's budget as memory, and Discard as discard. Takes Config from the graph. Fails startup with ErrUnknownMode, ErrDuplicateStore or ErrLayeredUnder for a mode that selects no single store, or a layered one with no plain store beneath it, opening nothing. |
+| Cache | Keeps values by key on the selected store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
+| New | Returns a Cache that opens the store, over the one beneath it when the store is Layered, when the app starts, and closes them when the app stops. |
+| Params | New's input: Lifecycle, the selected Store, the Under store beneath a Layered one, and optional Logger, TracerProvider and MeterProvider. |
 | Get | Returns a key's value decoded as a type, reporting false with a nil error when the key holds none. A value that doesn't decode is an error, not a miss. |
 | Many | Returns the values of several keys decoded as a type, by key, missing keys left out; in one call when the store is a ManyStore. Counts one outcome per call: hit when any key held a value. |
 | Pull | Returns a key's value decoded as a type and removes it in one compare-and-swap. Fails with ErrContended when concurrent writes keep winning. |
@@ -52,37 +52,36 @@ cache:
 | Cache.IncrementOrAdd | Increments a counter, or creates it at the amount for a lifetime when the key holds none. |
 | Cache.Forget | Removes a key. |
 | Cache.Flush | Removes every value the store keeps for this service, and no one else's. |
-| ProvideConnector | Registers the connector a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
-| ConnectorGroup | The fx group tag connectors are registered in. |
-| Connector | Opens a cache store. Building one opens nothing. |
-| Connector.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
-| Layered | A connector whose store sits on another registered store, which the Cache opens first, passes to OpenOver, and closes after the layer's store. |
-| Layered.Under | Returns the name of the connector beneath. |
-| Layered.OpenOver | Opens the layer's store over the store beneath. An error fails startup. |
-| Store | Keeps bytes by key, each with a lifetime on the store's own clock. Its methods are called concurrently, with valid keys and positive lifetimes only. |
+| ProvideStore | Registers the store a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
+| StoreGroup | The fx group tag stores are registered in. |
+| Layered | A store that sits on another registered store, which the Cache opens first, passes to OpenOver, and closes after the layer. |
+| Layered.Under | Returns the name of the store beneath. |
+| Layered.OpenOver | Opens the layer over the store beneath, in place of Open. An error fails startup. |
+| Store | Keeps bytes by key, each with a lifetime on the store's own clock. Building one opens nothing. Its methods are called concurrently, with valid keys and positive lifetimes only. |
+| Store.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
 | Store.Get | Returns a key's value and the lifetime it has left, or nil when it holds none. |
 | Store.Put | Stores a value under a key for a lifetime. |
 | Store.CompareAndSwap | Replaces a key's value only when it holds the old one, in one atomic step. A nil old matches only a missing key; a nil value deletes the key, ignoring the lifetime. |
 | Store.Increment | Adds an amount to a decimal integer value in one atomic step, keeping its lifetime. Reports a missing key as missing; fails with ErrNotInteger or ErrOverflow, changing nothing. |
 | Store.Forget | Removes a key. |
 | Store.Flush | Removes every key the store keeps for this service, and no one else's. |
-| Store.Close | Releases what Open acquired. |
+| Store.Close | Releases what Open, or OpenOver, acquired. |
 | ManyStore | A Store that reads and writes several keys in one call, used by the Cache when the store has it. |
 | ManyStore.GetMany | Returns an Entry per key, in order, with a nil value for a missing key. |
 | ManyStore.PutMany | Stores several values for one lifetime. |
 | Entry | A value GetMany read, with the lifetime it has left: Value and TTL. |
-| Memory | A store in the process's memory within a byte budget, excluding roughly 100 bytes of overhead an entry, running nothing in the background; the memory connector opens a new one. Its own Connector and Store. |
+| Memory | The store Module registers as memory: values in the process's memory within a byte budget, excluding roughly 100 bytes of overhead an entry, running nothing in the background. Builds its entries on first use. |
 | NewMemory | Returns an empty Memory bounded by a MemoryConfig's budget. |
-| Memory.Open | Returns the Memory. |
+| Memory.Open | Does nothing. |
 | Memory.Get | Returns a key's value and its remaining lifetime, as Store.Get does. |
 | Memory.Put | Stores a copy of a value, as Store.Put does. |
 | Memory.CompareAndSwap | Swaps a key's value, as Store.CompareAndSwap does. |
 | Memory.Increment | Increments a counter, keeping its deadline, as Store.Increment does. |
 | Memory.Forget | Removes a key. |
 | Memory.Flush | Removes every key. |
-| Memory.Close | Does nothing: the values stay until the Memory is garbage. |
-| Discard | The connector Module registers as discard: a store that keeps nothing. Every read misses and every write succeeds, so Add and IncrementOrAdd report success. Its own Store. |
-| Discard.Open | Returns the Discard. |
+| Memory.Close | Empties the Memory. A write racing the stop may survive into the next start. |
+| Discard | The store Module registers as discard: it keeps nothing. Every read misses and every write succeeds, so Add and IncrementOrAdd report success. |
+| Discard.Open | Does nothing. |
 | Discard.Get | Reports the key missing. |
 | Discard.Put | Keeps nothing. |
 | Discard.CompareAndSwap | Keeps nothing and reports success. |
@@ -90,10 +89,10 @@ cache:
 | Discard.Forget | Does nothing. |
 | Discard.Flush | Does nothing. |
 | Discard.Close | Does nothing. |
-| ErrUnknownMode | mode names no registered connector, or is empty, or a Layered connector's Under names none. Carries the mode and the registered names. |
-| ErrDuplicateConnector | Two connectors registered under one name. Carries the name. |
-| ErrInvalidName | A connector name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
-| ErrLayeredUnder | A Layered connector beneath another Layered connector. Carries both names. |
+| ErrUnknownMode | mode names no registered store, or is empty, or a Layered store's Under names none. Carries the mode and the registered names. |
+| ErrDuplicateStore | Two stores registered under one name. Carries the name. |
+| ErrInvalidName | A store name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
+| ErrLayeredUnder | A Layered store beneath another Layered store. Carries both names. |
 | ErrInvalidKey | A key that is empty, longer than 1024 bytes, or holds the hash sign. The store isn't called. Carries the key. |
 | ErrInvalidLifetime | A Flexible fresh window that isn't above zero and below the lifetime. The store isn't called. |
 | ErrNotInteger | An increment of a value that isn't a decimal integer in canonical form: an optional minus sign, then 0 alone or digits not starting with 0, with no plus sign and no spaces, as Redis reads them. The value is unchanged. |
@@ -106,10 +105,10 @@ cache:
 
 ### Standalone
 
-Build the connector the operator's mode names, and hand it to New:
+Build the store the operator's mode names, and hand it to New:
 
 ```go
-c, err := cache.New(cache.Params{Lifecycle: lc, Connector: cache.NewMemory(cache.MemoryConfig{})})
+c, err := cache.New(cache.Params{Lifecycle: lc, Store: cache.NewMemory(cache.MemoryConfig{})})
 if err != nil {
 	return err
 }
@@ -126,11 +125,11 @@ if err == nil {
 return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 ```
 
-`lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the connector's store, and stopping it waits for loads and refreshes, then closes the store. In a test, pass `fxtest.NewLifecycle(t)`.
+`lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the store, and stopping it waits for loads and refreshes, then closes the store. In a test, pass `fxtest.NewLifecycle(t)`.
 
 ### With fx
 
-List the Module, and the Module of any other connector the operator may select besides memory and discard, and take Config from the app's config:
+List the Module, and the Module of any other store the operator may select besides memory and discard, and take Config from the app's config:
 
 ```go
 fx.Options(
@@ -149,7 +148,7 @@ func (s *Reports) Monthly(ctx context.Context, tenant string) (Report, error) {
 }
 ```
 
-The selected connector opens when the app starts, once something injects the Cache, so an unreachable store fails startup. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
+The selected store opens when the app starts, once something injects the Cache, so an unreachable store fails startup. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
 
 #### Keys and values
 
@@ -175,15 +174,15 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, cache.operatio
 
 #### Built-in stores
 
-The memory store keeps values in the process within a byte budget, each entry weighing its key plus its value. The budget excludes the store's own overhead, roughly 100 bytes an entry, so a budget filled with small entries uses several times its size: size it for the values, with headroom for their count. The memory connector builds its store when it opens, so it costs nothing in any other mode. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the background: expired entries are cleared by later writes. It caches within one process only, which is one reason mode has no default. The discard store keeps nothing, for turning caching off without changing code.
+The memory store keeps values in the process within a byte budget, each entry weighing its key plus its value. The budget excludes the store's own overhead, roughly 100 bytes an entry, so a budget filled with small entries uses several times its size: size it for the values, with headroom for their count. The memory store builds its entries on first use, so it costs nothing in any other mode, and closing it empties it, though a write racing the stop may survive into the next start. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the background: expired entries are cleared by later writes. It caches within one process only, which is one reason mode has no default. The discard store keeps nothing, for turning caching off without changing code.
 
 #### Writing a store
 
-A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch and Pull from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. Register the connector under a name for mode to select; its Open validates its own section, reporting each problem under the connector's name, and proves the store reachable within the start context.
+A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch and Pull from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. Register the store under a name for mode to select. Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called at each start on the selected store, validates its own section, reporting each problem under the store's name, builds what it needs and proves the store reachable within the start context; Close releases what Open acquired. A failed Open, or OpenOver, releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
 
-A connector that sits in front of another store implements Layered. Under names the connector beneath; the core opens that one first, from the same registrations, and passes its store to OpenOver, never calling the layered connector's Open. The core owns the store beneath and closes it after the layer's store, so the layer's Close never closes it. An unknown connector beneath fails startup with ErrUnknownMode, and a layered one with ErrLayeredUnder.
+A store that sits in front of another implements Layered. Under names the store beneath; the core opens that one first, from the same registrations, and passes it to OpenOver, never calling the layered store's Open. The core owns the store beneath and closes it after the layer, so the layer's Close never closes it. An unknown store beneath fails startup with ErrUnknownMode, and a layered one with ErrLayeredUnder.
 
-Prove the store honours this contract with [testing/cachetest](../testing/cachetest/README.md)'s Conformance, run from the store's own tests: it opens the connector for each case, over a fresh memory store when it's layered, and fails the test naming any case it breaks.
+Prove the store honours this contract with [testing/cachetest](../testing/cachetest/README.md)'s Conformance, run from the store's own tests: it opens the store for each case, over a fresh memory store when it's layered, and fails the test naming any case it breaks.
 
 #### Differences from Laravel Go
 
@@ -200,7 +199,7 @@ The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted
 
 ## Test Helpers
 
-[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a connector, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option registers it with ProvideConnector and decorates Config to select it, so it replaces whichever store the app's mode selects:
+[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a store, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option registers it with ProvideStore and decorates Config to select it, so it replaces whichever store the app's mode selects:
 
 ```go
 fake := cachetest.New(t)

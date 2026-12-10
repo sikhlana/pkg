@@ -39,7 +39,7 @@ func traced(spans *tracetest.SpanRecorder, m meter) fx.Option {
 func TestSendCarriesIDContentTypeAndTraceContext(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	spans := tracetest.NewSpanRecorder()
 	a := start(t, on(f, queue.Config{}, traced(spans, newMeter(t))))
 
@@ -69,7 +69,7 @@ func TestSendCarriesIDContentTypeAndTraceContext(t *testing.T) {
 func TestSendAProtoMessageAsBinary(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	a := start(t, on(f, queue.Config{}))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", &typepb.Type{Name: "orders"}))
@@ -88,7 +88,7 @@ func TestSendAProtoMessageAsBinary(t *testing.T) {
 func TestSendWithID(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	a := start(t, on(f, queue.Config{}))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}, queue.WithID("order-42"), nil))
@@ -99,10 +99,10 @@ func TestSendWithID(t *testing.T) {
 	assert.Equal(t, "order-42", sent[0].msg.ID)
 }
 
-func TestSendConnectorErrorIsReturnedAndCounted(t *testing.T) {
+func TestSendBackendErrorIsReturnedAndCounted(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	f.sendErr = errBroken
 	m := newMeter(t)
 	a := start(t, on(f, queue.Config{}, m.option()))
@@ -110,7 +110,7 @@ func TestSendConnectorErrorIsReturnedAndCounted(t *testing.T) {
 	err := a.Sender.Send(t.Context(), "orders", order{ID: 42})
 
 	require.ErrorIs(t, err, errBroken)
-	assert.Equal(t, "sending: broken connector", err.Error())
+	assert.Equal(t, "sending: broken backend", err.Error())
 	assert.Equal(t, int64(1), m.sum(t, "messaging.client.sent.messages",
 		attribute.String("messaging.destination.name", "orders"),
 		attribute.String("messaging.system", "queue.fake"),
@@ -121,7 +121,7 @@ func TestSendConnectorErrorIsReturnedAndCounted(t *testing.T) {
 func TestSendInvalidQueue(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	m := newMeter(t)
 	spans := tracetest.NewSpanRecorder()
 	a := start(t, on(f, queue.Config{}, traced(spans, m)))
@@ -147,7 +147,7 @@ func TestSendInvalidQueue(t *testing.T) {
 func TestSendEncodeFailure(t *testing.T) {
 	t.Parallel()
 
-	a := start(t, on(newFakeConn(), queue.Config{}))
+	a := start(t, on(newFakeBackend(), queue.Config{}))
 
 	require.ErrorIs(t, a.Sender.Send(t.Context(), "orders", make(chan int)), queue.ErrEncodeFailed)
 }
@@ -155,9 +155,9 @@ func TestSendEncodeFailure(t *testing.T) {
 func TestSendBeforeStartAndAfterStop(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Connector: f})
+	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: f})
 
 	require.NoError(t, err)
 	require.ErrorIs(t, p.Send(t.Context(), "orders", order{}), queue.ErrNotStarted)
@@ -175,7 +175,7 @@ func TestSendBeforeStartAndAfterStop(t *testing.T) {
 func TestOpenSenderFailureFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	f.openSenderErr = errBroken
 
 	require.ErrorIs(t, buildErr(t, on(f, queue.Config{})), errBroken)
@@ -184,10 +184,10 @@ func TestOpenSenderFailureFailsStartup(t *testing.T) {
 func TestCloseWaitsForSendsInFlight(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeConn()
+	f := newFakeBackend()
 	f.sendGate, f.sending = make(chan struct{}), make(chan struct{})
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Connector: f})
+	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: f})
 
 	require.NoError(t, err)
 
@@ -223,12 +223,12 @@ func TestCloseWaitsForSendsInFlight(t *testing.T) {
 func TestSenderAndProducerAreOne(t *testing.T) {
 	t.Parallel()
 
-	a := start(t, on(newFakeConn(), queue.Config{}))
+	a := start(t, on(newFakeBackend(), queue.Config{}))
 
 	assert.Same(t, a.Producer, a.Sender)
 }
 
-// blockingSender is a connector whose send half blocks every Send until its context ends.
+// blockingSender is a backend whose send half blocks every Send until its context ends.
 type blockingSender struct {
 	sending chan struct{}
 	ended   chan error
@@ -264,7 +264,7 @@ func TestCloseGivesUpOnASendBlockedOnTheBroker(t *testing.T) {
 
 	b := &blockingSender{sending: make(chan struct{}), ended: make(chan error, 1)}
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Connector: b})
+	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: b})
 
 	require.NoError(t, err)
 

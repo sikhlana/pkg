@@ -13,15 +13,13 @@ import (
 	"go.saifmahmud.name/pkg/cache"
 )
 
-// Interface checks for the connectors the package exports.
+// Interface checks for the stores the package exports.
 var (
-	_ cache.Connector = (*cache.Memory)(nil)
-	_ cache.Store     = (*cache.Memory)(nil)
-	_ cache.Connector = cache.Discard{}
-	_ cache.Store     = cache.Discard{}
+	_ cache.Store = (*cache.Memory)(nil)
+	_ cache.Store = cache.Discard{}
 )
 
-func TestConnectorUnknownMode(t *testing.T) {
+func TestStoreUnknownMode(t *testing.T) {
 	t.Parallel()
 
 	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "etcd"})).Err()
@@ -31,7 +29,7 @@ func TestConnectorUnknownMode(t *testing.T) {
 	assert.Contains(t, err.Error(), "registered: discard, memory")
 }
 
-func TestConnectorEmptyMode(t *testing.T) {
+func TestStoreEmptyMode(t *testing.T) {
 	t.Parallel()
 
 	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{})).Err()
@@ -39,51 +37,47 @@ func TestConnectorEmptyMode(t *testing.T) {
 	require.ErrorIs(t, err, cache.ErrUnknownMode)
 }
 
-func TestConnectorDuplicateName(t *testing.T) {
+func TestStoreDuplicateName(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
 	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "memory"}),
-		cache.ProvideConnector("memory", func() cache.Connector { return conn })).Err()
+		cache.ProvideStore("memory", func() cache.Store { return store })).Err()
 
-	require.ErrorIs(t, err, cache.ErrDuplicateConnector)
+	require.ErrorIs(t, err, cache.ErrDuplicateStore)
 	assert.Contains(t, err.Error(), `"memory"`)
 }
 
-func TestConnectorInvalidName(t *testing.T) {
+func TestStoreInvalidName(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"", "a:b", "a b", "ä"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			conn := NewMockConnector(ctrl)
+			store := NewMockStore(gomock.NewController(t))
 
 			err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "memory"}),
-				cache.ProvideConnector(name, func() cache.Connector { return conn })).Err()
+				cache.ProvideStore(name, func() cache.Store { return store })).Err()
 
 			require.ErrorIs(t, err, cache.ErrInvalidName)
 		})
 	}
 }
 
-func TestConnectorSelectedByMode(t *testing.T) {
+func TestStoreSelectedByMode(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
-	store := NewMockStore(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
 	app := fxtest.New(t,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "mock"}),
-		cache.ProvideConnector("mock", func() cache.Connector { return conn }),
+		cache.ProvideStore("mock", func() cache.Store { return store }),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 
@@ -91,7 +85,7 @@ func TestConnectorSelectedByMode(t *testing.T) {
 	app.RequireStop()
 }
 
-func TestConnectorBuiltIns(t *testing.T) {
+func TestStoreBuiltIns(t *testing.T) {
 	t.Parallel()
 
 	for _, mode := range []string{"memory", "discard"} {
@@ -114,28 +108,47 @@ func TestConnectorBuiltIns(t *testing.T) {
 	}
 }
 
-func TestConnectorLayeredOpensOverTheStoreBeneath(t *testing.T) {
+func TestStoreRestartedBeginsEmpty(t *testing.T) {
+	t.Parallel()
+
+	store := cache.NewMemory(cache.MemoryConfig{})
+
+	for start := range 2 {
+		lc := fxtest.NewLifecycle(t)
+		c, err := cache.New(cache.Params{Lifecycle: lc, Store: store})
+		require.NoError(t, err)
+
+		lc.RequireStart()
+
+		_, found, err := cache.Get[string](t.Context(), c, "k")
+		require.NoError(t, err)
+		assert.False(t, found, "start %d begins empty", start+1)
+
+		require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+		lc.RequireStop()
+	}
+}
+
+func TestStoreLayeredOpensOverTheStoreBeneath(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
 	layer := NewMockLayered(ctrl)
-	under := NewMockConnector(ctrl)
-	layerStore := NewMockStore(ctrl)
-	underStore := NewMockStore(ctrl)
+	under := NewMockStore(ctrl)
 
 	layer.EXPECT().Under().Return("beneath").AnyTimes()
 	gomock.InOrder(
-		under.EXPECT().Open(gomock.Any()).Return(underStore, nil),
-		layer.EXPECT().OpenOver(gomock.Any(), underStore).Return(layerStore, nil),
-		layerStore.EXPECT().Close(gomock.Any()).Return(nil),
-		underStore.EXPECT().Close(gomock.Any()).Return(nil),
+		under.EXPECT().Open(gomock.Any()).Return(nil),
+		layer.EXPECT().OpenOver(gomock.Any(), under).Return(nil),
+		layer.EXPECT().Close(gomock.Any()).Return(nil),
+		under.EXPECT().Close(gomock.Any()).Return(nil),
 	)
 
 	app := fxtest.New(t,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "layer"}),
-		cache.ProvideConnector("layer", func() cache.Layered { return layer }),
-		cache.ProvideConnector("beneath", func() cache.Connector { return under }),
+		cache.ProvideStore("layer", func() cache.Layered { return layer }),
+		cache.ProvideStore("beneath", func() cache.Store { return under }),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 
@@ -143,21 +156,19 @@ func TestConnectorLayeredOpensOverTheStoreBeneath(t *testing.T) {
 	app.RequireStop()
 }
 
-func TestConnectorLayeredOverMemory(t *testing.T) {
+func TestStoreLayeredOverMemory(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	layer := NewMockLayered(ctrl)
-	layerStore := NewMockStore(ctrl)
+	layer := NewMockLayered(gomock.NewController(t))
 
 	layer.EXPECT().Under().Return("memory").AnyTimes()
-	layer.EXPECT().OpenOver(gomock.Any(), gomock.AssignableToTypeOf(&cache.Memory{})).Return(layerStore, nil)
-	layerStore.EXPECT().Close(gomock.Any()).Return(nil)
+	layer.EXPECT().OpenOver(gomock.Any(), gomock.AssignableToTypeOf(&cache.Memory{})).Return(nil)
+	layer.EXPECT().Close(gomock.Any()).Return(nil)
 
 	app := fxtest.New(t,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "layer"}),
-		cache.ProvideConnector("layer", func() cache.Layered { return layer }),
+		cache.ProvideStore("layer", func() cache.Layered { return layer }),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 
@@ -165,18 +176,17 @@ func TestConnectorLayeredOverMemory(t *testing.T) {
 	app.RequireStop()
 }
 
-func TestConnectorLayeredOverUnknown(t *testing.T) {
+func TestStoreLayeredOverUnknown(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	layer := NewMockLayered(ctrl)
+	layer := NewMockLayered(gomock.NewController(t))
 
 	layer.EXPECT().Under().Return("redis").AnyTimes()
 
 	err := fx.New(fx.NopLogger,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "layer"}),
-		cache.ProvideConnector("layer", func() cache.Layered { return layer }),
+		cache.ProvideStore("layer", func() cache.Layered { return layer }),
 	).Err()
 
 	require.ErrorIs(t, err, cache.ErrUnknownMode)
@@ -184,7 +194,7 @@ func TestConnectorLayeredOverUnknown(t *testing.T) {
 	assert.Contains(t, err.Error(), "registered: discard, layer, memory")
 }
 
-func TestConnectorLayeredOverLayered(t *testing.T) {
+func TestStoreLayeredOverLayered(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -197,62 +207,59 @@ func TestConnectorLayeredOverLayered(t *testing.T) {
 	err := fx.New(fx.NopLogger,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "top"}),
-		cache.ProvideConnector("top", func() cache.Layered { return top }),
-		cache.ProvideConnector("middle", func() cache.Layered { return middle }),
+		cache.ProvideStore("top", func() cache.Layered { return top }),
+		cache.ProvideStore("middle", func() cache.Layered { return middle }),
 	).Err()
 
 	require.ErrorIs(t, err, cache.ErrLayeredUnder)
 }
 
-func TestConnectorLayeredFailureClosesTheStoreBeneath(t *testing.T) {
+func TestStoreLayeredFailureClosesTheStoreBeneath(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
 	layer := NewMockLayered(ctrl)
-	under := NewMockConnector(ctrl)
-	underStore := NewMockStore(ctrl)
+	under := NewMockStore(ctrl)
 
 	layer.EXPECT().Under().Return("beneath").AnyTimes()
-	under.EXPECT().Open(gomock.Any()).Return(underStore, nil)
-	layer.EXPECT().OpenOver(gomock.Any(), underStore).Return(nil, errStore)
-	underStore.EXPECT().Close(gomock.Any()).Return(nil)
+	under.EXPECT().Open(gomock.Any()).Return(nil)
+	layer.EXPECT().OpenOver(gomock.Any(), under).Return(errStore)
+	under.EXPECT().Close(gomock.Any()).Return(nil)
 
 	lc := fxtest.NewLifecycle(t)
-	_, err := cache.New(cache.Params{Lifecycle: lc, Connector: layer, Under: under})
+	_, err := cache.New(cache.Params{Lifecycle: lc, Store: layer, Under: under})
 	require.NoError(t, err)
 
 	require.ErrorIs(t, lc.Start(t.Context()), errStore)
 }
 
-func TestConnectorLayeredWithoutUnder(t *testing.T) {
+func TestStoreLayeredWithoutUnder(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	layer := NewMockLayered(ctrl)
+	layer := NewMockLayered(gomock.NewController(t))
 
 	layer.EXPECT().Under().Return("beneath").AnyTimes()
 
 	lc := fxtest.NewLifecycle(t)
-	_, err := cache.New(cache.Params{Lifecycle: lc, Connector: layer})
+	_, err := cache.New(cache.Params{Lifecycle: lc, Store: layer})
 	require.NoError(t, err)
 
 	require.ErrorIs(t, lc.Start(t.Context()), cache.ErrUnknownMode)
 }
 
-func TestConnectorUnselectedStaysDormant(t *testing.T) {
+func TestStoreUnselectedStaysDormant(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 	built := false
 
 	app := fxtest.New(t,
 		cache.Module,
 		fx.Supply(cache.Config{Mode: "memory"}),
-		cache.ProvideConnector("dormant", func() cache.Connector {
+		cache.ProvideStore("dormant", func() cache.Store {
 			built = true
 
-			return conn
+			return store
 		}),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
@@ -260,10 +267,10 @@ func TestConnectorUnselectedStaysDormant(t *testing.T) {
 	app.RequireStart()
 	app.RequireStop()
 
-	assert.True(t, built, "every registered connector is built")
+	assert.True(t, built, "every registered store is built")
 }
 
-func TestConnectorNegativeBudgetOutsideMemoryModeStarts(t *testing.T) {
+func TestStoreNegativeBudgetOutsideMemoryModeStarts(t *testing.T) {
 	t.Parallel()
 
 	app := fxtest.New(t,

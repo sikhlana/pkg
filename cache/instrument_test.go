@@ -173,7 +173,7 @@ func TestTelemetryLoadSpanCarriesTheKey(t *testing.T) {
 
 	tel := newTelemetry(t)
 	c := startWith(t, cache.Params{
-		Connector:      cache.NewMemory(cache.MemoryConfig{}),
+		Store:          cache.NewMemory(cache.MemoryConfig{}),
 		TracerProvider: tel.tracer,
 		MeterProvider:  tel.meter,
 	})
@@ -203,15 +203,14 @@ func TestTelemetryFailedWriteAfterLoadCounted(t *testing.T) {
 
 	tel := newTelemetry(t)
 	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
 	store := NewMockStore(ctrl)
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 	store.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), nil)
 	store.EXPECT().Put(gomock.Any(), "k", []byte("1"), time.Minute).Return(errStore)
 
-	c := startWith(t, cache.Params{Connector: conn, MeterProvider: tel.meter})
+	c := startWith(t, cache.Params{Store: store, MeterProvider: tel.meter})
 
 	v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
 	require.NoError(t, err)
@@ -225,7 +224,7 @@ func TestTelemetryManyCountsOnePerCall(t *testing.T) {
 	t.Parallel()
 
 	tel := newTelemetry(t)
-	c := startWith(t, cache.Params{Connector: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
 
 	require.NoError(t, c.Put(t.Context(), "a", 1, time.Minute))
 

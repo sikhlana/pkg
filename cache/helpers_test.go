@@ -24,11 +24,11 @@ func startCache(t *testing.T) *cache.Cache {
 	return startOn(t, cache.NewMemory(cache.MemoryConfig{}))
 }
 
-// startOn returns a started Cache over conn, stopped when the test ends.
-func startOn(t *testing.T, conn cache.Connector) *cache.Cache {
+// startOn returns a started Cache over store, stopped when the test ends.
+func startOn(t *testing.T, store cache.Store) *cache.Cache {
 	t.Helper()
 
-	return startWith(t, cache.Params{Connector: conn})
+	return startWith(t, cache.Params{Store: store})
 }
 
 // startWith returns a Cache built from p, with a lifecycle of its own, started and stopped when the test ends.
@@ -52,13 +52,12 @@ func startMock(t *testing.T) (*cache.Cache, *MockStore) {
 	t.Helper()
 
 	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
 	store := NewMockStore(ctrl)
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
-	return startOn(t, conn), store
+	return startOn(t, store), store
 }
 
 // requireNoErrors fails the test for each error errs holds, once every goroutine sending to it has finished.

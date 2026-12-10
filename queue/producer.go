@@ -33,14 +33,14 @@ type sendOptions struct {
 type ProducerParams struct {
 	fx.In
 
-	// Lifecycle opens the connector's send half when the app starts and closes it when the app stops.
+	// Lifecycle opens the backend's send half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the connector's mode, which labels the producer's spans and metrics.
+	// Config names the backend's mode, which labels the producer's spans and metrics.
 	Config Config
 
-	// Connector is the connector Config.Mode selects. Module selects it from the registered connectors.
-	Connector Connector `name:"queue:connector::selected"`
+	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
+	Backend Backend `name:"queue:backend::selected"`
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that encodes messages.
 	Codecs []codec.Codec `group:"queue:codec"`
@@ -53,11 +53,11 @@ type ProducerParams struct {
 	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// Producer sends values to named queues through the selected connector. It's safe for concurrent use.
+// Producer sends values to named queues through the selected backend. It's safe for concurrent use.
 type Producer struct {
-	connector Connector
-	chain     codec.Chain
-	instr     *instruments
+	backend Backend
+	chain   codec.Chain
+	instr   *instruments
 
 	mu     sync.Mutex
 	sender SendCloser
@@ -78,7 +78,7 @@ func WithID(id string) SendOption {
 	}
 }
 
-// NewProducer returns a Producer that opens p.Connector's send half when the app starts and closes it when the app
+// NewProducer returns a Producer that opens p.Backend's send half when the app starts and closes it when the app
 // stops. It fails when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
 func NewProducer(p ProducerParams) (*Producer, error) {
 	chain, err := newChain(p.Codecs)
@@ -91,7 +91,7 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 		return nil, err
 	}
 
-	pr := &Producer{connector: p.Connector, chain: chain, instr: instr}
+	pr := &Producer{backend: p.Backend, chain: chain, instr: instr}
 
 	p.Lifecycle.Append(fx.Hook{OnStart: pr.open, OnStop: pr.close})
 
@@ -99,11 +99,11 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 }
 
 // Send encodes v through the first codec in the chain that can encode it, a proto message as binary protobuf and any
-// other value as JSON, and sends it to the queue name, returning once the connector reports the broker has it. The
+// other value as JSON, and sends it to the queue name, returning once the backend reports the broker has it. The
 // message carries a fresh UUIDv7 as its ID unless WithID sets one. Every send is traced and counted, a failed one with
 // its error's type. It fails with ErrInvalidQueue for an invalid name, ErrEncodeFailed when the codec can't encode v,
-// ErrNotStarted while the send half isn't open, and the connector's error, which wraps ErrNoRoute when the broker has
-// no such queue and the connector can tell. A nil option is skipped.
+// ErrNotStarted while the send half isn't open, and the backend's error, which wraps ErrNoRoute when the broker has
+// no such queue and the backend can tell. A nil option is skipped.
 func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOption) error {
 	var o sendOptions
 
@@ -174,9 +174,9 @@ func (p *Producer) send(ctx context.Context, name string, m Message) error {
 	return nil
 }
 
-// open opens the connector's send half.
+// open opens the backend's send half.
 func (p *Producer) open(ctx context.Context) error {
-	s, err := p.connector.OpenSender(ctx)
+	s, err := p.backend.OpenSender(ctx)
 	if err != nil {
 		return fmt.Errorf("opening sender: %w", err)
 	}
@@ -190,7 +190,7 @@ func (p *Producer) open(ctx context.Context) error {
 	return nil
 }
 
-// close closes the connector's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
+// close closes the backend's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
 // the sends in flight until ctx ends, then cancels their contexts, so a send blocked on the broker can't hold the app's
 // stop past its deadline, and closes the send half on what's left of ctx.
 func (p *Producer) close(ctx context.Context) error {

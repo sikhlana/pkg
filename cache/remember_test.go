@@ -105,15 +105,14 @@ func TestRememberFailedWriteStillReturnsTheValue(t *testing.T) {
 	var out logs
 
 	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
 	store := NewMockStore(ctrl)
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 	store.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), nil).Times(2)
 	store.EXPECT().Put(gomock.Any(), "k", []byte(`"loaded"`), time.Minute).Return(errStore).Times(2)
 
-	c := startWith(t, cache.Params{Connector: conn, Logger: out.logger()})
+	c := startWith(t, cache.Params{Store: store, Logger: out.logger()})
 
 	for range 2 {
 		v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
@@ -290,7 +289,7 @@ func TestRememberLoaderPanicFailsEveryCaller(t *testing.T) {
 	t.Parallel()
 
 	tel := newTelemetry(t)
-	c := startWith(t, cache.Params{Connector: cache.NewMemory(cache.MemoryConfig{}), TracerProvider: tel.tracer})
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), TracerProvider: tel.tracer})
 	release := make(chan struct{})
 	load := func(context.Context) (string, error) {
 		<-release
@@ -380,12 +379,11 @@ func TestStoreAfterLoadOutlivesTheLastCaller(t *testing.T) {
 
 	tel := newTelemetry(t)
 	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
 	store := NewMockStore(ctrl)
 	ctx, cancel := context.WithCancel(t.Context())
 	stored := make(chan error, 1)
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 	store.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), nil)
 	store.EXPECT().Put(gomock.Any(), "k", []byte("1"), time.Minute).DoAndReturn(
@@ -399,7 +397,7 @@ func TestStoreAfterLoadOutlivesTheLastCaller(t *testing.T) {
 			return wctx.Err()
 		})
 
-	c := startWith(t, cache.Params{Connector: conn, MeterProvider: tel.meter})
+	c := startWith(t, cache.Params{Store: store, MeterProvider: tel.meter})
 
 	_, _ = cache.Remember(ctx, c, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
 

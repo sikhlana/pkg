@@ -57,7 +57,7 @@ type instruments struct {
 	leaseLost    metric.Int64Counter
 }
 
-// newInstruments returns the instruments for the connector mode, each absent provider replaced by a no-op.
+// newInstruments returns the instruments for the backend mode, each absent provider replaced by a no-op.
 func newInstruments(
 	mode string,
 	tp trace.TracerProvider,
@@ -229,7 +229,7 @@ func (i *instruments) attrs(name string) []attribute.KeyValue {
 }
 
 // errorType returns err's error.type: a short stable name for the queue failures a send or an attempt can meet, and
-// semconv.ErrorType's reading for anything else, such as a connector's or a handler's own error.
+// semconv.ErrorType's reading for anything else, such as a backend's or a handler's own error.
 func errorType(err error) attribute.KeyValue {
 	if _, ok := errors.AsType[*retryError](err); ok {
 		return semconv.ErrorTypeKey.String("retry")

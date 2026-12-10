@@ -6,21 +6,21 @@ import (
 )
 
 var (
-	// ErrUnknownMode fails startup when Config.Mode names no registered connector, or is empty. The error carries the
+	// ErrUnknownMode fails startup when Config.Mode names no registered backend, or is empty. The error carries the
 	// mode and the registered names.
 	ErrUnknownMode = errors.New("unknown queue mode")
 
-	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
+	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.
-	ErrDuplicateConnector = errors.New("duplicate connector name")
+	ErrDuplicateBackend = errors.New("duplicate backend name")
 
-	// ErrInvalidName fails startup for a ProvideConnector given an empty name, or one with a character other than a
+	// ErrInvalidName fails startup for a ProvideBackend given an empty name, or one with a character other than a
 	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid connector name")
+	ErrInvalidName = errors.New("invalid backend name")
 
 	// ErrInvalidQueue is returned by Producer.Send, and fails startup for a handler, for a queue name that is empty or
 	// holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry in Config.Queues can
-	// reach. A connector returns it from OpenReceiver for a name its broker can't take. The error carries the name.
+	// reach. A backend returns it from OpenReceiver for a name its broker can't take. The error carries the name.
 	ErrInvalidQueue = errors.New("invalid queue name")
 
 	// ErrDuplicateHandler fails startup when two handlers are registered on one queue, since they would compete for
@@ -31,17 +31,17 @@ var (
 	// registered on, which is usually a typo. The error carries the names.
 	ErrUnknownQueue = errors.New("policy for a queue with no handler")
 
-	// ErrNoRoute is what a connector's send fails with, wrapped, when its broker has no destination for the queue, so
-	// the message would be discarded, and the connector can tell; one that can't says so. The local connector returns
+	// ErrNoRoute is what a backend's send fails with, wrapped, when its broker has no destination for the queue, so
+	// the message would be discarded, and the backend can tell; one that can't says so. The local backend returns
 	// it for a queue no receiver has open.
 	ErrNoRoute = errors.New("no route to queue")
 
-	// ErrPolicyUnsupported is what a connector's OpenReceiver fails with, wrapped, when its broker can't carry out the
+	// ErrPolicyUnsupported is what a backend's OpenReceiver fails with, wrapped, when its broker can't carry out the
 	// queue's policy: hold a message for its handler timeout, or reach its max attempts before the broker dead-letters
 	// it natively. Starting the runner then fails, naming the queue.
 	ErrPolicyUnsupported = errors.New("queue policy unsupported by the broker")
 
-	// ErrLeaseLost is what a connector's settlement or renewal fails with, wrapped, when the delivery is no longer
+	// ErrLeaseLost is what a backend's settlement or renewal fails with, wrapped, when the delivery is no longer
 	// this consumer's, so the broker has handed it back or to another. The worker cancels the attempt with it as the
 	// context's cause and settles nothing.
 	ErrLeaseLost = errors.New("delivery lease lost")
@@ -81,7 +81,7 @@ var (
 	// carries the value's type and the codec's error.
 	ErrEncodeFailed = errors.New("value not encodable")
 
-	// ErrNotStarted is returned by Producer.Send while the connector's send half isn't open, before the app has
+	// ErrNotStarted is returned by Producer.Send while the backend's send half isn't open, before the app has
 	// started or once it has stopped.
 	ErrNotStarted = errors.New("producer not started")
 

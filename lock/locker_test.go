@@ -407,14 +407,13 @@ func TestLockerInvalidTTL(t *testing.T) {
 func TestLockerUnreachableStoreFailsStart(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(nil, errStore)
+	store.EXPECT().Open(gomock.Any()).Return(errStore)
 
 	lc := fxtest.NewLifecycle(t)
 
-	_, err := lock.New(lock.Params{Lifecycle: lc, Connector: conn})
+	_, err := lock.New(lock.Params{Lifecycle: lc, Store: store})
 	require.NoError(t, err)
 
 	require.ErrorIs(t, lc.Start(t.Context()), errStore)
@@ -423,16 +422,14 @@ func TestLockerUnreachableStoreFailsStart(t *testing.T) {
 func TestLockerClosesStoreAtStop(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
-	store := NewMockStore(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(errStore)
 
 	lc := fxtest.NewLifecycle(t)
 
-	_, err := lock.New(lock.Params{Lifecycle: lc, Connector: conn})
+	_, err := lock.New(lock.Params{Lifecycle: lc, Store: store})
 	require.NoError(t, err)
 
 	require.NoError(t, lc.Start(t.Context()))
@@ -442,16 +439,14 @@ func TestLockerClosesStoreAtStop(t *testing.T) {
 func TestLockerRefusesOutsideStartedApp(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	conn := NewMockConnector(ctrl)
-	store := NewMockStore(ctrl)
+	store := NewMockStore(gomock.NewController(t))
 
-	conn.EXPECT().Open(gomock.Any()).Return(store, nil)
+	store.EXPECT().Open(gomock.Any()).Return(nil)
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
 	lc := fxtest.NewLifecycle(t)
 
-	l, err := lock.New(lock.Params{Lifecycle: lc, Connector: conn})
+	l, err := lock.New(lock.Params{Lifecycle: lc, Store: store})
 	require.NoError(t, err)
 
 	k := l.Lock("nightly", time.Minute)

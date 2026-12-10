@@ -3,21 +3,20 @@ package cache
 import "errors"
 
 var (
-	// ErrUnknownMode fails startup when [Config.Mode] names no registered connector, or is empty, and when a [Layered]
-	// connector's [Layered.Under] names none. The error carries the mode and the registered names.
+	// ErrUnknownMode fails startup when [Config.Mode] names no registered store, or is empty, and when a [Layered]
+	// store's [Layered.Under] names none. The error carries the mode and the registered names.
 	ErrUnknownMode = errors.New("unknown cache mode")
 
-	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
-	// name.
-	ErrDuplicateConnector = errors.New("duplicate connector name")
+	// ErrDuplicateStore fails startup when two stores are registered under one name. The error carries the name.
+	ErrDuplicateStore = errors.New("duplicate store name")
 
-	// ErrInvalidName fails startup for a [ProvideConnector] given an empty name, or one with a character other than a
+	// ErrInvalidName fails startup for a [ProvideStore] given an empty name, or one with a character other than a
 	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid connector name")
+	ErrInvalidName = errors.New("invalid store name")
 
-	// ErrLayeredUnder fails startup when the connector a [Layered] connector sits on is itself [Layered]. The error
-	// carries both names.
-	ErrLayeredUnder = errors.New("layered connector beneath a layered connector")
+	// ErrLayeredUnder fails startup when the store a [Layered] store sits on is itself [Layered]. The error carries
+	// both names.
+	ErrLayeredUnder = errors.New("layered store beneath a layered store")
 
 	// ErrInvalidKey is returned by every operation given a key that is empty, longer than 1024 bytes, or holds "#".
 	// The store isn't called. The error carries the key.
@@ -44,7 +43,7 @@ var (
 	// with nothing stored. The error carries the panic's value and stack.
 	ErrLoaderPanic = errors.New("cache loader panicked")
 
-	// ErrNotStarted is returned by every cache operation while the selected connector's store isn't open, before the
-	// app has started or once it has begun to stop. The store isn't called.
+	// ErrNotStarted is returned by every cache operation while the selected store isn't open, before the app has
+	// started or once it has begun to stop. The store isn't called.
 	ErrNotStarted = errors.New("cache not started")
 )

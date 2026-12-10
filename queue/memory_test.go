@@ -17,14 +17,14 @@ import (
 // memMode is the name tests register a shared Memory under.
 const memMode = "mem"
 
-// onMemory returns the options of an app on m with the runner: the Module, cfg in the mem mode and m's connector.
+// onMemory returns the options of an app on m with the runner: the Module, cfg in the mem mode and m's backend.
 func onMemory(m *queue.Memory, cfg queue.Config, opts ...fx.Option) fx.Option {
 	cfg.Mode = memMode
 
 	return fx.Options(append([]fx.Option{
 		queue.Module,
 		fx.Supply(cfg),
-		queue.ProvideConnector(memMode, m.Connector),
+		queue.ProvideBackend(memMode, m.Backend),
 		queue.ProvideRunner(),
 	}, opts...)...)
 }

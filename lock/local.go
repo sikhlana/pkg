@@ -8,9 +8,9 @@ import (
 	"github.com/maypok86/otter/v2"
 )
 
-// Local is the connector [Module] registers as local: a store in the process's memory, honouring the whole [Store]
+// Local is the store [Module] registers as local: leases in the process's memory, honouring the whole [Store]
 // contract within the process and excluding nothing across processes. It's for tests, development and
-// single-process tools. Its zero value is ready, it's its own [Store], and it's safe for concurrent use. Expired
+// single-process tools. Its zero value is ready, opening it does nothing, and it's safe for concurrent use. Expired
 // names are cleared by later acquires, so they don't accumulate in a long-lived process.
 type Local struct {
 	once   sync.Once
@@ -56,9 +56,9 @@ func (l *Local) cache() *otter.Cache[string, localLease] {
 	return l.leases
 }
 
-// Open returns l.
-func (l *Local) Open(context.Context) (Store, error) {
-	return l, nil
+// Open does nothing: l's zero value is ready.
+func (*Local) Open(context.Context) error {
+	return nil
 }
 
 // Acquire takes name for owner when it's free, expired or already owner's, first clearing expired names. It fails

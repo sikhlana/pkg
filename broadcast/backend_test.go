@@ -28,24 +28,24 @@ func TestEmptyModeFailsStartup(t *testing.T) {
 	require.ErrorIs(t, err, broadcast.ErrUnknownMode)
 }
 
-func TestDuplicateConnectorFailsStartup(t *testing.T) {
+func TestDuplicateBackendFailsStartup(t *testing.T) {
 	t.Parallel()
 
 	h := &hub{}
-	err := buildErr(t, on(h, broadcast.Config{}, broadcast.ProvideConnector(fakeMode, h.connector)))
+	err := buildErr(t, on(h, broadcast.Config{}, broadcast.ProvideBackend(fakeMode, h.backend)))
 
-	require.ErrorIs(t, err, broadcast.ErrDuplicateConnector)
+	require.ErrorIs(t, err, broadcast.ErrDuplicateBackend)
 	assert.Contains(t, err.Error(), `"fake"`)
 }
 
-func TestInvalidConnectorNameFailsStartup(t *testing.T) {
+func TestInvalidBackendNameFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "my:connector", "two words"} {
+	for _, name := range []string{"", "my:backend", "two words"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			err := buildErr(t, on(&hub{}, broadcast.Config{}, broadcast.ProvideConnector(name, (&hub{}).connector)))
+			err := buildErr(t, on(&hub{}, broadcast.Config{}, broadcast.ProvideBackend(name, (&hub{}).backend)))
 
 			require.ErrorIs(t, err, broadcast.ErrInvalidName)
 			assert.Contains(t, err.Error(), `"`+name+`"`)
@@ -53,12 +53,12 @@ func TestInvalidConnectorNameFailsStartup(t *testing.T) {
 	}
 }
 
-func TestUnselectedConnectorIsBuiltButNeverOpened(t *testing.T) {
+func TestUnselectedBackendIsBuiltButNeverOpened(t *testing.T) {
 	t.Parallel()
 
 	selected, unselected := &hub{}, &hub{}
 
-	start(t, receiving(selected, broadcast.Config{}, broadcast.ProvideConnector("other", unselected.connector)))
+	start(t, receiving(selected, broadcast.Config{}, broadcast.ProvideBackend("other", unselected.backend)))
 
 	assert.Equal(t, int32(1), unselected.built.Load())
 	assert.Zero(t, unselected.publishOpens.Load())
@@ -67,7 +67,7 @@ func TestUnselectedConnectorIsBuiltButNeverOpened(t *testing.T) {
 	assert.Equal(t, int32(1), selected.subOpens.Load())
 }
 
-func TestLocalConnectorRunsTheProcessesOwnSubscribers(t *testing.T) {
+func TestLocalBackendRunsTheProcessesOwnSubscribers(t *testing.T) {
 	t.Parallel()
 
 	var got collector[string]
@@ -97,7 +97,7 @@ func TestSubscribeHalfThatCantOpenFailsStartup(t *testing.T) {
 	require.ErrorIs(t, err, errBroken)
 }
 
-func TestProvideConnectorTakesAnnotations(t *testing.T) {
+func TestProvideBackendTakesAnnotations(t *testing.T) {
 	t.Parallel()
 
 	h := &hub{}
@@ -107,12 +107,12 @@ func TestProvideConnectorTakesAnnotations(t *testing.T) {
 	r := start(t,
 		broadcast.Module,
 		fx.Supply(broadcast.Config{Mode: "tagged"}),
-		fx.Supply(fx.Annotate("from the tag", fx.ResultTags(`name:"conn:label"`))),
-		broadcast.ProvideConnector("tagged", func(label string) broadcast.Connector {
+		fx.Supply(fx.Annotate("from the tag", fx.ResultTags(`name:"backend:label"`))),
+		broadcast.ProvideBackend("tagged", func(label string) broadcast.Backend {
 			got = label
 
-			return h.connector()
-		}, fx.ParamTags(`name:"conn:label"`)),
+			return h.backend()
+		}, fx.ParamTags(`name:"backend:label"`)),
 	)
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
@@ -120,13 +120,13 @@ func TestProvideConnectorTakesAnnotations(t *testing.T) {
 	assert.Len(t, h.published(t), 1)
 }
 
-func TestProvideConnectorAnnotationRepeatingItsOwnFails(t *testing.T) {
+func TestProvideBackendAnnotationRepeatingItsOwnFails(t *testing.T) {
 	t.Parallel()
 
 	err := buildErr(t,
 		broadcast.Module,
 		fx.Supply(broadcast.Config{Mode: "tagged"}),
-		broadcast.ProvideConnector("tagged", (&hub{}).connector, fx.ResultTags(`name:"other"`)),
+		broadcast.ProvideBackend("tagged", (&hub{}).backend, fx.ResultTags(`name:"other"`)),
 	)
 
 	require.Error(t, err)

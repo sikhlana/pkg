@@ -34,11 +34,11 @@ const (
 type Params struct {
 	fx.In
 
-	// Lifecycle opens the connector's store when the app starts and closes it when the app stops.
+	// Lifecycle opens the store when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Connector is the connector [Config.Mode] selects. [Module] selects it from the registered connectors.
-	Connector Connector `name:"lock:connector::selected"`
+	// Store is the store [Config.Mode] selects. [Module] selects it from the registered stores.
+	Store Store `name:"lock:store::selected"`
 
 	// Logger logs a lease lost under a run and a run's failed release, at warn. Absent, nothing is logged.
 	Logger *slog.Logger `optional:"true"`
@@ -49,14 +49,16 @@ type Params struct {
 	MeterProvider  metric.MeterProvider `optional:"true"`
 }
 
-// Locker hands out lock handles on the selected connector's store. It's safe for concurrent use.
+// Locker hands out lock handles on the selected store. It's safe for concurrent use.
 type Locker struct {
-	connector Connector
-	logger    *slog.Logger
-	instr     *instruments
+	store  Store
+	logger *slog.Logger
+	instr  *instruments
 
-	mu    sync.RWMutex
-	store Store
+	// opened is set once the store opens and cleared as it starts to close; no new store operation starts while it's
+	// clear, though one already in flight may still reach the store during or after its close.
+	mu     sync.RWMutex
+	opened bool
 }
 
 // Lock is a handle on one named lock, and its owner: two handles for one name exclude each other, even in one process.
@@ -78,7 +80,7 @@ type Lock struct {
 	expiry time.Time
 }
 
-// New returns a [Locker] that opens p.Connector's store when the app starts and closes it when the app stops.
+// New returns a [Locker] that opens p.Store when the app starts and closes it when the app stops.
 func New(p Params) (*Locker, error) {
 	instr, err := newInstruments(p.TracerProvider, p.MeterProvider)
 	if err != nil {
@@ -91,7 +93,7 @@ func New(p Params) (*Locker, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	l := &Locker{connector: p.Connector, logger: logger, instr: instr}
+	l := &Locker{store: p.Store, logger: logger, instr: instr}
 
 	p.Lifecycle.Append(fx.Hook{OnStart: l.open, OnStop: l.close})
 
@@ -106,44 +108,43 @@ func (l *Locker) Lock(name string, ttl time.Duration) *Lock {
 	return &Lock{locker: l, name: name, ttl: ttl, owner: rand.Text()}
 }
 
-// open opens the connector's store.
+// open opens the store.
 func (l *Locker) open(ctx context.Context) error {
-	s, err := l.connector.Open(ctx)
-	if err != nil {
+	if err := l.store.Open(ctx); err != nil {
 		return fmt.Errorf("opening lock store: %w", err)
 	}
 
 	l.mu.Lock()
-	l.store = s
+	l.opened = true
 	l.mu.Unlock()
 
 	return nil
 }
 
-// close closes the connector's store, if it's open. Operations after it begins fail with [ErrNotStarted].
+// close closes the store, if it's open. Operations after it begins fail with [ErrNotStarted].
 func (l *Locker) close(ctx context.Context) error {
 	l.mu.Lock()
-	s := l.store
-	l.store = nil
+	opened := l.opened
+	l.opened = false
 	l.mu.Unlock()
 
-	if s == nil {
+	if !opened {
 		return nil
 	}
 
-	if err := s.Close(ctx); err != nil {
+	if err := l.store.Close(ctx); err != nil {
 		return fmt.Errorf("closing lock store: %w", err)
 	}
 
 	return nil
 }
 
-// current returns the open store, or [ErrNotStarted].
+// current returns the store once it's open, or [ErrNotStarted].
 func (l *Locker) current() (Store, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	if l.store == nil {
+	if !l.opened {
 		return nil, ErrNotStarted
 	}
 

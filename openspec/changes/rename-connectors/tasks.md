@@ -6,32 +6,39 @@ module takes a minor VERSION bump. Between tiers the workspace sweep fails in th
 
 ## 1. Cores (tier 1)
 
-- [ ] 1.1 `lock`: merge `Connector` into `Store` with `Open(ctx) error` (design Decision 2), with the opened flag
+- [x] 1.1 `lock`: merge `Connector` into `Store` with `Open(ctx) error` (design Decision 2), with the opened flag
   behind `ErrNotStarted`; rename `ProvideConnector`, `ConnectorGroup`, `ErrDuplicateConnector`, `Params.Connector`,
   the private tags and the error messages (Decision 1); make `Local` a store; rewrite `mode`'s doc text; rename
   `connector.go` to `store.go`, godoc and test names; `make generate` for the mocks. Done when the spec's renamed
   requirements' tests run and pass.
-- [ ] 1.2 `cache`: the same merge and renames, plus `Params.Under`; `Layered` as a store opened over the store
+- [x] 1.2 `cache`: the same merge and renames, plus `Params.Under`; `Layered` as a store opened over the store
   beneath (`OpenOver(ctx, under Store) error`); `Memory` building its otter cache lazily on first use and emptying on
   `Close`, `Open` doing nothing; `Discard` a store; `make generate`. Done when the spec's renamed requirements' tests
   run and pass, including a store started, stopped and started again beginning empty.
-- [ ] 1.3 `broadcast`: rename `Connector` to `Backend`, `ProvideConnector`, `ConnectorGroup`, `ErrDuplicateConnector`,
+- [x] 1.3 `broadcast`: rename `Connector` to `Backend`, `ProvideConnector`, `ConnectorGroup`, `ErrDuplicateConnector`,
   the broadcaster's and receiver's `Params.Connector`, the private tags and the error messages (Decisions 1 and 3);
   rename `connector.go` to `backend.go`, godoc and test names; reword the `frame.proto` comments and run
   `go generate ./...` in `framepb`. Done when its tests run and pass.
-- [ ] 1.4 `queue`: the same renames as 1.3, plus the producer's and worker's `Params.Connector` and
+- [x] 1.4 `queue`: the same renames as 1.3, plus the producer's and worker's `Params.Connector` and
   `Memory.Connector()` → `Memory.Backend()`; reword `frame.proto` and regenerate `framepb`. Done when its tests run and
   pass.
-- [ ] 1.5 READMEs of `lock`, `cache`, `broadcast` and `queue`, and their rows in the root README: the new names in
+- [x] 1.5 READMEs of `lock`, `cache`, `broadcast` and `queue`, and their rows in the root README: the new names in
   Configuration, Exported Members and Usage; "store" or "backend" in prose; `mode` unchanged. Done when each README
   lists every export and no "connector" remains in them.
-- [ ] 1.6 Bump `lock`'s VERSION as a minor, 0.2.0 → 0.3.0.
-- [ ] 1.7 Bump `cache`'s VERSION as a minor, 0.1.2 → 0.2.0.
-- [ ] 1.8 Bump `broadcast`'s VERSION as a minor, 0.3.0 → 0.4.0.
-- [ ] 1.9 Bump `queue`'s VERSION as a minor, 0.2.1 → 0.3.0.
-- [ ] 1.10 Verification on each of the four: `make generate` where mocks changed, then `make fix`, `make lint`,
+- [x] 1.6 Bump `lock`'s VERSION as a minor, 0.2.0 → 0.3.0.
+- [x] 1.7 Bump `cache`'s VERSION as a minor, 0.1.2 → 0.2.0.
+- [x] 1.8 Bump `broadcast`'s VERSION as a minor, 0.3.0 → 0.4.0.
+- [x] 1.9 Bump `queue`'s VERSION as a minor, 0.2.1 → 0.3.0.
+- [x] 1.10 Verification on each of the four: `make generate` where mocks changed, then `make fix`, `make lint`,
   `make test` and `make vulncheck`, then `make check-generated`; then `make sweep`, which is expected to fail only in
   the four doubles and the six stores and backends, repeating until everything else passes.
+- [x] 1.11 Review round 1 fixes (design Review fixes): reword lock's and cache's `Store` godocs, the opened-flag
+  comments and the READMEs so an in-flight operation may reach a closed store and must fail safely, `Open` may be
+  called again after `Close`, a layered store opens by `OpenOver`, and a write racing stop may survive `Memory.Close`;
+  lock's `ProvideStore` README row names inputs only; then re-run 1.10's gates on the four cores.
+- [x] 1.12 Review round 2 fixes (design Review fixes): an in-flight call after `Close` may return an error or a
+  harmless success; a failed `Open` or `OpenOver` releases what it acquired; `Memory.Close` skips a never-built store;
+  rewrap the short godoc lines; then re-run the gates for lock and cache, and the sweep.
 
 ## 2. Test doubles (tier 2, after tier 1 is published)
 

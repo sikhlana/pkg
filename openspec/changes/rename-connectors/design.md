@@ -66,14 +66,23 @@ the mode doesn't select opens nothing, as a connector did. The `Locker` and the 
 
 **Not started.** The `Locker` and the `Cache` now hold their store from construction, so a nil store no longer means
 "not started". Each keeps an opened flag, set under its mutex once `Open` succeeds and cleared at the start of stop;
-no store method is called outside that window, which keeps `ErrNotStarted` refusing calls without reaching the store
-and gives the redis stores' fields, set in `Open`, a safe hand-over to the goroutines that use them.
+no new store operation starts outside that window, which keeps `ErrNotStarted` refusing calls without reaching the
+store and gives the redis stores' fields, set in `Open`, a safe hand-over to the goroutines that use them. The core
+doesn't drain: an operation already in flight when stop begins (a run's keep-alive refresh or final release, a `Get`
+or `Put` past the check) may still reach the store during or after `Close`, as it could with connectors. A store's
+operations must then never panic or race; an error or a harmless success (as `Local`, `Memory` and `Discard` give)
+are both fine; both `Store` godocs say so. The core doesn't call `Close` after a failed `Open` or `OpenOver`, so a
+failed open releases what it acquired.
+
+**Reopening.** The same store is opened at every start, so `Open` may be called again after `Close` and must reopen
+cleanly. In cache, a `Layered` store is opened by `OpenOver`, never `Open`.
 
 **In-process stores.** Lock's `Local`, cache's `Memory` and `Discard`, and the fakes are stores whose `Open` does
 nothing. `Memory` builds its otter cache lazily on first use under a `sync.Once`, as `lock.Local` does, so
 `NewMemory` stays cheap and its direct users (cachetiered's L1, cachetest's store beneath a layer and its fake,
-cache's own tests and README) keep working without an `Open`. Its `Close` empties it, so each start begins empty, as
-today's connector, which built a fresh `Memory` per start, gave.
+cache's own tests and README) keep working without an `Open`. Its `Close` empties it, so a start begins empty, as
+today's connector, which built a fresh `Memory` per start, gave, except for a write racing the stop, which can land
+after the emptying and survive into the next start.
 
 **Layers.** In cache, `Layered` becomes a store opened over another: `Under() string` and
 `OpenOver(ctx, under Store) error`, with the core still opening the store beneath first, never calling a layered
@@ -110,6 +119,9 @@ hand when the change archives. No requirement's behaviour changes.
   rework-negotiation-chain's did).
 - [Merging lock's and cache's two types changes every store module's shape, not only its name] → behaviour is
   pinned by the existing tests and both conformance suites, which run against every store in tier 3.
+- [The core READMEs describe the doubles' next release] → between tier 1's and tier 2's releases, the Test Helpers
+  and usage text in lock's, cache's, broadcast's and queue's READMEs names the tier 2 doubles' API (`ProvideStore`,
+  `Hub.Backend`), which no released double has yet.
 
 ## Migration Plan
 
@@ -124,3 +136,26 @@ the store itself.
 No new docs page: `docs/lock.md`, `docs/cache.md`, `docs/broadcast.md` and `docs/queue.md` take the new words in tier
 3, and lock's and cache's pages say a store is built cheaply and opened at start (Decision 2). The five spec Purpose
 lines are edited by hand at archive (Decision 4).
+
+## Review fixes
+
+Tier 1, review round 1 (wording only, no behaviour change):
+
+1. Both `Store` godocs and the opened-flag comments no longer promise operations run only between `Open` and `Close`:
+   the core starts none once stop begins, but one in flight may reach the store during or after `Close` and must fail
+   safely (Decision 2, Not started). No draining added.
+2. Both `Store.Open` godocs say `Open` may be called again after `Close` and must reopen cleanly (Decision 2,
+   Reopening); lock's and cache's READMEs say the same.
+3. cache's `Store` godoc names `Layered.OpenOver` as how a layered store opens.
+4. `cache.Memory`'s godoc and README say `Close` empties it and a write racing the stop may survive into the next
+   start; the restart test is unchanged.
+5. lock's README `ProvideStore` row says annotations are for the constructor's inputs only, matching its godoc.
+
+Tier 1, review round 2 (nits):
+
+1. The in-flight wording allows an error or a harmless success after `Close`, matching `Local`, `Memory` and
+   `Discard`; only panics and races are ruled out (godocs and READMEs).
+2. Both `Store.Open` godocs and `Layered.OpenOver` say a failed open releases what it acquired, since the core
+   doesn't call `Close` after it (godocs and READMEs).
+3. `Memory.Close` skips emptying a `Memory` whose entries were never built, through a flag set inside the `sync.Once`;
+   the short-line godocs in `memory.go` and `cache.go` are rewrapped.

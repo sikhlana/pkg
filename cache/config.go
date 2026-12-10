@@ -5,12 +5,12 @@ import "go.saifmahmud.name/pkg/config/configvalidator"
 // DefaultMaxBytes is the byte budget of the memory store when [MemoryConfig.MaxBytes] is zero: 64 MiB.
 const DefaultMaxBytes int64 = 64 << 20
 
-// Config is cache's operator config. An app's cache section embeds it, squashed, beside the section of each connector
-// the app registers, which it marks validate:"-" so a connector the mode doesn't select is never checked.
+// Config is cache's operator config. An app's cache section embeds it, squashed, beside the section of each store the
+// app registers, which it marks validate:"-" so a store the mode doesn't select is never checked.
 type Config struct {
-	// Mode names the connector whose store keeps the values: memory, discard, or one registered with
-	// [ProvideConnector]. It has no default, so a config that forgets it fails startup rather than caching within one
-	// process on a deployment with several replicas.
+	// Mode names the store that keeps the values: memory, discard, or one registered with [ProvideStore]. It has no
+	// default, so a config that forgets it fails startup rather than caching within one process on a deployment with
+	// several replicas.
 	Mode string `mapstructure:"mode" validate:"required"`
 
 	// Memory is the memory store's section, checked only when Mode is memory.

@@ -1,6 +1,6 @@
-// Package cache keeps values by key for a lifetime, encoded as JSON, in the store of a connector the operator selects
-// by name from those the app registers with [ProvideConnector]. Typed reads and read-through are package functions
-// over an injected [*Cache] ([Get], [Many], [Pull], [Remember], [Flexible]); untyped calls are its methods.
+// Package cache keeps values by key for a lifetime, encoded as JSON, in a store the operator selects by name from
+// those the app registers with [ProvideStore]. Typed reads and read-through are package functions over an injected
+// [*Cache] ([Get], [Many], [Pull], [Remember], [Flexible]); untyped calls are its methods.
 package cache
 
 import (
@@ -36,15 +36,15 @@ const swapRetries = 3
 type Params struct {
 	fx.In
 
-	// Lifecycle opens the connector's store when the app starts and closes it when the app stops.
+	// Lifecycle opens the store when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Connector is the connector [Config.Mode] selects. [Module] selects it from the registered connectors.
-	Connector Connector `name:"cache:connector::selected"`
+	// Store is the store [Config.Mode] selects. [Module] selects it from the registered stores.
+	Store Store `name:"cache:store::selected"`
 
-	// Under is the connector beneath Connector when Connector is [Layered], and nil otherwise. [Module] selects it from
-	// the registered connectors by [Layered.Under].
-	Under Connector `name:"cache:connector::under"`
+	// Under is the store beneath Store when Store is [Layered], and nil otherwise. [Module] selects it from the
+	// registered stores by [Layered.Under].
+	Under Store `name:"cache:store::under"`
 
 	// Logger logs, at warn, a loaded value the store failed to keep, once per run of such failures, and a failed
 	// background refresh, once per run of refresh failures and not when the refresh's own window ended it. Absent,
@@ -57,21 +57,22 @@ type Params struct {
 	MeterProvider  metric.MeterProvider `optional:"true"`
 }
 
-// Cache keeps values by key on the selected connector's store. Values are encoded with encoding/json; counters are
+// Cache keeps values by key on the selected store. Values are encoded with encoding/json; counters are
 // kept as decimal integers, so they read back as integers. Every value has a lifetime: a write with a lifetime of zero
 // or less stores nothing and removes the key. It's safe for concurrent use.
 type Cache struct {
-	connector Connector
-	under     Connector
-	logger    *slog.Logger
-	instr     *instruments
+	store  Store
+	under  Store
+	logger *slog.Logger
+	instr  *instruments
 
 	group singleflight.Group
 
-	// mu guards the open stores and the stop context, and orders tracked work against the stop that waits for it.
+	// mu guards opened and the stop context, and orders tracked work against the stop that waits for it. opened is set
+	// once the stores open and cleared as they start to close; no new store operation starts while it's clear, though
+	// one already in flight may still reach the store during or after its close.
 	mu         sync.RWMutex
-	store      Store
-	underStore Store
+	opened     bool
 	stop       context.Context //nolint:containedctx // Cancels loads and refreshes when the app stops.
 	cancelStop context.CancelFunc
 	work       sync.WaitGroup
@@ -87,8 +88,8 @@ type Cache struct {
 	refreshFailing atomic.Bool
 }
 
-// New returns a [Cache] that opens p.Connector's store, over p.Under's when p.Connector is [Layered], when the app
-// starts, and closes them when the app stops.
+// New returns a [Cache] that opens p.Store, over p.Under when p.Store is [Layered], when the app starts, and closes
+// them when the app stops.
 func New(p Params) (*Cache, error) {
 	instr, err := newInstruments(p.TracerProvider, p.MeterProvider)
 	if err != nil {
@@ -102,11 +103,11 @@ func New(p Params) (*Cache, error) {
 	}
 
 	c := &Cache{
-		connector: p.Connector,
-		under:     p.Under,
-		logger:    logger,
-		instr:     instr,
-		flights:   map[string]*flight{},
+		store:   p.Store,
+		under:   p.Under,
+		logger:  logger,
+		instr:   instr,
+		flights: map[string]*flight{},
 	}
 
 	p.Lifecycle.Append(fx.Hook{OnStart: c.open, OnStop: c.close})
@@ -114,79 +115,75 @@ func New(p Params) (*Cache, error) {
 	return c, nil
 }
 
-// open opens the connector's store, and the one beneath it first when the connector is [Layered].
+// open opens the store, and the one beneath it first when the store is [Layered].
 func (c *Cache) open(ctx context.Context) error {
-	s, under, err := c.openStores(ctx)
-	if err != nil {
+	if err := c.openStores(ctx); err != nil {
 		return err
 	}
 
 	stop, cancel := context.WithCancel(context.Background())
 
 	c.mu.Lock()
-	c.store, c.underStore, c.stop, c.cancelStop = s, under, stop, cancel
+	c.opened, c.stop, c.cancelStop = true, stop, cancel
 	c.mu.Unlock()
 
 	return nil
 }
 
-// openStores opens the connector's store and, when the connector is [Layered], the store beneath it, which it opens
-// first and closes again when the layer fails to open.
-func (c *Cache) openStores(ctx context.Context) (Store, Store, error) {
-	layered, ok := c.connector.(Layered)
+// openStores opens the store and, when it's [Layered], the store beneath it, which it opens first and closes again
+// when the layer fails to open.
+func (c *Cache) openStores(ctx context.Context) error {
+	layered, ok := c.store.(Layered)
 
 	if !ok {
-		s, err := c.connector.Open(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("opening cache store: %w", err)
+		if err := c.store.Open(ctx); err != nil {
+			return fmt.Errorf("opening cache store: %w", err)
 		}
 
-		return s, nil, nil
+		return nil
 	}
 
 	if c.under == nil {
-		return nil, nil, fmt.Errorf("%w: %q beneath the selected connector", ErrUnknownMode, layered.Under())
+		return fmt.Errorf("%w: %q beneath the selected store", ErrUnknownMode, layered.Under())
 	}
 
 	if _, nested := c.under.(Layered); nested {
-		return nil, nil, fmt.Errorf("%w: %q beneath the selected connector", ErrLayeredUnder, layered.Under())
+		return fmt.Errorf("%w: %q beneath the selected store", ErrLayeredUnder, layered.Under())
 	}
 
-	under, err := c.under.Open(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("opening cache store %s: %w", layered.Under(), err)
+	if err := c.under.Open(ctx); err != nil {
+		return fmt.Errorf("opening cache store %s: %w", layered.Under(), err)
 	}
 
-	s, err := layered.OpenOver(ctx, under)
-	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("opening cache store: %w", err), closeStore(ctx, under))
+	if err := layered.OpenOver(ctx, c.under); err != nil {
+		return errors.Join(fmt.Errorf("opening cache store: %w", err), closeStore(ctx, c.under))
 	}
 
-	return s, under, nil
+	return nil
 }
 
-// close cancels loads and refreshes and waits for them, then closes the store, and the store beneath it after it.
-// Operations after it begins fail with [ErrNotStarted].
+// close cancels loads and refreshes and waits for them, then closes the store, and the store beneath it after it when
+// the store is [Layered]. Operations after it begins fail with [ErrNotStarted].
 func (c *Cache) close(ctx context.Context) error {
 	c.mu.Lock()
-	s, under, cancel := c.store, c.underStore, c.cancelStop
+	opened, cancel := c.opened, c.cancelStop
 
 	// Cancelled before it's cleared, so work that finds the cache stopped sees its stop context ended too.
 	if cancel != nil {
 		cancel()
 	}
 
-	c.store, c.underStore, c.stop, c.cancelStop = nil, nil, nil, nil
+	c.opened, c.stop, c.cancelStop = false, nil, nil
 	c.mu.Unlock()
 
-	if s == nil {
+	if !opened {
 		return nil
 	}
 
-	errs := []error{c.drain(ctx), closeStore(ctx, s)}
+	errs := []error{c.drain(ctx), closeStore(ctx, c.store)}
 
-	if under != nil {
-		errs = append(errs, closeStore(ctx, under))
+	if _, layered := c.store.(Layered); layered {
+		errs = append(errs, closeStore(ctx, c.under))
 	}
 
 	return errors.Join(errs...)
@@ -215,7 +212,7 @@ func (c *Cache) track() (context.Context, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if c.store == nil {
+	if !c.opened {
 		return nil, false
 	}
 
@@ -242,12 +239,12 @@ func (c *Cache) begin(key string) (Store, error) {
 	return c.current()
 }
 
-// current returns the open store, or [ErrNotStarted].
+// current returns the store once it's open, or [ErrNotStarted].
 func (c *Cache) current() (Store, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if c.store == nil {
+	if !c.opened {
 		return nil, ErrNotStarted
 	}
 

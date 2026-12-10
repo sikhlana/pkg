@@ -6,17 +6,17 @@ import (
 )
 
 var (
-	// ErrUnknownMode fails startup when Config.Mode names no registered connector, or is empty. The error carries the
+	// ErrUnknownMode fails startup when Config.Mode names no registered backend, or is empty. The error carries the
 	// mode and the registered names.
 	ErrUnknownMode = errors.New("unknown broadcast mode")
 
-	// ErrDuplicateConnector fails startup when two connectors are registered under one name. The error carries the
+	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.
-	ErrDuplicateConnector = errors.New("duplicate connector name")
+	ErrDuplicateBackend = errors.New("duplicate backend name")
 
-	// ErrInvalidName fails startup for a ProvideConnector given an empty name, or one with a character other than a
+	// ErrInvalidName fails startup for a ProvideBackend given an empty name, or one with a character other than a
 	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid connector name")
+	ErrInvalidName = errors.New("invalid backend name")
 
 	// ErrInvalidTopic is returned by Broadcaster.Broadcast, and fails startup for a subscriber, for a topic that is
 	// empty or holds a character other than a letter, a digit, "-", "_" or ".". The error carries the topic.
@@ -35,7 +35,7 @@ var (
 	// heartbeat interval. The error carries both.
 	ErrHeartbeatTimeout = errors.New("heartbeat timeout not longer than heartbeat interval")
 
-	// ErrNotStarted is returned by Broadcaster.Broadcast while the connector's publish half isn't open: before the
+	// ErrNotStarted is returned by Broadcaster.Broadcast while the backend's publish half isn't open: before the
 	// app has started, or once it has stopped.
 	ErrNotStarted = errors.New("broadcaster not started")
 
@@ -43,7 +43,7 @@ var (
 	// started serving it, or has stopped.
 	ErrNotServing = errors.New("receiver not serving")
 
-	// ErrNoHeartbeat is returned by the heartbeat check when no heartbeat has arrived through the connector within the
+	// ErrNoHeartbeat is returned by the heartbeat check when no heartbeat has arrived through the backend within the
 	// heartbeat timeout. The error carries how long ago the last one arrived.
 	ErrNoHeartbeat = errors.New("no heartbeat received")
 

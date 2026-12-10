@@ -500,7 +500,7 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 	cfg := broadcast.Config{Mode: fakeMode}
 	receiver, err := broadcast.NewReceiver(broadcast.ReceiverParams{
 		Config:      cfg,
-		Connector:   h.connector(),
+		Backend:     h.backend(),
 		Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict", got.handle)},
 	})
 	require.NoError(t, err)
@@ -509,7 +509,7 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 	own, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
 		Config:    cfg,
-		Connector: h.connector(),
+		Backend:   h.backend(),
 		Receiver:  receiver,
 	})
 	require.NoError(t, err)

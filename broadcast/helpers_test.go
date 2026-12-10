@@ -26,13 +26,13 @@ import (
 
 //go:generate sh -c "cd testdata && buf generate && mv gen/frame.pb.go ../fixture_frame_test.go && rm -r gen"
 
-// fakeMode is the name tests register a hub's connector under.
+// fakeMode is the name tests register a hub's backend under.
 const fakeMode = "fake"
 
 // errBroken is the failure tests make a hub's halves return.
-var errBroken = errors.New("broken connector")
+var errBroken = errors.New("broken backend")
 
-// hub is an in-memory transport linking every connector it hands out, as replicas of one service. It delivers each
+// hub is an in-memory transport linking every backend it hands out, as replicas of one service. It delivers each
 // published frame to every subscription on its topic, the sender's own included, synchronously, so a frame a
 // subscription receives has been delivered by the time Publish returns. A subscription that isn't serving yet holds
 // its frames until it serves.
@@ -58,17 +58,17 @@ type hub struct {
 	openedTopicMu sync.Mutex
 }
 
-// fakeConn is a connector on a hub.
-type fakeConn struct {
+// fakeBackend is a backend on a hub.
+type fakeBackend struct {
 	h *hub
 }
 
-// fakePub is a fakeConn's publish half.
+// fakePub is a fakeBackend's publish half.
 type fakePub struct {
 	h *hub
 }
 
-// fakeSub is a fakeConn's subscribe half.
+// fakeSub is a fakeBackend's subscribe half.
 type fakeSub struct {
 	h       *hub
 	topics  []string
@@ -77,11 +77,11 @@ type fakeSub struct {
 	deliver func(context.Context, []byte)
 }
 
-// connector returns a new connector on h, counting each one built.
-func (h *hub) connector() broadcast.Connector {
+// backend returns a new backend on h, counting each one built.
+func (h *hub) backend() broadcast.Backend {
 	h.built.Add(1)
 
-	return fakeConn{h: h}
+	return fakeBackend{h: h}
 }
 
 // heartbeats returns how many heartbeats were published on h.
@@ -128,7 +128,7 @@ func (h *hub) published(t *testing.T) []*framepb.Frame {
 	return frames
 }
 
-// inject delivers raw bytes on topic to every subscription on it, as a connector carrying them would.
+// inject delivers raw bytes on topic to every subscription on it, as a backend carrying them would.
 func (h *hub) inject(ctx context.Context, topic string, b []byte) {
 	h.mu.Lock()
 	subs := slices.Clone(h.subs)
@@ -142,7 +142,7 @@ func (h *hub) inject(ctx context.Context, topic string, b []byte) {
 }
 
 // OpenPublisher returns a publish half on the hub.
-func (c fakeConn) OpenPublisher(context.Context) (broadcast.Publisher, error) {
+func (c fakeBackend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
 	c.h.publishOpens.Add(1)
 
 	if c.h.openPubErr != nil {
@@ -153,7 +153,7 @@ func (c fakeConn) OpenPublisher(context.Context) (broadcast.Publisher, error) {
 }
 
 // OpenSubscriber returns a subscribe half on the hub for topics.
-func (c fakeConn) OpenSubscriber(_ context.Context, topics []string) (broadcast.Subscription, error) {
+func (c fakeBackend) OpenSubscriber(_ context.Context, topics []string) (broadcast.Subscription, error) {
 	c.h.subOpens.Add(1)
 
 	if c.h.openSubErr != nil {
@@ -347,7 +347,7 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, and h's connector.
+// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, and h's backend.
 func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 	if cfg.Mode == "" {
 		cfg.Mode = fakeMode
@@ -356,7 +356,7 @@ func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		broadcast.Module,
 		fx.Supply(cfg),
-		broadcast.ProvideConnector(fakeMode, h.connector),
+		broadcast.ProvideBackend(fakeMode, h.backend),
 	}, opts...)...)
 }
 

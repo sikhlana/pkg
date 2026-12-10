@@ -5,14 +5,14 @@ import (
 	"time"
 )
 
-// Discard is the connector [Module] registers as discard: a store that keeps nothing. Every read misses, every write
-// and removal succeeds, and a compare-and-swap reports success, so [Cache.Add] and [Cache.IncrementOrAdd] do too. It's
-// its own [Store].
+// Discard is the store [Module] registers as discard: it keeps nothing. Every read misses, every write and removal
+// succeeds, and a compare-and-swap reports success, so [Cache.Add] and [Cache.IncrementOrAdd] do too. Opening it does
+// nothing.
 type Discard struct{}
 
-// Open returns d.
-func (d Discard) Open(context.Context) (Store, error) {
-	return d, nil
+// Open does nothing.
+func (Discard) Open(context.Context) error {
+	return nil
 }
 
 // Get reports key missing.

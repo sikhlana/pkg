@@ -11,9 +11,9 @@ import (
 const heartbeatTopic = reservedPrefix + "heartbeat"
 
 // HeartbeatCheck returns a check that fails with ErrNotServing while the receiver doesn't serve, and with
-// ErrNoHeartbeat when no heartbeat has arrived through the connector within the heartbeat timeout, counted from when
+// ErrNoHeartbeat when no heartbeat has arrived through the backend within the heartbeat timeout, counted from when
 // the receiver started serving. Every serving receiver broadcasts one each heartbeat interval, and its own echo
-// counts, so the check tells whether the connector carries messages at all. With the local connector there's no
+// counts, so the check tells whether the backend carries messages at all. With the local backend there's no
 // transport to check, and it passes while the receiver serves. It isn't in readiness unless the app adds it: one
 // transport outage would take every replica out of rotation at once.
 func (r *Receiver) HeartbeatCheck() func(ctx context.Context) error {

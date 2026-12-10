@@ -43,12 +43,12 @@ const stopReserve = time.Second
 type WorkerParams struct {
 	fx.In
 
-	// Config holds the policy each queue resolves, and names the connector's mode, which labels the worker's spans and
+	// Config holds the policy each queue resolves, and names the backend's mode, which labels the worker's spans and
 	// metrics.
 	Config Config
 
-	// Connector is the connector Config.Mode selects. Module selects it from the registered connectors.
-	Connector Connector `name:"queue:connector::selected"`
+	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
+	Backend Backend `name:"queue:backend::selected"`
 
 	// Handlers are the queues' handlers, one per queue.
 	Handlers []Handler `group:"queue:handler"`
@@ -69,11 +69,11 @@ type WorkerParams struct {
 }
 
 // Worker pulls the messages of each queue with a handler and runs the handler on them, settling each attempt by the
-// queue's policy. Building it opens nothing: Start opens the connector's receiving halves, Serve runs the queues'
+// queue's policy. Building it opens nothing: Start opens the backend's receiving halves, Serve runs the queues'
 // workers and Stop drains them and closes the halves. ProvideRunner does the same through its hooks, so a command
 // without the runner receives nothing and calls no handler; a Worker built by hand calls them itself.
 type Worker struct {
-	connector Connector
+	backend   Backend
 	chain     codec.Chain
 	consumers []*consumer
 	unknown   []string
@@ -188,7 +188,7 @@ func NewWorker(p WorkerParams) (*Worker, error) {
 	settling, stopSettling := context.WithCancel(context.Background())
 
 	return &Worker{
-		connector: p.Connector,
+		backend:   p.Backend,
 		chain:     chain,
 		consumers: consumers,
 		unknown:   unknown,
@@ -220,8 +220,8 @@ func (w *Worker) Check() func(ctx context.Context) error {
 	}
 }
 
-// Start opens the connector's receiving half for every queue with a handler, returning once each can receive. It
-// fails with ErrUnknownQueue when Config.Queues has an entry for a queue with no handler, and with the connector's
+// Start opens the backend's receiving half for every queue with a handler, returning once each can receive. It
+// fails with ErrUnknownQueue when Config.Queues has an entry for a queue with no handler, and with the backend's
 // error, which wraps ErrPolicyUnsupported when its broker can't carry out a queue's policy, naming the queue; the
 // halves it opened are closed again. A Worker built by hand calls it before Serve.
 func (w *Worker) Start(ctx context.Context) error {
@@ -326,7 +326,7 @@ func (w *Worker) prepare() error {
 
 // open opens c's receiving half.
 func (w *Worker) open(ctx context.Context, c *consumer) error {
-	r, err := w.connector.OpenReceiver(ctx, c.name, ReceiveOptions{
+	r, err := w.backend.OpenReceiver(ctx, c.name, ReceiveOptions{
 		HandlerTimeout: c.policy.HandlerTimeout + SettleTimeout,
 		Concurrency:    c.policy.Concurrency,
 		MaxAttempts:    c.policy.MaxAttempts,

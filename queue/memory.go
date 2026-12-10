@@ -9,21 +9,21 @@ import (
 	"time"
 )
 
-// Memory is an in-memory broker: every connector it hands out sends to and receives from the same queues, so apps
+// Memory is an in-memory broker: every backend it hands out sends to and receives from the same queues, so apps
 // sharing one Memory act as services on one broker. A send succeeds only while a receiver has the queue open; a send to
 // any other queue fails with ErrNoRoute. A queue's messages stay while it has no receiver, for the next one. A retried
 // message is queued again once its delay has passed, with its attempt counted; a released one at once, without
 // counting; a dead-lettered one is kept, readable through DeadLetters. Deliveries have no lease, since nothing else can
 // take a message. Nothing survives the process, and dead letters are kept without bound, so it's for tests, development
-// and single-binary tools. The zero Memory is ready to use and safe for concurrent use; it implements Connector itself.
+// and single-binary tools. The zero Memory is ready to use and safe for concurrent use; it implements Backend itself.
 type Memory struct {
 	mu     sync.Mutex
 	queues map[string]*memQueue
 	dead   map[string][]Message
 }
 
-// Local is the connector Module registers as local, over a Memory of its own: a process's messages reach only its own
-// handlers, with the same policy as any other connector. A send succeeds only for a queue the process's runner
+// Local is the backend Module registers as local, over a Memory of its own: a process's messages reach only its own
+// handlers, with the same policy as any other backend. A send succeeds only for a queue the process's runner
 // receives, so in a single binary the receiving side starts before the first send.
 type Local struct {
 	Memory
@@ -70,8 +70,8 @@ type memDelivery struct {
 	msg  Message
 }
 
-// Connector returns m, for registering it with ProvideConnector.
-func (m *Memory) Connector() Connector {
+// Backend returns m, for registering it with ProvideBackend.
+func (m *Memory) Backend() Backend {
 	return m
 }
 

@@ -1,16 +1,16 @@
 # lock
 
-Named lease locks, so only one of a service's replicas runs a piece of work at a time: a scheduled job that mustn't overlap, a migration step, a rebuild of a shared index. Owner tokens, waiting, keep-alive, release on panic and telemetry are the core's and the same whatever keeps the locks; a connector the operator selects by name only takes, extends and deletes leases in its store.
+Named lease locks, so only one of a service's replicas runs a piece of work at a time: a scheduled job that mustn't overlap, a migration step, a rebuild of a shared index. Owner tokens, waiting, keep-alive, release on panic and telemetry are the core's and the same whatever keeps the locks; a store the operator selects by name only takes, extends and deletes leases.
 
 ## Configuration
 
-lock's own key sits in the app's lock section, beside one section per connector the app registers.
+lock's own key sits in the app's lock section, beside one section per store the app registers.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the connector whose store keeps the locks: local, or one registered with ProvideConnector. Required: an unset or unknown mode fails startup, naming the registered connectors. |
+| mode | string | The name of the store that keeps the locks: local, or one registered with ProvideStore. Required: an unset or unknown mode fails startup, naming the registered stores. |
 
-The app's lock section embeds Config, squashed, and holds each connector's section under the connector's name, marked `validate:"-"`. A connector validates its own section when it opens, so a section the mode doesn't select is never checked:
+The app's lock section embeds Config, squashed, and holds each store's section under the store's name, marked `validate:"-"`. A store validates its own section when it opens, so a section the mode doesn't select is never checked:
 
 ```go
 type LockConfig struct {
@@ -29,17 +29,17 @@ lock:
       addrs: [redis:6379]
 ```
 
-redislock.Config is the section of [redis/redislock](../redis/redislock/README.md)'s connector, registered as redis.
+redislock.Config is the section of [redis/redislock](../redis/redislock/README.md)'s store, registered as redis.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
 | Config | lock's operator config: mode. |
-| Module | Provides one Locker over the connector Config.Mode selects, and registers Local as the local connector. Takes Config from the graph. Fails startup with ErrUnknownMode or ErrDuplicateConnector for a mode that selects no single connector, opening nothing. |
-| Locker | Hands out lock handles on the selected connector's store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
-| New | Returns a Locker that opens the connector's store when the app starts and closes it when the app stops. |
-| Params | New's input: Lifecycle, the selected Connector, and optional Logger, TracerProvider and MeterProvider. |
+| Module | Provides one Locker over the store Config.Mode selects, and registers Local as the local store. Takes Config from the graph. Fails startup with ErrUnknownMode or ErrDuplicateStore for a mode that selects no single store, opening nothing. |
+| Locker | Hands out lock handles on the selected store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
+| New | Returns a Locker that opens the store when the app starts and closes it when the app stops. |
+| Params | New's input: Lifecycle, the selected Store, and optional Logger, TracerProvider and MeterProvider. |
 | Locker.Lock | Returns a handle on a named lock with a TTL and an owner token of its own. Does no I/O and checks nothing; every operation on the handle checks the name and TTL. |
 | Lock | A handle on one named lock, and its owner. Tracks whether it holds its lock until the lease's confirmed expiry. Belongs to one task. |
 | Lock.TryAcquire | Takes the lock if it's free, reporting whether it did. False with a nil error means another owner holds it. |
@@ -48,24 +48,23 @@ redislock.Config is the section of [redis/redislock](../redis/redislock/README.m
 | Lock.AcquireRun | Waits for the lock as Acquire does, then calls a function under it as Run does. |
 | Lock.Refresh | Resets the lease to its full TTL while the handle holds it, reporting whether it did. Never takes back an expired lease. |
 | Lock.Release | Frees the lock while the handle holds it, reporting whether it did. The handle stops holding whatever the outcome. |
-| ProvideConnector | Registers the connector a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs and hooks; one that converts or tags the result fails startup. |
-| ConnectorGroup | The fx group tag connectors are registered in. |
-| Connector | Opens a lock store. Building one opens nothing. |
-| Connector.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
-| Store | Keeps leases on names through three atomic, owner-checked operations. False with a nil error means not yours or not free; an error means the outcome is unknown. |
+| ProvideStore | Registers the store a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
+| StoreGroup | The fx group tag stores are registered in. |
+| Store | Keeps leases on names through three atomic, owner-checked operations. Building one opens nothing. False with a nil error means not yours or not free; an error means the outcome is unknown. |
+| Store.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
 | Store.Acquire | Takes a name for an owner when it's free, expired or already the owner's, resetting its TTL. |
 | Store.Refresh | Resets a name's lease while the owner holds it. Never takes back an expired or free name. |
 | Store.Release | Frees a name while the owner holds it. |
 | Store.Close | Releases what Open acquired. |
-| Local | The connector Module registers as local: a store in the process's memory, excluding owners within the process only. Ready to use as its zero value; its own Store. |
-| Local.Open | Returns the Local. |
+| Local | The store Module registers as local: leases in the process's memory, excluding owners within the process only. Ready to use as its zero value. |
+| Local.Open | Does nothing. |
 | Local.Acquire | Takes a name as Store.Acquire does, first clearing expired names. |
 | Local.Refresh | Resets a name's lease as Store.Refresh does. |
 | Local.Release | Frees a name as Store.Release does. |
 | Local.Close | Does nothing: the leases stay. |
-| ErrUnknownMode | mode names no registered connector, or is empty. Carries the mode and the registered names. |
-| ErrDuplicateConnector | Two connectors registered under one name. Carries the name. |
-| ErrInvalidName | A connector name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
+| ErrUnknownMode | mode names no registered store, or is empty. Carries the mode and the registered names. |
+| ErrDuplicateStore | Two stores registered under one name. Carries the name. |
+| ErrInvalidName | A store name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
 | ErrInvalidLockName | A lock name that is empty, longer than 200 bytes, or holds a character other than a letter, a digit, -, _, the dot or the colon. The store isn't called. Carries the name. |
 | ErrInvalidTTL | A lock TTL under one millisecond. The store isn't called. Carries the TTL. |
 | ErrNotStarted | A lock operation while the store isn't open, before the app has started or once it has stopped. |
@@ -77,10 +76,10 @@ redislock.Config is the section of [redis/redislock](../redis/redislock/README.m
 
 ### Standalone
 
-Build the connector the operator's mode names, and hand it to New:
+Build the store the operator's mode names, and hand it to New:
 
 ```go
-l, err := lock.New(lock.Params{Lifecycle: lc, Connector: &lock.Local{}})
+l, err := lock.New(lock.Params{Lifecycle: lc, Store: &lock.Local{}})
 if err != nil {
 	return err
 }
@@ -94,11 +93,11 @@ _, err = l.Lock("billing-sync", time.Minute).Run(ctx, syncBilling)
 return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 ```
 
-`lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the connector's store, and stopping it closes it. In a test, pass `fxtest.NewLifecycle(t)`; outside one, a type that keeps the hooks it's given, runs each OnStart in order to start and each OnStop in reverse to stop, will do.
+`lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the store, and stopping it closes it. In a test, pass `fxtest.NewLifecycle(t)`; outside one, a type that keeps the hooks it's given, runs each OnStart in order to start and each OnStop in reverse to stop, will do.
 
 ### With fx
 
-List the Module and any connectors the operator may select besides local, such as redislock's, and take Config and each connector's section from the app's config:
+List the Module and any stores the operator may select besides local, such as redislock's, and take Config and each store's section from the app's config:
 
 ```go
 fx.Options(
@@ -123,7 +122,7 @@ func (j *BillingSync) Tick(ctx context.Context) error {
 }
 ```
 
-The selected connector opens when the app starts, once something injects the Locker, so an unreachable store fails startup. A lock operation before the app starts, or after it stops, fails with ErrNotStarted.
+The selected store opens when the app starts, once something injects the Locker, so an unreachable store fails startup. A lock operation before the app starts, or after it stops, fails with ErrNotStarted.
 
 #### Names and TTLs
 
@@ -147,15 +146,15 @@ A lease bounds overlap by its TTL, nothing more. A holder paused past its TTL (a
 
 #### Local mode
 
-The local connector keeps leases in the process's memory, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, which is one reason mode has no default.
+The local store keeps leases in the process's memory, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, which is one reason mode has no default.
 
 #### Instrumentation
 
 With a trace.TracerProvider or metric.MeterProvider in the graph, each acquire (its wait included), refresh and release records a span, lock.acquire, lock.refresh or lock.release, carrying the lock's name as lock.name, and an acquire's outcome as lock.outcome; only outcome error marks an acquire span failed. Metrics carry no lock name, since names may be per tenant: lock.acquires, by lock.outcome (acquired, held, timeout, cancelled or error), lock.acquire.duration, by the same outcome, and lock.lease.lost. Input the core rejects reaches no store and isn't recorded. Without them nothing is recorded, and OpenTelemetry's globals are never read.
 
-#### Writing a connector
+#### Writing a store
 
-A connector does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph. Its section sits in the app's lock section beside the others, here under postgres:
+A store does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph. Its section sits in the app's lock section beside the others, here under postgres:
 
 ```go
 type PostgresLockConfig struct {
@@ -169,35 +168,35 @@ type LockConfig struct {
 	Postgres PostgresLockConfig `mapstructure:"postgres" validate:"-"`
 }
 
-type pgConnector struct {
+type pgStore struct {
 	cfg PostgresLockConfig
 	db  *sql.DB
 }
 
-func (c *pgConnector) Open(ctx context.Context) (lock.Store, error) {
+func (s *pgStore) Open(ctx context.Context) error {
 	section := struct {
 		Postgres PostgresLockConfig `mapstructure:"postgres"`
-	}{c.cfg}
+	}{s.cfg}
 
 	if err := configvalidator.Validate(&section); err != nil {
-		return nil, err
+		return err
 	}
 
-	if err := c.db.PingContext(ctx); err != nil {
-		return nil, fmt.Errorf("pinging lock database: %w", err)
+	if err := s.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("pinging lock database: %w", err)
 	}
 
-	return &pgStore{db: c.db, table: c.cfg.Table}, nil
+	return nil
 }
 
 fx.Options(
-	lock.ProvideConnector("postgres", func(c AppConfig, db *sql.DB) lock.Connector {
-		return &pgConnector{cfg: c.Lock.Postgres, db: db}
+	lock.ProvideStore("postgres", func(c AppConfig, db *sql.DB) lock.Store {
+		return &pgStore{cfg: c.Lock.Postgres, db: db}
 	}),
 )
 ```
 
-Every registered connector is built, so its constructor only keeps its inputs; Open validates the connector's section, reporting each problem under the connector's name (postgres.table), builds what it needs and proves the store reachable within the start context. pgStore implements Store's three operations as single atomic statements on the table.
+Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called at each start on the selected store, validates the store's section, reporting each problem under the store's name (postgres.table), builds what it needs and proves the store reachable within the start context. pgStore implements Store's three operations as single atomic statements on the table, and Close releases what Open acquired. A failed Open releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight, such as a run's keep-alive refresh or final release, may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
 
 - Acquire takes a name when nobody holds it, its lease has expired, or the same owner holds it, resetting the TTL, atomically.
 - Refresh resets the TTL only while the owner holds the name; it never takes back an expired or free name.
@@ -206,11 +205,11 @@ Every registered connector is built, so its constructor only keeps its inputs; O
 - Expire leases on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes.
 - Honour the context: a call with a cancelled context returns promptly.
 
-Prove the connector honours these with [testing/locktest](../testing/locktest/README.md)'s Conformance, run from the connector's own tests: it opens the connector for each case and fails the test naming any case it breaks.
+Prove the store honours these with [testing/locktest](../testing/locktest/README.md)'s Conformance, run from the store's own tests: it opens the store for each case and fails the test naming any case it breaks.
 
 ## Test Helpers
 
-[testing/locktest](../testing/locktest/README.md) holds two helpers. Conformance runs this contract against a connector, for connector authors. Fake is a connector that locks within the process until a test holds a name for another owner or makes the store fail; its Option registers it with ProvideConnector and decorates Config to select it, so it replaces whichever connector the app's mode selects:
+[testing/locktest](../testing/locktest/README.md) holds two helpers. Conformance runs this contract against a store, for store authors. Fake is a store that locks within the process until a test holds a name for another owner or makes it fail; its Option registers it with ProvideStore and decorates Config to select it, so it replaces whichever store the app's mode selects:
 
 ```go
 fake := locktest.New(t)

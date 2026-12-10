@@ -43,6 +43,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [redis/redisbroadcast](./redis/redisbroadcast) | A broadcast connector over Redis pub/sub on single node, Sentinel or cluster: channels namespaced by a required prefix so services sharing one Redis never read each other's messages, exactly the subscribed topics, and resubscribing after a reconnect without replaying what was missed |
 | [redis/redisclient](./redis/redisclient) | Named Redis clients for fx apps, single node, cluster or Sentinel as the config says: built only where injected, pinged at start, configured from separate fields rather than a URL, with a password re-read per connection, rotating TLS and commands bounded by their context's deadline alone on a single node, and by a 30s socket timeout too on a cluster or Sentinel unless the config sets one |
 | [redis/redisfaults](./redis/redisfaults) | Turns Redis error replies and go-redis's nil reply and failed transaction into faults: a named sentinel per common reply, matched by its exact code word, a category saying how to retry, and a message that never repeats the reply's text |
+| [redis/redislock](./redis/redislock) | A lock connector over Redis on single node, Sentinel or cluster: one single-key Lua script each for owner-checked acquire, refresh and release, keys namespaced by a required prefix so services sharing one Redis never contend for each other's names, and leases expiring on Redis's own clock |
 | [telemetry](./telemetry) | Sets OpenTelemetry up through fx: resource, W3C propagation and OTLP trace and metric export over HTTP or gRPC, configured from operator config over the OTEL_* variables, and off until an endpoint is set |
 | [testing/broadcasttest](./testing/broadcasttest) | Test doubles for code that uses broadcast: a spy Sender that records broadcasts and fails them on demand, and an in-memory hub whose connector links several apps in one test as replicas through broadcast's real core |
 | [testing/httpclienttest](./testing/httpclienttest) | Fakes the outgoing side of an app's httpclient clients for tests: requests answered by ServeMux pattern through the app's own codecs, every request recorded, and a request nobody stubbed failing the test |
@@ -53,6 +54,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [url/urlmask](./url/urlmask) | Turns a URL into a string that's safe to log, masking query and path parameter values, passwords and fragments while keeping its shape |
 
 [docs/faults.md](./docs/faults.md) says why the faults modules match and classify store errors the way they do.
+[docs/lock.md](./docs/lock.md) says why lock, redislock and locktest make the promises they do.
 
 ## Installation
 

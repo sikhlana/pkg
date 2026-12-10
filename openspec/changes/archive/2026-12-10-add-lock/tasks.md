@@ -160,26 +160,66 @@ VERSION bump tasks. No existing mocked interface changes.
 
 ## 6. redislock (after locktest is published)
 
-- [ ] 6.1 Waits for `testing/locktest/v0.1.0` to be published. Create `redis/redislock/` with a `go.mod` requiring
+- [x] 6.1 Waits for `testing/locktest/v0.1.0` to be published. Create `redis/redislock/` with a `go.mod` requiring
   `lock`, `redisclient`, `configvalidator`, go-redis, fx, and for tests `locktest`, testify and testcontainers'
   Redis module, all published; a `VERSION` containing `0.1.0`; a `Makefile` including `make/module.mk`;
   `make gowork`. Done when `go build ./...` passes and `go.work` lists the module.
-- [ ] 6.2 `config.go`, `errors.go`: `Config` with required `key_prefix` and `client`, `ErrInvalidKeyPrefix`, every
+- [x] 6.2 `config.go`, `errors.go`: `Config` with required `key_prefix` and `client`, `ErrInvalidKeyPrefix`, every
   problem reported under `redis.`, following `redisbroadcast`'s config (Decision 11). Test "A key prefix keeps
   services apart" (the config half) and "The Redis client is built when the connector opens". Done when they run and
   pass.
-- [ ] 6.3 `connector.go`, `module.go`: the connector, its `Open` building a client named `lock` through
+- [x] 6.3 `connector.go`, `module.go`: the connector, its `Open` building a client named `lock` through
   `redisclient.Provider` and pinging it within the start context (closing it on failure), and the acquire, extend and
   delete scripts with TTLs rounded up to whole milliseconds;
   `Module` registering it as `redis`. Run `locktest.Conformance` against a testcontainers Redis, standalone and
   Cluster, skipped under `-short`, and test "The redis connector is registered for lock's mode", "A key prefix keeps
   services apart" (two prefixes, one name), "Lease expiry follows Redis's own clock" and "The connector meets the lock
   contract on every topology". Done when they run and pass.
-- [ ] 6.4 `redis/redislock/README.md`, including the failover limit and the `maxmemory-policy noeviction` requirement
+- [x] 6.4 `redis/redislock/README.md`, including the failover limit and the `maxmemory-policy noeviction` requirement
   from design Risks, and its root README row; switch `lock/README.md`'s Configuration and With fx examples to
   `redislock.Module` and `redislock.Config` with mode `redis`, bumping `lock`'s VERSION as a patch. Done when the README lists every export and the tables carry no backticks.
-- [ ] 6.5 Run the chain on `redis/redislock` (fix, lint, test, vulncheck), then `make sweep`, repeating until all
+- [x] 6.5 Run the chain on `redis/redislock` (fix, lint, test, vulncheck), then `make sweep`, repeating until all
   pass.
+
+- [x] 6.6 Review round 1 fixes (design.md, Review fixes, tier 3): run each script on a goroutine and return when a
+  cancel-only context ends, with an error matching it, as `redisbroadcast`'s publish does; check the client is built
+  with the name `lock`; link `[Module]` and `[Config]` in the godoc; show the Postgres field the "Writing a connector"
+  sketch in `lock/README.md` reads. Test each of acquire, refresh and release against a paused Redis with a
+  cancel-only context, and the client's name through its password-load log. Done when they run and pass, then repeat
+  6.5.
+
+- [x] 6.7 Review round 2 fixes (design.md, Review fixes, tier 3): pause Redis inside each cancel-only subtest, run one
+  after another; have an acquire that lands after its caller returned release the key itself, owner-checked, bounded by
+  the shorter of the TTL and 5s; give the unselected-connector test a client password file that doesn't exist. Test a
+  late acquire (warm script cache, pause writes, cancel, unpause) ending with the name free and the store's release
+  sent. Done when they run and pass, then repeat 6.5.
+
+- [x] 6.8 Review round 3 fixes (design.md, Review fixes, tier 3): remove 6.7's late release and its test, and state
+  the limit in the README and `Open`'s godoc instead; run `Open`'s ping through the same wait as the scripts, closing
+  the client when ctx ends first; link `[New]`, `[Connector]` and `[redisclient.Module]` in the godoc. Test `Open`
+  against a listener that never answers with a cancel-only context. Done when it runs and passes, then repeat 6.5.
+
+- [x] 6.9 Review round 4 fixes (design.md, Review fixes, tier 3): fail an acquire, refresh or release that reaches
+  its deadline with an exported `ErrNoAnswer` beside go-redis's error, never matching `context.DeadlineExceeded`, while a
+  cancelled call still matches its context's error; scope the late-landing limit to a context cancelled before any
+  deadline in the README, `Open`'s godoc and design.md. Test each lease call on a deadline against a paused Redis, and
+  `Lock.Acquire` through `lock.New` with a short wait returning `ErrNotAcquired` carrying `ErrNoAnswer`. Done when they
+  run and pass, then repeat 6.5.
+
+- [x] 6.10 Review round 5 fixes (design.md, Review fixes, tier 3): wait for a context past its deadline to report
+  itself ended before `run` or `Open` returns; pass a Redis error reply through unchanged and wrap with `ErrNoAnswer`
+  only an abandoned call, a timeout or a context error; add the context's error to a failed ping only when missing.
+  Unit-test the classification through `export_test.go`, and loop `TestAHungRedisIsntTakenForABusyName` 50 times. Done
+  when they run and pass, then repeat 6.5.
+
+- [x] 6.11 Review round 6 fixes (design.md, Review fixes, tier 3): hide the deadline on an acquire only, a refresh's or
+  release's `ErrNoAnswer` matching the context's error too; drop only the deadline itself, keeping a wrapped
+  deadline's detail beside `ErrNoAnswer`; give the cluster race names in every node's slot range, checked through
+  `CLUSTER KEYSLOT`. Unit-test both call kinds' errors at the deadline. Done when they run and pass, then repeat 6.5.
+
+- [x] 6.12 Review round 7 nits (design.md, Review fixes, tier 3): read the race names' shards from `CLUSTER SHARDS`;
+  wrap lines at 120 columns; say a single node has no socket timeout by default, and that a shorter `read_timeout`
+  returns go-redis's own timeout error. Done when 6.5 passes again.
 
 ## Workflow follow-up
 

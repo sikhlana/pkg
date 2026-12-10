@@ -52,8 +52,29 @@ never decide who holds a name.
 #### Scenario: A sub-millisecond remainder rounds up
 
 - **WHEN** a lock is acquired with a TTL of 1.5 milliseconds
-- **THEN** its key is set with an expiry of 2 milliseconds, its remaining time reading between 1 and 2 milliseconds
-  straight after
+- **THEN** its key is set with an expiry of 2 milliseconds, and Redis expires it
+
+### Requirement: A call ending with its context fails by how it ended
+
+A lease call whose context is cancelled SHALL return promptly, even while Redis doesn't answer, with an error matching
+the context's. An acquire that reaches its context's deadline without an answer SHALL fail with `ErrNoAnswer` and never
+match `context.DeadlineExceeded`, so lock reports a hung Redis rather than a busy name; a refresh or release that does
+SHALL fail with `ErrNoAnswer` matching the deadline too. An error reply Redis sent SHALL come back unchanged.
+
+#### Scenario: A cancelled call returns while Redis is silent
+
+- **WHEN** Redis stops answering and a lease call's context, which has no deadline, is cancelled
+- **THEN** the call returns promptly with an error matching `context.Canceled`
+
+#### Scenario: A hung Redis isn't taken for a busy name
+
+- **WHEN** Redis stops answering and an app acquires a lock with a short wait
+- **THEN** the acquire fails with an error matching both `lock.ErrNotAcquired` and `ErrNoAnswer`
+
+#### Scenario: A Redis error reply comes back unchanged
+
+- **WHEN** Redis answers a lease call with an error reply as its context ends
+- **THEN** the call fails with that reply, not `ErrNoAnswer`
 
 ### Requirement: The Redis client is built when the connector opens
 

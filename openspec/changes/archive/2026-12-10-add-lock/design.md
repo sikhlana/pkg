@@ -444,6 +444,140 @@ Tier 2, spec edits (2026-12-10, Saif's call): the locktest spec now says `Fail` 
 while opening and closing keep working, and the held-name case covers a refresh, with a scenario for a connector whose
 refresh doesn't extend the lease.
 
+Tier 3 (redis/redislock), round 1 (2026-12-10), each covered by a test in `redislock`:
+
+1. On a single node redisclient sets no socket timeout and go-redis bounds a command by its context's deadline alone,
+   so a script call on a cancel-only context (a signal context, `TryAcquire`'s) stayed blocked while Redis didn't
+   answer, against the contract that a call with a cancelled context returns promptly; the conformance suite's
+   cancelled-context case passed because go-redis checks a context already cancelled before sending. Each script now
+   runs on a goroutine while the call waits for it or for the context, as `redisbroadcast`'s publish does, returning an
+   error matching the context's; an abandoned script may still apply, which the core already treats as an unknown
+   outcome. A test pauses Redis's writes and cancels each of acquire, refresh and release mid-call.
+2. No test checked the client's name, so dropping `WithName("lock")` passed; a test now reads `client=lock` from the
+   password-load record the Provider logs through the named client's logger.
+3. Godoc in `redislock.go` and `connector.go` now links `[Module]` and `[Config]`.
+4. `lock`'s README "Writing a connector" sketch read `c.Lock.Postgres` after the Configuration example lost its
+   Postgres field; the sketch now shows the `LockConfig` it assumes.
+
+Noted, not acted on: `Release` reporting false when go-redis retries a script whose reply was lost (the lease is
+released either way); `millis` overflowing for TTLs near `math.MaxInt64`. The 1.5ms scenario's "remaining time
+straight after" half can't be read reliably over a container round trip; the test checks the expiry sent, `2`, and
+that Redis expires the key. That's a spec wording point for Saif.
+
+Tier 3, round 2 (2026-12-10):
+
+1. The cancel-only test paused Redis once in its parent, and its three parallel subtests then waited for a slot, so
+   on a busy runner the 5s pause could lapse before a call was sent, which then returned nil. Each subtest now pauses
+   Redis just before its call and lifts it in its cleanup, and the subtests run one after another, the test itself
+   no longer parallel, as tparallel asks.
+2. Since round 1, `run` can return before an abandoned script reaches Redis, for instance while its connection is
+   still authenticating, so the core's unknown-outcome release could run first and find nothing, and the late acquire
+   then set the key for the full TTL: a lease with no owner, every replica told "held" until it expired. An acquire
+   whose script returns 1 after `run` has returned now releases the key itself, owner-checked, on a context bounded by
+   the shorter of the TTL and 5s, as lock bounds its own releases. A test warms the script cache, pauses writes,
+   cancels an acquire, lifts the pause, and checks the store sent the release and the name ends free; without the fix
+   the key keeps its minute. A late refresh is left alone: it only extends a lease the core still treats as its own
+   until its deadline. Reversed in round 3, finding 1.
+3. The unselected-connector test used an empty section, which couldn't show nothing reads a file; its client now
+   names a password file that doesn't exist, which any build would fail on, and start still succeeds with nothing
+   built.
+
+Pushed back, not acted on: listing `Params.Config` and `Params.Provider` as rows of their own in the README; the
+sibling READMEs name fields inside the `Params` row.
+
+Tier 3, round 3 (2026-12-10):
+
+1. Round 2's late release is reversed and removed with its test. Owner tokens belong to the handle, not to one
+   attempt, so a same-handle acquire that succeeds before the stalled script lands lets that script match the owner
+   and return 1, and the late release then deleted the lease the retry legitimately held, letting a second owner in:
+   worse than the ownerless lease it meant to prevent. It also never fired for a context with a deadline, whose read
+   times out instead. The README and `Open`'s godoc now state the limit: an acquire abandoned when its context is
+   cancelled before any deadline can still land, leaving the name held until its TTL ends, and mutual exclusion is
+   never broken (wording corrected in round 4, finding 2).
+2. `Open` pinged directly on its context, so on a single node a cancel-only start context (a signal context passed to
+   `lc.Start` outside fx) didn't end a ping Redis never answered, the gap round 1 closed for the scripts. The ping now
+   runs through the same wait as the scripts, shared as `await`, and the client is closed when ctx ends first. A test
+   opens against a listener that never answers and cancels after 200ms; without the fix it hangs.
+3. Godoc now links `[New]`, `[Connector]` and `[redisclient.Module]`.
+
+Noted, not acted on: a release abandoned on a cancel-only context landing after a same-handle re-acquire; the core's
+releases always carry a deadline, and the rest needs a contrived immediate re-acquire.
+
+Tier 3, round 4 (2026-12-10):
+
+1. Since round 1 a store call ending at its context's deadline returned an error matching
+   `context.DeadlineExceeded`, bare when abandoned and joined to go-redis's i/o timeout otherwise, so lock's
+   `acquireFailed` read a hung Redis under `Acquire(ctx, wait)` as a busy name and returned a bare `ErrNotAcquired`,
+   the case round 5 of tier 1 had closed; a test through `lock.New` against a paused Redis confirmed it ("lock not
+   acquired"). A call reaching its deadline now fails with a new exported sentinel, `ErrNoAnswer`, beside go-redis's
+   own error where there is one, never matching the deadline; a cancelled call still matches its context's error. A
+   socket's read deadline can fire a moment before the context's timer, so a call failing once its deadline has passed
+   counts as ended even while `ctx.Err` is still nil (a looped run caught the raw i/o timeout otherwise). `Open`'s ping
+   keeps matching the start context's error at the deadline, since nothing reads it as a busy name and fx reports a
+   start that ran out of time as one. Tests: each lease call against a paused Redis on a 200ms deadline, the
+   deadline-bound `Open` matching the deadline, and `Lock.Acquire` with a short wait, whose error is `ErrNotAcquired`
+   carrying `ErrNoAnswer`.
+2. The late-landing limit was scoped to a context with no deadline, but any context cancelled before its deadline is
+   abandoned the same way, such as `Acquire(signalCtx, wait)`, whose call context has the wait's deadline. The README,
+   `Open`'s godoc and round 3's entry now say "an acquire abandoned when its context is cancelled before any
+   deadline".
+
+Tier 3, round 5 (2026-12-10):
+
+1. When the socket's read deadline fired before the context's own timer, `run` returned `ErrNoAnswer` while `ctx.Err`
+   was still nil, and lock's `acquireFailed`, checking both contexts straight away, could take outcome `error` and
+   drop `ErrNotAcquired`. Not reproduced in 50 runs of `TestAHungRedisIsntTakenForABusyName`, but the window is real:
+   round 4's looping hit it in `run` itself. `run` and `Open` now wait for such a context to report itself ended before
+   returning (`settle`); its deadline has passed, so that costs microseconds. No test forces the window, since a
+   context can't be held between its deadline and its timer.
+2. Any error at or just after the deadline was wrapped as `ErrNoAnswer`, a reply Redis did send (OOM, READONLY,
+   WRONGTYPE) included. Now a `redis.Error` reply comes back unchanged, whichever way the context ended; at a deadline
+   only an abandoned call, a timeout or a context error becomes `ErrNoAnswer`, and any other error, such as a refused
+   connection, comes back unchanged. Unit tests drive `ended` through `export_test.go`, since a reply can't be timed to
+   land at a context's end.
+3. `Open` wrapped the context's error around a ping error that already matched it ("context canceled: context
+   canceled"); `pingEnded` now adds it only when missing, with a unit test.
+
+Tier 3, round 6 (2026-12-10):
+
+1. Hiding the deadline applied to all three lease calls, though only lock's `acquireFailed` reads a deadline as a busy
+   name, so a caller of `Lock.Refresh` or `Lock.Release` with a timeout got an error `local` and `locktest.Fake` never
+   return. Only an acquire now hides it; a refresh's or release's `ErrNoAnswer` matches the context's error too.
+2. A go-redis error wrapping the deadline ("dialing 10.0.0.5:6379: context deadline exceeded") was dropped for a bare
+   `ErrNoAnswer`. Only the deadline itself is dropped now; any other error stays beside `ErrNoAnswer`, and an
+   acquire's keeps only its text, so the result never matches the deadline. Unit tests cover both call kinds with a
+   bare deadline, a socket timeout and a wrapped deadline.
+3. The cluster race test's names all hashed into the first two nodes' slots. Two names in the third node's range join
+   them, and the test checks through `CLUSTER KEYSLOT` that the names reach every node.
+
+Pushed back, not acted on: the test app built with `fx.New` rather than `fxtest.New`, which follows redisbroadcast and
+redisclient. Noted: a looped run failing in `startServer` on Docker's container start, not the code. With Saif: a spec
+requirement for how lease calls fail when their context ends.
+
+Tier 3, round 7 (2026-12-10), nits only:
+
+1. The cluster race test split slots into equal thirds, which puts slot 5461 on the first node where redis-cli gives
+   it the second; it now reads each key's shard from `CLUSTER SHARDS`.
+2. Lines past 120 columns in `export_test.go`, `connector.go` and a `config.go` nolint comment are re-wrapped.
+3. "A single node has no socket timeout" is only redisclient's default. The `await` and `Open` godocs, the README and
+   the test comments now say "by default", and that a `read_timeout` shorter than the context ends the call first
+   with go-redis's own timeout error, which comes back unchanged. `redislock.go` never made the claim, so it's
+   unchanged.
+
+Tier 3, spec edits (2026-12-10, Saif's call): the 1.5ms scenario now checks the expiry sent and Redis expiring the
+key, since the remaining time can't be read reliably over a round trip; and a new requirement, "A call ending with its
+context fails by how it ended", records the cancellation, `ErrNoAnswer` and error-reply behaviour the review settled.
+
+## What happened
+
+- Shipped in three tiers as planned: lock 0.1.0 (#115), testing/locktest 0.1.0 with lock 0.1.1 (#116), then
+  redis/redislock 0.1.0 with lock 0.1.2, archived on the tier 3 branch. Each tier took the seven-round review cap or
+  ended on nits; every fix is listed under Review fixes above.
+- Deviations from the plan: redislock gained `ErrNoAnswer` (a hung Redis must not read as a busy name), a late
+  release for abandoned acquires was added and reversed (it could break exclusion), and the locktest and redislock
+  specs were edited during review (Fail's scope, the refresh check, the 1.5ms scenario, context endings).
+- Open follow-ups: fencing tokens stay parked (Decision 12); noted-not-acted items are listed per round above.
+
 ## Rollup at archive
 
 Durable rationale for `docs/lock.md`: why locks are separate from caching (Decision 1), why `Refresh` never re-takes

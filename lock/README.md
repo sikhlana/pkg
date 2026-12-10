@@ -16,18 +16,20 @@ The app's lock section embeds Config, squashed, and holds each connector's secti
 type LockConfig struct {
 	lock.Config `mapstructure:",squash"`
 
-	Postgres PostgresLockConfig `mapstructure:"postgres" validate:"-"`
+	Redis redislock.Config `mapstructure:"redis" validate:"-"`
 }
 ```
 
 ```yaml
 lock:
-  mode: local
-  postgres:
-    table: locks
+  mode: redis
+  redis:
+    key_prefix: billing
+    client:
+      addrs: [redis:6379]
 ```
 
-PostgresLockConfig is the section of the connector sketched under Writing a connector.
+redislock.Config is the section of [redis/redislock](../redis/redislock/README.md)'s connector, registered as redis.
 
 ## Exported Members
 
@@ -96,12 +98,15 @@ return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 
 ### With fx
 
-List the Module and any connectors the operator may select besides local, and take Config from the app's config:
+List the Module and any connectors the operator may select besides local, such as redislock's, and take Config and each connector's section from the app's config:
 
 ```go
 fx.Options(
 	lock.Module,
+	redislock.Module,
+	redisclient.Module,
 	fx.Provide(func(c AppConfig) lock.Config { return c.Lock.Config }),
+	fx.Provide(func(c AppConfig) redislock.Config { return c.Lock.Redis }),
 )
 ```
 
@@ -150,11 +155,18 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, each acquire (
 
 #### Writing a connector
 
-A connector does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph:
+A connector does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph. Its section sits in the app's lock section beside the others, here under postgres:
 
 ```go
 type PostgresLockConfig struct {
 	Table string `mapstructure:"table" validate:"required"`
+}
+
+type LockConfig struct {
+	lock.Config `mapstructure:",squash"`
+
+	Redis    redislock.Config   `mapstructure:"redis" validate:"-"`
+	Postgres PostgresLockConfig `mapstructure:"postgres" validate:"-"`
 }
 
 type pgConnector struct {

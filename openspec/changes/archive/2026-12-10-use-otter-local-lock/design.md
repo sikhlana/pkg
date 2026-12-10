@@ -125,6 +125,16 @@ Round 2 (2026-12-10), nits:
 - The Migration Plan and the Risks line on clearing expired names now match what happened, and the proposal no longer
   describes a periodic clean-up.
 
+## What happened
+
+- Shipped as planned in one pull request: `lock` 0.2.0, with `Local` on otter v2.4.0. locktest's conformance suite
+  passed against it in workspace mode (76 subtests).
+- Deviation from the plan: the clean-up moved from otter's periodic goroutine back to acquire time, with a clock that
+  gives no ticks and a caller-run executor, so `Local` runs nothing in the background (review round 1). A
+  non-positive TTL stores nothing.
+- Rolled up into `docs/lock.md` ("local: an unbounded otter cache, nothing in the background"). No open follow-ups;
+  the cache module is to build on otter.
+
 ## Rollup at archive
 
 Durable rationale for `docs/lock.md`: why `local` sits on an unbounded otter cache with its own monotonic clock, why

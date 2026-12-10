@@ -36,6 +36,7 @@ use (
 	./redis/redisbroadcast
 	./redis/redisclient
 	./redis/redisfaults
+	./redis/redislock
 	./telemetry
 	./testing/broadcasttest
 	./testing/httpclienttest

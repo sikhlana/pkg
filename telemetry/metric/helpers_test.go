@@ -506,23 +506,6 @@ func hasError(r slog.Record) bool {
 	return found
 }
 
-// attrValue returns the string value of a record's attribute, or empty when it has none.
-func attrValue(r slog.Record, key string) string {
-	var v string
-
-	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == key {
-			v = a.Value.String()
-
-			return false
-		}
-
-		return true
-	})
-
-	return v
-}
-
 // mentions reports whether any of a record's message or attribute values contains s.
 func mentions(r slog.Record, s string) bool {
 	found := strings.Contains(r.Message, s)

@@ -355,23 +355,6 @@ func hasError(r slog.Record) bool {
 	return found
 }
 
-// attrValue returns the string value of a record's attribute, or empty when it has none.
-func attrValue(r slog.Record, key string) string {
-	var v string
-
-	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == key {
-			v = a.Value.String()
-
-			return false
-		}
-
-		return true
-	})
-
-	return v
-}
-
 // fileURI returns a TLS setting backed by path as a file: URI, as an operator would give it. path must be absolute.
 func fileURI(path string) configvalue.Bytes {
 	var v configvalue.Bytes

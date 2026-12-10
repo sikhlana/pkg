@@ -59,7 +59,7 @@ redislock.Config is the section of [redis/redislock](../redis/redislock/README.m
 | Store.Close | Releases what Open acquired. |
 | Local | The connector Module registers as local: a store in the process's memory, excluding owners within the process only. Ready to use as its zero value; its own Store. |
 | Local.Open | Returns the Local. |
-| Local.Acquire | Takes a name as Store.Acquire does, first dropping every expired lease. |
+| Local.Acquire | Takes a name as Store.Acquire does, first clearing expired names. |
 | Local.Refresh | Resets a name's lease as Store.Refresh does. |
 | Local.Release | Frees a name as Store.Release does. |
 | Local.Close | Does nothing: the leases stay. |

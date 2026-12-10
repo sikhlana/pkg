@@ -13,11 +13,11 @@ so taking it now gives both one dependency to learn and keep current.
   lease's TTL, in place of its mutex and map. Acquire, refresh and release each run as one `Compute` on the name's
   key, so each check-and-write stays atomic per name.
 - Expiry moves from a scan of every lease on each acquire to otter's own expiry: an expired lease reads as absent at
-  once and is removed by otter's periodic clean-up.
+  once and is cleared by a later acquire, with no background goroutine.
 - Leases keep being judged on the monotonic clock, through a `Clock` handed to otter, so a wall-clock step can't end
   or extend a lease.
 - `Local`'s zero value stays ready: the cache is built on first use. `Local.Close` still does nothing, so a `Local`
-  reopened by another app keeps its leases and its clean-up.
+  reopened by another app keeps its leases.
 - No exported API changes. Mode `local` keeps the whole store contract and keeps passing `locktest.Conformance`.
 
 ## Capabilities

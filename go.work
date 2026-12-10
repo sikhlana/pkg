@@ -37,6 +37,7 @@ use (
 	./redis/redisfaults
 	./telemetry
 	./testing/broadcasttest
+	./testing/httpclienttest
 	./testing/httproutertest
 	./testing/queuetest
 	./tls/tlsconfig

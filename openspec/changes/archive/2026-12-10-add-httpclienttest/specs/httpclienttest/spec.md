@@ -8,7 +8,7 @@ Fakes the outgoing side of an app's HTTP clients in tests: requests answered by 
 
 ### Requirement: Requests are answered by the most specific matching pattern
 
-A fake SHALL answer each request with the answer registered under the most specific pattern matching its method, host and path, in net/http ServeMux pattern syntax. The host SHALL be the one the request goes on the wire with, without its port. A pattern without a method SHALL match every method, and one without a host every host. Path wildcards SHALL be readable by an answer chosen from the request.
+A fake SHALL answer each request with the answer registered under the most specific pattern matching its method, host and path, in net/http ServeMux pattern syntax. The host SHALL be the one the request goes on the wire with, without its port, and an empty path SHALL match as "/", as it goes on the wire. A pattern without a method SHALL match every method, and one without a host every host. Path wildcards SHALL be readable by an answer chosen from the request.
 
 #### Scenario: More specific pattern wins
 
@@ -40,6 +40,12 @@ A fake SHALL answer each request with the answer registered under the most speci
 - **WHEN** the client sends `HEAD https://api.test/users/42`
 - **THEN** it gets the answer's status and headers and an empty body
 
+#### Scenario: Bare host matched as the root path
+
+- **GIVEN** an answer under `GET api.test/{$}`
+- **WHEN** the client sends `GET https://api.test`, with an empty path
+- **THEN** that pattern answers it
+
 #### Scenario: Query ignored for matching
 
 - **WHEN** the client sends `GET https://api.test/users/42?expand=true` against `GET api.test/users/{id}`
@@ -47,7 +53,7 @@ A fake SHALL answer each request with the answer registered under the most speci
 
 ### Requirement: Invalid or conflicting patterns fail the test
 
-Registering a pattern that ServeMux would reject, or one that conflicts with an already registered pattern, SHALL fail the test at registration, naming the pattern.
+Registering a pattern that ServeMux would reject, one that conflicts with an already registered pattern, or one whose host has a port, which could never match since requests are matched without their port, SHALL fail the test at registration, naming the pattern.
 
 #### Scenario: Conflicting patterns
 
@@ -55,9 +61,14 @@ Registering a pattern that ServeMux would reject, or one that conflicts with an 
 - **WHEN** an answer is registered under `GET api.test/users/{name}`
 - **THEN** the test fails, naming the second pattern
 
+#### Scenario: Pattern host with a port
+
+- **WHEN** strays are allowed under `127.0.0.1:54321/`
+- **THEN** the test fails, naming the pattern and saying patterns match hosts without their port
+
 ### Requirement: Stray requests fail the test
 
-A request no pattern matches, and one matched by a sequence with no answers left, SHALL fail the test at the moment it's sent, naming its method and URL. The caller SHALL also get an error matching an exported sentinel, and no response. The test SHALL fail even when the caller discards the error.
+A request no pattern matches, one matched by a sequence with no answers left, and one whose URL lacks an http or https scheme or a host, which no transport could send, SHALL fail the test at the moment it's sent, naming its method and URL. The caller SHALL also get an error matching an exported sentinel, and no response. The test SHALL fail even when the caller discards the error.
 
 #### Scenario: Unmatched request
 
@@ -75,6 +86,12 @@ A request no pattern matches, and one matched by a sequence with no answers left
 - **GIVEN** an answer under `GET api.test/users/` only
 - **WHEN** the client sends `GET https://api.test/users`
 - **THEN** the request counts as a stray rather than getting a redirect
+
+#### Scenario: URL without a scheme or host
+
+- **GIVEN** an answer under `GET /users`
+- **WHEN** the client sends `GET /users`, with no scheme or host
+- **THEN** the test fails, saying the URL lacks a scheme or host, the client's call returns an error matching the sentinel, and the request is recorded
 
 ### Requirement: Allowed strays reach the real transport
 
@@ -103,7 +120,7 @@ A fake SHALL record every request it handles, answered or stray, in the order th
 
 ### Requirement: Recorded bodies decode through the codecs
 
-A recorded body SHALL decode into a target through the first codec claiming its Content-Type's media type that can decode into the target. A missing or unclaimed content type, claiming codecs that can't decode into the target, and a decode error SHALL each fail the test, showing the content type and the body.
+A recorded body SHALL decode into a target through the first codec claiming its Content-Type's media type that can decode into the target. A missing or unclaimed content type, an empty body, claiming codecs that can't decode into the target, and a decode error SHALL each fail the test, showing the content type and the body.
 
 #### Scenario: JSON body decoded
 
@@ -157,13 +174,19 @@ A failed-connection answer SHALL make the request fail with a `*net.OpError` wra
 
 ### Requirement: Delays end with the request's context
 
-A delayed answer SHALL wait its delay before answering, and SHALL return the request's context error as soon as that context ends, so a client's timeout and a caller's deadline apply to faked requests as to real ones.
+A delayed answer SHALL wait its delay before answering, and SHALL return the request's context error as soon as that context ends, so a client's timeout and a caller's deadline apply to faked requests as to real ones. A matched request whose context has already ended SHALL be recorded and get that context's error, as from a real transport, without failing the test.
 
 #### Scenario: Client timeout shorter than the delay
 
 - **GIVEN** a client with a 50ms timeout and an answer delayed by 1s
 - **WHEN** the client sends the request
 - **THEN** the call fails within the timeout with the client's timeout error
+
+#### Scenario: Context already cancelled
+
+- **GIVEN** an answer under `GET api.test/users`
+- **WHEN** the client sends `GET https://api.test/users` with a context already cancelled
+- **THEN** the call returns an error matching the context's error, and the request is recorded
 
 ### Requirement: Sequences answer in turn
 

@@ -24,6 +24,7 @@ use (
 	./http/httpvalidation
 	./kernel
 	./kernelrun
+	./lock
 	./log
 	./mysql/mysqlclient
 	./mysql/mysqlfaults

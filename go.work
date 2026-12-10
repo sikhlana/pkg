@@ -5,6 +5,7 @@ use (
 	./amqp/amqpfaults
 	./amqp/amqpqueue
 	./broadcast
+	./cache
 	./cli
 	./codec
 	./config/configloader

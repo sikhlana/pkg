@@ -59,7 +59,7 @@ them. Tenant identity, where a service has tenants, goes into the keys the app b
 type Store interface {
     Get(ctx, key) (value []byte, ttl time.Duration, err error)     // nil, 0, nil when missing; ttl is what remains
     Put(ctx, key, value []byte, ttl) error
-    CompareAndSwap(ctx, key, old, value []byte, ttl) (bool, error) // old nil: only if missing; value nil: delete
+    CompareAndSwap(ctx, key, old, value []byte, ttl) (bool, error) // old nil: only if missing; value nil: delete, ttl ignored
     Increment(ctx, key, by int64) (int64, bool, error)             // false when missing; keeps the TTL
     Forget(ctx, key) error
     Flush(ctx) error                                               // only this store's keys
@@ -69,7 +69,8 @@ type Store interface {
 
 - `Get` returns the remaining lifetime, so a layer copying the value (Decision 9) never keeps it longer than the
   store would.
-- The core never passes a lifetime of zero or less: it turns such a write into `Forget`.
+- The core never passes a lifetime of zero or less with a value to store: it turns such a write into `Forget`. A
+  `CompareAndSwap` to a nil value deletes, and its lifetime is ignored.
 - `Increment` fails with `ErrNotInteger` when the value isn't a decimal integer and `ErrOverflow` when the result
   wouldn't fit an `int64`, changing nothing.
 - An optional `ManyStore` (`GetMany`, `PutMany`) lets a store batch; the core falls back to one call per key.
@@ -112,11 +113,11 @@ for `ttl` and a marker under `key#fresh` for `fresh`.
 
 - Marker present: the value is fresh.
 - Marker gone, value present: the value is stale. The read returns it and tries to `Add` `key#refreshing` for the
-  stale window (`ttl - fresh`). Only the replica that wins starts the refresh, deduplicated in-process by the same
+  value's remaining lifetime (the stale window, `ttl - fresh`, replaced in review round 1). Only the replica that wins starts the refresh, deduplicated in-process by the same
   singleflight.
 - Both expiries run on the store's own clock, so replicas never compare wall clocks.
-- The refresh runs on a context detached from the request (`context.WithoutCancel`), bounded by the stale window,
-  tracked by the `Cache`.
+- The refresh runs on a context detached from the request (`context.WithoutCancel`), bounded by the value's
+  remaining lifetime (the stale window, replaced in review round 1), tracked by the `Cache`.
 - A failed refresh is logged once as a warning, and the stale value kept.
 
 ### 6. Read-through loads are shared bytes on a detached context
@@ -126,8 +127,8 @@ different types each decode for themselves. The load runs through `DoChan` on a 
 (`context.WithoutCancel`), and each caller waits under its own context. One caller's cancellation never fails the
 others, and a caller that gives up returns its context's error while the load goes on for the rest. The flight counts
 its waiters and cancels the load's context when the last one leaves, so a hung loader nobody waits for doesn't hold
-the key's flight for good. A Flexible background refresh holds a waiter of its own until it ends or its stale window
-passes, so callers leaving never cancel it; only its own bound does. Loads and refreshes are tracked by the `Cache`.
+the key's flight for good. A Flexible background refresh holds a waiter of its own until it ends or the value's
+remaining lifetime passes (the stale window, replaced in review round 1), so callers leaving never cancel it; only its own bound does. Loads and refreshes are tracked by the `Cache`.
 `OnStop` cancels them and waits for them, then closes the selected store, and then the store beneath it when the
 selected one is layered.
 
@@ -136,7 +137,7 @@ selected one is layered.
 Every store error is returned, `Remember` and `Flexible` included; nothing turns an error into a miss. A failing store
 is visible in the caller's error handling and in the error metric. One exception, Saif's call: when a read-through's
 loader succeeds but storing its result fails, the caller gets the loaded value with a nil error. The failed write is
-counted (`outcome` `error`) and logged as a warning once per run, since the caller holds a correct value and only the
+counted (on `cache.write_failures`, amended in review round 1) and logged as a warning once per run, since the caller holds a correct value and only the
 caching failed.
 
 ### 8. The memory store: otter, bounded, nothing in the background
@@ -228,6 +229,94 @@ connector, it opens it with `OpenOver` over a fresh `cache.Memory` per case, as 
 - [The freshness marker doubles keys for flexible values] → only for `Flexible`; each marker is a few bytes and
   expires first.
 - [New dependencies] → otter (already in `lock`), `golang.org/x/sync` (singleflight, maintained by the Go team).
+
+## Implementation notes
+
+- `cache` requires `configvalidator`: the constitution has a mode-dispatching `Config.Validate` delegate to the active
+  section with `configvalidator.ValidateField`, and Decision 8 has `Config.Validate` check the `memory` section only in
+  mode `memory`, so problems are reported under `memory.` (`memory.max_bytes`). The proposal's Impact list and task
+  1.1 left it out.
+
+### Review fixes, round 1
+
+1. A panicking loader killed the process, since singleflight re-raises it on the flight's goroutine. The flight's
+   function now recovers it and returns `ErrLoaderPanic` (a new sentinel), carrying the value and stack, to every
+   waiter, storing nothing.
+2. A negative `memory.max_bytes` panicked at startup in any mode, since `Module` always builds the memory connector and
+   otter rejects a weigher with a maximum weight of zero. `MemoryConfig.maxBytes` now returns `DefaultMaxBytes` for any
+   value of zero or less; `Config.Validate` still rejects a negative one in mode `memory`.
+3. Decision 5's `#refreshing` claim lasted `ttl - fresh` from the stale read, so a failed or cancelled refresh's claim
+   outlived its value and blocked the next value's refresh. The claim and the refresh are now bounded by the value's
+   remaining lifetime (`Get`'s ttl), the refresh gives up its claim when it ends however it ends, and a read-through
+   storing a new value gives it up too. A failed refresh is therefore retried by the next stale read.
+4. Decision 11 amended: a read-through whose loaded value fails to store counted both `miss` and `error`. Each call
+   now records one outcome on `cache.operations`, and the failed write is counted on a separate counter,
+   `cache.write_failures`, by `operation`. Decision 7's "the failed write is counted" refers to it.
+5. Decision 3 amended: `Pull` and a non-positive `Touch` swap to a nil value with a lifetime of zero or the caller's;
+   the contract now says a nil-value `CompareAndSwap` ignores its lifetime, as `Memory` does.
+6. The derived keys' marker was a package-level byte slice handed to stores, which may keep it; it's a string constant
+   converted per call.
+7. The README's examples used `rediscache`, which publishes in tier 3; they use `memory` and `discard` only, and the
+   Redis and tiered stores are mentioned as coming.
+
+### Review fixes, round 2
+
+1. Decision 8 amended: a write whose lifetime had already run out when otter computed its expiry left a live entry,
+   since otter keeps the current deadline for a duration of zero or less (none on create, the old one on update).
+   `Get` reported it missing while `CompareAndSwap` and `Increment` found it. The expiry calculator now returns at
+   least a nanosecond, and both `Compute` functions treat an entry past its deadline as missing, as `Get` does.
+2. Decision 6 amended: a flight outlived its singleflight call while it had waiters, so a later caller's call ran on
+   the flight's context, carrying a long-gone caller's values. Each flight now has a singleflight key of its own and
+   leaves the flights map when its call finishes, so a later caller starts a new flight on its own context; waiters
+   are still counted per flight.
+3. The memory store's weigher summed lengths as int against `math.MaxUint32`, which overflows int on 32-bit targets;
+   it sums in uint64.
+4. Decision 11 amended: `Many` counted one outcome per key; it counts one per call, hit when any key held a value.
+5. The write after a load ran on the flight's context, so a stop or the last caller leaving after the loader returned
+   failed a write to a healthy store. It runs on a context detached from the flight, bounded by 5s, as the refresh
+   claim's release is.
+6. The README's standalone example declared a value it never used; it uses it.
+
+### Review fixes, round 3
+
+1. Decision 5 amended: every failed background refresh logged a warning and then gave up its claim, so a fast-failing
+   loader logged about once per stale read. Refresh failures are now logged once per run, behind a flag a successful
+   refresh resets, as failed writes are, and a refresh ended by its own deadline isn't logged. Confirmed first with a
+   test counting log records: 20 warnings for 20 failed refreshes before the fix, 1 after.
+2. A value whose remaining lifetime reads 0 (a Redis PTTL in the key's last millisecond) was claimed with a lifetime
+   of 0, which the Store contract forbids. Such a read returns the stale value without claiming a refresh.
+3. A successful refresh gave up its claim twice: its write already had, and the second could free a claim another
+   replica took in between. Only a failed refresh gives it up after the load.
+4. Stopping cleared the stop context before cancelling it, so a refresh that found the cache stopped in that gap saw
+   its stop context live and logged a spurious warning. Stopping cancels it first.
+5. The memory budget counts keys and values only; the godoc, the Configuration row and the README now say it
+   excludes roughly 100 bytes of overhead an entry, so small entries use more.
+6. The memory connector built its otter cache at graph build in every mode, against the Connector contract. The
+   registered connector now builds its `Memory` on `Open`; `NewMemory` is unchanged.
+7. `Remember` and `Flexible` on one key share its load, so whichever starts it decides the lifetime and the marker.
+   Both godocs and the README say to read a key with one of them, not both; the read-through-joins-the-refresh test
+   now uses `Flexible` for both.
+8. Decision 7's parenthetical and task 3.3 still described replaced behaviour; both are amended with a note.
+9. The memory connector's constructor took `Config` positionally; it takes an unexported `fx.In` struct.
+
+### Review fixes, round 4
+
+1. A refresh whose loader succeeded but whose write failed never gave up its `#refreshing` claim: the write stopped
+   before forgetting it, and the refresh took its success branch, skipping the release and ending the run of refresh
+   failures. Confirmed first with a store whose `Put` of the key fails: the claim stayed and no later stale read
+   refreshed. The write now gives up the claim whatever the puts return (writing the marker only over a stored value,
+   so a failed write never marks the old value fresh), and a shared load reports its write's error to a background
+   refresh, which then leaves the run of refresh failures going.
+2. Decision 8 amended: an entry's deadline, now plus the lifetime, wrapped for a lifetime near the largest duration (a
+   natural "forever"), so the entry read as present but `CompareAndSwap` and `Increment` found it missing. The
+   deadline saturates at the clock's end, as otter's does.
+3. Timing tests with 50ms and 100ms margins on short lifetimes were widened (lifetimes of 500ms to 2s, sleeps well
+   inside them), and the stale-claim test checks each state (stale, expired, refreshed) before acting on it.
+4. The README, `Params.Logger` and `Flexible`'s godoc said each failed refresh logs; they say once per run of refresh
+   failures, and not when the refresh's own window ended it.
+5. A panicking loader's `cache.load` span ended without an error, since the panic was recovered outside it. The loader
+   now runs through the recovery inside the span, which records `ErrLoaderPanic` with an error status; the flight
+   still recovers its whole call, so a panicking store write fails the load too.
 
 ## Migration Plan
 

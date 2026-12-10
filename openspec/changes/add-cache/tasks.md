@@ -6,11 +6,11 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
 
 ## 1. cache: scaffolding and contract
 
-- [ ] 1.1 Create `cache/` with a `go.mod` for `go.saifmahmud.name/pkg/cache` (go directive from `.go-version`,
-  requiring fx, otter, `golang.org/x/sync`, OpenTelemetry's trace and metric APIs and testify), a `VERSION` containing
+- [x] 1.1 Create `cache/` with a `go.mod` for `go.saifmahmud.name/pkg/cache` (go directive from `.go-version`,
+  requiring fx, otter, `golang.org/x/sync`, `configvalidator`, OpenTelemetry's trace and metric APIs and testify), a `VERSION` containing
   `0.1.0`, a `Makefile` including `make/module.mk`, and `make gowork`. Done when `go build ./...` passes and `go.work`
   lists the module.
-- [ ] 1.2 `connector.go`, `config.go`, `errors.go`, `module.go`: the `Connector`, `Store`, optional `ManyStore` and
+- [x] 1.2 `connector.go`, `config.go`, `errors.go`, `module.go`: the `Connector`, `Store`, optional `ManyStore` and
   `Layered` interfaces (design Decisions 3 and 4), `Config` with required `Mode` and the mode-specific `memory` section
   (`validate:"-"`, `max_bytes` at least 0, `DefaultMaxBytes`, checked by `Config.Validate` only in mode `memory`),
   `ProvideConnector` and `ConnectorGroup` with selection copied from lock's plus opening a layered connector's store
@@ -22,18 +22,18 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
 
 ## 2. cache: built-in stores
 
-- [ ] 2.1 `memory.go`: `Memory`, an otter cache bounded by `max_bytes`, entries weighing key plus value, an absolute
+- [x] 2.1 `memory.go`: `Memory`, an otter cache bounded by `max_bytes`, entries weighing key plus value, an absolute
   deadline per entry that `Increment` keeps and `Put` and `CompareAndSwap` replace, a monotonic clock with no ticks, a
   caller-run executor, and one `Compute` each for `CompareAndSwap` and `Increment` (Decision 8); registered as
   `memory`. Test "The memory store keeps values within a byte budget" and the store contract directly against it,
   including the remaining lifetime `Get` reports, an increment keeping the lifetime, `ErrNotInteger` and `ErrOverflow`,
   and that it leaves no goroutine behind. Done when they run and pass.
-- [ ] 2.2 `discard.go`: `Discard`, registered as `discard`. Test "The discard store keeps nothing". Done when it runs
+- [x] 2.2 `discard.go`: `Discard`, registered as `discard`. Test "The discard store keeps nothing". Done when it runs
   and passes.
 
 ## 3. cache: Cache, typed reads and read-through
 
-- [ ] 3.1 `cache.go`: `Cache`, `Params` (optional logger, tracer and meter providers), `New`, opening the selected
+- [x] 3.1 `cache.go`: `Cache`, `Params` (optional logger, tracer and meter providers), `New`, opening the selected
   connector (and any store beneath it) in `OnStart` and closing it in `OnStop` after loads and refreshes have ended,
   with `ErrNotStarted` outside them; key checks (Decision 2); JSON through `encoding/json` with counters as decimal
   integers; `Get`, `Many`, `Pull` package functions and `Has`, `Put`, `PutMany`, `Add`, `Touch`, `Increment`,
@@ -42,24 +42,50 @@ start at 0.1.0, so there are no VERSION bump tasks beyond the README patch in 4.
   for", "Add stores only when the key is missing", "Counters change atomically", "Touch renews a lifetime without
   rewriting the value", "Removing values" and "Store errors reach the caller" against `Memory` and the gomock store.
   Done when they run and pass.
-- [ ] 3.2 `remember.go`: `Remember` with singleflight per key sharing encoded bytes, the load on a detached context
+- [x] 3.2 `remember.go`: `Remember` with singleflight per key sharing encoded bytes, the load on a detached context
   through `DoChan`, each caller waiting under its own context, the load cancelled when its last waiter leaves, and
   undecodable values counting as missing (Decision 6). Test "Remember computes a missing value" and "Concurrent misses
   share one load", including a cancelled caller, every caller giving up, and two callers asking for different types.
   Done when they run and pass.
-- [ ] 3.3 `flexible.go`: `Flexible` with the lifetime check, the `#fresh` marker, the `#refreshing` key for the stale
-  window, singleflight, and background refreshes detached from the request, bounded by the stale window, cancelled and
-  waited for in `OnStop` (Decision 5). Test "Flexible serves a stale value while refreshing it" and "Background
+- [x] 3.3 `flexible.go`: `Flexible` with the lifetime check, the `#fresh` marker, the `#refreshing` key for the value's
+  remaining lifetime, singleflight, and background refreshes detached from the request, bounded by the value's
+  remaining lifetime, cancelled and waited for in `OnStop` (Decision 5; the stale window was replaced by the remaining
+  lifetime in review round 1). Test "Flexible serves a stale value while refreshing it" and "Background
   refreshes end with the app", including a stale read returning at once while its refresh still completes, and a
   read-through caller joining the refresh and giving up without cancelling it. Done when they run and pass.
-- [ ] 3.4 `instrument.go`: the `cache.operations` counter by operation and outcome, and the `cache.load` span around
+- [x] 3.4 `instrument.go`: the `cache.operations` counter by operation and outcome, and the `cache.load` span around
   loaders, through the injected providers only (Decision 11). Test the recorded outcomes and the span with in-memory
   readers. Done when they run and pass.
-- [ ] 3.5 `cache/README.md` (Configuration, Exported Members, Usage with Standalone and With fx, a "Writing a store"
+- [x] 3.5 `cache/README.md` (Configuration, Exported Members, Usage with Standalone and With fx, a "Writing a store"
   section on the contract and `Layered`, the Laravel Go differences, and versioning keys when a cached type changes)
   and its root README row. Done when the README lists every export and the tables carry no backticks.
-- [ ] 3.6 Verification on `cache`: `make generate` if a mocked interface changed, then `make fix`, `make lint`,
+- [x] 3.6 Verification on `cache`: `make generate` if a mocked interface changed, then `make fix`, `make lint`,
   `make test` and `make vulncheck`, then `make sweep`, repeating until all pass.
+
+- [x] 3.7 Review round 1 fixes, recorded in design.md: a panicking loader returns `ErrLoaderPanic` to every waiter;
+  a negative `max_bytes` means the default outside mode `memory`; the flexible refresh claim is bounded by the value's
+  remaining lifetime and given up when the refresh ends or a read-through stores; a failed write after a load counts
+  on `cache.write_failures`, one outcome per call; a nil-value `CompareAndSwap` ignores its lifetime; the marker is a
+  constant; the README examples use built-in modes only. Each with a test, and the 3.6 gates re-run. Done when they
+  run and pass.
+
+- [x] 3.8 Review round 2 fixes, recorded in design.md: a lapsed memory write leaves no live entry; each shared load
+  runs on the context of the caller that started it; the weigher sums in uint64 for 32-bit targets; `Many` counts one
+  outcome per call; the write after a load is detached from the flight's cancellation; the README example compiles.
+  Each with a test, the 3.6 gates re-run, and `GOARCH=arm GOOS=linux go vet` clean. Done when they run and pass.
+
+- [x] 3.9 Review round 3 fixes, recorded in design.md: failed refreshes log once per run and not when their own window
+  ends them; a value with no lifetime left isn't claimed; a successful refresh gives up its claim once; stopping
+  cancels the stop context before clearing it; the memory budget's per-entry overhead is documented; the memory
+  connector builds its store on open, through an fx.In params struct; Remember and Flexible are documented as one per
+  key; Decision 7 and task 3.3 amended. Tests for the log count, the unclaimed value and the single release, the 3.6
+  gates re-run, and `GOARCH=arm GOOS=linux go vet` clean. Done when they run and pass.
+
+- [x] 3.10 Review round 4 fixes, recorded in design.md: a refresh whose write failed gives up its claim and keeps the
+  run of refresh failures going; a memory deadline saturates for the longest lifetime; timing margins widened; the
+  refresh-logging wording matches the behaviour; a panicking loader's span records the error. Tests for the claim, the
+  longest lifetime and the span, the 3.6 gates re-run, and `GOARCH=arm GOOS=linux go vet` clean. Done when they run and
+  pass.
 
 ## 4. cachetest (after cache is published)
 

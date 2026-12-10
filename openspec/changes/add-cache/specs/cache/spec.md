@@ -180,7 +180,8 @@ result fails, the caller SHALL get the loaded value without an error, and the fa
 #### Scenario: A failed write after a load still returns the value
 
 - **WHEN** a read-through misses, its loader succeeds and the store fails the write
-- **THEN** the caller gets the loader's value without an error, and the error metric counts the failure
+- **THEN** the caller gets the loader's value without an error, the call's outcome stays a miss, and the failure is
+  counted on `cache.write_failures`
 
 ### Requirement: Stores are registered by name and selected by mode
 

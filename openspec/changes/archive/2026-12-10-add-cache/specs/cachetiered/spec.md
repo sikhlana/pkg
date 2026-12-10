@@ -36,16 +36,21 @@ the operator may set, nor longer than the lifetime the value has left in L2 or w
 
 ### Requirement: Changes drop stale copies on every replica
 
-Every write, removal, compare-and-swap, increment and flush SHALL broadcast a drop of the affected key, or of every
-key for a flush, to the service's replicas, and each replica receiving one SHALL drop its L1 copy. A replica SHALL
-not drop on its own broadcasts, having updated its L1 already. A drop lost in transit, or a broadcast that fails after
-L2 accepted the change, SHALL leave a stale copy no longer than the L1 cap, and a failed broadcast SHALL not fail the
-change.
+Every write, removal and flush, and every compare-and-swap and increment that may have written, SHALL broadcast a drop
+of the affected key, or of every key for a flush, to the service's replicas, each of which SHALL drop its L1 copy; a
+replica SHALL skip its own. A lost drop, or a broadcast failing after L2 accepted the change, SHALL leave a stale copy
+no longer than the L1 cap, and a failed broadcast SHALL not fail the change.
 
 #### Scenario: A write on one replica drops another's copy
 
 - **WHEN** two replicas have read a key into L1 and one stores a new value under it
 - **THEN** the other replica's next read returns the new value
+
+#### Scenario: A change that wrote nothing broadcasts nothing
+
+- **WHEN** a compare-and-swap doesn't swap, or an increment finds no counter or is refused as not an integer or as an
+  overflow
+- **THEN** no drop is broadcast, while one that fails with an unknown outcome broadcasts a drop
 
 #### Scenario: A failed broadcast doesn't fail the write
 

@@ -11,7 +11,7 @@ cache's keys sit in the app's cache section, beside one section per connector th
 | mode | string | The name of the connector whose store keeps the values: memory, discard, or one registered with ProvideConnector. Required: an unset or unknown mode fails startup, naming the registered connectors. |
 | memory.max_bytes | int64 | The memory store's byte budget, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxBytes, 64 MiB. Checked only when mode is memory, where a negative budget fails validation; in any other mode it's ignored. |
 
-The app's cache section embeds Config, squashed, and holds each other connector's section under the connector's name, marked `validate:"-"`. A connector validates its own section when it opens, so a section the mode doesn't select is never checked. A Redis store and a tiered store, memory in front of another store, are coming as modules of their own.
+The app's cache section embeds Config, squashed, and holds each other connector's section under the connector's name, marked `validate:"-"`. A connector validates its own section when it opens, so a section the mode doesn't select is never checked. Two stores come as modules of their own: [redis/rediscache](../redis/rediscache/README.md), registered as redis, keeps values in Redis shared by a service's processes, and [cache/cachetiered](cachetiered/README.md), registered as tiered, puts an in-process copy in front of another registered store and keeps replicas' copies in step through broadcast.
 
 ```go
 type CacheConfig struct {

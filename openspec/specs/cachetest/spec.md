@@ -1,0 +1,62 @@
+# cachetest Specification
+
+## Purpose
+
+Gives store authors a conformance suite that proves a cache store honours the contract, and gives app tests a fake
+store that can fail on demand.
+
+## Requirements
+
+### Requirement: The conformance suite proves a store's contract
+
+The suite SHALL fail the test, naming the case, unless: a stored value reads back with its remaining lifetime; a
+missing key reads as missing; a value expires after its lifetime; forget removes one key; flush removes the store's
+keys and no one else's; batched reads and writes match single ones when the store offers them; keys are independent; a cancelled
+context returns promptly.
+
+#### Scenario: The memory store passes
+
+- **WHEN** the suite runs against cache's `memory` store
+- **THEN** every case passes
+
+### Requirement: The conformance suite proves a store's atomic operations
+
+The suite SHALL fail the test, naming the case, unless compare-and-swap writes only when the current value matches,
+absent included, deletes when given no value, and racing swaps give one winner; and unless increment is atomic, takes
+negative amounts, keeps the lifetime, doesn't create a missing key and refuses a non-integer.
+
+#### Scenario: A store whose compare-and-swap ignores the old value fails
+
+- **WHEN** the suite runs against a store whose compare-and-swap writes whatever the current value is
+- **THEN** the compare-and-swap case fails, naming the case
+
+### Requirement: The suite runs isolated and tolerates slow stores
+
+The suite SHALL open the connector it's given, over a fresh memory store when it layers over another, close the
+store when the test ends, use fresh random keys in every case, and wait for expiry by polling rather than fixed
+sleeps, so it can share a store with other tests and pass against a store that adds latency.
+
+#### Scenario: A store adding latency passes
+
+- **WHEN** the suite runs against a store that adds 20 milliseconds to every call and otherwise meets the contract
+- **THEN** every case passes
+
+### Requirement: Each opened store flushes only its own keys
+
+Each call of the caller's open SHALL return a store whose flush removes only its own keys, and the flush case SHALL
+check that a key in another store opened that way survives the flush.
+
+#### Scenario: A store whose flush empties the whole backend fails
+
+- **WHEN** the suite runs against stores over one backend whose flush removes every key in it
+- **THEN** the flush case fails, naming the case
+
+### Requirement: The fake replaces the app's store
+
+The fake SHALL replace whichever store the app's mode selects, keep values in the process like `memory` until a test
+changes its behaviour, and let a test make every store call fail with an error it chooses.
+
+#### Scenario: A failing store reaches the caller
+
+- **WHEN** an app wired with the fake has the fake fail with an error and reads a key
+- **THEN** the read returns an error matching the test's error

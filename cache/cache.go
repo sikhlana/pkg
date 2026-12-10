@@ -545,8 +545,9 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 
 // Increment adds by, which may be negative, to the counter under key in one atomic step, keeping its lifetime, and
 // returns the new value. It reports false, creating nothing, when key holds no value. It fails with [ErrNotInteger]
-// when key holds a value that isn't an integer and with [ErrOverflow] when the result wouldn't fit an int64, changing
-// nothing, and with [ErrInvalidKey] or [ErrNotStarted] without calling the store.
+// when key holds a value that isn't an integer, a decimal in canonical form (an optional "-", then "0" alone or digits
+// not starting with "0", with no "+" and no spaces), and with [ErrOverflow] when the result wouldn't fit an int64,
+// changing nothing, and with [ErrInvalidKey] or [ErrNotStarted] without calling the store.
 func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
 	s, err := c.begin(key)
 	if err != nil {
@@ -573,8 +574,9 @@ func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, boo
 
 // IncrementOrAdd adds by to the counter under key as [Cache.Increment] does, or creates it at by for ttl when key holds
 // no value, and returns the new value. A ttl of zero or less creates nothing, and returns by. It fails with
-// [ErrContended] when the key keeps vanishing between its create and its increment, with [ErrNotInteger] and
-// [ErrOverflow] as [Cache.Increment] does, and with [ErrInvalidKey] or [ErrNotStarted] without calling the store.
+// [ErrContended] when the key keeps vanishing between its create and its increment, with [ErrNotInteger] for a value
+// that isn't an integer in canonical form and [ErrOverflow], as [Cache.Increment] does, and with [ErrInvalidKey] or
+// [ErrNotStarted] without calling the store.
 func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl time.Duration) (int64, error) {
 	s, err := c.begin(key)
 	if err != nil {

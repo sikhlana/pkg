@@ -257,9 +257,13 @@ func (m *Memory) entry(value []byte, ttl time.Duration) memoryEntry {
 	return memoryEntry{value: bytes.Clone(value), deadline: deadline}
 }
 
-// increment returns the decimal integer value holds plus by, failing with [ErrNotInteger] when value isn't one and
-// [ErrOverflow] when the sum wouldn't fit an int64.
+// increment returns the decimal integer value holds plus by, failing with [ErrNotInteger] when value isn't one in
+// canonical form or doesn't fit an int64, and [ErrOverflow] when the sum wouldn't fit an int64.
 func increment(value []byte, by int64) (int64, error) {
+	if !canonical(value) {
+		return 0, ErrNotInteger
+	}
+
 	n, err := strconv.ParseInt(string(value), 10, 64)
 	if err != nil {
 		return 0, ErrNotInteger
@@ -270,4 +274,23 @@ func increment(value []byte, by int64) (int64, error) {
 	}
 
 	return n + by, nil
+}
+
+// canonical reports whether value is a decimal integer in canonical form, the one Redis's INCRBY accepts: an optional
+// "-", then "0" alone or digits not starting with "0", with no "+" and no spaces. strconv.ParseInt alone accepts "+5"
+// and "007", which would make the memory store more lenient than a Redis one.
+func canonical(value []byte) bool {
+	digits := bytes.TrimPrefix(value, []byte("-"))
+
+	if len(digits) == 0 || (digits[0] == '0' && len(value) != 1) {
+		return false
+	}
+
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+
+	return true
 }

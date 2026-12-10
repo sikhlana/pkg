@@ -28,7 +28,8 @@ var (
 	ErrInvalidLifetime = errors.New("invalid cache lifetime")
 
 	// ErrNotInteger is returned by [Cache.Increment] and [Cache.IncrementOrAdd], and by a [Store]'s Increment, when the
-	// key holds a value that isn't a decimal integer. The value is unchanged.
+	// key holds a value that isn't a decimal integer in canonical form: an optional "-", then "0" alone or digits not
+	// starting with "0", with no "+" and no spaces. The value is unchanged.
 	ErrNotInteger = errors.New("cache value is not an integer")
 
 	// ErrOverflow is returned by [Cache.Increment] and [Cache.IncrementOrAdd], and by a [Store]'s Increment, when the

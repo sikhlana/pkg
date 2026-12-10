@@ -192,11 +192,17 @@ func TestMemoryIncrementFailures(t *testing.T) {
 		by    int64
 		want  error
 	}{
-		"string":    {value: []byte(`"v"`), by: 1, want: cache.ErrNotInteger},
-		"float":     {value: []byte("1.5"), by: 1, want: cache.ErrNotInteger},
-		"too big":   {value: []byte("99999999999999999999"), by: 1, want: cache.ErrNotInteger},
-		"overflow":  {value: strconv.AppendInt(nil, math.MaxInt64, 10), by: 1, want: cache.ErrOverflow},
-		"underflow": {value: strconv.AppendInt(nil, math.MinInt64, 10), by: -1, want: cache.ErrOverflow},
+		"string":        {value: []byte(`"v"`), by: 1, want: cache.ErrNotInteger},
+		"float":         {value: []byte("1.5"), by: 1, want: cache.ErrNotInteger},
+		"too big":       {value: []byte("99999999999999999999"), by: 1, want: cache.ErrNotInteger},
+		"plus sign":     {value: []byte("+5"), by: 1, want: cache.ErrNotInteger},
+		"leading zeros": {value: []byte("007"), by: 1, want: cache.ErrNotInteger},
+		"negative zero": {value: []byte("-0"), by: 1, want: cache.ErrNotInteger},
+		"leading space": {value: []byte(" 5"), by: 1, want: cache.ErrNotInteger},
+		"empty":         {value: []byte(""), by: 1, want: cache.ErrNotInteger},
+		"minus alone":   {value: []byte("-"), by: 1, want: cache.ErrNotInteger},
+		"overflow":      {value: strconv.AppendInt(nil, math.MaxInt64, 10), by: 1, want: cache.ErrOverflow},
+		"underflow":     {value: strconv.AppendInt(nil, math.MinInt64, 10), by: -1, want: cache.ErrOverflow},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -211,6 +217,25 @@ func TestMemoryIncrementFailures(t *testing.T) {
 			b, _, err := m.Get(t.Context(), "k")
 			require.NoError(t, err)
 			assert.Equal(t, tc.value, b, "the value is unchanged")
+		})
+	}
+}
+
+func TestMemoryIncrementCanonical(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]int64{"0": 1, "-5": -4, "41": 42} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+
+			m := cache.NewMemory(cache.MemoryConfig{})
+
+			require.NoError(t, m.Put(t.Context(), "k", []byte(value), time.Minute))
+
+			n, found, err := m.Increment(t.Context(), "k", 1)
+			require.NoError(t, err)
+			assert.True(t, found)
+			assert.Equal(t, want, n)
 		})
 	}
 }

@@ -321,6 +321,25 @@ func TestIncrementingAStringFails(t *testing.T) {
 	assert.Equal(t, "v", v)
 }
 
+func TestIncrementingANonCanonicalIntegerFails(t *testing.T) {
+	t.Parallel()
+
+	m := cache.NewMemory(cache.MemoryConfig{})
+	c := startOn(t, m)
+
+	require.NoError(t, m.Put(t.Context(), "k", []byte("+5"), time.Minute))
+
+	_, _, err := c.Increment(t.Context(), "k", 1)
+	require.ErrorIs(t, err, cache.ErrNotInteger)
+
+	_, err = c.IncrementOrAdd(t.Context(), "k", 1, time.Minute)
+	require.ErrorIs(t, err, cache.ErrNotInteger)
+
+	b, _, err := m.Get(t.Context(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, "+5", string(b), "the value is unchanged")
+}
+
 func TestIncrementingAMissingKeyCreatesNothing(t *testing.T) {
 	t.Parallel()
 

@@ -159,3 +159,23 @@ Tier 1, review round 2 (nits):
    doesn't call `Close` after it (godocs and READMEs).
 3. `Memory.Close` skips emptying a `Memory` whose entries were never built, through a flag set inside the `sync.Once`;
    the short-line godocs in `memory.go` and `cache.go` are rewrapped.
+
+Tier 2, review round 1 (nits):
+
+1. locktest's shared-store test returns a fresh wrapper over the shared `lock.Local` from each open call, whose
+   `Close` leaves the `Local` open, as cachetest's prefix store does; the `Conformance` godoc says "stores over a
+   backend shared with other tests".
+2. cachetest's flush case fails saying so when open returns the same store twice (compared when the type is
+   comparable), rather than blaming `Flush`.
+3. Both suites gain "a closed store opens again and works": close the opened store, open it again (cachetest's layered
+   store over its memory store, closed and reopened beneath it), then acquire a free name, or put and read back a
+   value, pinning Decision 2's Reopening for tier 3. Broken stores that fail once closed prove the case catches them.
+4. Both suites keep a nil check straight after calling open ("open returned no store"), with a broken nil-store kind
+   in each test file, so a nil fails with a message rather than a recovered nil-pointer panic. This reverses Decision
+   2's dropping of the nil-store doubles: `Open` returns no store now, but `open` still can.
+5. cachetest's `Fake` godoc, package doc and README say it keeps values across the app's stops, unlike
+   `cache.Memory`, whose `Close` empties it.
+6. broadcasttest's `backend` methods take `b` as their receiver.
+7. cachetest opens the fresh `cache.Memory` beneath a layered store before `OpenOver`, as cache does, and closes it if
+   the layer's open fails; the godoc and README say the flush case doesn't check a layer's effect on the store
+   beneath, since each opened layer sits on a fresh memory store of its own.

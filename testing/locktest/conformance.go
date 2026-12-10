@@ -27,8 +27,8 @@ const (
 	promptReturn = time.Second
 )
 
-// storeWait bounds opening the connector and closing its store, so a store that never answers fails the case, naming
-// the step, rather than hanging the test binary.
+// storeWait bounds opening and closing the store, so a store that never answers fails the case, naming the step,
+// rather than hanging the test binary.
 const storeWait = 5 * time.Second
 
 // heldTTL is the first lease the held-name case takes, and how long after refreshing it the case checks the name is
@@ -38,29 +38,35 @@ const heldTTL = time.Second
 // racers is how many owners race for one name in the racing case.
 const racers = 16
 
-// conformanceCase is one case of the contract, run as a subtest under its name.
+// conformanceCase is one case of the contract, run as a subtest under its name on the store the subtest opened.
 type conformanceCase struct {
 	name string
-	run  func(t *testing.T, s lock.Store)
+	run  func(t *testing.T, o *openedStore)
+}
+
+// onStore adapts a case that only uses the opened store.
+func onStore(run func(t *testing.T, s lock.Store)) func(t *testing.T, o *openedStore) {
+	return func(t *testing.T, o *openedStore) { run(t, o.store) }
 }
 
 // cases returns the contract [Conformance] checks, in the order it runs it.
 func cases() []conformanceCase {
 	return []conformanceCase{
-		{"a free name is acquired", freeNameIsAcquired},
-		{"re-acquiring by the holder resets the TTL", reacquiringResetsTTL},
-		{"a held name is not taken by another owner", heldNameIsNotTaken},
-		{"an expired lease can be taken", expiredLeaseCanBeTaken},
-		{"refresh and release by a non-owner change nothing", nonOwnerChangesNothing},
-		{"refresh never takes back an expired or free name", refreshNeverRetakes},
-		{"a stale release leaves the new owner holding", staleReleaseLeavesNewOwner},
-		{"racing owners give one winner", racingOwnersGiveOneWinner},
-		{"names are independent", namesAreIndependent},
-		{"a cancelled context returns promptly", cancelledContextReturnsPromptly},
+		{"a free name is acquired", onStore(freeNameIsAcquired)},
+		{"re-acquiring by the holder resets the TTL", onStore(reacquiringResetsTTL)},
+		{"a held name is not taken by another owner", onStore(heldNameIsNotTaken)},
+		{"an expired lease can be taken", onStore(expiredLeaseCanBeTaken)},
+		{"refresh and release by a non-owner change nothing", onStore(nonOwnerChangesNothing)},
+		{"refresh never takes back an expired or free name", onStore(refreshNeverRetakes)},
+		{"a stale release leaves the new owner holding", onStore(staleReleaseLeavesNewOwner)},
+		{"racing owners give one winner", onStore(racingOwnersGiveOneWinner)},
+		{"names are independent", onStore(namesAreIndependent)},
+		{"a cancelled context returns promptly", onStore(cancelledContextReturnsPromptly)},
+		{"a closed store opens again and works", closedStoreReopens},
 	}
 }
 
-// Conformance runs lock's [lock.Store] contract against the connector open returns, as subtests of t, one per case,
+// Conformance runs lock's [lock.Store] contract against the store open returns, as subtests of t, one per case,
 // so a failure names the case it broke:
 //
 //   - a free name is acquired;
@@ -74,19 +80,21 @@ func cases() []conformanceCase {
 //   - a release by an owner whose lease expired and was re-taken leaves the new owner holding;
 //   - owners racing for one name give exactly one winner;
 //   - names are independent;
-//   - a call with a cancelled context returns within a second.
+//   - a call with a cancelled context returns within a second;
+//   - a store opened, closed and opened again acquires a free name, as when an app starts again.
 //
-// Each subtest calls open with its own [testing.T], opens the connector and closes the store when the subtest ends.
-// [lock.Connector.Open] gets a context that ends as soon as Open returns, as an app's start context does, so a store
-// must not keep it for its calls. Open and [lock.Store.Close] must each return within 5s, without error or panic, and
-// Open must return a store, or the case fails naming the step. Close may run while a call the cancelled-context case
-// left behind is still in flight, so a Close that waits for calls in flight must not wait on one blocked by its ended
-// context. Lock names and owners are random and fresh in every subtest, so the suite can run against a store shared
-// with other tests, or in parallel with itself. Cases that wait for a lease to expire use TTLs of 300ms and poll for
-// the expiry for up to 10s, so a store adding latency passes; expiry must follow the store's own clock. The re-acquire
-// and held-name cases check a name is still held a second after a call extending it to a minute was sent, timed on the
-// caller's clock. Subtests run one after another and finish before Conformance returns.
-func Conformance(t *testing.T, open func(t *testing.T) lock.Connector) {
+// Each subtest calls open with its own [testing.T], opens the store and closes it when the subtest ends; open must
+// return a store, not nil.
+// [lock.Store.Open] gets a context that ends as soon as Open returns, as an app's start context does, so a store must
+// not keep it for its calls. Open and [lock.Store.Close] must each return within 5s, without error or panic, or the
+// case fails naming the step. Close may run while a call the cancelled-context case left behind is still in flight,
+// so a Close that waits for calls in flight must not wait on one blocked by its ended context. Lock names and owners
+// are random and fresh in every subtest, so the suite can run against stores over a backend shared with other tests,
+// or in parallel with itself. Cases that wait for a lease to expire use TTLs of 300ms and poll for the expiry for up to 10s, so a
+// store adding latency passes; expiry must follow the store's own clock. The re-acquire and held-name cases check a
+// name is still held a second after a call extending it to a minute was sent, timed on the caller's clock. Subtests
+// run one after another and finish before Conformance returns.
+func Conformance(t *testing.T, open func(t *testing.T) lock.Store) {
 	t.Helper()
 
 	for _, c := range cases() {
@@ -96,46 +104,75 @@ func Conformance(t *testing.T, open func(t *testing.T) lock.Connector) {
 	}
 }
 
-// openStore opens the connector open returns, on a context that ends when Open returns, and closes its store when t
-// ends, failing t, naming the step, when either errors, panics, returns no store or doesn't return within storeWait. A
-// call left behind by the cancelled-context case may still be running when the store closes, so a store whose Close
-// waits for it fails the case too.
-func openStore(t *testing.T, open func(t *testing.T) lock.Connector) lock.Store {
+// openedStore is a store a subtest opened, and whether it's open now, so the subtest's cleanup closes it only then.
+type openedStore struct {
+	store  lock.Store
+	isOpen bool
+}
+
+// openStore opens the store open returns and closes it, while it's open, when t ends, failing t, naming the step, when
+// open returns nil.
+func openStore(t *testing.T, open func(t *testing.T) lock.Store) *openedStore {
 	t.Helper()
 
-	c := open(t)
+	s := open(t)
+	require.NotNil(t, s, "locktest: open returned no store")
 
-	var (
-		s       lock.Store
-		openErr error
-	)
+	o := &openedStore{store: s}
+
+	o.open(t, "opening")
+
+	t.Cleanup(func() {
+		if o.isOpen {
+			o.close(t, "closing")
+		}
+	})
+
+	return o
+}
+
+// open opens o's store, on a context that ends when Open returns, failing t, naming step, when Open errors, panics or
+// doesn't return within storeWait.
+func (o *openedStore) open(t *testing.T, step string) {
+	t.Helper()
+
+	var openErr error
 
 	// Open's context ends when Open returns, as fx's start context does once the app has started.
 	openCtx, cancel := context.WithCancel(t.Context())
-	callErr := callWithin(storeWait, func() { s, openErr = c.Open(openCtx) })
+	callErr := callWithin(storeWait, func() { openErr = o.store.Open(openCtx) })
 
 	cancel()
 
 	if callErr != nil {
-		require.FailNow(t, "locktest: opening the connector", "Open %v", callErr)
+		require.FailNow(t, "locktest: "+step+" the store", "Open %v", callErr)
 	}
 
-	require.NoError(t, openErr, "locktest: opening the connector")
-	require.NotNil(t, s, "locktest: opening the connector returned no store")
+	require.NoError(t, openErr, "locktest: %s the store", step)
 
-	t.Cleanup(func() {
-		var closeErr error
+	o.isOpen = true
+}
 
-		if err := callWithin(storeWait, func() { closeErr = s.Close(context.WithoutCancel(t.Context())) }); err != nil {
-			assert.Failf(t, "locktest: closing the store", "Close %v", err)
+// close closes o's store, failing t, naming step, when Close errors, panics or doesn't return within storeWait. A call
+// left behind by the cancelled-context case may still be running when the store closes, so a store whose Close waits
+// for it fails the case too.
+func (o *openedStore) close(t *testing.T, step string) {
+	t.Helper()
 
-			return
-		}
+	o.isOpen = false
 
-		assert.NoError(t, closeErr, "locktest: closing the store")
-	})
+	var closeErr error
 
-	return s
+	if err := callWithin(
+		storeWait,
+		func() { closeErr = o.store.Close(context.WithoutCancel(t.Context())) },
+	); err != nil {
+		assert.Failf(t, "locktest: "+step+" the store", "Close %v", err)
+
+		return
+	}
+
+	assert.NoError(t, closeErr, "locktest: %s the store", step)
 }
 
 // callWithin runs fn in a goroutine of its own and returns an error saying what went wrong when fn panics, carrying the
@@ -170,6 +207,20 @@ func callWithin(d time.Duration, fn func()) error {
 	case <-time.After(d):
 		return fmt.Errorf("didn't return within %s", d)
 	}
+}
+
+// closedStoreReopens checks a store closed and opened again, as an app stopped and started again opens it, acquires a
+// free name.
+func closedStoreReopens(t *testing.T, o *openedStore) {
+	o.close(t, "closing")
+
+	if t.Failed() {
+		return
+	}
+
+	o.open(t, "reopening")
+
+	assert.True(t, acquire(t, o.store, newName(), newOwner(), longTTL), "acquiring a free name after reopening")
 }
 
 // freeNameIsAcquired checks a name nobody holds is acquired.

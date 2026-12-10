@@ -44,7 +44,7 @@ func start(t *testing.T, hub *broadcasttest.Hub, opts ...fx.Option) replica {
 		broadcast.Module,
 		broadcast.ProvideRunner(),
 		fx.Supply(broadcast.Config{Mode: "memory"}),
-		broadcast.ProvideConnector("memory", hub.Connector),
+		broadcast.ProvideBackend("memory", hub.Backend),
 		fx.Options(opts...),
 		fx.Populate(&r.Sender, &r.Receiver),
 		fx.Invoke(func(p runnersParams) { runners = p.Runners }),

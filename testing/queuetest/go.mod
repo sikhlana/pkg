@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/stretchr/testify v1.12.1
 	go.saifmahmud.name/pkg/kernelrun v0.5.0
-	go.saifmahmud.name/pkg/queue v0.1.0
+	go.saifmahmud.name/pkg/queue v0.3.0
 	go.uber.org/fx v1.24.0
 )
 
@@ -15,7 +15,7 @@ require (
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.saifmahmud.name/pkg/codec v0.1.0 // indirect
+	go.saifmahmud.name/pkg/codec v0.2.0 // indirect
 	go.saifmahmud.name/pkg/faults v0.1.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect

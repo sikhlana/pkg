@@ -46,7 +46,7 @@ func service(t *testing.T, hub *queuetest.Hub, opts ...fx.Option) queue.Sender {
 		queue.Module,
 		queue.ProvideRunner(),
 		fx.Supply(queue.Config{Mode: "memory", MaxAttempts: 2, RetryDelay: time.Millisecond}),
-		queue.ProvideConnector("memory", hub.Connector),
+		queue.ProvideBackend("memory", hub.Backend),
 		fx.Options(opts...),
 		fx.Populate(&sender, &worker),
 		fx.Invoke(func(p runnersParams) { runners = p.Runners }),

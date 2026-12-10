@@ -10,12 +10,12 @@ None. The helpers take no settings: under fx the fake replaces whichever store t
 
 | Name | Description |
 |------|-------------|
-| Conformance | Runs cache's store contract against a connector as subtests, one per case, so a failure names the case. Each subtest opens the connector, over a fresh cache.Memory when it's cache.Layered, closes its store when the subtest ends, and uses fresh random keys. Opening, Close and every store call must return within 5s without error or panic, opening must return a store, and its context ends when it returns. Each call of open must return a store whose Flush removes only the keys written through it. |
+| Conformance | Runs cache's store contract against a store as subtests, one per case, so a failure names the case. Each subtest opens the store open returns, which must not be nil, over a fresh cache.Memory when it's cache.Layered, closes it when the subtest ends, and uses fresh random keys. Opening, Close and every store call must return within 5s without error or panic, and the opening context ends when opening returns. Each call of open must return a store of its own whose Flush removes only the keys written through it. |
 | New | Returns a Fake for a test, holding no values and failing nothing. |
-| Fake | A cache connector for app tests, and its own cache.Store: it keeps values within the process, as cache.Memory does, until a test makes the store fail. Safe for concurrent use. |
-| Fake.Option | Returns an fx option that registers the fake with cache.ProvideConnector and decorates cache.Config to select it, so it replaces whichever store the app's mode selects. |
+| Fake | A cache.Store for app tests: it keeps values within the process, and across the app's stops, unlike cache.Memory, until a test makes the store fail. Safe for concurrent use. |
+| Fake.Option | Returns an fx option that registers the fake with cache.ProvideStore and decorates cache.Config to select it, so it replaces whichever store the app's mode selects. |
 | Fake.Fail | Makes every Get, Put, CompareAndSwap, Increment, Forget and Flush fail with an error, changing nothing; nil makes them work again. Open and Close never fail. |
-| Fake.Open | Returns the fake. |
+| Fake.Open | Does nothing: the fake is ready once built. |
 | Fake.Get | Reads a key as cache.Memory.Get does, unless Fail set an error. |
 | Fake.Put | Stores a value as cache.Memory.Put does, unless Fail set an error. |
 | Fake.CompareAndSwap | Swaps a value as cache.Memory.CompareAndSwap does, unless Fail set an error. |
@@ -28,7 +28,7 @@ None. The helpers take no settings: under fx the fake replaces whichever store t
 
 ### Standalone
 
-A store's own tests run the suite against it, opening a fresh connector for each case. Each call of open must return a store whose Flush removes only the keys written through it: over a backend shared across calls or with other tests, give each call a namespace of its own, here a fresh key prefix. The flush case opens a second store with open, puts a key in each, flushes the first and checks the second's key survives, so a store whose Flush empties the whole backend fails it:
+A store's own tests run the suite against it, building and opening a fresh store for each case. Each call of open must return a store whose Flush removes only the keys written through it: over a backend shared across calls or with other tests, give each call a namespace of its own, here a fresh key prefix. The flush case opens a second store with open, puts a key in each, flushes the first and checks the second's key survives, so a store whose Flush empties the whole backend fails it, and so does open returning the same store twice. For a layered store the case doesn't check what a flush does to the store beneath, since each opened layer sits on a fresh memory store of its own:
 
 ```go
 func TestConformance(t *testing.T) {
@@ -38,8 +38,8 @@ func TestConformance(t *testing.T) {
 
 	db := openTestDB(t)
 
-	cachetest.Conformance(t, func(*testing.T) cache.Connector {
-		return &pgConnector{prefix: rand.Text(), db: db}
+	cachetest.Conformance(t, func(*testing.T) cache.Store {
+		return &pgStore{prefix: rand.Text(), db: db}
 	})
 }
 ```
@@ -61,17 +61,18 @@ The suite checks that:
 - increment of a missing key reports it missing and creates nothing;
 - increment reads 0 and -5, and fails with cache.ErrNotInteger for a value that isn't a decimal integer (abc, 1.5), and with cache.ErrOverflow for a result that wouldn't fit an int64, changing nothing. Check in the store's own tests that it also refuses the forms outside cache.Store's canonical form, such as +5, 007 and a leading space;
 - a call with a cancelled context returns within a second;
-- flush removes the store's keys and leaves those of a second store opened with open.
+- flush removes the store's keys and leaves those of a second store opened with open;
+- a store opened, closed and opened again reads back a value put after reopening, as when an app starts again.
 
-Cases that wait for a value to expire use lifetimes of 300ms and poll for up to 10s, so a store that adds latency passes; a value must read back until its lifetime, timed from before its write was sent, has passed. A lifetime a store reports must be no more than the value was stored for and more than 10s under it, so a lifetime read in the wrong unit fails. Expire values on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes. Lifetimes have millisecond precision: keep a value for its lifetime to the millisecond and report what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract. A cache.Layered connector is opened with OpenOver over a fresh cache.Memory, as cache opens it over the store beneath, and that store is closed after the layer's. Opening gets a context that ends as soon as it returns, as an app's start context does, so a store must not keep it for its calls. Close may run while a call the cancelled-context case left behind, blocked on its ended context, is still in flight, so a Close that waits for calls in flight must not wait on that one. Subtests run one after another and finish before Conformance returns.
+Cases that wait for a value to expire use lifetimes of 300ms and poll for up to 10s, so a store that adds latency passes; a value must read back until its lifetime, timed from before its write was sent, has passed. A lifetime a store reports must be no more than the value was stored for and more than 10s under it, so a lifetime read in the wrong unit fails. Expire values on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes. Lifetimes have millisecond precision: keep a value for its lifetime to the millisecond and report what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract. A cache.Layered store is opened with OpenOver over a fresh cache.Memory, opened first, as cache opens it over the store beneath, and that store is closed after the layer. Opening gets a context that ends as soon as it returns, as an app's start context does, so a store must not keep it for its calls. Close may run while a call the cancelled-context case left behind, blocked on its ended context, is still in flight, so a Close that waits for calls in flight must not wait on that one. Subtests run one after another and finish before Conformance returns.
 
-The fake works without fx too, as the connector handed to cache.New:
+The fake works without fx too, as the store handed to cache.New:
 
 ```go
 fake := cachetest.New(t)
 lc := fxtest.NewLifecycle(t)
 
-c, err := cache.New(cache.Params{Lifecycle: lc, Connector: fake})
+c, err := cache.New(cache.Params{Lifecycle: lc, Store: fake})
 require.NoError(t, err)
 lc.RequireStart()
 t.Cleanup(lc.RequireStop)
@@ -79,7 +80,7 @@ t.Cleanup(lc.RequireStop)
 
 ### With fx
 
-List the fake's Option beside the app's modules. It registers the fake as a connector and decorates cache.Config to select it, so the app's own config, whatever mode it names, stays as it is:
+List the fake's Option beside the app's modules. It registers the fake as a store and decorates cache.Config to select it, so the app's own config, whatever mode it names, stays as it is:
 
 ```go
 func TestReportServedWhenCached(t *testing.T) {

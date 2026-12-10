@@ -42,22 +42,26 @@ module takes a minor VERSION bump. Between tiers the workspace sweep fails in th
 
 ## 2. Test doubles (tier 2, after tier 1 is published)
 
-- [ ] 2.1 Waits for `lock/v0.3.0`, `cache/v0.2.0`, `broadcast/v0.4.0` and `queue/v0.3.0` to be published. Raise the
+- [x] 2.1 Waits for `lock/v0.3.0`, `cache/v0.2.0`, `broadcast/v0.4.0` and `queue/v0.3.0` to be published. Raise the
   four doubles' requirements to them.
-- [ ] 2.2 `testing/locktest` and `testing/cachetest`: `Conformance` takes `func(t *testing.T) lock.Store` and
+- [x] 2.2 `testing/locktest` and `testing/cachetest`: `Conformance` takes `func(t *testing.T) lock.Store` and
   `func(t *testing.T) cache.Store`, opens what it returns, and opens a layered store over a fresh `cache.Memory`;
   cachetest's flush case builds two stores by calling it twice; the "Open must return a store" check, its godoc
   sentence and its nil-store test doubles go; the fakes are stores registered with `ProvideStore`. Done when their
   tests, including the broken-store re-runs, run and pass.
-- [ ] 2.3 `testing/broadcasttest`: `Hub.Connector` becomes `Hub.Backend`, registered with `ProvideBackend`.
+- [x] 2.3 `testing/broadcasttest`: `Hub.Connector` becomes `Hub.Backend`, registered with `ProvideBackend`.
   `testing/queuetest`: godoc and examples follow `queue.Memory.Backend`. Done when their tests run and pass.
-- [ ] 2.4 READMEs of the four doubles, their root README rows, and the Test Helpers sections naming them.
-- [ ] 2.5 Bump `testing/locktest`'s VERSION as a minor, to 0.2.0.
-- [ ] 2.6 Bump `testing/cachetest`'s VERSION as a minor, to 0.2.0.
-- [ ] 2.7 Bump `testing/broadcasttest`'s VERSION as a minor, to 0.2.0.
-- [ ] 2.8 Bump `testing/queuetest`'s VERSION as a minor, to 0.2.0.
-- [ ] 2.9 Verification on each of the four (fix, lint, test, vulncheck), then `make sweep`, which is expected to fail
+- [x] 2.4 READMEs of the four doubles, their root README rows, and the Test Helpers sections naming them.
+- [x] 2.5 Bump `testing/locktest`'s VERSION as a minor, to 0.2.0.
+- [x] 2.6 Bump `testing/cachetest`'s VERSION as a minor, to 0.2.0.
+- [x] 2.7 Bump `testing/broadcasttest`'s VERSION as a minor, to 0.2.0.
+- [x] 2.8 Bump `testing/queuetest`'s VERSION as a minor, to 0.2.0.
+- [x] 2.9 Verification on each of the four (fix, lint, test, vulncheck), then `make sweep`, which is expected to fail
   only in the six stores and backends, repeating until everything else passes.
+- [x] 2.10 Tier 2 review round 1 fixes (design Review fixes): locktest's shared-store test wraps the shared `Local` per
+  open; cachetest fails clearly when open returns the same store twice; both suites gain a reopen case and a nil-store
+  check; the cache fake's doc says it keeps values across stops; broadcasttest's backend receiver is `b`; cachetest
+  opens the memory store beneath a layer and says the flush case doesn't cover it; then re-run 2.9's gates.
 
 ## 3. Stores and backends (tier 3, after tier 2 is published)
 

@@ -14,14 +14,11 @@ import (
 	"go.saifmahmud.name/pkg/testing/cachetest"
 )
 
-// var _ checks Fake is a connector and its own store.
-var (
-	_ cache.Connector = (*cachetest.Fake)(nil)
-	_ cache.Store     = (*cachetest.Fake)(nil)
-)
+// var _ checks Fake is a store.
+var _ cache.Store = (*cachetest.Fake)(nil)
 
 func TestFakeConformance(t *testing.T) {
-	cachetest.Conformance(t, func(t *testing.T) cache.Connector { return cachetest.New(t) })
+	cachetest.Conformance(t, func(t *testing.T) cache.Store { return cachetest.New(t) })
 }
 
 func TestFakeReplacesAppStore(t *testing.T) {

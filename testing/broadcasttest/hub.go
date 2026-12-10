@@ -9,8 +9,8 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 )
 
-// Hub is an in-memory transport for broadcast frames. Every connector it hands out reaches every other, so apps that
-// register its connector act as replicas of one service. It delivers each frame, synchronously, to every open
+// Hub is an in-memory transport for broadcast frames. Every backend it hands out reaches every other, so apps that
+// register its backend act as replicas of one service. It delivers each frame, synchronously, to every open
 // subscription on the frame's topic, the sender's own included, so a test exercises the echo the core drops; a frame
 // reaches a subscription that's open but not yet serving once it serves. It's safe for concurrent use.
 type Hub struct {
@@ -18,12 +18,12 @@ type Hub struct {
 	subs []*subscription
 }
 
-// connector is a connector on a Hub, and its publish half.
-type connector struct {
+// backend is a backend on a Hub, and its publish half.
+type backend struct {
 	hub *Hub
 }
 
-// subscription is a connector's subscribe half.
+// subscription is a backend's subscribe half.
 type subscription struct {
 	hub     *Hub
 	topics  []string
@@ -37,34 +37,34 @@ func NewHub() *Hub {
 	return &Hub{}
 }
 
-// Connector returns a connector on the Hub, for broadcast.ProvideConnector:
+// Backend returns a backend on the Hub, for broadcast.ProvideBackend:
 //
-//	broadcast.ProvideConnector("memory", hub.Connector)
-func (h *Hub) Connector() broadcast.Connector {
-	return connector{hub: h}
+//	broadcast.ProvideBackend("memory", hub.Backend)
+func (h *Hub) Backend() broadcast.Backend {
+	return backend{hub: h}
 }
 
-// OpenPublisher returns the connector itself.
-func (c connector) OpenPublisher(context.Context) (broadcast.Publisher, error) {
-	return c, nil
+// OpenPublisher returns the backend itself.
+func (b backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
+	return b, nil
 }
 
 // OpenSubscriber joins the Hub for topics.
-func (c connector) OpenSubscriber(_ context.Context, topics []string) (broadcast.Subscription, error) {
-	s := &subscription{hub: c.hub, topics: slices.Clone(topics)}
+func (b backend) OpenSubscriber(_ context.Context, topics []string) (broadcast.Subscription, error) {
+	s := &subscription{hub: b.hub, topics: slices.Clone(topics)}
 
-	c.hub.mu.Lock()
-	c.hub.subs = append(c.hub.subs, s)
-	c.hub.mu.Unlock()
+	b.hub.mu.Lock()
+	b.hub.subs = append(b.hub.subs, s)
+	b.hub.mu.Unlock()
 
 	return s, nil
 }
 
 // Publish delivers a copy of frame to every subscription on topic before it returns.
-func (c connector) Publish(ctx context.Context, topic string, frame []byte) error {
-	c.hub.mu.Lock()
-	subs := slices.Clone(c.hub.subs)
-	c.hub.mu.Unlock()
+func (b backend) Publish(ctx context.Context, topic string, frame []byte) error {
+	b.hub.mu.Lock()
+	subs := slices.Clone(b.hub.subs)
+	b.hub.mu.Unlock()
 
 	for _, s := range subs {
 		if slices.Contains(s.topics, topic) {
@@ -76,7 +76,7 @@ func (c connector) Publish(ctx context.Context, topic string, frame []byte) erro
 }
 
 // Close does nothing: the publish half holds nothing.
-func (connector) Close(context.Context) error {
+func (backend) Close(context.Context) error {
 	return nil
 }
 

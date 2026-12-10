@@ -73,7 +73,7 @@ func TestSpyReplacesTheProducer(t *testing.T) {
 		fx.NopLogger,
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "broker"}),
-		queue.ProvideConnector("broker", func() queue.Connector { return broker }),
+		queue.ProvideBackend("broker", func() queue.Backend { return broker }),
 		fx.Provide(func(s queue.Sender) checkout { return checkout{sender: s} }),
 		fx.Decorate(func() queue.Sender { return spy }),
 		fx.Populate(&c),
@@ -84,10 +84,10 @@ func TestSpyReplacesTheProducer(t *testing.T) {
 
 	require.NoError(t, c.place(t.Context(), "order-1"))
 	assert.Equal(t, []queuetest.Call{{Queue: "orders", Value: "order-1"}}, spy.Calls())
-	assert.Zero(t, broker.opens.Load(), "the real producer isn't built, so the connector's send half never opens")
+	assert.Zero(t, broker.opens.Load(), "the real producer isn't built, so the backend's send half never opens")
 }
 
-// openCounter is a connector that counts the send halves opened on it and opens none.
+// openCounter is a backend that counts the send halves opened on it and opens none.
 type openCounter struct {
 	opens atomic.Int32
 }

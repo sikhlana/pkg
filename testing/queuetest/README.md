@@ -4,7 +4,7 @@ Test doubles for code that uses [queue](../../queue/README.md): a spy that recor
 
 ## Configuration
 
-None. The doubles take no settings: an app on a hub selects its connector with queue's own mode, as production does.
+None. The doubles take no settings: an app on a hub selects its backend with queue's own mode, as production does.
 
 ## Exported Members
 
@@ -15,7 +15,7 @@ None. The doubles take no settings: an app on a hub selects its connector with q
 | Spy.Calls | Every send recorded so far, in order. |
 | Spy.SetError | Makes every later send fail with an error; nil clears it. |
 | Call | One recorded send: Queue and Value. |
-| Hub | An alias of queue.Memory: an in-memory broker whose connectors all reach the same queues, so apps that register one act as services on one broker. Its zero value is ready to use; safe for concurrent use; separate Hubs share nothing. Its methods are queue.Memory's: Connector for queue.ProvideConnector, and DeadLetters for the messages dead-lettered on a queue so far. |
+| Hub | An alias of queue.Memory: an in-memory broker whose backends all reach the same queues, so apps that register one act as services on one broker. Its zero value is ready to use; safe for concurrent use; separate Hubs share nothing. Its methods are queue.Memory's: Backend for queue.ProvideBackend, and DeadLetters for the messages dead-lettered on a queue so far. |
 
 ## Usage
 
@@ -39,7 +39,7 @@ spy.SetError(queue.ErrNoRoute)
 
 ### With fx
 
-Swap the Spy in for the app's producer with fx.Decorate, keeping the rest of the app's wiring. The decorator takes no Sender, so the real Producer is never built and the configured connector never opens, whatever the mode:
+Swap the Spy in for the app's producer with fx.Decorate, keeping the rest of the app's wiring. The decorator takes no Sender, so the real Producer is never built and the configured backend never opens, whatever the mode:
 
 ```go
 spy := &queuetest.Spy{}
@@ -52,7 +52,7 @@ app := fxtest.New(t,
 )
 ```
 
-To run several apps as services, give each the same Hub's connector under a name and select it with mode. The consuming app lists queue's runner and its handlers, so the apps exchange messages through the real core: codecs, retries with their backoff, timeouts, dead letters and the attempt count.
+To run several apps as services, give each the same Hub's backend under a name and select it with mode. The consuming app lists queue's runner and its handlers, so the apps exchange messages through the real core: codecs, retries with their backoff, timeouts, dead letters and the attempt count.
 
 ```go
 hub := &queuetest.Hub{}
@@ -61,7 +61,7 @@ service := func(opts ...fx.Option) fx.Option {
 	return fx.Options(
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "memory"}),
-		queue.ProvideConnector("memory", hub.Connector),
+		queue.ProvideBackend("memory", hub.Backend),
 		fx.Options(opts...),
 	)
 }

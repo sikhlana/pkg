@@ -61,7 +61,7 @@ func TestSeparateHubs(t *testing.T) {
 func TestHubServeReturnsNilWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
 
-	sub, err := broadcasttest.NewHub().Connector().OpenSubscriber(t.Context(), []string{"cache.evict"})
+	sub, err := broadcasttest.NewHub().Backend().OpenSubscriber(t.Context(), []string{"cache.evict"})
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -82,12 +82,12 @@ func TestHubServeReturnsNilWhenItsContextEnds(t *testing.T) {
 func TestHubClosedSubscriptionReceivesNothing(t *testing.T) {
 	t.Parallel()
 
-	conn := broadcasttest.NewHub().Connector()
+	backend := broadcasttest.NewHub().Backend()
 
-	sub, err := conn.OpenSubscriber(t.Context(), []string{"cache.evict"})
+	sub, err := backend.OpenSubscriber(t.Context(), []string{"cache.evict"})
 	require.NoError(t, err)
 
-	pub, err := conn.OpenPublisher(t.Context())
+	pub, err := backend.OpenPublisher(t.Context())
 	require.NoError(t, err)
 
 	// A frame published before Serve is held and handed over as Serve starts, so receiving it shows the subscription

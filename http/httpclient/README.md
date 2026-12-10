@@ -185,3 +185,18 @@ The client a decoration returns is wrapped in its middleware afterwards, so a tr
 #### Logging
 
 Records go through the app's `*slog.Logger`, each carrying the client's name as `client`: tlsconfig's as the TLS material loads and rotates, and `proxy url loaded` and `proxy url reloaded` at Info, with `parsing proxy url failed, keeping the last good one` at Warn. The client logs nothing per request; add logging as middleware. Tracing and metrics need none: see [Instrumentation](#instrumentation).
+
+## Test Helpers
+
+[testing/httpclienttest](../../testing/httpclienttest/README.md) fakes the outgoing side of an app's clients: requests are answered by ServeMux pattern through the app's own codecs, every request is recorded, and a request nobody stubbed fails the test. Under fx, `Option()` decorates the Provider, so every client it builds sends through the fake beneath its own middleware; without fx, `Transport(next)` wraps a hand-built client's transport.
+
+```go
+fake := httpclienttest.New(t)
+fake.Handle("GET api.test/users/{id}", httpclienttest.Value(http.StatusOK, User{ID: "42"}))
+
+app := fxtest.New(t,
+	httpclient.Module, httpnegotiation.Module,
+	users.Module,
+	fake.Option(),
+)
+```

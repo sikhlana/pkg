@@ -158,6 +158,37 @@ Prefer httpclient middleware for anything that touches the wire request, since i
 
 Every client `ProvideClient` provides is built through the Provider, so an `fx.Decorate` of the Provider at the app's root applies to every REST client, and receives each one's Config and `*http.Client`.
 
+#### Testing REST clients
+
+[testing/httpclienttest](../../testing/httpclienttest/README.md) fakes the httpclient client a REST client sends through. List `fake.Option()` beside the app's modules and every attempt, retries included, goes through the fake beneath the client's httpclient middleware, so each one is answered and recorded:
+
+```go
+fake := httpclienttest.New(t)
+fake.Handle("GET billing.internal/v1/invoices/{id}", httpclienttest.Sequence(
+	httpclienttest.Status(http.StatusServiceUnavailable),
+	httpclienttest.Value(http.StatusOK, Invoice{ID: "inv_1"}),
+))
+
+app := fxtest.New(t,
+	httpclient.Module, httprestclient.Module, httpnegotiation.Module,
+	billing.Module,
+	fx.Supply(billing.Config{Config: httprestclient.Config{
+		BaseURL:          "https://billing.internal/v1",
+		RetryCount:       1,
+		RetryWaitTime:    time.Millisecond,
+		RetryMaxWaitTime: time.Millisecond,
+	}}),
+	fake.Option(),
+)
+```
+
+A GET retries on its own; a canned 503 for a POST or PATCH is retried only with retry_allow_non_idempotent set.
+
+- **Keep retry waits to a millisecond.** Set retry_wait_time and retry_max_wait_time to 1ms in tests: zero means the 100ms and 2s defaults, and the fake's waits are real.
+- **Leave Retry-After off canned 429 and 503 answers**, or set it to 0 with `WithHeader("Retry-After", "0")`: it's followed without a cap, so a canned `Retry-After: 60` stalls the test for a minute.
+- **`FailedConnection()` is retried** like a real refused connection, so it exercises the connection-failure retry path.
+- **A `Delay` longer than the client's timeout** exercises the per-attempt timeout: each attempt times out on its own and is retried while retries remain.
+
 #### Logging
 
 resty's own log output is discarded. Neither layer logs per request; add logging as httpclient middleware. Clients are instrumented by httpclient 0.3.0 or later when the app has telemetry: each request gets a client span and the HTTP client metrics, with no middleware to add (see httpclient's [Instrumentation](../httpclient/README.md#instrumentation)).

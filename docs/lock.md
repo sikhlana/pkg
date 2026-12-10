@@ -1,0 +1,35 @@
+# Lock
+
+[lock/README.md](../lock/README.md) says how to take, run under and release a lock and how to write a connector; [redis/redislock/README.md](../redis/redislock/README.md) says how to configure the Redis connector, and [testing/locktest/README.md](../testing/locktest/README.md) how to prove a connector and test code that locks. This page says why the module makes the promises it does. The full discussion is in the [add-lock](../openspec/changes/archive/2026-12-10-add-lock/design.md) change.
+
+## A module of its own, not a cache feature
+
+A cache and a lock want opposite things from a failure. A cache error degrades: treat it as a miss and call the loader. A lock error refuses the work and reaches the caller as an error, never confused with "held". A flush, an eviction or a failover is harmless to a cache and silently frees every held lock, and a per-process store is a fine cache but a broken lock across replicas. One store interface carrying both, as some frameworks have, forces both onto the weaker guarantees, so lock has its own connectors, selected by mode like queue's and broadcast's.
+
+## A refresh never takes a lease back
+
+A refresh only extends a lease its owner still holds; it never re-takes one that expired, even if nobody else claimed it. So false always means the lease is gone and the holder must stop, a connector's refresh stays a compare-and-extend rather than a second acquire, and the behaviour won't need to change if fencing arrives.
+
+## Run keeps the lease alive and says when it's lost
+
+Work that outlives its TTL would otherwise lose exclusivity without anyone noticing, so Run and AcquireRun refresh the lease every third of its TTL while the function runs. A refresh that fails is retried; a refresh that's refused means the lease is lost, and the function's context is cancelled with cause ErrLeaseLost.
+
+The core's view of the lease is measured from when the last successful acquire or refresh was sent, never from its reply, so it's never later than the store's. Once that expiry, less one keep-alive interval, passes without a successful refresh, the core cancels the function from its own timer, before the store can free the name, independently of any refresh still in flight. The function decides how to stop: the core can't stop it, only tell it. "Choose a TTL longer than the work" was the alternative, and was rejected because its failure is silent.
+
+## Every store call is bounded, and an unknown outcome is released
+
+A store client may not interrupt a blocked call unless its context ends: go-redis on a single node with no socket timeout waits as long as Redis stays silent. So the keep-alive's refreshes and every release run on contexts that end, and redislock returns as soon as its context does, cancelled or past its deadline, even while its command is still in flight. When an acquire's outcome is unknown, the core releases the name straight away. An acquire abandoned on a cancelled context can still land after that release, leaving the name held until its TTL ends with no handle believing it holds it; a late release from the abandoned call was tried and dropped, because owner tokens belong to the handle, and it could delete a lease the same handle had since taken back. A name stuck until its TTL is the price of never having two holders.
+
+A hung store isn't taken for a busy name: redislock's acquire at its deadline fails with ErrNoAnswer, which never matches the deadline, so the core reports it beside ErrNotAcquired rather than as a plain timeout.
+
+## Fencing is left out, with an additive path
+
+A lease can't stop a holder paused past its TTL, by a long GC pause or a stopped VM, from writing afterwards; only a fencing token the protected resource checks can. The first version leaves it out. If it's needed, an optional FencingStore interface with AcquireFenced, detected by the core, and a Lock.AcquireFenced that fails on a connector without it, add it without breaking a connector or a caller. Its cost is a per-name counter that must outlive leases, and two API paths.
+
+## redislock: one key per call
+
+Every Redis call is one Lua script touching one key, the prefix, a colon and the lock name, so Redis Cluster routes it to the node owning the key and the check and the write happen atomically there. The prefix is limited to plain characters so no prefix and name can make another service's key. Expiry is Redis's own key expiry, with the TTL rounded up to whole milliseconds, so no process's clock decides who holds a name. Redis must run with `maxmemory-policy noeviction`: an evicted key is a freed lock.
+
+## locktest: one conformance suite for every connector
+
+Unlike broadcast, lock ships a conformance suite, because its contract is small and checkable from outside: ten cases a connector must pass, run against lock's local connector, the fake and redislock on standalone and Cluster. It uses fresh random names per case, so it can share a store, waits out expiry by polling the store and leaves room for latency, so slow stores pass, and bounds every call, so a broken connector fails a named case instead of hanging the run.

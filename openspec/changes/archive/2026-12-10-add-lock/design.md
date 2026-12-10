@@ -568,6 +568,16 @@ Tier 3, spec edits (2026-12-10, Saif's call): the 1.5ms scenario now checks the 
 key, since the remaining time can't be read reliably over a round trip; and a new requirement, "A call ending with its
 context fails by how it ended", records the cancellation, `ErrNoAnswer` and error-reply behaviour the review settled.
 
+## What happened
+
+- Shipped in three tiers as planned: lock 0.1.0 (#115), testing/locktest 0.1.0 with lock 0.1.1 (#116), then
+  redis/redislock 0.1.0 with lock 0.1.2, archived on the tier 3 branch. Each tier took the seven-round review cap or
+  ended on nits; every fix is listed under Review fixes above.
+- Deviations from the plan: redislock gained `ErrNoAnswer` (a hung Redis must not read as a busy name), a late
+  release for abandoned acquires was added and reversed (it could break exclusion), and the locktest and redislock
+  specs were edited during review (Fail's scope, the refresh check, the 1.5ms scenario, context endings).
+- Open follow-ups: fencing tokens stay parked (Decision 12); noted-not-acted items are listed per round above.
+
 ## Rollup at archive
 
 Durable rationale for `docs/lock.md`: why locks are separate from caching (Decision 1), why `Refresh` never re-takes

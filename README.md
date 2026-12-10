@@ -54,6 +54,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [url/urlmask](./url/urlmask) | Turns a URL into a string that's safe to log, masking query and path parameter values, passwords and fragments while keeping its shape |
 
 [docs/faults.md](./docs/faults.md) says why the faults modules match and classify store errors the way they do.
+[docs/lock.md](./docs/lock.md) says why lock, redislock and locktest make the promises they do.
 
 ## Installation
 

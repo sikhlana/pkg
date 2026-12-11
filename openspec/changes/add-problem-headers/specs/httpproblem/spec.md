@@ -20,7 +20,7 @@ Writing a problem SHALL remove the `Content-Encoding`, `Content-Length` and `Con
 
 An error SHALL be able to carry headers its problem is written with. Writing a problem SHALL set the headers of the
 outermost error in the chain that carries them on the response before its status, each name, whatever its case,
-replacing any value already set; a name the writer owns, `Content-Type`, `Content-Encoding`, `Content-Length` or
+replacing any value already set. A name the writer owns, `Content-Type`, `Content-Encoding`, `Content-Length` or
 `Content-Disposition`, SHALL be ignored. An error carrying none SHALL leave the response's headers as they were.
 
 #### Scenario: A retry header
@@ -49,3 +49,25 @@ replacing any value already set; a name the writer owns, `Content-Type`, `Conten
 
 - **WHEN** a handler sets `Retry-After: 120`, then fails with an error carrying `retry-after: 5`
 - **THEN** the response carries `Retry-After: 5` only
+
+### Requirement: Repeating headers are replaced too
+
+A name an error carries SHALL replace every value already set under it, repeating headers such as `Set-Cookie` and
+`Vary` included, so an error carrying one SHALL leave none of the values middleware set; an error carries only headers
+it means to own.
+
+#### Scenario: An error carrying Set-Cookie
+
+- **WHEN** middleware sets `Set-Cookie: _csrf=abc` and `Vary: Origin`, then a handler fails with an error carrying
+  `Set-Cookie: session=; Max-Age=0`
+- **THEN** the response carries `Set-Cookie: session=; Max-Age=0` only, and still `Vary: Origin`
+
+### Requirement: An error can remove a response header
+
+A name an error carries with no values SHALL remove that header from the problem response, under the same rules as
+the headers an error carries: the outermost error carrying headers counts, and a name the writer owns is ignored.
+
+#### Scenario: A name with no values removes the header
+
+- **WHEN** a handler sets `Cache-Control: max-age=60`, then fails with an error carrying `Cache-Control` with no values
+- **THEN** the response carries no `Cache-Control`

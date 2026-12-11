@@ -8,7 +8,9 @@ httpproblem builds a problem from an error by walking its chain for one opt-in i
 the status and the body. httprouter's error handler renders every error through it, after adapting Echo's
 `*HTTPError` and `*ProblemError` in `renderable`, which unwraps an `*HTTPError` to the error it wraps but replaces a
 chain holding an `*echo.ProblemError` or a `ProblemErrorer` with an adapter of that problem. httpratelimit's
-middleware sets `Retry-After` on the response before returning `*LimitedError`. See proposal.md for why.
+middleware sets `Retry-After` on the response before returning `*LimitedError`. Because `renderable` replaces a chain
+holding an `*echo.ProblemError` or `ProblemErrorer`, and unwraps an `*echo.HTTPError` to what it wraps rather than to
+what wraps it, a header-carrying error around an Echo error would lose its headers there. See proposal.md for why.
 
 ## Goals / Non-Goals
 
@@ -16,15 +18,14 @@ middleware sets `Retry-After` on the response before returning `*LimitedError`. 
 
 - An error carries response headers the same way it carries members: an opt-in interface, outermost wins.
 - httpratelimit's `Retry-After` travels with its error.
+- httprouter keeps an error's headers whatever Echo error its chain holds.
 
 **Non-Goals:**
 
 - Header extractors applied to every problem, mirroring the member extractors: middleware already sets app-wide
   headers, and nothing needs one.
 - Merging headers across the chain.
-- Changing how Echo's own errors carry headers (they carry none). A `Headerer` in a chain httprouter renders from an
-  `*echo.ProblemError` or `ProblemErrorer` loses its headers, since that chain is replaced by Echo's problem; plain
-  chains and ones wrapped in `*echo.HTTPError` keep them.
+- Changing how Echo's own errors carry headers (they carry none).
 
 ## Decisions
 
@@ -55,7 +56,9 @@ README already teaches. The headers are read during writing, not stored on `Deta
 
 `Content-Type`, `Content-Encoding`, `Content-Length` and `Content-Disposition` describe the problem body the writer
 writes, so an error naming one has that name ignored, as an extension member named after a defined member is dropped.
-Names are compared canonically (`http.CanonicalHeaderKey`), so `content-type` is ignored too.
+It's ignored by order: `WriteError` applies the error's headers first, under their canonical keys, then clears
+`Content-Encoding`, `Content-Length` and `Content-Disposition` and sets `Content-Type`, so an error's value for any of
+them, `content-type` included, is overwritten without a list of names to skip.
 
 ### 4. httpratelimit adopts it
 
@@ -67,6 +70,17 @@ v0.4.0, so the module graph of any app using httpratelimit selects a writer that
 `var _ httpproblem.Headerer = (*httpratelimit.LimitedError)(nil)` holds that requirement against `go mod tidy` and
 catches the method's signature drifting. `LimitedError`'s and `Middleware`'s godocs say the header comes from the
 error.
+
+### 5. httprouter attaches the original chain's headers
+
+httprouter's error handler looks for the outermost `httpproblem.Headerer` in the error the handler returned, before
+`renderable` adapts it, and, when there is one, writes an unexported adapter around what `renderable` returns: its
+`Header()` returns that `Headerer`'s headers and its `Unwrap()` returns the rendered error, so every other member comes
+from the rendered error as today and the headers follow the original chain's outermost-wins rule for plain chains,
+`*echo.HTTPError` chains and problem-error chains alike. An error with no `Headerer` renders exactly as before.
+`responseStatus` is untouched, since headers don't change the status. Teaching `renderable`'s adapters to carry
+headers was the alternative; it spreads one rule over four adapter types and still misses a `Headerer` outside the
+replaced chain. httprouter's requirement on httpproblem rises to v0.4.0, for `Headerer`.
 
 ## Risks / Trade-offs
 
@@ -85,8 +99,9 @@ error.
 Two tiers, one PR each:
 
 1. `http/httpproblem` 0.4.0: `Headerer`, `WriteError`, tests, README.
-2. `http/httpratelimit` 0.2.0, once httpproblem 0.4.0 is published: `LimitedError.Header`, the middleware change, the
-   raised requirement, tests, README.
+2. Once httpproblem 0.4.0 is published: `http/httpratelimit` 0.2.0 (`LimitedError.Header`, the middleware change,
+   the raised requirement, tests, README) and `http/httprouter` 0.12.0 (the error handler's header adapter, the raised
+   requirement, tests, README).
 
 The change archives on tier 2's branch.
 
@@ -94,3 +109,39 @@ The change archives on tier 2's branch.
 
 At archive, add a sentence on `Headerer` to `docs/http.md` where it describes the headers the problem writer touches,
 and say in `docs/rate-limiting.md` that a refusal's `Retry-After` comes from the error.
+
+## Review fixes
+
+Round 1 of the implementation review, on tier 1:
+
+1. A `Headerer` around an Echo error lost its headers under httprouter, since `renderable` replaces or unwraps past
+   it (an `AuthError` carrying `WWW-Authenticate` around `echo.ErrUnauthorized` rendered a 401 without it). Fixed in
+   httprouter on tier 2: Decision 5, the httprouter spec delta, section 3 of tasks.md, and the proposal's What
+   Changes, Capabilities and Impact; the Non-Goal accepting the loss is gone.
+2. The README's `Retry-After` example truncated, so 500ms rendered as 0; it rounds up with `math.Ceil`, as Decision 4
+   does.
+3. `WriteError`'s and `Headerer`'s godocs link the symbols they mention (`[From]`, `[Extractor]`, `[Headerer]`,
+   `[ContentType]`, `[Writer]`, `[Writer.WriteError]`, `[http.CanonicalHeaderKey]`).
+4. The httpproblem delta adds the requirement "An error can remove a response header", with the scenario "A name with
+   no values removes the header", which the existing subtest of the same name covers.
+5. Decision 3 is met by order, not by a skip list: `WriteError` applies the error's headers first, then clears
+   `Content-Encoding`, `Content-Length` and `Content-Disposition` and sets `Content-Type`, so an error naming one of
+   them, in any case, is overwritten. Accepted by the review.
+
+Round 2 of the implementation review, on tier 1:
+
+6. `TestWriterErrorHeaders` read the recorder's live header map, so it would pass with the headers set after
+   `WriteHeader`, which a real server doesn't send. It now asserts on the headers snapshotted at `WriteHeader`
+   (`rec.Result().Header`); moving the headers after `WriteHeader` failed six subtests before it was restored. The
+   sharing subtest still mutates the live map, which is the one a handler keeps.
+7. Replacing each name outright replaces repeating headers too, so an error carrying `Set-Cookie` or `Vary` wipes what
+   CSRF or CORS middleware set. Replacing stays (Decision 2); the `Headerer` godoc, the README's `Headerer.Header` row
+   and usage paragraph say so, and that an error should carry only headers it means to own. The rule is its own
+   requirement, "Repeating headers are replaced too", since adding it to "An error can carry response headers" took
+   that past the strict length limit, with the scenario "An error carrying Set-Cookie" and a subtest of that name.
+8. The httprouter requirement promised `ProblemErrorer` chains keep their headers with no scenario: added "Headers
+   around Echo's problem-error interface" and "Headers around a problem-error interface returning no problem", and
+   both cases to task 3.1.
+9. Decision 3 and task 1.1 described a canonical-name skip; they now describe the ordering, and the README's
+   `Writer.WriteError` row says the error's headers are applied first, then the writer clears and sets its own. The
+   ordering note above the numbered list became item 5.

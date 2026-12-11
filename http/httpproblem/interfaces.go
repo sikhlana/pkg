@@ -1,5 +1,7 @@
 package httpproblem
 
+import "net/http"
+
 // StatusCoder is an error carrying the HTTP status its problem renders with. It's Echo's HTTPStatusCoder, so Echo's
 // errors, and any error written for Echo's handler, carry their status here too. Without one in the chain, the
 // status is 500. As in Echo, a status of 0 means none: the status is 500, and the chain isn't searched further.
@@ -47,4 +49,14 @@ type Instancer interface {
 type Extender interface {
 	error
 	Extensions() map[string]any
+}
+
+// Headerer is an error carrying headers its problem's response is written with by [Writer.WriteError]. Each name,
+// whatever its case, replaces every value already set on the response, repeating headers such as Set-Cookie and Vary
+// included, so an error carrying one wipes what middleware set under it: carry only headers the error means to own. A
+// name with no values removes the header. Content-Type, Content-Encoding, Content-Length and Content-Disposition stay
+// the [Writer]'s, so an error naming one has it ignored. Only the outermost Headerer in the chain counts.
+type Headerer interface {
+	error
+	Header() http.Header
 }

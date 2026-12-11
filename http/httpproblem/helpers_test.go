@@ -82,6 +82,14 @@ type extError struct {
 
 func (e extError) Extensions() map[string]any { return e.ext }
 
+type headerError struct {
+	wrapper
+
+	header http.Header
+}
+
+func (e headerError) Header() http.Header { return e.header }
+
 func withStatus(status int, next error) error {
 	return statusError{wrapper{next}, status}
 }
@@ -108,6 +116,10 @@ func withInstance(instance string, next error) error {
 
 func withExtensions(ext map[string]any, next error) error {
 	return extError{wrapper{next}, ext}
+}
+
+func withHeader(header http.Header, next error) error {
+	return headerError{wrapper{next}, header}
 }
 
 // request returns a GET request for target, carrying t's context.

@@ -24,6 +24,8 @@ httpproblem has no Config. What a problem carries is the error's to say, and whi
 | Instancer.Instance | The problem's instance, a URI reference identifying the occurrence. |
 | Extender | An error carrying extension members. They win over an extractor's of the same name, and never replace a defined member. |
 | Extender.Extensions | The extension members to add to the problem. A member named after a defined one is dropped. |
+| Headerer | An error carrying headers its problem's response is written with. Only the outermost one in the chain counts; its headers aren't merged with a wrapped one's. |
+| Headerer.Header | The headers to set on the response before its status. Each name, whatever its case, replaces every value already set, repeating headers such as Set-Cookie and Vary included, so carry only headers the error means to own. A name with no values removes the header. Content-Type, Content-Encoding, Content-Length and Content-Disposition are the writer's and are ignored. |
 | Details | A problem: Type, Code, Title, Status, Detail, Instance and Extensions. |
 | Details.Type | A URI reference identifying the kind of problem. Left out of the encoding when empty. |
 | Details.Code | The stable identifier clients switch on. Left out of the encoding when empty. |
@@ -38,7 +40,7 @@ httpproblem has no Config. What a problem carries is the error's to say, and whi
 | From | Builds the problem answering a request for an error. Each member comes from the outermost error in the chain implementing its interface, and defaults as each interface says. Extensions are a copy of the error's own. |
 | Writer | Writes errors as problems, adding the members of the extractors it's built with. The zero Writer has none. Safe for concurrent use. |
 | NewWriter | Returns a Writer adding the given extractors' members to every problem, leaving out a nil extractor. |
-| Writer.WriteError | Writes the problem From builds for an error, with the extractors' members and the error's own winning on a shared name. Encodes before writing, and drops the extension members when one can't be encoded. Removes Content-Encoding, Content-Length and Content-Disposition, which described the body the problem replaces. |
+| Writer.WriteError | Writes the problem From builds for an error, with the extractors' members and the error's own winning on a shared name. Encodes before writing, and drops the extension members when one can't be encoded. Applies the headers of the outermost Headerer in the chain first, then removes Content-Encoding, Content-Length and Content-Disposition, which described the body the problem replaces, and sets Content-Type, so the writer's own headers win. |
 | Extractor | A function of the request's context returning extension members to add to every problem, such as a trace id. Returning none adds nothing. |
 | ExtractorGroup | The fx group tag extractors plug in through: group:"httpproblem:extractor". httprouter collects it. |
 | ProvideExtractor | Plugs the extractor a constructor builds from the graph into ExtractorGroup. The constructor must return httpproblem.Extractor: one declared to return a bare func(context.Context) map[string]any never reaches the group, with no error. |
@@ -67,6 +69,24 @@ renders, for POST /orders, as:
 ```
 
 Each interface is found along the error's chain, so wrapping with fmt.Errorf keeps the problem, and an outer status beats a wrapped one. An error implementing none renders as a 500 with no detail: its message stays in your logs and spans.
+
+### Response headers
+
+An error raised far from the ResponseWriter, in a service or a client wrapper, can still say when to retry or how to authenticate by implementing Headerer:
+
+```go
+type UnavailableError struct {
+	RetryAfter time.Duration
+}
+
+func (e *UnavailableError) Error() string   { return "upstream unavailable" }
+func (e *UnavailableError) StatusCode() int { return http.StatusServiceUnavailable }
+func (e *UnavailableError) Header() http.Header {
+	return http.Header{"Retry-After": {strconv.Itoa(int(math.Ceil(e.RetryAfter.Seconds())))}}
+}
+```
+
+renders as a 503 problem with `Retry-After`, replacing any `Retry-After` a handler set earlier. Every name an error carries replaces what's set under it, repeating headers too: an error carrying `Set-Cookie` or `Vary` wipes the CSRF cookie or the CORS `Vary: Origin` middleware set, so carry only headers the error means to own. Header() on an error is taken as its problem's response headers, so don't wrap and return an error whose Header() means something else, such as the headers of an upstream response, or they're replayed to your client: translate it into an error of your own.
 
 ### Standalone
 

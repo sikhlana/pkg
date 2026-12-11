@@ -85,7 +85,7 @@ func TestInvalidClientSectionFailsStartup(t *testing.T) {
 func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	t.Parallel()
 
-	_, err := redislock.New(redislock.Params{Provider: newRecorder().provider()}).Open(t.Context())
+	err := redislock.New(redislock.Params{Provider: newRecorder().provider()}).Open(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "redis.key_prefix")
@@ -95,7 +95,7 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
 	t.Parallel()
 
-	_, err := redislock.New(redislock.Params{
+	err := redislock.New(redislock.Params{
 		Config: redislock.Config{
 			KeyPrefix: "billing:prod",
 			Client: redisclient.Config{

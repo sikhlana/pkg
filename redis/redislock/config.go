@@ -7,15 +7,15 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// Config is the redis connector's section of the app's lock config, under the key redis. The connector validates it
-// when it opens, reporting each problem under redis., so the app's section marks it validate:"-".
+// Config is the redis store's section of the app's lock config, under the key redis. The store validates it when
+// it opens, reporting each problem under redis., so the app's section marks it validate:"-".
 type Config struct {
 	// KeyPrefix namespaces the service's locks: each lock lives under the key named by the prefix, a colon and the
 	// lock name. Required, and limited to letters, digits, "-", "_" and ".", so no prefix and name can make another's
 	// key.
 	KeyPrefix string `mapstructure:"key_prefix"`
 
-	// Client is the Redis client the connector keeps its leases through.
+	// Client is the Redis client the store keeps its leases through.
 	Client redisclient.Config `mapstructure:"client"`
 }
 

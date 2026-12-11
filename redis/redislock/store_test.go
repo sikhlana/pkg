@@ -22,14 +22,14 @@ import (
 	"go.saifmahmud.name/pkg/testing/locktest"
 )
 
-var _ lock.Connector = (*redislock.Connector)(nil)
+var _ lock.Store = (*redislock.Store)(nil)
 
 func TestConformanceStandalone(t *testing.T) {
 	t.Parallel()
 
 	srv := startServer(t)
 
-	locktest.Conformance(t, func(*testing.T) lock.Connector {
+	locktest.Conformance(t, func(*testing.T) lock.Store {
 		return redislock.New(redislock.Params{
 			Config:   srv.config("conformance"),
 			Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
@@ -42,7 +42,7 @@ func TestConformanceCluster(t *testing.T) {
 
 	nodes := startCluster(t)
 
-	locktest.Conformance(t, func(*testing.T) lock.Connector {
+	locktest.Conformance(t, func(*testing.T) lock.Store {
 		return redislock.New(redislock.Params{
 			Config:   clusterConfig(nodes, "conformance"),
 			Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
@@ -192,12 +192,11 @@ func TestOpenBuildsANamedClientAndPings(t *testing.T) {
 	rec := newRecorderWith(redisclient.ProviderParams{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	cfg := srv.config("open")
 	cfg.Client.Password = fileURI(t, "s3cret")
-	conn := redislock.New(redislock.Params{Config: cfg, Provider: rec.provider()})
+	s := redislock.New(redislock.Params{Config: cfg, Provider: rec.provider()})
 
-	assert.Zero(t, rec.builds.Load(), "building the connector builds no client")
+	assert.Zero(t, rec.builds.Load(), "building the store builds no client")
 
-	s, err := conn.Open(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, s.Open(t.Context()))
 
 	assert.Equal(t, int32(1), rec.builds.Load())
 	assert.Contains(t, logs.String(), "redis password loaded")
@@ -267,7 +266,7 @@ func TestCallsReturnWhenTheirDeadlinePasses(t *testing.T) {
 				if name == "acquire" {
 					require.NotErrorIs(t, err, context.DeadlineExceeded, "lock would read it as a busy name")
 				} else {
-					require.ErrorIs(t, err, context.DeadlineExceeded, "as other connectors' calls do")
+					require.ErrorIs(t, err, context.DeadlineExceeded, "as other stores' calls do")
 				}
 			case <-time.After(2 * time.Second):
 				require.FailNow(t, "the call didn't return when its deadline passed")
@@ -280,7 +279,7 @@ func TestOpenReturnsWhenACancelOnlyContextEnds(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	conn := redislock.New(redislock.Params{
+	s := redislock.New(redislock.Params{
 		Config: redislock.Config{
 			KeyPrefix: "billing",
 			Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{silent(t)}}},
@@ -293,11 +292,7 @@ func TestOpenReturnsWhenACancelOnlyContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 
-	go func() {
-		_, err := conn.Open(ctx)
-
-		done <- err
-	}()
+	go func() { done <- s.Open(ctx) }()
 
 	time.AfterFunc(200*time.Millisecond, cancel)
 
@@ -348,7 +343,7 @@ func TestOpenFailsWhenRedisDoesntAnswerWithinItsContext(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	conn := redislock.New(redislock.Params{
+	s := redislock.New(redislock.Params{
 		Config: redislock.Config{
 			KeyPrefix: "billing",
 			Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{silent(t)}}},
@@ -360,7 +355,7 @@ func TestOpenFailsWhenRedisDoesntAnswerWithinItsContext(t *testing.T) {
 	defer cancel()
 
 	began := time.Now()
-	_, err := conn.Open(ctx)
+	err := s.Open(ctx)
 
 	require.ErrorContains(t, err, "pinging redis")
 	require.ErrorIs(t, err, context.DeadlineExceeded, "a start that ran out of time reads as one")
@@ -478,4 +473,18 @@ func TestPingEndedMatchesTheContextOnce(t *testing.T) {
 
 	require.ErrorIs(t, got, context.DeadlineExceeded, "a start that ran out of time reads as one")
 	require.ErrorIs(t, got, os.ErrDeadlineExceeded)
+}
+
+func TestANeverOpenedStoreFailsItsCallsAndClosesQuietly(t *testing.T) {
+	t.Parallel()
+
+	s := redislock.New(
+		redislock.Params{Config: redislock.Config{KeyPrefix: "billing"}, Provider: newRecorder().provider()},
+	)
+
+	for name, call := range storeCalls(s) {
+		require.NotPanics(t, func() { require.Error(t, call(t.Context()), name) }, name)
+	}
+
+	require.NotPanics(t, func() { require.NoError(t, s.Close(t.Context())) })
 }

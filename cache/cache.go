@@ -1,7 +1,7 @@
 // Package cache keeps values by key for a lifetime, encoded as JSON, in store instances the operator declares by
 // name. [Caches] hands out a [*Cache] per instance name, and [Module] provides the one [Config.Default] names. Typed
-// reads and read-through are package functions over a [*Cache] ([Get], [Many], [Pull], [Remember], [Flexible]);
-// untyped calls are its methods.
+// reads, updates and read-through are package functions over a [*Cache] ([Get], [Many], [Pull], [Update], [Remember],
+// [Flexible]); untyped calls are its methods.
 package cache
 
 import (
@@ -29,8 +29,8 @@ const maxKeyLength = 1024
 // ended: storing a loaded value, and giving up a refresh claim.
 const detachedTimeout = 5 * time.Second
 
-// swapRetries bounds how many times [Cache.Touch], [Pull] and [Cache.IncrementOrAdd] retry after losing a race to a
-// concurrent write, before failing with [ErrContended].
+// swapRetries bounds how many times [Cache.Touch], [Pull], [Update] and [Cache.IncrementOrAdd] retry after losing a
+// race to a concurrent write, before failing with [ErrContended].
 const swapRetries = 3
 
 // Params is [New]'s input, for a standalone [Cache] over a store the caller picks, filled by hand: it's a plain struct,
@@ -409,12 +409,16 @@ func Pull[T any](ctx context.Context, c *Cache, key string) (T, bool, error) {
 		return zero, false, err
 	}
 
-	found, err := c.swap(ctx, s, key, 0, func(b []byte) ([]byte, error) {
+	found, err := c.swap(ctx, s, s, key, func(b []byte, _ time.Duration) ([]byte, time.Duration, bool, error) {
+		if b == nil {
+			return nil, 0, false, nil
+		}
+
 		var decodeErr error
 
 		v, decodeErr = decode[T](key, b)
 
-		return nil, decodeErr
+		return nil, 0, true, decodeErr
 	})
 
 	switch {
@@ -565,12 +569,16 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 		return false, err
 	}
 
-	found, err := c.swap(ctx, s, key, ttl, func(b []byte) ([]byte, error) {
-		if ttl <= 0 {
-			return nil, nil
+	found, err := c.swap(ctx, s, s, key, func(b []byte, _ time.Duration) ([]byte, time.Duration, bool, error) {
+		if b == nil {
+			return nil, 0, false, nil
 		}
 
-		return b, nil
+		if ttl <= 0 {
+			return nil, ttl, true, nil
+		}
+
+		return b, ttl, true, nil
 	})
 
 	switch {
@@ -705,39 +713,6 @@ func (c *Cache) Flush(ctx context.Context) error {
 	c.instr.count(ctx, opFlush, outcomeStored)
 
 	return nil
-}
-
-// swap reads key on s and swaps its value for next's result, for ttl, retrying from the read when a concurrent write
-// changes the value in between, up to swapRetries times, then failing with [ErrContended]. It reports false when key
-// holds no value; an error from next ends it, changing nothing.
-func (c *Cache) swap(ctx context.Context, s Store, key string, ttl time.Duration, next func([]byte) ([]byte, error),
-) (bool, error) {
-	for range swapRetries + 1 {
-		b, _, err := s.Get(ctx, key)
-		if err != nil {
-			return false, fmt.Errorf("getting cache key %s: %w", key, err)
-		}
-
-		if b == nil {
-			return false, nil
-		}
-
-		value, err := next(b)
-		if err != nil {
-			return false, err
-		}
-
-		swapped, err := s.CompareAndSwap(ctx, key, b, value, ttl)
-		if err != nil {
-			return false, fmt.Errorf("swapping cache key %s: %w", key, err)
-		}
-
-		if swapped {
-			return true, nil
-		}
-	}
-
-	return false, fmt.Errorf("%w: %q", ErrContended, key)
 }
 
 // forget removes key on s.

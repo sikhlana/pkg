@@ -38,8 +38,8 @@ go.opentelemetry.io/otel/sdk/metric v1.48.0 h1:zu7cDV8E+M/ZMSHuG4xXp+mJerzJZ9Gvd
 go.opentelemetry.io/otel/sdk/metric v1.48.0/go.mod h1:QuH0bjjuGpdityXBrF3+JmVRvyvKRJeCk3NxBgiQzCo=
 go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
-go.saifmahmud.name/pkg/cache v0.2.0 h1:4Pg/KXwDFPTUQQlNg5kzBRQwXZAraK8tYGhPAGlg66A=
-go.saifmahmud.name/pkg/cache v0.2.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
+go.saifmahmud.name/pkg/cache v0.3.0 h1:ZNeQgk0WBzWWdUTJ8lwY4ZTxItgxbWCq6EIm/z99WNo=
+go.saifmahmud.name/pkg/cache v0.3.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=

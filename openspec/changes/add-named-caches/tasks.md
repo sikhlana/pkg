@@ -66,13 +66,14 @@ published; then `redis/rediscache` and `cache/cachetiered` once cachetest 0.3.0 
 
 ## 2. testing/cachetest: follow default (waits for cache 0.3.0 to be published)
 
-- [ ] 2.1 Raise `testing/cachetest/go.mod` to cache v0.3.0 and make `Fake.Option` decorate `Config.Default`. Test the
+- [x] 2.1 Raise `testing/cachetest/go.mod` to cache v0.3.0 and make `Fake.Option` decorate `Config.Default`. Test the
   modified "The fake replaces the app's store" requirement. Update its README's `Fake.Option` row. Done when the tests
-  run and pass with `GOWORK=off`.
-- [ ] 2.2 Bump `testing/cachetest/VERSION` from 0.2.0 to 0.3.0 (minor: the raised cache requirement).
-- [ ] 2.3 Verification on `testing/cachetest`: `make fix`, `make lint`, `make test`, `make vulncheck`. Done when all
+  run and pass with `GOWORK=off`. Review round 1's doc fixes (named caches keep their real instance, only the default
+  cache moves onto the fake) are recorded in design.md.
+- [x] 2.2 Bump `testing/cachetest/VERSION` from 0.2.0 to 0.3.0 (minor: the raised cache requirement).
+- [x] 2.3 Verification on `testing/cachetest`: `make fix`, `make lint`, `make test`, `make vulncheck`. Done when all
   four pass.
-- [ ] 2.4 `make sweep`. It fails only in rediscache and cachetiered until tier 3. Done when those are the only
+- [x] 2.4 `make sweep`. It fails only in rediscache and cachetiered until tier 3. Done when those are the only
   failures.
 
 ## 3. redis/rediscache and cache/cachetiered: per-instance stores (waits for cachetest 0.3.0 to be published)

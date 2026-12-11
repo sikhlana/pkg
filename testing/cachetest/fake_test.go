@@ -40,6 +40,38 @@ func TestFakeReplacesAppStore(t *testing.T) {
 	assert.Equal(t, int64(42), n)
 }
 
+func TestFakeBacksTheDefaultCacheOnly(t *testing.T) {
+	fake := cachetest.New(t)
+
+	var (
+		c      *cache.Cache
+		caches *cache.Caches
+	)
+
+	app := fxtest.New(t,
+		fx.Supply(cache.Config{Default: "app", Memory: map[string]cache.MemoryConfig{"app": {}}}),
+		cache.Module,
+		fake.Option(),
+		fx.Populate(&c, &caches),
+	)
+
+	named, err := caches.Cache("app")
+	require.NoError(t, err)
+
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	require.NoError(t, c.Put(t.Context(), "report", "monthly", time.Minute))
+
+	value, _, err := fake.Get(t.Context(), "report")
+	require.NoError(t, err)
+	assert.JSONEq(t, `"monthly"`, string(value), "the default cache keeps its values in the fake")
+
+	_, found, err := cache.Get[string](t.Context(), named, "report")
+	require.NoError(t, err)
+	assert.False(t, found, "the instance the config named as default keeps its own values")
+}
+
 func TestFakeFail(t *testing.T) {
 	fake := cachetest.New(t)
 	c := startApp(t, fake)
@@ -72,15 +104,15 @@ func TestFakeFail(t *testing.T) {
 	assert.Equal(t, "monthly", value, "a failed write changed nothing")
 }
 
-// startApp starts an app on cache's Module with its config selecting the memory store and fake's Option, stops it
-// when t ends, and returns its Cache.
+// startApp starts an app on cache's Module with its config naming the memory instance as the default and fake's
+// Option, stops it when t ends, and returns its Cache.
 func startApp(t *testing.T, fake *cachetest.Fake) *cache.Cache {
 	t.Helper()
 
 	var c *cache.Cache
 
 	app := fxtest.New(t,
-		fx.Supply(cache.Config{Mode: "memory"}),
+		fx.Supply(cache.Config{Default: "memory"}),
 		cache.Module,
 		fake.Option(),
 		fx.Populate(&c),

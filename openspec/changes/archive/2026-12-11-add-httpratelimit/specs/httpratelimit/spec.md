@@ -28,9 +28,8 @@ rate up to `burst` while the key sends nothing, and SHALL count each key apart f
 
 Each entry of `ratelimit.limiters` SHALL set the limiter of that name. A limiter a handler asks for that has no entry
 SHALL use `ratelimit.default`, and each such name SHALL be logged once, before the app starts. When the app starts,
-each entry no handler asked for SHALL be logged at warn, naming it. An unset `every` SHALL
-mean 1 second and an unset `burst` 60, in `default` and in each entry; a negative value SHALL fail startup, reported
-under its key.
+each entry no handler asked for SHALL be logged at warn, naming it. An unset `every` SHALL mean 1 second and an unset
+`burst` 60, in `default` and in each entry.
 
 #### Scenario: An unconfigured limiter uses the default
 
@@ -50,6 +49,23 @@ under its key.
 - **WHEN** one key sends 6 requests at once through login
 - **THEN** the sixth is refused
 
+### Requirement: A limit that can't be kept fails startup
+
+A negative `every` or `burst` SHALL fail startup, reported under its key, and so SHALL a limit whose `burst` times
+`every` doesn't fit a duration, reported under its entry.
+
+#### Scenario: A negative burst
+
+- **GIVEN** the entry login sets `burst: -1`
+- **WHEN** the config is validated
+- **THEN** it fails under `limiters.login.burst`
+
+#### Scenario: A refill time too long
+
+- **GIVEN** `default` sets `every: 1h, burst: 10000000`
+- **WHEN** the config is validated
+- **THEN** it fails under `default`
+
 ### Requirement: Buckets live in the cache instance the operator names
 
 The limiters SHALL keep their buckets in the cache instance `ratelimit.store` names, or in the default cache when it's
@@ -65,11 +81,10 @@ store's own clock, so replicas never compare wall clocks.
 
 #### Scenario: A refusal on a tiered instance stays refused
 
-- **GIVEN** a limiter with `every: 12s` and `burst: 5` whose `store` is a tiered instance capping its copies at 1
-  second, over a shared instance
-- **WHEN** one key sends 5 requests at once, its bucket is read through the layer so the layer holds a copy, and the
-  key sends two more within the same second
-- **THEN** both later requests are refused
+- **GIVEN** a limiter with `every: 12s` and `burst: 5` whose `store` is a layered instance whose copy of a key's
+  bucket is stale, holding an older value than the instance beneath, as before a drop arrives
+- **WHEN** the key's bucket is exhausted beneath and the key sends two more requests
+- **THEN** both are refused
 
 #### Scenario: Two limiters keep separate buckets
 
@@ -80,9 +95,8 @@ store's own clock, so replicas never compare wall clocks.
 ### Requirement: The middleware refuses a request over its limit
 
 A limiter's middleware SHALL pass an allowed request to the handler and answer a refused one with status 429 as a
-problem, with a `Retry-After` header giving the whole seconds, rounded up, until the request would be allowed. Every
-response it decides from a bucket SHALL carry `X-RateLimit-Limit`, the burst, and `X-RateLimit-Remaining`, the whole
-tokens left, 0 on a refusal; an unlimited request and one let through on a cache failure SHALL carry neither.
+problem, with a `Retry-After` header giving the whole seconds, rounded up, until the request would be allowed, and
+`X-RateLimit-Remaining: 0`.
 
 #### Scenario: A refused request
 
@@ -90,11 +104,23 @@ tokens left, 0 on a refusal; an unlimited request and one let through on a cache
 - **THEN** the handler isn't called and the response is 429 problem details with `Retry-After`,
   `X-RateLimit-Limit` and `X-RateLimit-Remaining: 0`
 
+### Requirement: Rate-limit headers come from the deciding bucket
+
+Every response a limiter decides from a bucket SHALL carry `X-RateLimit-Limit`, the burst, and
+`X-RateLimit-Remaining`, the whole tokens left, 0 on a refusal. A limiter that decides nothing, for an empty key or on
+a cache failure, SHALL set neither, leaving any an outer limiter on the route set.
+
 #### Scenario: An allowed request carries the headers
 
 - **GIVEN** a limiter with `burst: 5`
 - **WHEN** a fresh key sends one request
 - **THEN** the handler answers it, with `X-RateLimit-Limit: 5` and `X-RateLimit-Remaining: 4`
+
+#### Scenario: A limiter deciding nothing keeps an outer limiter's headers
+
+- **GIVEN** an outer limiter with `burst: 5` keyed by client IP and an inner one whose key is empty
+- **WHEN** a request passes both
+- **THEN** the response carries `X-RateLimit-Limit: 5` and `X-RateLimit-Remaining: 4`
 
 ### Requirement: The key function decides who shares a bucket
 

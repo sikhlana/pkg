@@ -130,9 +130,11 @@ rather than Echo's `RealIP`, which httprouter wires to the same resolver.
 ### 6. Responses and failures
 
 The middleware sets `X-RateLimit-Limit` (burst) and `X-RateLimit-Remaining` on every response it decides from a bucket:
-remaining is the whole tokens left, 0 on a refusal. An unlimited request (empty key) and one let through on a cache
-error carry neither. When limiters are stacked on one route, each sets the headers as it runs, so the innermost
-limiter's, the last to run before the handler, are the ones sent; a refusal by an outer limiter sends its own. On a
+remaining is the whole tokens left, 0 on a refusal. A limiter that decides nothing, for an unlimited request (empty
+key) or one let through on a cache error, sets neither and leaves any an outer limiter set, so the client still sees a
+real limit. When limiters are stacked on one route, each that decides from a bucket sets the headers as it runs, so the
+innermost of those, the last to run before the handler, sets the ones sent; a refusal by an outer limiter sends its
+own. On a
 refusal it also sets `Retry-After` and returns a `*LimitedError` that matches `ErrLimited` and carries status 429, title
 "Too Many Requests" and a detail naming no internals. httprouter's error handler renders it through httpproblem, which
 reads those methods by interface, so httpratelimit doesn't import httpproblem.
@@ -161,7 +163,8 @@ keeps the default `every`. A name a handler asks for without an entry uses `defa
 first asked for, which is during graph construction, before the app starts. When the app starts, each
 `ratelimit.limiters` entry no handler asked for is logged at Warn, naming it, so a misspelt entry (`lgoin`) that
 leaves login on the default is caught. `every` maps onto `rate.Every`; the README says so for operators
-who know x/time/rate.
+who know x/time/rate. `LimitConfig.Validate` fails with `ErrLimitTooLong` when the resolved `burst` times `every`
+doesn't fit a `time.Duration`, which would wrap the tolerance negative and refuse every request.
 
 The store: an empty `store` uses the instance `cache.Config.Default` names, through `Caches.Cache`, so the module never
 injects the default `*cache.Cache` and an unused default instance stays unopened.
@@ -186,7 +189,9 @@ error), through an injected meter provider only; no per-request logs.
 - [A tiered instance broadcasts a drop per write] → `Update` reads beneath the layer, so decisions are correct; the
   README still advises a plain shared instance to avoid the broadcast per allowed request.
 - [A memory instance counts per replica] → Documented: N replicas allow N times the rate.
-- [Millisecond lifetimes bound precision] → Irrelevant at the intervals limits use (seconds and up).
+- [Precision is bounded by millisecond lifetimes and by the store's round trip] → An allowed write lands one round
+  trip after its read, so the bucket's time moves back by that round trip too: always stricter, never more lenient.
+  Both only matter for a sub-second `every`; the README says so.
 
 ## Migration Plan
 
@@ -218,3 +223,39 @@ Round 1 of the implementation review, on tier 1:
    with a test where the layer holds an old value over a newer one beneath and `Update` sees the newer and its swap
    wins. The capping-layer test stays, as a check that the lifetime is read beneath too.
 5. Test for a next value encoding/json can't encode: `Update` errors, the key keeps its value, counted `error`.
+
+Requested after tier 1 merged, on tier 2:
+
+6. The httpratelimit scenario "A refusal on a tiered instance stays refused" and task 2.4 rested on a layer capping its
+   copies' lifetime, which cachetiered doesn't do (finding 4). Both now rest on a stale copy: the layer holds an older
+   bucket than the instance beneath, the bucket is exhausted beneath, and two more requests are refused. The test uses
+   a layer serving a stale copy over a memory instance.
+
+Round 1 of the implementation review, on tier 2:
+
+7. A limiter that decides nothing (empty key or cache error) under a stacked outer limiter left the outer limiter's
+   headers in place, contradicting "carries neither". The behaviour stays, since the client still sees a real limit;
+   the spec requirement (with a scenario), Decision 6, the README and the middleware's godoc now say a limiter that
+   decides nothing sets no headers and leaves any an outer limiter set. Test
+   `TestInnerLimiterDecidingNothingKeepsTheOuterHeaders`.
+8. The README's per-account example keyed on a form value, empty for JSON bodies and parsing the body before the
+   handler. It now keys on a user ID the app's auth middleware put on the request context, and says an empty key
+   means the request isn't limited.
+9. `burst` times `every` could overflow `time.Duration` (every 1h, burst 10,000,000), wrapping the tolerance negative
+   so every request was refused; confirmed with a failing test. `LimitConfig.Validate` now fails with the new
+   `ErrLimitTooLong`, reported under the entry's key (`default`, `limiters.<name>`); spec, Decision 7 and the README
+   say so.
+   Fixes 7 and 9 pushed two requirements past the strict length limit, so validation and headers each became a
+   requirement of their own: "A limit that can't be kept fails startup" and "Rate-limit headers come from the deciding
+   bucket".
+10. Tests asserting exact counts on the 1s default `every` could flake when a race-instrumented run stalls past a
+    refill; they now use a one-minute `every`.
+11. Each allowed write lands one store round trip after its read, moving the bucket's time back by it, always
+    stricter. No code change; Risks and the README now say precision is bounded by the round trip as well as by
+    millisecond lifetimes, which only matters for a sub-second `every`.
+
+## Outcome
+
+Shipped in two pull requests: #132 (cache 0.4.0, `cache.Update`) and the tier 2 pull request (http/httpratelimit
+0.1.0) carrying this archive. Decisions 1, 2, 3 and 4 are rolled into the new `docs/rate-limiting.md`, linked from the
+root README. Follow-ups, none started: a gRPC interceptor over `Limiter.Allow`.

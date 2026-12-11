@@ -20,6 +20,7 @@ use (
 	./http/httpopenapi
 	./http/httppagination
 	./http/httpproblem
+	./http/httpratelimit
 	./http/httprestclient
 	./http/httprouter
 	./http/httpserver

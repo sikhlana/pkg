@@ -7,7 +7,7 @@ var (
 	// of seconds, since each tier names its retry queue in seconds.
 	ErrInvalidRetryTier = errors.New("retry tier not a positive whole number of seconds")
 
-	// ErrSendNotOpen fails opening a receiving half while the connector's send half isn't open, since every settlement
+	// ErrSendNotOpen fails opening a receiving half while the backend's send half isn't open, since every settlement
 	// but an acknowledgement republishes through it, and fails a send or a republish once the send half has closed.
 	// queue's runner opens the send half first and closes it last.
 	ErrSendNotOpen = errors.New("send half not open")

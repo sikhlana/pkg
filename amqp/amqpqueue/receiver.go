@@ -32,7 +32,7 @@ type receiverParams struct {
 	logger   *slog.Logger
 }
 
-// receiver is the amqp connector's receiving half for one queue: a connection and a consumer on it whose handler hands
+// receiver is the amqp backend's receiving half for one queue: a connection and a consumer on it whose handler hands
 // each delivery to a Receive and leaves its settlement to the worker. go-rabbitmq resumes the consumer on a new channel
 // when its channel closes or the broker cancels it, past its consumer timeout say.
 type receiver struct {

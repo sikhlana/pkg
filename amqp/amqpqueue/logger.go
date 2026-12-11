@@ -14,7 +14,7 @@ import (
 // consumingLine starts the line go-rabbitmq logs once a consumer has started consuming, its only signal of it.
 const consumingLine = "Processing messages on"
 
-// libraryLogger hands go-rabbitmq's publisher and consumer log lines to the connector's logger, warnings and errors at
+// libraryLogger hands go-rabbitmq's publisher and consumer log lines to the backend's logger, warnings and errors at
 // Warn and the rest at Debug, closes started the first time a consumer reports it's consuming, and hands closed each
 // AMQP exception a warning or an error line carries, such as the one its channel was closed with. Fatalf never exits.
 type libraryLogger struct {

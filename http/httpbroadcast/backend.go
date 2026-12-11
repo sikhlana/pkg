@@ -15,7 +15,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
-// mode is the name Module registers the connector under.
+// mode is the name Module registers the backend under.
 const mode = "http"
 
 // Resolver resolves a host name to addresses. *net.Resolver implements it; tests supply their own.
@@ -27,7 +27,7 @@ type Resolver interface {
 type Params struct {
 	fx.In
 
-	// Config is the connector's section. It's validated when a half opens, never when the connector is built.
+	// Config is the backend's section. It's validated when a half opens, never when the backend is built.
 	Config Config
 
 	// ServerProvider builds the server frames arrive on, when the subscribe half opens.
@@ -48,10 +48,10 @@ type Params struct {
 	MeterProvider metric.MeterProvider `optional:"true"`
 }
 
-// Connector is the http broadcast connector. Building it reads, binds and dials nothing: the publish half builds its
+// Backend is the http broadcast backend. Building it reads, binds and dials nothing: the publish half builds its
 // client and reads its keys when it opens, and the subscribe half builds and binds its server and reads its keys when
 // it opens. Each half validates the whole Config first.
-type Connector struct {
+type Backend struct {
 	cfg      Config
 	servers  httpserver.Provider
 	clients  httpclient.Provider
@@ -60,8 +60,8 @@ type Connector struct {
 	failures metric.Int64Counter
 }
 
-// New returns a Connector over p. It fails only when its metric instrument can't be created.
-func New(p Params) (*Connector, error) {
+// New returns a Backend over p. It fails only when its metric instrument can't be created.
+func New(p Params) (*Backend, error) {
 	mp := p.MeterProvider
 
 	if mp == nil {
@@ -89,7 +89,7 @@ func New(p Params) (*Connector, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	return &Connector{
+	return &Backend{
 		cfg:      p.Config,
 		servers:  p.ServerProvider,
 		clients:  p.ClientProvider,
@@ -99,25 +99,25 @@ func New(p Params) (*Connector, error) {
 	}, nil
 }
 
-// AsResolver annotates r, a Resolver or a constructor returning one, to provide it as the connector's Resolver.
+// AsResolver annotates r, a Resolver or a constructor returning one, to provide it as the backend's Resolver.
 func AsResolver(r any) any {
 	return fx.Annotate(r, fx.As(new(Resolver)))
 }
 
-// WithResolver supplies r as the connector's Resolver.
+// WithResolver supplies r as the backend's Resolver.
 func WithResolver(r Resolver) fx.Option {
 	return fx.Supply(AsResolver(r))
 }
 
 // openKeys opens each key, so it's re-read as its file rotates.
-func (c *Connector) openKeys(keys []configvalue.String, half string) ([]*configvalue.Reloader[string], error) {
+func (b *Backend) openKeys(keys []configvalue.String, half string) ([]*configvalue.Reloader[string], error) {
 	opened := make([]*configvalue.Reloader[string], 0, len(keys))
 
 	for i, k := range keys {
 		r, err := k.Open(configvalue.Options[string]{
 			Name:   "broadcast pre-shared key",
 			Attrs:  []slog.Attr{slog.String("half", half), slog.Int("index", i)},
-			Logger: c.logger,
+			Logger: b.logger,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("opening %s pre-shared key %d: %w", half, i, err)

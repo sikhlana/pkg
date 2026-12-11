@@ -21,7 +21,7 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// subscription is the http connector's subscribe half: a server of its own, bound and serving from the moment the half
+// subscription is the http backend's subscribe half: a server of its own, bound and serving from the moment the half
 // opens, answering 503 until Serve hands it deliver.
 type subscription struct {
 	server  *httpserver.Server
@@ -53,12 +53,12 @@ type handler struct {
 // client certificates nor accepts a key, and with ErrNoPeerName when it relies on client certificates alone and
 // subscribe.peer_name is empty. Every frame arrives whatever its topic; the core discards those nothing subscribes
 // to.
-func (c *Connector) OpenSubscriber(ctx context.Context, _ []string) (broadcast.Subscription, error) {
-	if err := validate(c.cfg); err != nil {
+func (b *Backend) OpenSubscriber(ctx context.Context, _ []string) (broadcast.Subscription, error) {
+	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	cfg := c.cfg.Subscribe
+	cfg := b.cfg.Subscribe
 	verified := verifiesClients(cfg.TLS)
 
 	switch {
@@ -68,14 +68,14 @@ func (c *Connector) OpenSubscriber(ctx context.Context, _ []string) (broadcast.S
 		return nil, ErrNoPeerName
 	}
 
-	keys, err := c.openKeys(cfg.PreSharedKeys, "subscribe")
+	keys, err := b.openKeys(cfg.PreSharedKeys, "subscribe")
 	if err != nil {
 		return nil, err
 	}
 
 	h := &handler{keys: keys, bodyLimit: cfg.bodyLimit(), verified: verified, peerName: cfg.PeerName}
 
-	server, err := c.servers(cfg.Config, h, httpserver.WithName("broadcast"))
+	server, err := b.servers(cfg.Config, h, httpserver.WithName("broadcast"))
 	if err != nil {
 		return nil, fmt.Errorf("building server: %w", err)
 	}

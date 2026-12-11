@@ -12,60 +12,60 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// mode is the name Module registers the connector under.
+// mode is the name Module registers the backend under.
 const mode = "redis"
 
 // Params is New's input.
 type Params struct {
 	fx.In
 
-	// Config is the connector's section. It's validated when a half opens, never when the connector is built.
+	// Config is the backend's section. It's validated when a half opens, never when the backend is built.
 	Config Config
 
 	// Provider builds each half's client from Config.Client when the half opens.
 	Provider redisclient.Provider
 }
 
-// Connector is the redis broadcast connector. Building it connects to nothing and reads no file: each half validates
+// Backend is the redis broadcast backend. Building it connects to nothing and reads no file: each half validates
 // the whole Config and builds its own client from Config.Client when it opens, and closes it when it closes, so the
 // halves open and close independently and always reach the same Redis.
-type Connector struct {
+type Backend struct {
 	cfg      Config
 	provider redisclient.Provider
 }
 
-// publisher is the redis connector's publish half.
+// publisher is the redis backend's publish half.
 type publisher struct {
 	cfg    Config
 	client redis.UniversalClient
 }
 
-// subscription is the redis connector's subscribe half.
+// subscription is the redis backend's subscribe half.
 type subscription struct {
 	client redis.UniversalClient
 	pubsub *redis.PubSub
 }
 
-// New returns a Connector over p.
-func New(p Params) *Connector {
-	return &Connector{cfg: p.Config, provider: p.Provider}
+// New returns a Backend over p.
+func New(p Params) *Backend {
+	return &Backend{cfg: p.Config, provider: p.Provider}
 }
 
 // OpenPublisher validates the Config and builds the publishing client, named broadcast-publish.
-func (c *Connector) OpenPublisher(context.Context) (broadcast.Publisher, error) {
-	client, err := c.client("broadcast-publish")
+func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
+	client, err := b.client("broadcast-publish")
 	if err != nil {
 		return nil, err
 	}
 
-	return &publisher{cfg: c.cfg, client: client}, nil
+	return &publisher{cfg: b.cfg, client: client}, nil
 }
 
 // OpenSubscriber validates the Config, builds the subscribing client, named broadcast-subscribe, and subscribes to one
 // channel per topic, returning once Redis has confirmed every subscription. It subscribes to no pattern, so a topic
 // this replica doesn't subscribe to never reaches its connection.
-func (c *Connector) OpenSubscriber(ctx context.Context, topics []string) (broadcast.Subscription, error) {
-	client, err := c.client("broadcast-subscribe")
+func (b *Backend) OpenSubscriber(ctx context.Context, topics []string) (broadcast.Subscription, error) {
+	client, err := b.client("broadcast-subscribe")
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (c *Connector) OpenSubscriber(ctx context.Context, topics []string) (broadc
 	channels := make([]string, 0, len(topics))
 
 	for _, t := range topics {
-		channels = append(channels, c.cfg.channel(t))
+		channels = append(channels, b.cfg.channel(t))
 	}
 
 	pubsub := client.Subscribe(ctx, channels...)
@@ -97,12 +97,12 @@ func (c *Connector) OpenSubscriber(ctx context.Context, topics []string) (broadc
 }
 
 // client validates the Config and builds a client named name.
-func (c *Connector) client(name string) (redis.UniversalClient, error) {
-	if err := validate(c.cfg); err != nil {
+func (b *Backend) client(name string) (redis.UniversalClient, error) {
+	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := c.provider(c.cfg.Client, redisclient.WithName(name))
+	client, err := b.provider(b.cfg.Client, redisclient.WithName(name))
 	if err != nil {
 		return nil, fmt.Errorf("building client: %w", err)
 	}

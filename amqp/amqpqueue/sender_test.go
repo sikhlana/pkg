@@ -24,12 +24,12 @@ func TestConfirmedSendCarriesEveryProperty(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   b.config(),
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
@@ -58,12 +58,12 @@ func TestSendToAMissingQueueIsDropped(t *testing.T) {
 
 	b := startBroker(t)
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   b.config(),
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
@@ -94,12 +94,12 @@ func TestSendAfterCloseFailsAtOnce(t *testing.T) {
 
 	b := startBroker(t)
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   b.config(),
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, sender.Close(t.Context()))
 
@@ -129,12 +129,12 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 	cfg.Client.User = "reader"
 	cfg.Client.Password = configvalue.Literal("reader-s3cret")
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   cfg,
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })

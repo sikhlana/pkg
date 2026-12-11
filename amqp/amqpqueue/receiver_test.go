@@ -42,17 +42,21 @@ func TestMissingQueueFailsOpeningByName(t *testing.T) {
 	t.Parallel()
 
 	b := startBroker(t)
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   b.config(),
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
 
-	_, err = conn.OpenReceiver(t.Context(), "orders", queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Minute})
+	_, err = backend.OpenReceiver(
+		t.Context(),
+		"orders",
+		queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Minute},
+	)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"orders"`)
@@ -66,12 +70,12 @@ func TestMissingQueueFailsOpeningByName(t *testing.T) {
 func TestOpeningTheReceiverNeedsTheSendHalf(t *testing.T) {
 	t.Parallel()
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   amqpqueue.Config{Client: amqpclient.Config{Addrs: []string{"127.0.0.1:1"}, User: "queue"}},
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	_, err := conn.OpenReceiver(t.Context(), "orders", queue.ReceiveOptions{Concurrency: 1})
+	_, err := backend.OpenReceiver(t.Context(), "orders", queue.ReceiveOptions{Concurrency: 1})
 
 	require.ErrorIs(t, err, amqpqueue.ErrSendNotOpen)
 }
@@ -331,7 +335,7 @@ func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
 	opts := queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: handlerTimeout}
 	h := openHalves(t, b.config(), opts, nil)
 
-	control, err := h.conn.OpenReceiver(t.Context(), "control", opts)
+	control, err := h.backend.OpenReceiver(t.Context(), "control", opts)
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = control.Close(context.WithoutCancel(t.Context())) })
@@ -560,19 +564,19 @@ func TestBrokerCancelledConsumerResumes(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   b.config(),
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	amqpqueue.SetConsumerTimeoutMargin(conn, 0)
+	amqpqueue.SetConsumerTimeoutMargin(backend, 0)
 
-	sender, err := conn.OpenSender(t.Context())
+	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
 
-	recv, err := conn.OpenReceiver(
+	recv, err := backend.OpenReceiver(
 		t.Context(),
 		"orders",
 		queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Second},
@@ -581,7 +585,7 @@ func TestBrokerCancelledConsumerResumes(t *testing.T) {
 
 	t.Cleanup(func() { _ = recv.Close(context.WithoutCancel(t.Context())) })
 
-	h := halves{conn: conn, sender: sender, recv: recv}
+	h := halves{backend: backend, sender: sender, recv: recv}
 
 	h.send(t, "orders", "m1")
 
@@ -808,12 +812,12 @@ func TestSettlingAfterTheReceiverClosesFailsAsLeaseLost(t *testing.T) {
 			require.NoError(t, h.recv.Close(t.Context()))
 			require.ErrorIs(t, settle(t.Context(), held), queue.ErrLeaseLost)
 
-			next, err := h.conn.OpenReceiver(t.Context(), "orders", opts)
+			next, err := h.backend.OpenReceiver(t.Context(), "orders", opts)
 			require.NoError(t, err)
 
 			t.Cleanup(func() { _ = next.Close(context.WithoutCancel(t.Context())) })
 
-			again := halves{conn: h.conn, sender: h.sender, recv: next}
+			again := halves{backend: h.backend, sender: h.sender, recv: next}
 			d := again.receive(t)
 
 			assert.Equal(t, "m1", d.Message().ID)

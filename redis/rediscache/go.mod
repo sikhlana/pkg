@@ -7,12 +7,12 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
-	go.saifmahmud.name/pkg/cache v0.1.1
+	go.saifmahmud.name/pkg/cache v0.2.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
 	go.saifmahmud.name/pkg/redis/redisclient v0.2.0
-	go.saifmahmud.name/pkg/redis/redislock v0.1.0
-	go.saifmahmud.name/pkg/testing/cachetest v0.1.0
+	go.saifmahmud.name/pkg/redis/redislock v0.2.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.2.0
 	go.uber.org/fx v1.24.0
 )
 
@@ -72,7 +72,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.saifmahmud.name/pkg/faults v0.1.0 // indirect
-	go.saifmahmud.name/pkg/lock v0.1.1 // indirect
+	go.saifmahmud.name/pkg/lock v0.3.0 // indirect
 	go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 // indirect
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect

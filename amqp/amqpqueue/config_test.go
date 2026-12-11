@@ -81,12 +81,12 @@ func leaves(err error) []*configvalidator.Error {
 func TestInvalidSectionIsReportedUnderAMQP(t *testing.T) {
 	t.Parallel()
 
-	conn := amqpqueue.New(amqpqueue.Params{
+	backend := amqpqueue.New(amqpqueue.Params{
 		Config:   amqpqueue.Config{RetryTiers: []time.Duration{time.Second, 0, 1500 * time.Millisecond}},
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 	})
 
-	_, err := conn.OpenSender(t.Context())
+	_, err := backend.OpenSender(t.Context())
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, amqpqueue.ErrInvalidRetryTier)
@@ -116,7 +116,7 @@ func TestInvalidSectionFailsStartup(t *testing.T) {
 	assert.Contains(t, keys(err), "amqp.client.addrs")
 }
 
-func TestUnselectedConnectorMakesNoConnection(t *testing.T) {
+func TestUnselectedBackendMakesNoConnection(t *testing.T) {
 	t.Parallel()
 
 	var builds atomic.Int32

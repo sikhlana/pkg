@@ -25,15 +25,15 @@ import (
 	"go.saifmahmud.name/pkg/testing/cachetest"
 )
 
-var _ cache.Connector = (*rediscache.Connector)(nil)
+var _ cache.ManyStore = (*rediscache.Store)(nil)
 
 func TestConformanceStandalone(t *testing.T) {
 	t.Parallel()
 
 	srv := startServer(t)
 
-	// Each connector gets a prefix of its own, so the flush case's second store keeps its key.
-	cachetest.Conformance(t, func(*testing.T) cache.Connector {
+	// Each store gets a prefix of its own, so the flush case's second store keeps its key.
+	cachetest.Conformance(t, func(*testing.T) cache.Store {
 		return rediscache.New(rediscache.Params{
 			Config:   srv.config("conformance" + rand.Text()),
 			Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
@@ -46,7 +46,7 @@ func TestConformanceCluster(t *testing.T) {
 
 	nodes := startCluster(t)
 
-	cachetest.Conformance(t, func(*testing.T) cache.Connector {
+	cachetest.Conformance(t, func(*testing.T) cache.Store {
 		return rediscache.New(rediscache.Params{
 			Config:   clusterConfig(nodes, "conformance"+rand.Text()),
 			Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
@@ -145,11 +145,11 @@ func TestACacheKeySparesALockOfTheSameName(t *testing.T) {
 	srv := startServer(t)
 	s := open(t, srv.config("billing"), newRecorder())
 
-	locks, err := redislock.New(redislock.Params{
+	locks := redislock.New(redislock.Params{
 		Config:   redislock.Config{KeyPrefix: "billing", Client: srv.config("billing").Client},
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
-	}).Open(t.Context())
-	require.NoError(t, err)
+	})
+	require.NoError(t, locks.Open(t.Context()))
 
 	t.Cleanup(func() { _ = locks.Close(context.WithoutCancel(t.Context())) })
 
@@ -388,12 +388,11 @@ func TestOpenBuildsANamedClientAndPings(t *testing.T) {
 	rec := newRecorderWith(redisclient.ProviderParams{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	cfg := srv.config("open")
 	cfg.Client.Password = fileURI(t, "s3cret")
-	conn := rediscache.New(rediscache.Params{Config: cfg, Provider: rec.provider()})
+	s := rediscache.New(rediscache.Params{Config: cfg, Provider: rec.provider()})
 
-	assert.Zero(t, rec.builds.Load(), "building the connector builds no client")
+	assert.Zero(t, rec.builds.Load(), "building the store builds no client")
 
-	s, err := conn.Open(t.Context())
-	require.NoError(t, err)
+	require.NoError(t, s.Open(t.Context()))
 
 	assert.Equal(t, int32(1), rec.builds.Load())
 	assert.Contains(t, logs.String(), "redis password loaded")
@@ -475,7 +474,7 @@ func TestOpenReturnsWhenACancelOnlyContextEnds(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	conn := rediscache.New(rediscache.Params{
+	s := rediscache.New(rediscache.Params{
 		Config: rediscache.Config{
 			KeyPrefix: "billing",
 			Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{silent(t)}}},
@@ -488,11 +487,7 @@ func TestOpenReturnsWhenACancelOnlyContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 
-	go func() {
-		_, err := conn.Open(ctx)
-
-		done <- err
-	}()
+	go func() { done <- s.Open(ctx) }()
 
 	time.AfterFunc(200*time.Millisecond, cancel)
 
@@ -543,7 +538,7 @@ func TestOpenFailsWhenRedisDoesntAnswerWithinItsContext(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	conn := rediscache.New(rediscache.Params{
+	s := rediscache.New(rediscache.Params{
 		Config: rediscache.Config{
 			KeyPrefix: "billing",
 			Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{silent(t)}}},
@@ -555,7 +550,7 @@ func TestOpenFailsWhenRedisDoesntAnswerWithinItsContext(t *testing.T) {
 	defer cancel()
 
 	began := time.Now()
-	_, err := conn.Open(ctx)
+	err := s.Open(ctx)
 
 	require.ErrorContains(t, err, "pinging redis")
 	require.ErrorIs(t, err, context.DeadlineExceeded, "a start that ran out of time reads as one")
@@ -626,4 +621,18 @@ func TestAValueInItsLastMillisecondReadsAsMissing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, value, "as cache.Memory reports a value with no lifetime left")
 	assert.Zero(t, ttl)
+}
+
+func TestANeverOpenedStoreFailsItsCallsAndClosesQuietly(t *testing.T) {
+	t.Parallel()
+
+	s := rediscache.New(
+		rediscache.Params{Config: rediscache.Config{KeyPrefix: "billing"}, Provider: newRecorder().provider()},
+	)
+
+	for name, call := range storeCalls(s) {
+		require.NotPanics(t, func() { require.Error(t, call(t.Context()), name) }, name)
+	}
+
+	require.NotPanics(t, func() { require.NoError(t, s.Close(t.Context())) })
 }

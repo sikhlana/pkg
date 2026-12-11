@@ -6,12 +6,12 @@ Carries broadcast frames over HTTP between a service's replicas, each running a 
 
 ## Requirements
 
-### Requirement: Registered as the http connector
+### Requirement: Registered as the http backend
 
-The module SHALL register a broadcast connector named `http`, configured from the `http` section of broadcast's config: `publish` holds the peers' service name and port, the HTTP client's settings and the retry limits, and `subscribe` holds the server's settings and the accepted keys.
+The module SHALL register a broadcast backend named `http`, configured from the `http` section of broadcast's config: `publish` holds the peers' service name and port, the HTTP client's settings and the retry limits, and `subscribe` holds the server's settings and the accepted keys.
 
 #### Scenario: Not selected
-- **WHEN** the module is listed and `mode` is another connector's
+- **WHEN** the module is listed and `mode` is another backend's
 - **THEN** no server is bound, no client is built and no file is read
 
 ### Requirement: Peers are found on every broadcast
@@ -92,7 +92,7 @@ The subscribe half SHALL accept a frame only from a peer presenting a client cer
 
 ### Requirement: TLS verifies peers under one shared name
 
-With TLS enabled on the publish half, `publish.tls.server_name` SHALL be required when the connector is selected, since peers are dialled by address, and every peer's certificate SHALL be verified against that name.
+With TLS enabled on the publish half, `publish.tls.server_name` SHALL be required when the backend is selected, since peers are dialled by address, and every peer's certificate SHALL be verified against that name.
 
 #### Scenario: No server name
 - **WHEN** `mode` is `http`, `publish.tls` is enabled with a CA, and `server_name` is empty

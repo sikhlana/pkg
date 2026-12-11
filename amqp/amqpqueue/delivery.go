@@ -15,9 +15,9 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// Headers the connector reads and writes.
+// Headers the backend reads and writes.
 const (
-	// attemptHeader holds the attempts a republished message has used, as the connector counts them.
+	// attemptHeader holds the attempts a republished message has used, as the backend counts them.
 	attemptHeader = "x-attempt"
 
 	// reasonHeader holds why a dead letter was dead-lettered.
@@ -60,7 +60,7 @@ func (d *delivery) Message() queue.Message {
 	return d.msg
 }
 
-// Attempt returns one plus the attempts the connector's republishes recorded, plus the broker's redeliveries of this
+// Attempt returns one plus the attempts the backend's republishes recorded, plus the broker's redeliveries of this
 // copy after a lost channel or connection.
 func (d *delivery) Attempt() int {
 	return d.attempt
@@ -156,7 +156,7 @@ func (d *delivery) channelClosed() bool {
 }
 
 // brokerHeader reports whether key is a header the broker or a previous settlement wrote, which a republish drops or
-// rewrites: the delivery counts, the dead-letter history, and the connector's attempt count and reason.
+// rewrites: the delivery counts, the dead-letter history, and the backend's attempt count and reason.
 func brokerHeader(key string) bool {
 	switch key {
 	case "x-delivery-count", "x-acquired-count", "x-death", attemptHeader, reasonHeader:
@@ -166,7 +166,7 @@ func brokerHeader(key string) bool {
 	}
 }
 
-// attemptOf returns the attempt a delivery with headers is: one, plus the connector's recorded attempts, plus the
+// attemptOf returns the attempt a delivery with headers is: one, plus the backend's recorded attempts, plus the
 // broker's redeliveries of the copy after a crash or a lost channel, from x-delivery-count. x-acquired-count isn't
 // read: RabbitMQ raises it for every assignment, a requeue on stop included, which must not use up an attempt.
 func attemptOf(headers amqp.Table) int {

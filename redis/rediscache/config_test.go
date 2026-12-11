@@ -85,7 +85,7 @@ func TestInvalidClientSectionFailsStartup(t *testing.T) {
 func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	t.Parallel()
 
-	_, err := rediscache.New(rediscache.Params{Provider: newRecorder().provider()}).Open(t.Context())
+	err := rediscache.New(rediscache.Params{Provider: newRecorder().provider()}).Open(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "redis.key_prefix")
@@ -95,7 +95,7 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
 	t.Parallel()
 
-	_, err := rediscache.New(rediscache.Params{
+	err := rediscache.New(rediscache.Params{
 		Config: rediscache.Config{
 			KeyPrefix: "billing:prod",
 			Client: redisclient.Config{

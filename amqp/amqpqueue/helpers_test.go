@@ -198,7 +198,7 @@ func startCluster(t *testing.T) []broker {
 	return nodes
 }
 
-// clusterConfig returns the connector's section for a cluster, listing its nodes' addresses in order, so the
+// clusterConfig returns the backend's section for a cluster, listing its nodes' addresses in order, so the
 // connection goes to the first while it's up.
 func clusterConfig(nodes []broker) amqpqueue.Config {
 	cfg := nodes[0].config()
@@ -331,7 +331,7 @@ func (b broker) client() amqpclient.Config {
 	}
 }
 
-// config returns the connector's section for the broker, with tiers when any are given.
+// config returns the backend's section for the broker, with tiers when any are given.
 func (b broker) config(tiers ...time.Duration) amqpqueue.Config {
 	return amqpqueue.Config{Client: b.client(), RetryTiers: tiers}
 }
@@ -447,14 +447,14 @@ func waitDepth(t *testing.T, ch *amqp.Channel, name string, want int) {
 	}, eventually, 10*time.Millisecond)
 }
 
-// halves are a connector's open send half and a receiving half, closed when the test ends.
+// halves are a backend's open send half and a receiving half, closed when the test ends.
 type halves struct {
-	conn   *amqpqueue.Connector
-	sender queue.SendCloser
-	recv   queue.Receiver
+	backend *amqpqueue.Backend
+	sender  queue.SendCloser
+	recv    queue.Receiver
 }
 
-// openHalves builds a connector for cfg and opens its send half and a receiving half for orders with opts.
+// openHalves builds a backend for cfg and opens its send half and a receiving half for orders with opts.
 func openHalves(
 	t *testing.T,
 	cfg amqpqueue.Config,
@@ -463,7 +463,7 @@ func openHalves(
 ) halves {
 	t.Helper()
 
-	h := halves{conn: amqpqueue.New(amqpqueue.Params{
+	h := halves{backend: amqpqueue.New(amqpqueue.Params{
 		Config:   cfg,
 		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
 		Logger:   logger,
@@ -471,7 +471,7 @@ func openHalves(
 
 	var err error
 
-	h.sender, err = h.conn.OpenSender(t.Context())
+	h.sender, err = h.backend.OpenSender(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = h.sender.Close(context.WithoutCancel(t.Context())) })
@@ -484,7 +484,7 @@ func openHalves(
 		opts.HandlerTimeout = time.Minute
 	}
 
-	h.recv, err = h.conn.OpenReceiver(t.Context(), "orders", opts)
+	h.recv, err = h.backend.OpenReceiver(t.Context(), "orders", opts)
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = h.recv.Close(context.WithoutCancel(t.Context())) })

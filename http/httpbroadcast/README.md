@@ -1,10 +1,10 @@
 # http/httpbroadcast
 
-A [broadcast](../../broadcast/README.md) connector that carries frames over HTTP between a service's replicas, each running a server of its own. Every broadcast resolves a headless service's DNS name afresh and posts the frame to every replica it finds, retrying only a replica that certainly didn't receive it, and a replica accepts a frame only from a peer that authenticates by mutual TLS or a pre-shared key, answering before any subscriber runs.
+A [broadcast](../../broadcast/README.md) backend that carries frames over HTTP between a service's replicas, each running a server of its own. Every broadcast resolves a headless service's DNS name afresh and posts the frame to every replica it finds, retrying only a replica that certainly didn't receive it, and a replica accepts a frame only from a peer that authenticates by mutual TLS or a pre-shared key, answering before any subscriber runs.
 
 ## Configuration
 
-The connector's section sits under http in the app's broadcast section, beside broadcast's own keys, and is marked `validate:"-"` there. The connector validates it when one of its halves opens, and only when mode is http, reporting each problem under http., such as http.publish.service: a staged section never fails startup until mode selects it.
+The backend's section sits under http in the app's broadcast section, beside broadcast's own keys, and is marked `validate:"-"` there. The backend validates it when one of its halves opens, and only when mode is http, reporting each problem under http., such as http.publish.service: a staged section never fails startup until mode selects it.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -52,22 +52,22 @@ broadcast:
 
 | Name | Description |
 |------|-------------|
-| Config | The connector's section: Publish and Subscribe. |
+| Config | The backend's section: Publish and Subscribe. |
 | PublishConfig | The publish half's settings, with httpclient.Config squashed in. |
 | SubscribeConfig | The subscribe half's settings, with httpserver.Config squashed in. |
 | DefaultRetryAttempts | 3, the attempts per peer when retry_attempts is zero. |
 | DefaultRetryMaxDelay | 1s, the cap on the wait between attempts when retry_max_delay is zero. |
 | DefaultBodyLimit | 1 MiB, the largest frame accepted when body_limit is zero. |
-| Module | Registers the connector, built by New, as http for broadcast's mode to select. Takes Config, an httpserver.Provider and an httpclient.Provider from the graph. |
-| Connector | The http connector. Building it reads, binds and dials nothing; each half validates the whole Config when it opens. |
-| New | Returns a Connector over its Params. |
+| Module | Registers the backend, built by New, as http for broadcast's mode to select. Takes Config, an httpserver.Provider and an httpclient.Provider from the graph. |
+| Backend | The http backend. Building it reads, binds and dials nothing; each half validates the whole Config when it opens. |
+| New | Returns a Backend over its Params. |
 | Params | New's input: Config, ServerProvider, ClientProvider, and optional Resolver, Logger and MeterProvider. |
-| Connector.OpenPublisher | Validates the Config, builds the client and opens the first pre-shared key. |
-| Connector.OpenSubscriber | Validates the Config, refuses to open without authentication (ErrNoAuthentication) or, relying on certificates alone, without a peer name (ErrNoPeerName), opens the accepted keys, and builds, binds and starts the server, which answers 503 until the receiver serves. |
-| Config.Validate | Returns both halves' problems and the connector's own, each under its key: a missing service or port, a port out of range, a negative retry setting or body_limit, a missing publish.tls.server_name with TLS enabled, and a subscribe.port that is unset or differs from publish.port. The connector's own checks aren't validate tags, so a failed tag in the client's or server's settings never hides them: when a half opens, one report lists every problem. |
+| Backend.OpenPublisher | Validates the Config, builds the client and opens the first pre-shared key. |
+| Backend.OpenSubscriber | Validates the Config, refuses to open without authentication (ErrNoAuthentication) or, relying on certificates alone, without a peer name (ErrNoPeerName), opens the accepted keys, and builds, binds and starts the server, which answers 503 until the receiver serves. |
+| Config.Validate | Returns both halves' problems and the backend's own, each under its key: a missing service or port, a port out of range, a negative retry setting or body_limit, a missing publish.tls.server_name with TLS enabled, and a subscribe.port that is unset or differs from publish.port. The backend's own checks aren't validate tags, so a failed tag in the client's or server's settings never hides them: when a half opens, one report lists every problem. |
 | Resolver | Resolves a host name to addresses. *net.Resolver implements it. |
-| AsResolver | Annotates a Resolver, or a constructor returning one, to provide it as the connector's Resolver. |
-| WithResolver | Supplies a Resolver as the connector's. |
+| AsResolver | Annotates a Resolver, or a constructor returning one, to provide it as the backend's Resolver. |
+| WithResolver | Supplies a Resolver as the backend's. |
 | ErrNoAuthentication | The subscribe half was asked to open with neither verified client certificates nor a pre-shared key. |
 | ErrNoPeers | The service name resolved to no address. Carries the name. |
 | ErrPeerRefused | A peer answered something other than 202, or still answered 503 once the retries ran out. Carries the status. |
@@ -78,10 +78,10 @@ broadcast:
 
 ### Standalone
 
-Build the connector with the Providers and hand it to broadcast's constructors as their Connector:
+Build the backend with the Providers and hand it to broadcast's constructors as their Backend:
 
 ```go
-conn, err := httpbroadcast.New(httpbroadcast.Params{
+backend, err := httpbroadcast.New(httpbroadcast.Params{
 	Config:         cfg.Broadcast.HTTP,
 	ServerProvider: httpserver.NewProvider(httpserver.ProviderParams{Logger: logger}),
 	ClientProvider: httpclient.NewProvider(httpclient.ProviderParams{Logger: logger}),
@@ -107,7 +107,7 @@ fx.Options(
 )
 ```
 
-The receiving server is the connector's own, built by hand through the Provider, so it isn't in httpserver's running group: httphealth's readiness and drain tracking don't follow it. broadcast's Receiver.Check stands in for readiness.
+The receiving server is the backend's own, built by hand through the Provider, so it isn't in httpserver's running group: httphealth's readiness and drain tracking don't follow it. broadcast's Receiver.Check stands in for readiness.
 
 #### How a broadcast travels
 

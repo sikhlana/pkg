@@ -1,15 +1,15 @@
 # redis/rediscache
 
-A [cache](../../cache/README.md) connector that keeps values in Redis, on a single node, a Sentinel setup or a cluster, so a service's processes sharing one Redis share one cache. Each value lives under a key named by a required prefix, a fixed /cache/ segment and the cache key, so services sharing one Redis never read each other's values, and a service's cache keys never meet its [redislock](../redislock/README.md) leases under the same prefix. Values expire by Redis's own key expiry.
+A [cache](../../cache/README.md) store that keeps values in Redis, on a single node, a Sentinel setup or a cluster, so a service's processes sharing one Redis share one cache. Each value lives under a key named by a required prefix, a fixed /cache/ segment and the cache key, so services sharing one Redis never read each other's values, and a service's cache keys never meet its [redislock](../redislock/README.md) leases under the same prefix. Values expire by Redis's own key expiry.
 
 ## Configuration
 
-The connector's section sits under redis in the app's cache section, beside cache's own mode, and is marked `validate:"-"` there. The connector validates it when it opens, and only when mode is redis, reporting each problem under redis., such as redis.key_prefix: a staged section never fails startup until mode selects it.
+The store's section sits under redis in the app's cache section, beside cache's own mode, and is marked `validate:"-"` there. The store validates it when it opens, and only when mode is redis, reporting each problem under redis., such as redis.key_prefix: a staged section never fails startup until mode selects it.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | key_prefix | string | Namespaces the service's values: a value lives under the key prefix/cache/key. Required, and limited to letters, digits, -, _ and the dot, so no service's prefix and cache key can make another's key; anything else fails with ErrInvalidKeyPrefix. Give every service sharing a Redis its own; the same prefix as the service's redislock section is fine: a lease lives under prefix:name, and a lock name can't hold the slash, so no lease shares a key with a value or falls in a flush. |
-| client | redisclient.Config | The Redis client the connector keeps its values through. See [redis/redisclient](../redisclient/README.md) for its fields; its problems are reported under redis.client. |
+| client | redisclient.Config | The Redis client the store keeps its values through. See [redis/redisclient](../redisclient/README.md) for its fields; its problems are reported under redis.client. |
 
 ```yaml
 cache:
@@ -25,25 +25,27 @@ cache:
 
 | Name | Description |
 |------|-------------|
-| Config | The connector's section: KeyPrefix and Client. |
-| Config.Validate | Returns every problem, each under its key: a missing key_prefix, an invalid one with ErrInvalidKeyPrefix, and the client's own problems. When the connector opens, a failed validate tag in the client's settings never hides the prefix's problem: one report lists every problem. |
-| Module | Registers the connector, built by New, as redis for cache's mode to select. Takes Config and a redisclient.Provider from the graph. Built but not selected, it builds no client and reads no file. |
-| Connector | The redis connector. Building it connects to nothing; it validates the Config and builds its client when it opens. |
-| New | Returns a Connector over its Params. |
-| Params | New's input: Config and the redisclient.Provider the connector builds its client through. |
-| Connector.Open | Validates the Config, builds the client, named cache, and pings Redis within the start context, closing the client and failing startup when Redis doesn't answer. The store it returns batches (cache.ManyStore); closing it closes the client. |
+| Config | The store's section: KeyPrefix and Client. |
+| Config.Validate | Returns every problem, each under its key: a missing key_prefix, an invalid one with ErrInvalidKeyPrefix, and the client's own problems. When the store opens, a failed validate tag in the client's settings never hides the prefix's problem: one report lists every problem. |
+| Module | Registers the store, built by New, as redis for cache's mode to select. Takes Config and a redisclient.Provider from the graph. Built but not selected, it builds no client and reads no file. |
+| Store | The redis store, a cache.ManyStore, so it batches. Building it connects to nothing; it validates the Config and builds its client when it opens. |
+| New | Returns a Store over its Params. |
+| Params | New's input: Config and the redisclient.Provider the store builds its client through. |
+| Store.Open | Validates the Config, builds the client, named cache, and pings Redis within the start context, closing the client and failing startup when Redis doesn't answer. Opening again after Close builds a fresh client. |
+| Store.Get, Store.Put, Store.CompareAndSwap, Store.Increment, Store.Forget, Store.Flush, Store.GetMany, Store.PutMany | The cache.ManyStore operations, described under Usage. |
+| Store.Close | Closes the client Open built. |
 | ErrInvalidKeyPrefix | A key_prefix holding a character other than a letter, a digit, -, _ or the dot. Reported under redis.key_prefix. |
 
 ## Usage
 
 ### Standalone
 
-Build the connector with redisclient's Provider and hand it to cache's New as its Connector:
+Build the store with redisclient's Provider and hand it to cache's New as its Store:
 
 ```go
 c, err := cache.New(cache.Params{
 	Lifecycle: lc,
-	Connector: rediscache.New(rediscache.Params{
+	Store: rediscache.New(rediscache.Params{
 		Config:   cfg.Cache.Redis,
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{Logger: logger}),
 	}),
@@ -83,7 +85,7 @@ Each operation touches one key, so a cluster routes it to the node owning that k
 
 Lifetimes are rounded up to whole milliseconds, Redis's finest expiry, so a value never expires before its lifetime, and expiry follows Redis's clock, never the processes'. Redis reads integers in canonical form only, an optional - then digits not starting with 0, so an increment of a value such as +5, 007 or " 5" fails with cache.ErrNotInteger, and one whose result wouldn't fit an int64 with cache.ErrOverflow, changing nothing.
 
-Each call returns once its context ends, even on a single node, where by default the client has no socket timeout, with an error matching its context's: at the deadline when the context has one, and on cancellation when it has none. A call on a context with both ends at the deadline, even if it's cancelled earlier, since it runs on the caller's goroutine bounded by go-redis, which spares the hot path a goroutine per call. An error reply Redis did send, such as OOM or READONLY, comes back as it is. A write abandoned on cancellation may still reach Redis afterwards. The ping when the connector opens returns the same way, failing startup with an error matching the start context's.
+Each call returns once its context ends, even on a single node, where by default the client has no socket timeout, with an error matching its context's: at the deadline when the context has one, and on cancellation when it has none. A call on a context with both ends at the deadline, even if it's cancelled earlier, since it runs on the caller's goroutine bounded by go-redis, which spares the hot path a goroutine per call. An error reply Redis did send, such as OOM or READONLY, comes back as it is. A write abandoned on cancellation may still reach Redis afterwards. The ping when the store opens returns the same way, failing startup with an error matching the start context's.
 
 #### Flush
 

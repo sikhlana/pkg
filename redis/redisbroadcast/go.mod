@@ -7,7 +7,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
-	go.saifmahmud.name/pkg/broadcast v0.1.0
+	go.saifmahmud.name/pkg/broadcast v0.4.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
 	go.saifmahmud.name/pkg/kernelrun v0.5.0
 	go.saifmahmud.name/pkg/redis/redisclient v0.2.0
@@ -69,7 +69,7 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.saifmahmud.name/pkg/codec v0.1.0 // indirect
+	go.saifmahmud.name/pkg/codec v0.2.0 // indirect
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0 // indirect
 	go.saifmahmud.name/pkg/faults v0.1.0 // indirect
 	go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 // indirect

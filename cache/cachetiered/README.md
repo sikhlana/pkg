@@ -1,10 +1,10 @@
 # cache/cachetiered
 
-A layered [cache](../README.md) connector: a bounded in-process copy (L1) in front of another registered store (L2), such as [redis/rediscache](../../redis/rediscache/README.md), so most reads skip the network. Every change broadcasts, through [broadcast](../../broadcast/README.md), a drop of the key it touched to the service's other replicas, which drop their copies.
+A layered [cache](../README.md) store: a bounded in-process copy (L1) in front of another registered store (L2), such as [redis/rediscache](../../redis/rediscache/README.md), so most reads skip the network. Every change broadcasts, through [broadcast](../../broadcast/README.md), a drop of the key it touched to the service's other replicas, which drop their copies.
 
 ## Configuration
 
-The connector's section sits under tiered in the app's cache section, beside cache's own mode and L2's section, and is marked `validate:"-"` there. It's read only when mode is tiered.
+The store's section sits under tiered in the app's cache section, beside cache's own mode and L2's section, and is marked `validate:"-"` there. It's read only when mode is tiered.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -29,24 +29,26 @@ cache:
 
 | Name | Description |
 |------|-------------|
-| Config | The connector's section: Under, MaxBytes and MaxTTL. |
+| Config | The store's section: Under, MaxBytes and MaxTTL. |
 | DefaultMaxTTL | The copy cap when MaxTTL is zero or less: 30s. |
-| Topic | The broadcast topic drops travel on, cachetiered. broadcast's connectors already keep one service's topics apart from another's. |
-| Module | Registers the connector, built by New, as tiered for cache's mode to select, and its drop subscriber with broadcast. Takes Config and a broadcast.Sender from the graph. Registered but not selected, it opens nothing and drops nothing. |
-| Connector | The tiered connector, a cache.Layered one. Building it opens nothing. Safe for concurrent use. |
-| New | Returns a Connector over its Params. Fails when the failed-drop counter can't be created. |
+| Topic | The broadcast topic drops travel on, cachetiered. broadcast's backends already keep one service's topics apart from another's. |
+| Module | Registers the store, built by New, as tiered for cache's mode to select, and its drop subscriber with broadcast. Takes Config and a broadcast.Sender from the graph. Registered but not selected, it opens nothing and drops nothing. |
+| Store | The tiered store, a cache.Layered and cache.ManyStore one: L1 over L2. Building it opens nothing. Safe for concurrent use. |
+| New | Returns a Store over its Params. Fails when the failed-drop counter can't be created. |
 | Params | New's input: Config, the broadcast.Sender drops go through, and an optional MeterProvider and Logger. |
-| Connector.Under | Returns Config.Under, the mode of the store beneath, which cache opens first. |
-| Connector.OpenOver | Returns a store with an empty L1 over the store cache opened beneath it, and makes it the store drops from other replicas reach. The store batches, on L2 too when L2 does. Closing it never closes L2, which cache owns. |
-| Connector.Open | Fails with ErrOpenedAlone: cache opens a layered connector with OpenOver. |
-| Connector.Subscriber | The subscriber of Topic that drops the open store's copies of the keys other replicas changed, skipping the process's own broadcasts. Module registers it; an app building the connector by hand registers it with broadcast itself. |
-| ErrOpenedAlone | Returned by Connector.Open: the tiered store only opens over another store. |
+| Store.Under | Returns Config.Under, the mode of the store beneath, which cache opens first. |
+| Store.OpenOver | Opens the store with an empty L1 over the store cache opened beneath it, and makes it the store drops from other replicas reach. Opening again after Close starts over with an empty L1. |
+| Store.Open | Fails with ErrOpenedAlone: cache opens a layered store with OpenOver. |
+| Store.Get, Store.GetMany, Store.Put, Store.PutMany, Store.CompareAndSwap, Store.Increment, Store.Forget, Store.Flush | The cache.ManyStore operations: reads check L1, then L2, copying an L2 hit into L1; changes reach L2 before L1 and broadcast a drop, batching on L2 when L2 does. |
+| Store.Close | Stops drops from other replicas reaching the store and waits for its own drops in flight. It never closes L2, which cache owns. |
+| Store.Subscriber | The subscriber of Topic that drops the open store's copies of the keys other replicas changed, skipping the process's own broadcasts. Module registers it; an app building the store by hand registers it with broadcast itself. |
+| ErrOpenedAlone | Returned by Store.Open: the tiered store only opens over another store. |
 
 ## Usage
 
 ### Standalone
 
-Build the connector over a broadcast.Sender, hand it to cache's New as its Connector with L2's connector as Under, and register its subscriber with broadcast's Receiver:
+Build the store over a broadcast.Sender, hand it to cache's New as its Store with L2's store as Under, and register its subscriber with broadcast's Receiver:
 
 ```go
 tiered, err := cachetiered.New(cachetiered.Params{
@@ -60,7 +62,7 @@ if err != nil {
 
 c, err := cache.New(cache.Params{
 	Lifecycle: lc,
-	Connector: tiered,
+	Store:     tiered,
 	Under: rediscache.New(rediscache.Params{
 		Config:   cfg.Cache.Redis,
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{Logger: logger}),

@@ -8,15 +8,15 @@ Carries queue messages over RabbitMQ, on queues the operator provisions, keeping
 
 ### Requirement: A send is confirmed by the broker
 
-A send SHALL return only after RabbitMQ confirms it. A sent message SHALL be persistent and carry its ID, content type and metadata as RabbitMQ properties and headers, readable by any consumer. A send to a queue that doesn't exist SHALL NOT be detected: the broker confirms and drops it, and the connector's documentation SHALL say so.
+A send SHALL return only after RabbitMQ confirms it. A sent message SHALL be persistent and carry its ID, content type and metadata as RabbitMQ properties and headers, readable by any consumer. A send to a queue that doesn't exist SHALL NOT be detected: the broker confirms and drops it, and the backend's documentation SHALL say so.
 
 #### Scenario: A confirmed send
 - **WHEN** a process sends to `orders`, which exists
 - **THEN** the send returns after the broker's confirm, and the message on `orders` carries the ID, content type and metadata
 
-### Requirement: The connector declares nothing
+### Requirement: The backend declares nothing
 
-Neither half SHALL declare a queue: the operator provisions each queue, its dead-letter queue `<queue>.dlq` and one retry queue per retry tier, with the arguments the connector's documentation lists. Opening a queue's receiving SHALL fail startup, naming the queue, when the queue doesn't exist.
+Neither half SHALL declare a queue: the operator provisions each queue, its dead-letter queue `<queue>.dlq` and one retry queue per retry tier, with the arguments the backend's documentation lists. Opening a queue's receiving SHALL fail startup, naming the queue, when the queue doesn't exist.
 
 #### Scenario: A provisioned queue
 - **WHEN** a process with a handler on `orders` starts against a broker where `orders`, `orders.dlq` and every `orders.retry.<seconds>` exist
@@ -28,7 +28,7 @@ Neither half SHALL declare a queue: the operator provisions each queue, its dead
 
 ### Requirement: Retry delays come from the configured tiers
 
-The connector SHALL take its retry tiers, a list of delays, from its config, defaulting to the powers of two from 1s to 512s. A retry delay, whether the policy's backoff or one a handler asks for, beyond the longest tier SHALL use the longest tier, logged once per queue.
+The backend SHALL take its retry tiers, a list of delays, from its config, defaulting to the powers of two from 1s to 512s. A retry delay, whether the policy's backoff or one a handler asks for, beyond the longest tier SHALL use the longest tier, logged once per queue.
 
 #### Scenario: The default tiers
 - **WHEN** `retry_tiers` is unset and a message is retried after the default 5m `retry_max_delay`
@@ -72,7 +72,7 @@ Receiving SHALL ask RabbitMQ not to take back a message for longer than its hand
 
 ### Requirement: Attempts count across retries and redeliveries
 
-A delivery's attempt number SHALL count the connector's own retries and the broker's redeliveries after a lost connection, each once, and SHALL NOT count a message handed back on stop.
+A delivery's attempt number SHALL count the backend's own retries and the broker's redeliveries after a lost connection, each once, and SHALL NOT count a message handed back on stop.
 
 #### Scenario: A redelivery after a dropped connection
 - **WHEN** a message on its second attempt is redelivered because the consumer's connection dropped
@@ -86,9 +86,9 @@ A delivery's attempt number SHALL count the connector's own retries and the brok
 - **WHEN** a message on its second attempt is handed back because the worker stopped
 - **THEN** its next delivery reports attempt 2
 
-### Requirement: The connector validates its section when it opens
+### Requirement: The backend validates its section when it opens
 
-The connector SHALL validate its config section only when one of its halves opens, reporting every problem at once, each under `amqp.`.
+The backend SHALL validate its config section only when one of its halves opens, reporting every problem at once, each under `amqp.`.
 
 #### Scenario: An invalid selected section
 - **WHEN** `mode` is `amqp` and the section has no `client.addrs`

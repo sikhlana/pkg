@@ -48,14 +48,14 @@ func (i *inbox) count() int {
 func opened(t *testing.T, cfg httpbroadcast.SubscribeConfig, scheme string) (broadcast.Subscription, string) {
 	t.Helper()
 
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: cfg},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
 	})
 	require.NoError(t, err)
 
-	sub, err := conn.OpenSubscriber(t.Context(), []string{"cache.evict"})
+	sub, err := backend.OpenSubscriber(t.Context(), []string{"cache.evict"})
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sub.Close(context.WithoutCancel(t.Context())) })
@@ -293,7 +293,7 @@ func TestClientCertificateNamingThePeerNameAuthenticates(t *testing.T) {
 func TestClientCertificatesAloneNeedAPeerName(t *testing.T) {
 	t.Parallel()
 
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config: httpbroadcast.Config{
 			Publish:   publishTo(""),
 			Subscribe: mtls(t, newAuthority(t), ""),
@@ -303,7 +303,7 @@ func TestClientCertificatesAloneNeedAPeerName(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = conn.OpenSubscriber(t.Context(), nil)
+	_, err = backend.OpenSubscriber(t.Context(), nil)
 
 	require.ErrorIs(t, err, httpbroadcast.ErrNoPeerName)
 }
@@ -320,14 +320,14 @@ func TestPortsMustMatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			conn, err := httpbroadcast.New(httpbroadcast.Params{
+			backend, err := httpbroadcast.New(httpbroadcast.Params{
 				Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: sub},
 				ServerProvider: servers(),
 				ClientProvider: newNetwork().clients(),
 			})
 			require.NoError(t, err)
 
-			_, err = conn.OpenSubscriber(t.Context(), nil)
+			_, err = backend.OpenSubscriber(t.Context(), nil)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "http.subscribe.port")
@@ -336,7 +336,7 @@ func TestPortsMustMatch(t *testing.T) {
 				require.ErrorIs(t, err, httpbroadcast.ErrPortMismatch)
 			}
 
-			_, err = conn.OpenPublisher(t.Context())
+			_, err = backend.OpenPublisher(t.Context())
 
 			assert.Contains(t, err.Error(), "http.subscribe.port", "either half checks the whole section")
 		})
@@ -363,14 +363,14 @@ func TestRefusesToOpenWithoutAuthentication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			conn, err := httpbroadcast.New(httpbroadcast.Params{
+			backend, err := httpbroadcast.New(httpbroadcast.Params{
 				Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: cfg},
 				ServerProvider: servers(),
 				ClientProvider: newNetwork().clients(),
 			})
 			require.NoError(t, err)
 
-			_, err = conn.OpenSubscriber(t.Context(), nil)
+			_, err = backend.OpenSubscriber(t.Context(), nil)
 
 			require.ErrorIs(t, err, httpbroadcast.ErrNoAuthentication)
 		})
@@ -382,7 +382,7 @@ func TestFailingSubscriberStillGets202(t *testing.T) {
 
 	errSecret := errors.New("secret detail")
 	built := &capture{}
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: subscribeOn("key")},
 		ServerProvider: built.provider(servers()),
 		ClientProvider: newNetwork().clients(),
@@ -391,8 +391,8 @@ func TestFailingSubscriberStillGets202(t *testing.T) {
 
 	called := make(chan struct{}, 1)
 	receiver, err := broadcast.NewReceiver(broadcast.ReceiverParams{
-		Config:    broadcast.Config{Mode: "http"},
-		Connector: conn,
+		Config:  broadcast.Config{Mode: "http"},
+		Backend: backend,
 		Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict",
 			func(context.Context, string) error {
 				called <- struct{}{}
@@ -407,7 +407,7 @@ func TestFailingSubscriberStillGets202(t *testing.T) {
 	_, err = broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
 		Config:    broadcast.Config{Mode: "http"},
-		Connector: broadcast.Local{},
+		Backend:   broadcast.Local{},
 		Receiver:  receiver,
 	})
 	require.NoError(t, err)
@@ -546,14 +546,14 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 		},
 		Subscribe: subscribeOn("key"),
 	}
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         cfg,
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
 	})
 	require.NoError(t, err)
 
-	_, err = conn.OpenPublisher(t.Context())
+	_, err = backend.OpenPublisher(t.Context())
 
 	require.Error(t, err)
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -15,10 +16,10 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// mode is the name Module registers the connector under.
+// mode is the name Module registers the store under.
 const mode = "redis"
 
-// clientName is the name the connector's client is built with, which its logs carry.
+// clientName is the name the store's client is built with, which its logs carry.
 const clientName = "cache"
 
 // scanCount is the COUNT hint each SCAN of a flush passes, and so roughly how many keys each UNLINK batch holds.
@@ -66,50 +67,56 @@ return redis.call("INCRBY", KEYS[1], ARGV[1])`
 type Params struct {
 	fx.In
 
-	// Config is the connector's section. It's validated when the connector opens, never when it's built.
+	// Config is the store's section. It's validated when the store opens, never when it's built.
 	Config Config
 
-	// Provider builds the connector's client from [Config].Client when the connector opens.
+	// Provider builds the store's client from [Config].Client when the store opens.
 	Provider redisclient.Provider
 }
 
-// Connector is the redis cache connector. Building it connects to nothing and reads no file: [Connector.Open]
-// validates the [Config] and builds the client.
-type Connector struct {
-	cfg      Config
-	provider redisclient.Provider
-}
-
-// store is the redis connector's [cache.ManyStore].
-type store struct {
+// Store is the redis cache store, a [cache.ManyStore]. Building it connects to nothing and reads no file:
+// [Store.Open] validates the [Config] and builds the client. Its calls need a successful Open first: before one, they
+// fail and [Store.Close] does nothing.
+type Store struct {
+	cfg       Config
+	provider  redisclient.Provider
 	namespace string
-	client    redis.UniversalClient
 	get       *redis.Script
 	swap      *redis.Script
 	increment *redis.Script
+
+	// client is the client the last successful [Store.Open] built. It's atomic because a call in flight when a stop
+	// began may still read it while the next start's Open replaces it.
+	client atomic.Pointer[redis.UniversalClient]
 }
 
-// New returns a [Connector] over p.
-func New(p Params) *Connector {
-	return &Connector{cfg: p.Config, provider: p.Provider}
+// New returns a [Store] over p.
+func New(p Params) *Store {
+	return &Store{
+		cfg:       p.Config,
+		provider:  p.Provider,
+		namespace: p.Config.namespace(),
+		get:       redis.NewScript(getSource),
+		swap:      redis.NewScript(swapSource),
+		increment: redis.NewScript(incrementSource),
+	}
 }
 
 // Open validates the [Config], builds the client, named cache, and pings Redis within ctx, closing the client and
 // failing when Redis doesn't answer or ctx ends first, with an error matching ctx's, since the client connects lazily.
-// The store it returns is a [cache.ManyStore]. Its calls run on their own contexts, never on ctx, and each returns
-// once its context ends, even while Redis doesn't answer, as on a single node, where by default the client has no
-// socket timeout, with an error matching the context's: at the deadline when the context has one, even if it's
-// cancelled earlier, and on cancellation when it has none. An error reply Redis sent comes back as it is. A write
-// abandoned on cancellation may still reach Redis afterwards. Closing the store closes the client. The same holds
-// for ctx and the ping.
-func (c *Connector) Open(ctx context.Context) (cache.Store, error) {
-	if err := validate(c.cfg); err != nil {
-		return nil, fmt.Errorf("validating config: %w", err)
+// Opening again after [Store.Close] builds a fresh client. The store's calls run on their own contexts, never on ctx,
+// and each returns once its context ends, even while Redis doesn't answer, as on a single node, where by default the
+// client has no socket timeout, with an error matching the context's: at the deadline when the context has one, even
+// if it's cancelled earlier, and on cancellation when it has none. An error reply Redis sent comes back as it is. A
+// write abandoned on cancellation may still reach Redis afterwards. The same holds for ctx and the ping.
+func (s *Store) Open(ctx context.Context) error {
+	if err := validate(s.cfg); err != nil {
+		return fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := c.provider(c.cfg.Client, redisclient.WithName(clientName))
+	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientName))
 	if err != nil {
-		return nil, fmt.Errorf("building client: %w", err)
+		return fmt.Errorf("building client: %w", err)
 	}
 
 	err, done := await(ctx, func() error { return client.Ping(ctx).Err() })
@@ -122,39 +129,50 @@ func (c *Connector) Open(ctx context.Context) (cache.Store, error) {
 	}
 
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pinging redis: %w", err), client.Close())
+		return errors.Join(fmt.Errorf("pinging redis: %w", err), client.Close())
 	}
 
-	return &store{
-		namespace: c.cfg.namespace(),
-		client:    client,
-		get:       redis.NewScript(getSource),
-		swap:      redis.NewScript(swapSource),
-		increment: redis.NewScript(incrementSource),
-	}, nil
+	s.client.Store(&client)
+
+	return nil
 }
 
 // Get returns key's value and its remaining lifetime, read together by one script. A key with no expiry, written
 // outside the cache, reports the largest lifetime.
-func (s *store) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
-	cmd, err := run(ctx, func() *redis.Cmd { return s.get.Run(ctx, s.client, []string{s.key(key)}) })
+func (s *Store) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
+	client, err := s.conn()
+	if err != nil {
+		return nil, 0, err
+	}
+
+	cmd, err := run(ctx, func() *redis.Cmd { return s.get.Run(ctx, client, []string{s.key(key)}) })
 
 	return entry(cmd, err)
 }
 
 // Put stores value under key with SET, for ttl rounded up to whole milliseconds.
-func (s *store) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	_, err := run(ctx, func() *redis.StatusCmd { return s.client.Set(ctx, s.key(key), value, millis(ttl)) })
+func (s *Store) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	client, err := s.conn()
+	if err != nil {
+		return err
+	}
+
+	_, err = run(ctx, func() *redis.StatusCmd { return client.Set(ctx, s.key(key), value, millis(ttl)) })
 
 	return err
 }
 
 // CompareAndSwap replaces key's value with value, for ttl rounded up to whole milliseconds, or deletes it when value
 // is nil, only when it holds old, or nothing when old is nil, in one script.
-func (s *store) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+func (s *Store) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+	client, err := s.conn()
+	if err != nil {
+		return false, err
+	}
+
 	args := []any{flag(old != nil), old, flag(value != nil), value, millis(ttl).Milliseconds()}
 
-	cmd, err := run(ctx, func() *redis.Cmd { return s.swap.Run(ctx, s.client, []string{s.key(key)}, args...) })
+	cmd, err := run(ctx, func() *redis.Cmd { return s.swap.Run(ctx, client, []string{s.key(key)}, args...) })
 	if err != nil {
 		return false, err
 	}
@@ -166,8 +184,13 @@ func (s *store) CompareAndSwap(ctx context.Context, key string, old, value []byt
 
 // Increment adds by to key's integer with INCRBY, in one script that runs only when the key exists, keeping its
 // expiry. Redis's refusals map to [cache.ErrNotInteger] and [cache.ErrOverflow].
-func (s *store) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
-	cmd, err := run(ctx, func() *redis.Cmd { return s.increment.Run(ctx, s.client, []string{s.key(key)}, by) })
+func (s *Store) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	client, err := s.conn()
+	if err != nil {
+		return 0, false, err
+	}
+
+	cmd, err := run(ctx, func() *redis.Cmd { return s.increment.Run(ctx, client, []string{s.key(key)}, by) })
 
 	switch {
 	case errors.Is(err, redis.Nil):
@@ -182,23 +205,33 @@ func (s *store) Increment(ctx context.Context, key string, by int64) (int64, boo
 }
 
 // Forget removes key with UNLINK.
-func (s *store) Forget(ctx context.Context, key string) error {
-	_, err := run(ctx, func() *redis.IntCmd { return s.client.Unlink(ctx, s.key(key)) })
+func (s *Store) Forget(ctx context.Context, key string) error {
+	client, err := s.conn()
+	if err != nil {
+		return err
+	}
+
+	_, err = run(ctx, func() *redis.IntCmd { return client.Unlink(ctx, s.key(key)) })
 
 	return err
 }
 
 // Flush removes every key under the store's namespace, SCANning each primary, every one of a cluster's, and UNLINKing
 // what it finds in batches. Other keys in the Redis, other services' and this service's locks among them, stay.
-func (s *store) Flush(ctx context.Context) error {
+func (s *Store) Flush(ctx context.Context) error {
+	client, err := s.conn()
+	if err != nil {
+		return err
+	}
+
 	err, done := await(ctx, func() error {
-		if cluster, ok := s.client.(*redis.ClusterClient); ok {
+		if cluster, ok := client.(*redis.ClusterClient); ok {
 			return cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
 				return s.flushNode(ctx, node)
 			})
 		}
 
-		return s.flushNode(ctx, s.client)
+		return s.flushNode(ctx, client)
 	})
 
 	return settled(ctx, err, done)
@@ -206,7 +239,7 @@ func (s *store) Flush(ctx context.Context) error {
 
 // GetMany reads keys with one pipeline of the get script, through EVALSHA, falling back to EVAL once when Redis
 // doesn't have the script. go-redis splits the pipeline by slot on a cluster.
-func (s *store) GetMany(ctx context.Context, keys []string) ([]cache.Entry, error) {
+func (s *Store) GetMany(ctx context.Context, keys []string) ([]cache.Entry, error) {
 	cmds, err := s.pipelineGet(ctx, keys, s.get.EvalSha)
 
 	if err == nil && noScript(cmds) {
@@ -232,35 +265,58 @@ func (s *store) GetMany(ctx context.Context, keys []string) ([]cache.Entry, erro
 }
 
 // PutMany stores values with one pipeline of SET, each for ttl rounded up to whole milliseconds.
-func (s *store) PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error {
+func (s *Store) PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error {
+	client, err := s.conn()
+	if err != nil {
+		return err
+	}
+
 	err, done := await(ctx, func() error {
-		pipe := s.client.Pipeline()
+		pipe := client.Pipeline()
 
 		for key, value := range values {
 			pipe.Set(ctx, s.key(key), value, millis(ttl))
 		}
 
-		_, err := pipe.Exec(ctx)
+		_, execErr := pipe.Exec(ctx)
 
-		return err
+		return execErr
 	})
 
 	return settled(ctx, err, done)
 }
 
-// Close closes the client.
-func (s *store) Close(context.Context) error {
-	return s.client.Close()
+// Close closes the client [Store.Open] built, and does nothing when none has. A call still in flight then fails with
+// an error, go-redis's closed-client error or a connection error.
+func (s *Store) Close(context.Context) error {
+	client := s.client.Load()
+
+	if client == nil {
+		return nil
+	}
+
+	return (*client).Close()
+}
+
+// conn returns the client [Store.Open] built, or an error when none has.
+func (s *Store) conn() (redis.UniversalClient, error) {
+	client := s.client.Load()
+
+	if client == nil {
+		return nil, errNotOpen
+	}
+
+	return *client, nil
 }
 
 // key returns the Redis key the cache key lives under.
-func (s *store) key(key string) string {
+func (s *Store) key(key string) string {
 	return s.namespace + key
 }
 
 // pipelineGet runs the get script on every key in one pipeline with eval, and returns each key's command. A command's
 // own failure, a missing key's redis.Nil among them, is left on the command.
-func (s *store) pipelineGet(
+func (s *Store) pipelineGet(
 	ctx context.Context,
 	keys []string,
 	eval func(ctx context.Context, c redis.Scripter, keys []string, args ...any) *redis.Cmd,
@@ -270,25 +326,30 @@ func (s *store) pipelineGet(
 		err  error
 	}
 
+	client, err := s.conn()
+	if err != nil {
+		return nil, err
+	}
+
 	r, done := await(ctx, func() result {
-		pipe := s.client.Pipeline()
+		pipe := client.Pipeline()
 		cmds := make([]*redis.Cmd, len(keys))
 
 		for i, key := range keys {
 			cmds[i] = eval(ctx, pipe, []string{s.key(key)})
 		}
 
-		_, err := pipe.Exec(ctx)
+		_, execErr := pipe.Exec(ctx)
 
 		// Exec reports the first command's failure; each command keeps its own, read per key.
-		if err != nil && pipelineFailed(cmds, err) {
-			return result{err: err}
+		if execErr != nil && pipelineFailed(cmds, execErr) {
+			return result{err: execErr}
 		}
 
 		return result{cmds: cmds}
 	})
 
-	if err := settled(ctx, r.err, done); err != nil {
+	if err = settled(ctx, r.err, done); err != nil {
 		return nil, err
 	}
 
@@ -297,7 +358,7 @@ func (s *store) pipelineGet(
 
 // flushNode SCANs node for the store's keys and UNLINKs each batch in one pipeline, one key per command, since a
 // cluster node refuses a multi-key command across slots.
-func (s *store) flushNode(ctx context.Context, node redis.UniversalClient) error {
+func (s *Store) flushNode(ctx context.Context, node redis.UniversalClient) error {
 	var cursor uint64
 
 	for {

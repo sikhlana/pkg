@@ -13,29 +13,29 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// mode is the name Module registers the connector under.
+// mode is the name Module registers the backend under.
 const mode = "amqp"
 
 // Params is New's input.
 type Params struct {
 	fx.In
 
-	// Config is the connector's section. It's validated when a half opens, never when the connector is built.
+	// Config is the backend's section. It's validated when a half opens, never when the backend is built.
 	Config Config
 
 	// Provider builds each half's connection from Config.Client when the half opens.
 	Provider amqpclient.Provider
 
-	// Logger receives go-rabbitmq's lines and the connector's own: a retry delay capped at the longest tier. Nil, or
+	// Logger receives go-rabbitmq's lines and the backend's own: a retry delay capped at the longest tier. Nil, or
 	// none in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
 }
 
-// Connector is the amqp queue connector. Building it connects to nothing: each half validates the whole Config and
+// Backend is the amqp queue backend. Building it connects to nothing: each half validates the whole Config and
 // builds its own connection from Config.Client when it opens, named queue-send and queue-receive, so a publishing
 // connection the broker blocks never stalls acknowledgements. Every settlement but an acknowledgement republishes
 // through the send half, so a receiving half opens only while the send half is open.
-type Connector struct {
+type Backend struct {
 	cfg      Config
 	provider amqpclient.Provider
 	logger   *slog.Logger
@@ -47,40 +47,40 @@ type Connector struct {
 	sender *sender
 }
 
-// New returns a Connector over p.
-func New(p Params) *Connector {
+// New returns a Backend over p.
+func New(p Params) *Backend {
 	logger := p.Logger
 
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	return &Connector{cfg: p.Config, provider: p.Provider, logger: logger, margin: defaultConsumerTimeoutMargin}
+	return &Backend{cfg: p.Config, provider: p.Provider, logger: logger, margin: defaultConsumerTimeoutMargin}
 }
 
 // OpenSender validates the Config, builds the queue-send connection and a publisher in confirm mode on it.
-func (c *Connector) OpenSender(context.Context) (queue.SendCloser, error) {
-	if err := validate(c.cfg); err != nil {
+func (b *Backend) OpenSender(context.Context) (queue.SendCloser, error) {
+	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	s, err := newSender(c.provider, c.cfg.Client, c.logger)
+	s, err := newSender(b.provider, b.cfg.Client, b.logger)
 	if err != nil {
 		return nil, err
 	}
 
 	s.closed = func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		b.mu.Lock()
+		defer b.mu.Unlock()
 
-		if c.sender == s {
-			c.sender = nil
+		if b.sender == s {
+			b.sender = nil
 		}
 	}
 
-	c.mu.Lock()
-	c.sender = s
-	c.mu.Unlock()
+	b.mu.Lock()
+	b.sender = s
+	b.mu.Unlock()
 
 	return s, nil
 }
@@ -89,26 +89,26 @@ func (c *Connector) OpenSender(context.Context) (queue.SendCloser, error) {
 // declares nothing, with opts.Concurrency workers and prefetch and a consumer timeout of opts.HandlerTimeout plus a
 // minute, returning once it consumes. It fails with ErrSendNotOpen while the send half isn't open, and with the
 // broker's error, naming the queue, when the queue doesn't exist.
-func (c *Connector) OpenReceiver(ctx context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
-	if err := validate(c.cfg); err != nil {
+func (b *Backend) OpenReceiver(ctx context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
+	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	c.mu.Lock()
-	s := c.sender
-	c.mu.Unlock()
+	b.mu.Lock()
+	s := b.sender
+	b.mu.Unlock()
 
 	if s == nil {
 		return nil, ErrSendNotOpen
 	}
 
 	return newReceiver(ctx, receiverParams{
-		provider: c.provider,
-		cfg:      c.cfg,
+		provider: b.provider,
+		cfg:      b.cfg,
 		name:     name,
 		opts:     opts,
-		margin:   c.margin,
+		margin:   b.margin,
 		sender:   s,
-		logger:   c.logger,
+		logger:   b.logger,
 	})
 }

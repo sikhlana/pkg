@@ -11,8 +11,8 @@ rotates, each value bound to the purpose it was made for.
 
 The keyring SHALL use the keys the operator lists, each a literal or a file, the first encrypting and signing and
 every one decrypting and verifying. A list with no key SHALL fail startup with `ErrNoKeys`, and a key under 32 bytes
-with `ErrShortKey`, naming its position. A key file SHALL be re-read as it changes; a changed set holding a short key
-SHALL be rejected and logged, keeping the keys in use.
+with `ErrShortKey`, naming its index, counting from 0. A key file SHALL be re-read as it changes; a changed set
+holding a short key SHALL be rejected and logged, keeping the keys in use.
 
 #### Scenario: A value from a previous key
 
@@ -29,7 +29,7 @@ SHALL be rejected and logged, keeping the keys in use.
 #### Scenario: A short key
 
 - **WHEN** a listed key holds 16 bytes
-- **THEN** startup fails with `ErrShortKey`, naming its position
+- **THEN** startup fails with `ErrShortKey`, naming its index, counting from 0
 
 #### Scenario: A rotated key file is picked up
 
@@ -114,6 +114,16 @@ another purpose, and only when none of those holds, with `ErrExpired` for an exp
 - **WHEN** the list becomes B, A and the token is verified
 - **THEN** the payload comes back, and the result reports that a previous key was used
 
+### Requirement: Only a zero lifetime never expires
+
+Signing with a lifetime of zero SHALL produce a token without expiry; a negative lifetime SHALL fail with
+`ErrNegativeLifetime`, signing nothing, so a lifetime computed from a passed deadline never issues a permanent token.
+
+#### Scenario: A negative lifetime
+
+- **WHEN** a payload is signed with a lifetime of minus an hour
+- **THEN** signing fails with `ErrNegativeLifetime` and no token is returned
+
 ### Requirement: A purpose is required
 
 Every call SHALL name a non-empty purpose; an empty one SHALL fail with `ErrInvalidPurpose` without encrypting,
@@ -137,8 +147,8 @@ and signs, and a token from one SHALL never be accepted by the other.
 ### Requirement: Typed values round-trip as JSON
 
 The typed functions SHALL encode a value as JSON before encrypting or signing it and decode it into the type asked
-for after decrypting or verifying, ignoring unknown fields and leaving missing ones zero. A value that doesn't decode
-into the type SHALL fail with `ErrDecode`.
+for after decrypting or verifying, ignoring unknown fields and leaving missing ones zero; a JSON null SHALL decode to
+the type's zero value. A value that doesn't decode into the type SHALL fail with `ErrDecode`.
 
 #### Scenario: A struct round-trips
 

@@ -95,8 +95,10 @@ A singleton `*Keyring` from `New(Params{Config, Logger})`, provided by `Module`;
 functions, as cache's are, since methods can't take type parameters. They encode with `encoding/json` and decode
 leniently, unknown fields ignored and missing ones left zero, as cache does, so a stored value or live token outlives
 its struct gaining or losing a field (Saif's choice); a value that doesn't decode into the type fails with a new
-`ErrDecode`, and one that can't be encoded with the encoder's error. A ttl of zero or less signs without `exp`; a
-positive one sets `exp` to now plus the ttl rounded up to the whole second. `Sign` never sets `iat` or `nbf`, so no
+`ErrDecode`, and one that can't be encoded with the encoder's error. A ttl of zero signs without `exp`; a positive
+one sets `exp` to now plus the ttl rounded up to the whole second; a negative one fails `Sign` and `SignValue` with
+`ErrNegativeLifetime`, signing nothing, so a ttl computed from a deadline that has passed fails closed instead of
+issuing a token that never expires. `Sign` never sets `iat` or `nbf`, so no
 clock leeway is needed: a verifier whose clock runs a little behind only accepts a token slightly past its `exp`. The
 keyring reads time through an unexported `now`, `time.Now` outside tests, passed to jwx with `jwt.WithClock`, so tests
 move the clock without sleeping.
@@ -112,6 +114,12 @@ then base64 in the claim, then base64url, about 1.8 times the JSON.
 
 - [A removed key makes everything it encrypted unreadable] → The README says to keep a key listed until stored values
   are re-encrypted, using `Previous` to find them.
+- [Re-encrypting mid-rotation moves values back to the old key] → While step 2 rolls out, a replica still on the old
+  order sees values under the new key as `Previous`. The README says to re-encrypt only once step 2 has reached every
+  replica, and before step 3 to confirm no stored value still opens with `Previous` set, or to run the re-encryption
+  to completion.
+- [A lazy write-back overwrites a newer write] → The README's example writes back with a compare-and-swap on the
+  sealed bytes it read, where no row matching is fine.
 - [JOSE values are larger than a custom envelope] → Fine for columns and links; the README gives the sizes.
 - [jwx is a sizeable dependency] → It's the maintained JOSE library; a hand-rolled subset would be worse.
 - [jwx accepting headers we don't pin] → Decision 2 rejects them before decrypting or verifying, with tests per header.
@@ -119,6 +127,50 @@ then base64 in the claim, then base64url, about 1.8 times the JSON.
 ## Migration Plan
 
 One tier: `crypt` 0.1.0, new. Nothing to migrate.
+
+## Review fixes
+
+Round 1 of the implementation review (2026-12-11):
+
+1. A negative ttl signed a token without `exp`, so a lapsed deadline issued a permanent token. Only zero now means no
+   expiry; a negative ttl fails with the new `ErrNegativeLifetime` (Decision 6, spec requirement "Only a zero
+   lifetime never expires").
+2. The README's lazy re-encryption example re-encrypted the decoded struct, dropping fields an older binary doesn't
+   know during a rolling deploy. It now re-encrypts the plaintext bytes and decodes after.
+3. The pinned header lists were package-level slices; they're now arrays local to the pinning functions.
+4. Decrypt parsed the JWE twice and Verify the JWS three times. jwx v3 can't decrypt or verify an already-parsed
+   message (`WithMessage` is output only), so each now makes one jwx call with a `KeyProvider` that pins the headers
+   and picks the key by kid from the message jwx parsed; jwx asks for keys before unwrapping or checking a signature,
+   so the headers are still checked first. Verify decodes the verified claims with `json.Unmarshal` into `jwt.New()`
+   instead of re-parsing with `jwt.Parse`. Per request: one jwx parse each, plus `isCompact`'s byte scan.
+5. Rotating by swapping slot files can be read half-done, since a refresh reads files one after another and secrets
+   sync separately. The README now rotates by editing the list only, keeping in-place file replacement for retiring
+   a leaked key.
+6. `ErrShortKey` carries a zero-based index; the godoc, README and spec now say "index, counting from 0", as
+   httppagination does.
+
+Round 2 (2026-12-11):
+
+1. The re-encryption example wrote back unconditionally, so a write between the read and the write-back was lost. It
+   now writes back with a compare-and-swap on the sealed bytes read, and the prose says the write must be
+   conditional.
+2. Re-encrypting on `Previous` during step 2 rewrote values under the old key on lagging replicas, which step 3 then
+   made unreadable. The README gates re-encryption on step 2 reaching every replica and checks for remaining
+   `Previous` values before step 3; Risks records both.
+3. Verify converted the token to bytes twice; it now converts once.
+
+Round 3 (2026-12-11), nits:
+
+1. A stored JSON null decodes to the zero value without `ErrDecode`, as cache's reads do. Kept lenient; the typed
+   functions' godocs, the README and the spec's typed-values requirement now say so.
+2. The unprotected-header, signature-count and public-header checks couldn't run once `isCompact` passed, since
+   jwx's compact parsers never set them; removed. `pinnedSignHeaders` now takes the signature jwx hands the key
+   provider.
+3. The README's `SignValue` size left out `exp` and the purpose in `aud`; it now gives the formula (about 180 bytes,
+   plus 4/3 of the purpose, plus about 22 with an expiry, plus 1.8 times the JSON), measured at 203 bytes for "p" and
+   221 for "password-reset" with a one-hour ttl and an empty payload.
+4. An empty key entry passes the validate tag and fails at startup with `configvalue.ErrUnset`; New's godoc and the
+   README now list it. No new validation, matching httppagination.
 
 ## Rationale to roll up
 

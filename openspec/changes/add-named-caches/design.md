@@ -218,3 +218,29 @@ Tier 2 (`testing/cachetest`):
      instance `Default` named stays reachable by its own name, as do layers over it. The test is renamed
      `TestFakeBacksTheDefaultCacheOnly`.
   3. The README's Configuration says the fake backs the default cache, in place of the instance `Default` names.
+
+Tier 3 (`redis/rediscache`, `cache/cachetiered`):
+
+- Deviation from Decision 2: `rediscache.Params` and `cachetiered.Params` are plain structs filled by hand, no longer
+  embedding `fx.In`, as tier 1 did for `cache.Params`. With the instance name an untagged `string` field, `fx.Provide`
+  of either `New` would ask the graph for a string; each `Module` now builds its stores from an unexported params
+  struct embedding `fx.In`.
+- `cachetiered.New`'s name, which Decision 2 gives it without a use, labels its failed-drop warn log `cache.store`, as
+  Decision 7 does for cache's own warn logs.
+- Decision 6 says a drop carries the resolved instance name, the map key as loaded. It carries the tiered instance's
+  `under` as written; every receiver compares it ignoring case, as every other name is matched, so the two are the
+  same to a receiver.
+- `rediscache.ErrDuplicateKeyPrefix` compares prefixes exactly, since Redis keys are case-sensitive: `Orders` and
+  `orders` don't collide.
+- Review round 1:
+  1. `Store.Subscriber`'s godoc and the README's hand-built usage and row say stores built by hand don't keep
+     in-process sibling layers in step, and to list the Module for that. No code change: no realistic caller builds
+     two over one instance by hand.
+  2. `rediscache.New` and `cachetiered.New` fail with `cache.ErrInvalidName` for an empty or invalid name, so code
+     built by hand on 0.2.0 fails rather than naming its client `cache.` and keying problems `redis..`.
+     `rediscache.New` now returns an error too; the READMEs' `Params.Name` rows say the name is required, and their
+     standalone usage handles the error.
+  3. `cache.tiered.drop_failures` carries `cache.store`, the tiered instance's name, so failures from several
+     instances count apart (Decision 7).
+  4. cache's README and `docs/cache.md` state the one check made on an unused instance's section, rediscache's
+     comparison of key prefixes, pointing at its README.

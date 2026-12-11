@@ -78,17 +78,17 @@ published; then `redis/rediscache` and `cache/cachetiered` once cachetest 0.3.0 
 
 ## 3. redis/rediscache and cache/cachetiered: per-instance stores (waits for cachetest 0.3.0 to be published)
 
-- [ ] 3.1 `rediscache`: raise `go.mod` to cache v0.3.0 and cachetest v0.3.0; add `Configs`; `New` takes the instance
+- [x] 3.1 `rediscache`: raise `go.mod` to cache v0.3.0 and cachetest v0.3.0; add `Configs`; `New` takes the instance
   name in `Params` and builds its client named `cache.<name>`, keying its section's problems under `redis.<name>.`;
   the Module registers one store per `Configs` entry through `cache.ProvideStores` and fails with a new
   `ErrDuplicateKeyPrefix`, naming both instances, for a repeated non-empty prefix across every declared instance
   (Decisions 2, 5 and 8). Test "Each redis
   instance is a store", "Key prefixes are unique across instances" and the modified prefix and client requirements,
   keeping the Conformance run. Done when they run and pass.
-- [ ] 3.2 `rediscache/README.md`: Configuration and YAML for `redis.<name>`, Exported Members for `Configs`,
+- [x] 3.2 `rediscache/README.md`: Configuration and YAML for `redis.<name>`, Exported Members for `Configs`,
   `ErrDuplicateKeyPrefix` and `New`'s name, and the root README row. Bump `redis/rediscache/VERSION` from 0.2.0 to
   0.3.0 (minor: breaking changes before 1.0). Done when every exported symbol has a row.
-- [ ] 3.3 `cachetiered`: raise `go.mod` to cache v0.3.0 and cachetest v0.3.0; add `Configs`; `New` takes the instance
+- [x] 3.3 `cachetiered`: raise `go.mod` to cache v0.3.0 and cachetest v0.3.0; add `Configs`; `New` takes the instance
   name in `Params`; the Module registers one store per entry through `cache.ProvideStores`; `under` names an instance;
   drops carry an optional `under` field, and the one subscriber hands a drop to every open tiered instance over that
   instance, or to every open instance when it names none; a local change also drops sibling layers' copies over the
@@ -96,13 +96,13 @@ published; then `redis/rediscache` and `cache/cachetiered` once cachetest 0.3.0 
   Update `module_test.go` for `ErrUnknownName`. Test the modified "The tiered store sits in front of another
   registered store", "Drops reach every layer over the changed instance" and "A drop naming no instance reaches every
   layer". Done when they run and pass.
-- [ ] 3.4 `cachetiered/README.md`: Configuration and YAML for `tiered.<name>`, `under` naming an instance and failing
+- [x] 3.4 `cachetiered/README.md`: Configuration and YAML for `tiered.<name>`, `under` naming an instance and failing
   with `cache.ErrUnknownName`, Exported Members for `Configs` and `New`'s name, and the root README row. Bump
   `cache/cachetiered/VERSION` from 0.2.0 to 0.3.0 (minor: breaking changes before 1.0). Done when every exported
   symbol has a row.
-- [ ] 3.5 Verification on `redis/rediscache` and `cache/cachetiered`: `make fix`, `make lint`, `make test`,
+- [x] 3.5 Verification on `redis/rediscache` and `cache/cachetiered`: `make fix`, `make lint`, `make test`,
   `make vulncheck` on each. Done when all pass on both.
-- [ ] 3.6 `make sweep` across every module. If it fails, fix and repeat 3.5 and 3.6 until it passes.
+- [x] 3.6 `make sweep` across every module. If it fails, fix and repeat 3.5 and 3.6 until it passes.
 
 ## Workflow follow-up
 

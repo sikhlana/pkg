@@ -1,19 +1,27 @@
 package cachetiered
 
 import (
+	"log/slog"
+	"maps"
+	"slices"
+
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/cache"
 )
 
-// storeParams is the input of the constructor [Module] registers the [Store] through: [New]'s, and the relay the
-// drop subscriber shares with it.
-type storeParams struct {
+// storesParams is the input of the constructor [Module] registers the stores through.
+type storesParams struct {
 	fx.In
 
-	Params
+	Configs       Configs
+	Sender        broadcast.Sender
+	MeterProvider metric.MeterProvider `optional:"true"`
+	Logger        *slog.Logger         `optional:"true"`
 
+	// Relay is shared by every store and the one drop subscriber.
 	Relay *relay
 }
 
@@ -24,27 +32,39 @@ type relayParams struct {
 	Relay *relay
 }
 
-// Module registers the tiered store, built by [New], as tiered for cache's mode to select, and its drop
-// subscriber, the one [Store.Subscriber] returns, with broadcast. It takes [Config] and a [broadcast.Sender] from
-// the graph, so the app lists broadcast's Module beside it, and broadcast's ProvideRunner in every command that caches,
-// so drops reach it. Registered but not selected, it opens nothing and drops nothing.
+// Module registers one tiered store, built by [New], per entry of [Configs], under the entry's name, for cache's
+// caches to use by name, and one drop subscriber with broadcast, which hands a drop to every open tiered instance over
+// the instance it names, or to every one when it names none. It takes [Configs] and a [broadcast.Sender] from the
+// graph, so the app lists broadcast's Module beside it, and broadcast's ProvideRunner in every command that caches, so
+// drops reach it. An instance no cache uses opens nothing and drops nothing.
 var Module = fx.Module("cachetiered",
 	fx.Provide(fx.Private, func() *relay { return &relay{} }),
-	cache.ProvideStore(mode, newStore),
+	cache.ProvideStores(newStores),
 	fx.Provide(fx.Annotate(
 		func(p relayParams) broadcast.Subscriber { return p.Relay.subscriber() },
 		fx.ResultTags(broadcast.SubscriberGroup),
 	)),
 )
 
-// newStore returns a [Store] over p's [Params] whose drops arrive through p's relay.
-func newStore(p storeParams) (*Store, error) {
-	s, err := New(p.Params)
-	if err != nil {
-		return nil, err
+// newStores returns a [Store] per entry of p.Configs, in name order, each handing and taking drops through p.Relay.
+func newStores(p storesParams) ([]cache.NamedStore, error) {
+	stores := make([]cache.NamedStore, 0, len(p.Configs))
+
+	for _, name := range slices.Sorted(maps.Keys(p.Configs)) {
+		s, err := New(Params{
+			Name:          name,
+			Config:        p.Configs[name],
+			Sender:        p.Sender,
+			MeterProvider: p.MeterProvider,
+			Logger:        p.Logger,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		s.relay = p.Relay
+		stores = append(stores, cache.NamedStore{Name: name, Store: s})
 	}
 
-	s.relay = p.Relay
-
-	return s, nil
+	return stores, nil
 }

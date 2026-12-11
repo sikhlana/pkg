@@ -8,20 +8,19 @@ import (
 	"hash/maphash"
 	"log/slog"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/cache"
 )
-
-// mode is the name Module registers the store under.
-const mode = "tiered"
 
 // Topic is the broadcast topic drops travel on. broadcast's backends already keep one service's topics apart from
 // another's, so it's a constant.
@@ -41,9 +40,12 @@ const stripes = 256
 // deadlineSize is how many bytes each L1 copy's deadline takes, ahead of the value.
 const deadlineSize = 8
 
-// Params is [New]'s input.
+// Params is [New]'s input, a plain struct: [Module] builds one store per declared instance, and a caller building a
+// store by hand fills it.
 type Params struct {
-	fx.In
+	// Name is the instance name the store is declared under, which its failed-drop count and warn log carry as
+	// cache.store. Required: letters, digits, "-", "_" and "." only.
+	Name string
 
 	// Config is the store's section.
 	Config Config
@@ -51,12 +53,12 @@ type Params struct {
 	// Sender broadcasts drops to the service's other replicas. broadcast's Module provides it.
 	Sender broadcast.Sender
 
-	// MeterProvider counts drops that failed to broadcast on cache.tiered.drop_failures when it's set. Absent, a
-	// no-op, never OpenTelemetry's global.
-	MeterProvider metric.MeterProvider `optional:"true"`
+	// MeterProvider counts drops that failed to broadcast on cache.tiered.drop_failures when it's set. Nil is a no-op,
+	// never OpenTelemetry's global.
+	MeterProvider metric.MeterProvider
 
-	// Logger logs, at warn, a drop that failed to broadcast, once per run of such failures. Absent, nothing is logged.
-	Logger *slog.Logger `optional:"true"`
+	// Logger logs, at warn, a drop that failed to broadcast, once per run of such failures. Nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Store is the tiered cache store, a [cache.Layered] and [cache.ManyStore] one: L1, a [cache.Memory] of copies, over
@@ -64,12 +66,14 @@ type Params struct {
 // each time the app starts. Its calls need a successful OpenOver first: before one, they fail and [Store.Close] does
 // nothing. It's safe for concurrent use.
 type Store struct {
+	name         string
 	cfg          Config
 	sender       broadcast.Sender
 	logger       *slog.Logger
 	dropFailures metric.Int64Counter
 
-	// relay hands drops from other replicas to the open store.
+	// relay hands drops to the open layers it serves: this store's alone when it's built by hand, or every tiered
+	// instance's when [Module] builds them.
 	relay *relay
 
 	// failing is set while drops keep failing to broadcast, so the failure is logged once per run.
@@ -81,18 +85,22 @@ type Store struct {
 	opened atomic.Pointer[layer]
 }
 
-// relay hands the drops [Topic] carries to the store open at the time, if any. It's apart from the [Store], so the
-// subscriber [Module] registers needs nothing from broadcast's graph: the [Store] takes broadcast's Sender, which
-// itself takes the subscribers.
+// relay hands drops, from other replicas and from this process's own changes, to the open layers over the instance a
+// drop names. It's apart from the [Store], so the subscriber [Module] registers needs nothing from broadcast's graph:
+// the [Store] takes broadcast's Sender, which itself takes the subscribers.
 type relay struct {
-	// active is the layer the latest OpenOver opened, until it closes.
-	active atomic.Pointer[layer]
+	// mu guards layers, the layers open now, one per store at most.
+	mu     sync.RWMutex
+	layers []*layer
 }
 
-// drop is the message a change broadcasts: the keys whose copies are stale, or every key.
+// drop is the message a change broadcasts: the keys whose copies are stale, or every key, and the name of the instance
+// beneath the tiered instance that changed them. A drop naming no instance, from a replica running an earlier version,
+// reaches every layer.
 type drop struct {
-	Keys []string `json:"keys,omitempty"`
-	All  bool     `json:"all,omitempty"`
+	Keys  []string `json:"keys,omitempty"`
+	All   bool     `json:"all,omitempty"`
+	Under string   `json:"under,omitempty"`
 }
 
 // layer is one opening of a [Store]: its L1 over the L2 it was opened over.
@@ -117,8 +125,13 @@ type layer struct {
 	drops  sync.WaitGroup
 }
 
-// New returns a [Store] over p. It fails when the failed-drop counter can't be created.
+// New returns a [Store] over p. It fails with [cache.ErrInvalidName] for an empty name or one holding a character other
+// than a letter, a digit, "-", "_" or ".", and when the failed-drop counter can't be created.
 func New(p Params) (*Store, error) {
+	if !plain(p.Name) {
+		return nil, fmt.Errorf("%w: %q", cache.ErrInvalidName, p.Name)
+	}
+
 	mp := p.MeterProvider
 
 	if mp == nil {
@@ -140,10 +153,17 @@ func New(p Params) (*Store, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	return &Store{cfg: p.Config, sender: p.Sender, logger: logger, dropFailures: dropFailures, relay: &relay{}}, nil
+	return &Store{
+		name:         p.Name,
+		cfg:          p.Config,
+		sender:       p.Sender,
+		logger:       logger,
+		dropFailures: dropFailures,
+		relay:        &relay{},
+	}, nil
 }
 
-// Under returns [Config].Under, the mode of the store beneath.
+// Under returns [Config].Under, the name of the instance beneath.
 func (s *Store) Under() string {
 	return s.cfg.Under
 }
@@ -153,9 +173,9 @@ func (*Store) Open(context.Context) error {
 	return ErrOpenedAlone
 }
 
-// OpenOver opens the store with an empty L1, bounded by [Config].MaxBytes, over under, its L2, and makes it the store
-// drops from other replicas reach. It batches on L2 when L2 does. Opening again after [Store.Close] starts over with
-// an empty L1. Closing it never closes under.
+// OpenOver opens the store with an empty L1, bounded by [Config].MaxBytes, over under, its L2, and makes it one of the
+// layers drops naming its instance beneath, or none, reach. It batches on L2 when L2 does. Opening again after
+// [Store.Close] starts over with an empty L1. Closing it never closes under.
 func (s *Store) OpenOver(_ context.Context, under cache.Store) error {
 	l := &layer{
 		store:  s,
@@ -167,7 +187,7 @@ func (s *Store) OpenOver(_ context.Context, under cache.Store) error {
 	}
 
 	s.opened.Store(l)
-	s.relay.active.Store(l)
+	s.relay.add(l)
 
 	return nil
 }
@@ -284,24 +304,67 @@ func (s *Store) layer() (*layer, error) {
 }
 
 // Subscriber returns the subscriber of [Topic] that drops the open store's copies of the keys other replicas changed,
-// skipping the process's own broadcasts. Before a store opens, and once it closes, it drops nothing. [Module]
-// registers it; an app building the store by hand registers it with broadcast itself.
+// skipping the process's own broadcasts, when a drop names the store's instance beneath, ignoring case, or none.
+// Before a store opens, and once it closes, it drops nothing. [Module] registers one subscriber for every instance it
+// builds; an app building the store by hand registers this one with broadcast itself. Stores built by hand don't keep
+// in-process sibling layers in step: two over one instance in a process don't drop each other's copies, so list
+// [Module] for that.
 func (s *Store) Subscriber() broadcast.Subscriber {
 	return s.relay.subscriber()
 }
 
-// subscriber returns the subscriber of [Topic] that hands drops to the open store, skipping the process's own.
+// subscriber returns the subscriber of [Topic] that hands drops to the open layers, skipping the process's own.
 func (r *relay) subscriber() broadcast.Subscriber {
 	return broadcast.NewSubscriber(Topic, r.receive, broadcast.SkipSelf())
 }
 
-// receive drops the copies d names from the open store's L1.
+// receive drops the copies d names from the open layers it reaches.
 func (r *relay) receive(ctx context.Context, d drop) error {
-	if l := r.active.Load(); l != nil {
-		l.dropLocal(context.WithoutCancel(ctx), d)
-	}
+	r.drop(context.WithoutCancel(ctx), d)
 
 	return nil
+}
+
+// add makes l one of the open layers, in place of any earlier layer of its store.
+func (r *relay) add(l *layer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.layers = slices.DeleteFunc(r.layers, func(o *layer) bool { return o.store == l.store })
+	r.layers = append(r.layers, l)
+}
+
+// remove stops drops reaching l.
+func (r *relay) remove(l *layer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.layers = slices.DeleteFunc(r.layers, func(o *layer) bool { return o == l })
+}
+
+// siblings drops the copies d names from every open layer other than l over l's instance beneath.
+func (r *relay) siblings(ctx context.Context, l *layer, d drop) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, o := range r.layers {
+		if o != l && strings.EqualFold(o.store.cfg.Under, l.store.cfg.Under) {
+			o.dropLocal(ctx, d)
+		}
+	}
+}
+
+// drop drops the copies d names from every open layer over the instance d names, ignoring case, or from every open
+// layer when d names none.
+func (r *relay) drop(ctx context.Context, d drop) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, l := range r.layers {
+		if d.Under == "" || strings.EqualFold(l.store.cfg.Under, d.Under) {
+			l.dropLocal(ctx, d)
+		}
+	}
 }
 
 // broadcast sends d to the other replicas, on a context detached from ctx and bounded by [broadcastTimeout]. A failure
@@ -318,11 +381,11 @@ func (s *Store) broadcast(ctx context.Context, d drop) {
 		return
 	}
 
-	s.dropFailures.Add(ctx, 1)
+	s.dropFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("cache.store", s.name)))
 
 	if !s.failing.Swap(true) {
 		s.logger.LogAttrs(ctx, slog.LevelWarn, "broadcasting cache drop",
-			slog.String("error", err.Error()))
+			slog.String("cache.store", s.name), slog.String("error", err.Error()))
 	}
 }
 
@@ -462,7 +525,7 @@ func (l *layer) Flush(ctx context.Context) error {
 
 // Close is [Store.Close] on this opening.
 func (l *layer) Close(ctx context.Context) error {
-	l.store.relay.active.CompareAndSwap(l, nil)
+	l.store.relay.remove(l)
 
 	l.mu.Lock()
 	l.closed = true
@@ -535,12 +598,17 @@ func (l *layer) dropped(ctx context.Context, write bool, key string) {
 	l.dropLocal(context.WithoutCancel(ctx), drop{Keys: []string{key}})
 }
 
-// changed drops d's copies from L1 after a change to L2, whether L2 accepted it or failed with the outcome unknown, and
-// broadcasts d on a goroutine of its own, so a broadcast that hangs never holds up the change; drops are idempotent, so
-// their order doesn't matter. L1 is updated on a context that can't end, so a caller leaving after L2 accepted the
-// change can't leave a stale copy. Once Close has begun, the drop is sent before changed returns.
+// changed drops d's copies from L1, and from the L1 of every sibling layer open over the same instance, after a change
+// to L2, whether L2 accepted it or failed with the outcome unknown, and broadcasts d, naming that instance, on a
+// goroutine of its own, so a broadcast that hangs never holds up the change; drops are idempotent, so their order
+// doesn't matter. The siblings are dropped here since the broadcast skips this process. L1 is updated on a context that
+// can't end, so a caller leaving after L2 accepted the change can't leave a stale copy. Once Close has begun, the drop
+// is sent before changed returns.
 func (l *layer) changed(ctx context.Context, d drop) {
+	d.Under = l.store.cfg.Under
+
 	l.dropLocal(context.WithoutCancel(ctx), d)
+	l.store.relay.siblings(context.WithoutCancel(ctx), l, d)
 
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -629,4 +697,22 @@ func (l *layer) putUnder(ctx context.Context, values map[string][]byte, ttl time
 	}
 
 	return nil
+}
+
+// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".", as cache requires of an
+// instance name.
+func plain(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+
+	return true
 }

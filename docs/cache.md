@@ -26,7 +26,7 @@ The operator declares stores as named instances, one map per driver: `cache.memo
 
 ## A store is built cheaply and opened at start
 
-Every registered store is built when the graph is, whether a cache uses it or not, so building one keeps its inputs and nothing more: it reads no file and dials nothing. An instance a cache uses is opened when the app starts, which builds its client and proves the store reachable, failing startup otherwise, and closed when it stops. Building and opening are two steps of one `Store`, not two types, so the module names one thing. `Open` may run again after `Close`, when the app starts again, and the memory store begins that run empty.
+Every registered store is built when the graph is, whether a cache uses it or not, so building one keeps its inputs and nothing more: it reads no file and dials nothing. An instance a cache uses is opened when the app starts, which checks its section, builds its client and proves the store reachable, failing startup otherwise, and closed when it stops. An instance no cache uses has its section checked only for rediscache's comparison of key prefixes across every redis instance, since a repeated prefix is wrong whichever instances a deploy happens to use ([redis/rediscache/README.md](../redis/rediscache/README.md)). Building and opening are two steps of one `Store`, not two types, so the module names one thing. `Open` may run again after `Close`, when the app starts again, and the memory store begins that run empty.
 
 ## One owner opens the instances
 

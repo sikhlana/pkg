@@ -53,15 +53,15 @@ func TestWritesReachL2AndDropL1Copies(t *testing.T) {
 	assert.False(t, ok, "a removal drops the copy")
 }
 
-func TestL2MustBeARegisteredPlainStore(t *testing.T) {
+func TestL2MustBeADeclaredPlainInstance(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
 		under string
 		want  error
 	}{
-		"unset":   {"", cache.ErrUnknownMode},
-		"unknown": {"nowhere", cache.ErrUnknownMode},
+		"unset":   {"", cache.ErrUnknownName},
+		"unknown": {"nowhere", cache.ErrUnknownName},
 		"tiered":  {"tiered", cache.ErrLayeredUnder},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -71,8 +71,8 @@ func TestL2MustBeARegisteredPlainStore(t *testing.T) {
 				fx.NopLogger,
 				cache.Module,
 				fx.Supply(
-					cache.Config{Mode: "tiered"},
-					cachetiered.Config{Under: tc.under},
+					cache.Config{Default: tieredName},
+					cachetiered.Configs{tieredName: {Under: tc.under}},
 					fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender))),
 				),
 				cachetiered.Module,
@@ -84,7 +84,7 @@ func TestL2MustBeARegisteredPlainStore(t *testing.T) {
 	}
 }
 
-func TestRegisteredButNotSelectedOpensAndDropsNothing(t *testing.T) {
+func TestAnUnusedInstanceOpensAndDropsNothing(t *testing.T) {
 	t.Parallel()
 
 	hub := broadcasttest.NewHub()
@@ -92,8 +92,8 @@ func TestRegisteredButNotSelectedOpensAndDropsNothing(t *testing.T) {
 	idleBacking := &opened{Store: backed()}
 
 	idle := replica(t, hub, idleBacking, "memory", cachetiered.Config{Under: backingMode})
-	writer := replica(t, hub, shared, "tiered", cachetiered.Config{Under: backingMode})
-	observer := replica(t, hub, shared, "tiered", cachetiered.Config{Under: backingMode})
+	writer := replica(t, hub, shared, tieredName, cachetiered.Config{Under: backingMode})
+	observer := replica(t, hub, shared, tieredName, cachetiered.Config{Under: backingMode})
 
 	require.NoError(t, idle.Put(t.Context(), key, "idle", time.Minute))
 
@@ -107,7 +107,7 @@ func TestRegisteredButNotSelectedOpensAndDropsNothing(t *testing.T) {
 	require.Eventually(t, func() bool { return read(t, observer) == "new" }, 5*time.Second, time.Millisecond)
 
 	assert.Equal(t, "idle", read(t, idle), "the drop left the idle replica's value")
-	assert.Zero(t, idleBacking.opens.Load(), "the unselected tiered store opened nothing beneath it")
+	assert.Zero(t, idleBacking.opens.Load(), "the unused tiered instance opened nothing beneath it")
 }
 
 func TestACopyOfANearlyExpiredValueExpiresWithIt(t *testing.T) {
@@ -170,8 +170,8 @@ func TestAWriteOnOneReplicaDropsAnothersCopy(t *testing.T) {
 
 			hub := broadcasttest.NewHub()
 			backing := backed()
-			a := replica(t, hub, backing, "tiered", cachetiered.Config{Under: backingMode})
-			b := replica(t, hub, backing, "tiered", cachetiered.Config{Under: backingMode})
+			a := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
+			b := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
 
 			put(t, backing, "old", time.Minute)
 
@@ -195,8 +195,8 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	a := replica(t, hub, backing, "tiered", cachetiered.Config{Under: backingMode})
-	b := replica(t, hub, backing, "tiered", cachetiered.Config{Under: backingMode})
+	a := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
+	b := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
 
 	_, err := a.IncrementOrAdd(t.Context(), "hits", 0, time.Minute)
 	require.NoError(t, err)
@@ -247,4 +247,92 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 	got, _, err := backing.Get(t.Context(), "hits")
 	require.NoError(t, err)
 	assert.Equal(t, "100", string(got), "the increments ran on L2")
+}
+
+// sharedAndFast registers backing memories as the instances shared and fast.
+func sharedAndFast(shared, fast cache.Store) fx.Option {
+	return fx.Options(
+		cache.ProvideStore("shared", func() cache.Store { return shared }),
+		cache.ProvideStore("fast", func() cache.Store { return fast }),
+	)
+}
+
+func TestTwoLayersOverOneInstanceStayInStep(t *testing.T) {
+	t.Parallel()
+
+	hub := broadcasttest.NewHub()
+	shared, fast := backed(), backed()
+	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "sessions": {Under: "Shared"}}
+
+	appA, a := replicaOf(t, hub, "app", cfgs, []string{"sessions"}, sharedAndFast(shared, fast))
+	appB, b := replicaOf(t, hub, "app", cfgs, []string{"sessions"}, sharedAndFast(shared, fast))
+
+	put(t, shared, "old", time.Minute)
+
+	for _, c := range []*cache.Cache{appA, a["sessions"], appB, b["sessions"]} {
+		require.Equal(t, "old", read(t, c), "copied into L1")
+	}
+
+	require.NoError(t, appA.Put(t.Context(), key, "new", time.Minute))
+
+	assert.Equal(t, "new", read(t, a["sessions"]), "the writer's sibling layer dropped its copy at once")
+
+	for name, c := range map[string]*cache.Cache{"b app": appB, "b sessions": b["sessions"]} {
+		assert.Eventually(t, func() bool { return read(t, c) == "new" }, 5*time.Second, time.Millisecond, name)
+	}
+}
+
+func TestADropSparesLayersOverAnotherInstance(t *testing.T) {
+	t.Parallel()
+
+	hub := broadcasttest.NewHub()
+	shared, fast := backed(), backed()
+	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "local": {Under: "fast"}}
+
+	appA, a := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
+	appB, b := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
+
+	put(t, shared, "old", time.Minute)
+	put(t, fast, "old", time.Minute)
+
+	for _, c := range []*cache.Cache{appA, a["local"], appB, b["local"]} {
+		require.Equal(t, "old", read(t, c), "copied into L1")
+	}
+
+	put(t, fast, "changed behind the layers", time.Minute)
+
+	require.NoError(t, appA.Put(t.Context(), key, "new", time.Minute))
+
+	// The hub hands each frame to every subscription in one publish, and the one subscriber hands it to every layer,
+	// so once b's app has dropped its copy, b's local has seen the drop too.
+	require.Eventually(t, func() bool { return read(t, appB) == "new" }, 5*time.Second, time.Millisecond)
+
+	assert.Equal(t, "old", read(t, a["local"]), "the writer's layer over fast kept its copy")
+	assert.Equal(t, "old", read(t, b["local"]), "the other replica's layer over fast kept its copy")
+}
+
+func TestADropNamingNoInstanceReachesEveryLayer(t *testing.T) {
+	t.Parallel()
+
+	hub := broadcasttest.NewHub()
+	shared, fast := backed(), backed()
+	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "local": {Under: "fast"}}
+
+	app, named := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
+
+	put(t, shared, "old", time.Minute)
+	put(t, fast, "old", time.Minute)
+
+	require.Equal(t, "old", read(t, app))
+	require.Equal(t, "old", read(t, named["local"]))
+
+	put(t, shared, "new", time.Minute)
+	put(t, fast, "new", time.Minute)
+
+	// A replica running an earlier version sends drops without the instance beneath.
+	require.NoError(t, sender(t, hub).Broadcast(t.Context(), cachetiered.Topic, map[string]any{"keys": []string{key}}))
+
+	for name, c := range map[string]*cache.Cache{"app": app, "local": named["local"]} {
+		assert.Eventually(t, func() bool { return read(t, c) == "new" }, 5*time.Second, time.Millisecond, name)
+	}
 }

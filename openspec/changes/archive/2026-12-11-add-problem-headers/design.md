@@ -171,3 +171,10 @@ Round 1 of the implementation review, on tier 2:
 15. `headerRetryAfter` moved beside `LimitedError.Header` in `errors.go`; the middleware's const block names only the
     X-RateLimit headers again.
 16. `TestLimitedErrorCarriesRetryAfter` and the `httpproblem.Headerer` check moved to a new `errors_test.go`.
+
+## Outcome
+
+Shipped in two pull requests: #135 (http/httpproblem 0.4.0, `Headerer`) and the tier 2 pull request
+(http/httpratelimit 0.2.0, http/httprouter 0.12.0) carrying this archive. httprouter joined the change in tier 1's
+review, by Saif's choice, to keep a `Headerer`'s headers around Echo errors. The rationale is rolled into
+`docs/http.md` (the `Headerer` paragraph) and `docs/rate-limiting.md` ("Retry-After travels with the refusal").

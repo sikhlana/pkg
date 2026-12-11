@@ -1,6 +1,7 @@
-// Package cache keeps values by key for a lifetime, encoded as JSON, in a store the operator selects by name from
-// those the app registers with [ProvideStore]. Typed reads and read-through are package functions over an injected
-// [*Cache] ([Get], [Many], [Pull], [Remember], [Flexible]); untyped calls are its methods.
+// Package cache keeps values by key for a lifetime, encoded as JSON, in store instances the operator declares by
+// name. [Caches] hands out a [*Cache] per instance name, and [Module] provides the one [Config.Default] names. Typed
+// reads and read-through are package functions over a [*Cache] ([Get], [Many], [Pull], [Remember], [Flexible]);
+// untyped calls are its methods.
 package cache
 
 import (
@@ -32,34 +33,32 @@ const detachedTimeout = 5 * time.Second
 // concurrent write, before failing with [ErrContended].
 const swapRetries = 3
 
-// Params is [New]'s input.
+// Params is [New]'s input, for a standalone [Cache] over a store the caller picks, filled by hand: it's a plain struct,
+// not an fx parameter object, since Store and Under share a type. [Module] builds its caches through [Caches] instead.
 type Params struct {
-	fx.In
-
 	// Lifecycle opens the store when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Store is the store [Config.Mode] selects. [Module] selects it from the registered stores.
-	Store Store `name:"cache:store::selected"`
+	// Store is the store the cache keeps values on.
+	Store Store
 
-	// Under is the store beneath Store when Store is [Layered], and nil otherwise. [Module] selects it from the
-	// registered stores by [Layered.Under].
-	Under Store `name:"cache:store::under"`
+	// Under is the store beneath Store when Store is [Layered], and nil otherwise.
+	Under Store
 
 	// Logger logs, at warn, a loaded value the store failed to keep, once per run of such failures, and a failed
-	// background refresh, once per run of refresh failures and not when the refresh's own window ended it. Absent,
-	// nothing is logged.
-	Logger *slog.Logger `optional:"true"`
+	// background refresh, once per run of refresh failures and not when the refresh's own window ended it. Nil logs
+	// nothing.
+	Logger *slog.Logger
 
 	// TracerProvider and MeterProvider record a span per loader call and count operations by outcome, when either is
-	// set. Each one absent is a no-op, never OpenTelemetry's global.
-	TracerProvider trace.TracerProvider `optional:"true"`
-	MeterProvider  metric.MeterProvider `optional:"true"`
+	// set. Each one nil is a no-op, never OpenTelemetry's global.
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
 }
 
-// Cache keeps values by key on the selected store. Values are encoded with encoding/json; counters are
-// kept as decimal integers, so they read back as integers. Every value has a lifetime: a write with a lifetime of zero
-// or less stores nothing and removes the key. It's safe for concurrent use.
+// Cache keeps values by key on one store. Values are encoded with encoding/json; counters are kept as decimal
+// integers, so they read back as integers. Every value has a lifetime: a write with a lifetime of zero or less stores
+// nothing and removes the key. It's safe for concurrent use.
 type Cache struct {
 	store  Store
 	under  Store
@@ -91,41 +90,41 @@ type Cache struct {
 // New returns a [Cache] that opens p.Store, over p.Under when p.Store is [Layered], when the app starts, and closes
 // them when the app stops.
 func New(p Params) (*Cache, error) {
-	instr, err := newInstruments(p.TracerProvider, p.MeterProvider)
+	instr, err := newInstruments(p.TracerProvider, p.MeterProvider, "")
 	if err != nil {
 		return nil, err
 	}
 
-	logger := p.Logger
-
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
-
-	c := &Cache{
-		store:   p.Store,
-		under:   p.Under,
-		logger:  logger,
-		instr:   instr,
-		flights: map[string]*flight{},
-	}
+	c := newCache(p.Store, p.Under, p.Logger, instr)
 
 	p.Lifecycle.Append(fx.Hook{OnStart: c.open, OnStop: c.close})
 
 	return c, nil
 }
 
-// open opens the store, and the one beneath it first when the store is [Layered].
+// newCache returns a [Cache] over store, and under when store is [Layered], that hasn't started. A nil logger logs
+// nothing.
+func newCache(store, under Store, logger *slog.Logger, instr *instruments) *Cache {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	return &Cache{
+		store:   store,
+		under:   under,
+		logger:  logger,
+		instr:   instr,
+		flights: map[string]*flight{},
+	}
+}
+
+// open opens the store, and the one beneath it first when the store is [Layered], then starts the cache.
 func (c *Cache) open(ctx context.Context) error {
 	if err := c.openStores(ctx); err != nil {
 		return err
 	}
 
-	stop, cancel := context.WithCancel(context.Background())
-
-	c.mu.Lock()
-	c.opened, c.stop, c.cancelStop = true, stop, cancel
-	c.mu.Unlock()
+	c.start()
 
 	return nil
 }
@@ -136,57 +135,80 @@ func (c *Cache) openStores(ctx context.Context) error {
 	layered, ok := c.store.(Layered)
 
 	if !ok {
-		if err := c.store.Open(ctx); err != nil {
-			return fmt.Errorf("opening cache store: %w", err)
-		}
-
-		return nil
+		return openStore(ctx, "", c.store)
 	}
 
 	if c.under == nil {
-		return fmt.Errorf("%w: %q beneath the selected store", ErrUnknownMode, layered.Under())
+		return fmt.Errorf("%w: %q beneath the cache's store", ErrUnknownName, layered.Under())
 	}
 
 	if _, nested := c.under.(Layered); nested {
-		return fmt.Errorf("%w: %q beneath the selected store", ErrLayeredUnder, layered.Under())
+		return fmt.Errorf("%w: %q beneath the cache's store", ErrLayeredUnder, layered.Under())
 	}
 
-	if err := c.under.Open(ctx); err != nil {
-		return fmt.Errorf("opening cache store %s: %w", layered.Under(), err)
+	if err := openStore(ctx, layered.Under(), c.under); err != nil {
+		return err
 	}
 
-	if err := layered.OpenOver(ctx, c.under); err != nil {
-		return errors.Join(fmt.Errorf("opening cache store: %w", err), closeStore(ctx, c.under))
+	if err := openOver(ctx, "", layered, c.under); err != nil {
+		return errors.Join(err, closeStore(ctx, c.under))
 	}
 
 	return nil
 }
 
-// close cancels loads and refreshes and waits for them, then closes the store, and the store beneath it after it when
-// the store is [Layered]. Operations after it begins fail with [ErrNotStarted].
+// close stops the cache, then closes the store, and the store beneath it after it when the store is [Layered].
 func (c *Cache) close(ctx context.Context) error {
-	c.mu.Lock()
-	opened, cancel := c.opened, c.cancelStop
-
-	// Cancelled before it's cleared, so work that finds the cache stopped sees its stop context ended too.
-	if cancel != nil {
-		cancel()
-	}
-
-	c.opened, c.stop, c.cancelStop = false, nil, nil
-	c.mu.Unlock()
+	opened, err := c.halt(ctx)
 
 	if !opened {
 		return nil
 	}
 
-	errs := []error{c.drain(ctx), closeStore(ctx, c.store)}
+	errs := []error{err, closeStore(ctx, c.store)}
 
 	if _, layered := c.store.(Layered); layered {
 		errs = append(errs, closeStore(ctx, c.under))
 	}
 
 	return errors.Join(errs...)
+}
+
+// start lets store operations begin, with a fresh stop context. Its stores are open.
+func (c *Cache) start() {
+	stop, cancel := context.WithCancel(context.Background())
+
+	c.mu.Lock()
+	c.opened, c.stop, c.cancelStop = true, stop, cancel
+	c.mu.Unlock()
+}
+
+// halt cancels loads and refreshes and waits for them, reporting whether the cache had started. Operations after it
+// begins fail with [ErrNotStarted]. It closes no store.
+func (c *Cache) halt(ctx context.Context) (bool, error) {
+	if !c.cancel() {
+		return false, nil
+	}
+
+	return true, c.drain(ctx)
+}
+
+// cancel cancels loads and refreshes without waiting for them, reporting whether the cache had started. Operations
+// after it fail with [ErrNotStarted].
+func (c *Cache) cancel() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	opened := c.opened
+
+	// Cancelled before it's cleared, so work that finds the cache stopped sees its stop context ended too.
+	if c.cancelStop != nil {
+		c.cancelStop()
+	}
+
+	c.opened, c.stop, c.cancelStop = false, nil, nil
+
+	return opened
 }
 
 // drain waits for tracked loads and refreshes to end, or until ctx ends.
@@ -221,6 +243,24 @@ func (c *Cache) track() (context.Context, bool) {
 	return c.stop, true
 }
 
+// openStore opens s, the instance named name, or a store with no name when it's empty.
+func openStore(ctx context.Context, name string, s Store) error {
+	if err := s.Open(ctx); err != nil {
+		return fmt.Errorf("opening cache store%s: %w", named(name), err)
+	}
+
+	return nil
+}
+
+// openOver opens the layer named name over under.
+func openOver(ctx context.Context, name string, layer Layered, under Store) error {
+	if err := layer.OpenOver(ctx, under); err != nil {
+		return fmt.Errorf("opening cache store%s: %w", named(name), err)
+	}
+
+	return nil
+}
+
 // closeStore closes s.
 func closeStore(ctx context.Context, s Store) error {
 	if err := s.Close(ctx); err != nil {
@@ -228,6 +268,15 @@ func closeStore(ctx context.Context, s Store) error {
 	}
 
 	return nil
+}
+
+// named returns name with a leading space, or nothing when it's empty, for an error message.
+func named(name string) string {
+	if name == "" {
+		return ""
+	}
+
+	return " " + name
 }
 
 // begin returns the open store once key is valid and the cache has started.

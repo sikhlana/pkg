@@ -173,3 +173,36 @@ moves them to cache 0.3.0. Rollback is reverting the PRs and the config together
 At archive, fold Decision 1 (one typed map per driver, not Laravel's `stores` map), Decision 3 (one owner opens shared
 instances in order), Decision 4 (named caches only during construction), Decision 6 and the two shared-instance
 caveats into `docs/cache.md`.
+
+## Deviations and review fixes
+
+Tier 1 (`cache`):
+
+- Deviation from Decision 3: `Params` is now a plain struct filled by hand, no longer embedding `fx.In`. With the
+  selection tags gone, `Store` and `Under` are untagged fields of one type, so `fx.Provide(cache.New)` would fill
+  `Under` with `Store` or report a missing dependency; nothing provides `New` through fx any more.
+- `Config.Validate` is removed, an exported removal the tasks didn't name: it had nothing left to check, since each
+  memory instance checks its own section when it opens.
+- Review round 1:
+  1. `Caches` no longer holds its mutex across a store's `Open` or `Close` or a cache's drain: it marks itself running
+     and snapshots the caches and instances in use under the lock, then opens, stops and closes outside it. A loader
+     calling `Caches.Cache` while the app stopped used to hold shutdown to its deadline.
+  2. `Caches.Cache` looks a name up before checking it's running, so a misspelled name fails with `ErrUnknownName`
+     and the declared names whenever it's asked; `ErrStarted` is only for a declared name not yet handed out.
+  3. `Params` drops `fx.In`, as above.
+  4. The default cache's constructor and its startup check take an unexported `defaultParams` embedding `fx.In`.
+  5. A memory instance's failed budget check names the instance once:
+     `opening cache store limiter: memory.limiter.max_bytes: fails gte=0`.
+  6. The test that `ProvideStore` and `ProvideStores` both reach the group runs `cache.Module` and resolves every name
+     through `Caches.Cache`, rather than reading the group through `fx.Annotate`.
+  7. Comment lines over 120 characters rewrapped.
+- Review round 2:
+  1. `Caches`' stop cancels every cache's loads and refreshes before waiting for any, through a `Cache.cancel` step
+     split out of `halt`, so one cache whose loader ignores cancellation no longer leaves the others' work running
+     uncancelled until the deadline and their instances closing under it.
+  2. The migration from `mode` says plainly that the built-in `memory` instance's budget is fixed at
+     `DefaultMaxBytes`, and that a configured `memory.max_bytes`, which fails to decode once `memory` is a map, moves to
+     `memory.<name>.max_bytes` with `default: <name>`: in the README's Configuration, `docs/cache.md` and the spec
+     delta's migration text.
+  3. `ErrUnknownName`'s godoc and README row say the declared names are listed for errors from `Caches` and `Module`;
+     a standalone cache from `New` given a `Layered` store without `Under` reports the name beneath only.

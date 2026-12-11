@@ -17,7 +17,7 @@ func TestDiscardKeepsNothing(t *testing.T) {
 
 	var c *cache.Cache
 
-	app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Mode: "discard"}), fx.Populate(&c))
+	app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Default: "discard"}), fx.Populate(&c))
 
 	app.RequireStart()
 	defer app.RequireStop()

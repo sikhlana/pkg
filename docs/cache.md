@@ -20,13 +20,25 @@ A store error is returned from every call, read-through included, and never read
 
 A flexible value is stored for its lifetime with a marker key for its fresh window, both expiring on the store's clock, so replicas never compare wall clocks. Once the marker lapses, the read returns the stale value at once, and the one replica that claims the refresh, through an atomic add bounded by the value's remaining lifetime, reloads it in the background. A claim bounded by the remaining lifetime can't outlive the value it guards, and a failed refresh gives its claim up, so the next stale read tries again.
 
+## Instances are typed maps, one per driver
+
+The operator declares stores as named instances, one map per driver: `cache.memory.<name>`, `cache.redis.<name>`, `cache.tiered.<name>`, and names the default cache's instance with `cache.default`. Laravel's single `stores` map with a `driver` field per entry was the alternative, but its entries can't be decoded into a typed `Config` until the driver is known, losing configloader's unknown-key check and decode hooks; a map per driver decodes each entry straight into its driver's `Config` and reports problems under `redis.<name>.<key>`. `memory` and `discard` stay built-in names: configloader drops a map entry with no keys, so an all-default memory instance couldn't be declared, and `default: memory` behaves as `mode: memory` did with no budget set. The built-in instance's budget is fixed at `DefaultMaxBytes`: an operator who set `memory.max_bytes` moves it to `memory.<name>.max_bytes` and names that instance in `default`, since the old key fails to decode once `memory` is a map. `default` is required with no fallback, for the reason `mode` was: a forgotten setting fails startup rather than caching per process on a deployment with several replicas. Names come from map keys, which configloader lowercases, so every name is matched ignoring case.
+
 ## A store is built cheaply and opened at start
 
-Every registered store is built when the graph is, whether the mode selects it or not, so building one keeps its inputs and nothing more: it reads no file and dials nothing. The `Cache` calls the selected store's `Open` when the app starts, which builds its client and proves the store reachable, failing startup otherwise, and `Close` when it stops. Building and opening are two steps of one `Store`, not two types, so the module names one thing. `Open` may run again after `Close`, when the app starts again, and the memory store begins that run empty.
+Every registered store is built when the graph is, whether a cache uses it or not, so building one keeps its inputs and nothing more: it reads no file and dials nothing. An instance a cache uses is opened when the app starts, which builds its client and proves the store reachable, failing startup otherwise, and closed when it stops. Building and opening are two steps of one `Store`, not two types, so the module names one thing. `Open` may run again after `Close`, when the app starts again, and the memory store begins that run empty.
 
-## Layers are opened by the core
+## One owner opens the instances
 
-A store may sit on another: a `Layered` store names the store beneath it, and the core opens that store first and opens the layer over it with `OpenOver`, then closes it after the layer. The tiered store needs no access to the registered stores, so no constructor depends on the group it registers into.
+`Caches` owns the instances; a `Cache` only uses one. Its one lifecycle hook works out the instances in use, each cache's plus the instance beneath each layer, opens the plain ones, then each layer over its instance with `OpenOver`, then starts every cache. On stop it stops every cache, cancelling loads and refreshes and waiting for them, then closes the layers, then the plain instances. So an instance shared by several caches, directly or beneath a layer, opens once and closes once, in dependency order. Reference-counting `Open` and `Close` per instance, with a hook per cache, was the alternative: the order between a layer and the instance beneath would then depend on fx's hook order across caches. A standalone `Cache` from `New` keeps its own hook, opening and closing the store it was given through the same steps.
+
+A layered instance names the instance beneath it, and the owner opens that one first and the layer over it, then closes it after the layer. The tiered store needs no access to the registered stores, so no constructor depends on the group it registers into.
+
+## Named caches are asked for during construction
+
+A consumer asks `Caches` for a cache by name in its own constructor, which depends on `*Caches`, so the owner's hook is appended first and the cache opens before the consumer's own hooks run, before an HTTP server binds its port, say. A new name asked for while the app runs fails with `ErrStarted`: a cache built then would never open and every call would fail with `ErrNotStarted`, a worse place to find out. Once the app has stopped, asking is allowed again, and the next start opens every cache handed out so far. `Module` checks `default` at startup without building its cache, so a wrong default fails even in an app that never injects the `*Cache`, and an unused default instance is never opened.
+
+Sharing an instance has two caveats. A plain cache over an instance a layer also sits on bypasses the layer: its writes don't drop the layer's copies, so the same key read through both goes stale; read a key through one cache. And `Flush` on a shared instance removes every cache's keys in it.
 
 ## rediscache: its own namespace, a flush that touches only it
 

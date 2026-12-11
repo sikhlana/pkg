@@ -1,6 +1,7 @@
 package cache_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -19,34 +20,55 @@ var (
 	_ cache.Store = cache.Discard{}
 )
 
-func TestStoreUnknownMode(t *testing.T) {
+func TestStoreUnknownDefault(t *testing.T) {
 	t.Parallel()
 
-	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "etcd"})).Err()
+	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Default: "etcd"})).Err()
 
-	require.ErrorIs(t, err, cache.ErrUnknownMode)
+	require.ErrorIs(t, err, cache.ErrUnknownName)
 	assert.Contains(t, err.Error(), `"etcd"`)
-	assert.Contains(t, err.Error(), "registered: discard, memory")
+	assert.Contains(t, err.Error(), "declared: discard, memory")
 }
 
-func TestStoreEmptyMode(t *testing.T) {
+func TestStoreEmptyDefault(t *testing.T) {
 	t.Parallel()
 
 	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{})).Err()
 
-	require.ErrorIs(t, err, cache.ErrUnknownMode)
+	require.ErrorIs(t, err, cache.ErrUnknownName)
 }
 
 func TestStoreDuplicateName(t *testing.T) {
 	t.Parallel()
 
+	for _, name := range []string{"memory", "Memory", "DISCARD"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := NewMockStore(gomock.NewController(t))
+
+			err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Default: "memory"}),
+				cache.ProvideStore(name, func() cache.Store { return store })).Err()
+
+			require.ErrorIs(t, err, cache.ErrDuplicateStore)
+			assert.Contains(t, strings.ToLower(err.Error()), `"`+strings.ToLower(name)+`"`)
+		})
+	}
+}
+
+func TestStoreDuplicateNameAcrossDrivers(t *testing.T) {
+	t.Parallel()
+
 	store := NewMockStore(gomock.NewController(t))
 
-	err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "memory"}),
-		cache.ProvideStore("memory", func() cache.Store { return store })).Err()
+	err := fx.New(fx.NopLogger,
+		cache.Module,
+		fx.Supply(cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"shared": {}}}),
+		cache.ProvideStores(func() []cache.NamedStore { return []cache.NamedStore{{Name: "shared", Store: store}} }),
+	).Err()
 
 	require.ErrorIs(t, err, cache.ErrDuplicateStore)
-	assert.Contains(t, err.Error(), `"memory"`)
+	assert.Contains(t, err.Error(), `"shared"`)
 }
 
 func TestStoreInvalidName(t *testing.T) {
@@ -58,15 +80,53 @@ func TestStoreInvalidName(t *testing.T) {
 
 			store := NewMockStore(gomock.NewController(t))
 
-			err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Mode: "memory"}),
+			err := fx.New(fx.NopLogger, cache.Module, fx.Supply(cache.Config{Default: "memory"}),
 				cache.ProvideStore(name, func() cache.Store { return store })).Err()
+
+			require.ErrorIs(t, err, cache.ErrInvalidName)
+
+			err = fx.New(
+				fx.NopLogger,
+				cache.Module,
+				fx.Supply(cache.Config{Default: "memory"}),
+				cache.ProvideStores(
+					func() []cache.NamedStore { return []cache.NamedStore{{Name: name, Store: store}} },
+				),
+			).Err()
 
 			require.ErrorIs(t, err, cache.ErrInvalidName)
 		})
 	}
 }
 
-func TestStoreSelectedByMode(t *testing.T) {
+func TestStoreProvideStoresAndProvideStoreReachTheGroup(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+
+	var caches *cache.Caches
+
+	// Not started: asking for each name proves it resolves, and opening the mocks would prove nothing more.
+	fxtest.New(t,
+		cache.Module,
+		fx.Supply(cache.Config{Default: "memory"}),
+		cache.ProvideStore("one", func() cache.Store { return NewMockStore(ctrl) }),
+		cache.ProvideStores(func() []cache.NamedStore {
+			return []cache.NamedStore{
+				{Name: "two", Store: NewMockStore(ctrl)},
+				{Name: "three", Store: NewMockStore(ctrl)},
+			}
+		}),
+		fx.Populate(&caches),
+	)
+
+	for _, name := range []string{"one", "two", "three"} {
+		_, err := caches.Cache(name)
+		require.NoError(t, err, name)
+	}
+}
+
+func TestStoreSelectedByDefault(t *testing.T) {
 	t.Parallel()
 
 	store := NewMockStore(gomock.NewController(t))
@@ -76,7 +136,7 @@ func TestStoreSelectedByMode(t *testing.T) {
 
 	app := fxtest.New(t,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "mock"}),
+		fx.Supply(cache.Config{Default: "mock"}),
 		cache.ProvideStore("mock", func() cache.Store { return store }),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
@@ -94,7 +154,7 @@ func TestStoreBuiltIns(t *testing.T) {
 
 			var c *cache.Cache
 
-			app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Mode: mode}), fx.Populate(&c))
+			app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Default: mode}), fx.Populate(&c))
 
 			app.RequireStart()
 			defer app.RequireStop()
@@ -146,7 +206,7 @@ func TestStoreLayeredOpensOverTheStoreBeneath(t *testing.T) {
 
 	app := fxtest.New(t,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "layer"}),
+		fx.Supply(cache.Config{Default: "layer"}),
 		cache.ProvideStore("layer", func() cache.Layered { return layer }),
 		cache.ProvideStore("beneath", func() cache.Store { return under }),
 		fx.Invoke(func(*cache.Cache) {}),
@@ -167,7 +227,7 @@ func TestStoreLayeredOverMemory(t *testing.T) {
 
 	app := fxtest.New(t,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "layer"}),
+		fx.Supply(cache.Config{Default: "layer"}),
 		cache.ProvideStore("layer", func() cache.Layered { return layer }),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
@@ -185,13 +245,13 @@ func TestStoreLayeredOverUnknown(t *testing.T) {
 
 	err := fx.New(fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "layer"}),
+		fx.Supply(cache.Config{Default: "layer"}),
 		cache.ProvideStore("layer", func() cache.Layered { return layer }),
 	).Err()
 
-	require.ErrorIs(t, err, cache.ErrUnknownMode)
+	require.ErrorIs(t, err, cache.ErrUnknownName)
 	assert.Contains(t, err.Error(), `"redis"`)
-	assert.Contains(t, err.Error(), "registered: discard, layer, memory")
+	assert.Contains(t, err.Error(), "declared: discard, layer, memory")
 }
 
 func TestStoreLayeredOverLayered(t *testing.T) {
@@ -206,7 +266,7 @@ func TestStoreLayeredOverLayered(t *testing.T) {
 
 	err := fx.New(fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "top"}),
+		fx.Supply(cache.Config{Default: "top"}),
 		cache.ProvideStore("top", func() cache.Layered { return top }),
 		cache.ProvideStore("middle", func() cache.Layered { return middle }),
 	).Err()
@@ -244,10 +304,10 @@ func TestStoreLayeredWithoutUnder(t *testing.T) {
 	_, err := cache.New(cache.Params{Lifecycle: lc, Store: layer})
 	require.NoError(t, err)
 
-	require.ErrorIs(t, lc.Start(t.Context()), cache.ErrUnknownMode)
+	require.ErrorIs(t, lc.Start(t.Context()), cache.ErrUnknownName)
 }
 
-func TestStoreUnselectedStaysDormant(t *testing.T) {
+func TestStoreUnusedIsBuiltButNeverOpened(t *testing.T) {
 	t.Parallel()
 
 	store := NewMockStore(gomock.NewController(t))
@@ -255,7 +315,7 @@ func TestStoreUnselectedStaysDormant(t *testing.T) {
 
 	app := fxtest.New(t,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: "memory"}),
+		fx.Supply(cache.Config{Default: "memory"}),
 		cache.ProvideStore("dormant", func() cache.Store {
 			built = true
 
@@ -268,17 +328,4 @@ func TestStoreUnselectedStaysDormant(t *testing.T) {
 	app.RequireStop()
 
 	assert.True(t, built, "every registered store is built")
-}
-
-func TestStoreNegativeBudgetOutsideMemoryModeStarts(t *testing.T) {
-	t.Parallel()
-
-	app := fxtest.New(t,
-		cache.Module,
-		fx.Supply(cache.Config{Mode: "discard", Memory: cache.MemoryConfig{MaxBytes: -1}}),
-		fx.Invoke(func(*cache.Cache) {}),
-	)
-
-	app.RequireStart()
-	app.RequireStop()
 }

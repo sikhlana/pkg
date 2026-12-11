@@ -3,19 +3,26 @@ package cache
 import "errors"
 
 var (
-	// ErrUnknownMode fails startup when [Config.Mode] names no registered store, or is empty, and when a [Layered]
-	// store's [Layered.Under] names none. The error carries the mode and the registered names.
-	ErrUnknownMode = errors.New("unknown cache mode")
+	// ErrUnknownName is returned for a name, empty included, that matches no declared instance, ignoring case: from
+	// [Config.Default], which fails startup, a [Layered] instance's [Layered.Under], or [Caches.Cache]. The error carries
+	// the name, and, from [Caches] and [Module], the declared names, sorted. A standalone [Cache] from [New] given a
+	// [Layered] store and no Under returns it at start with the name beneath only.
+	ErrUnknownName = errors.New("unknown cache store")
 
-	// ErrDuplicateStore fails startup when two stores are registered under one name. The error carries the name.
+	// ErrStarted is returned by [Caches.Cache] for a name no cache was asked for under while the app runs: a cache built
+	// then would never open.
+	ErrStarted = errors.New("cache asked for after start")
+
+	// ErrDuplicateStore fails startup when two instances are declared under one name, ignoring case, across every
+	// driver and the built-in memory and discard. The error carries the name.
 	ErrDuplicateStore = errors.New("duplicate store name")
 
-	// ErrInvalidName fails startup for a [ProvideStore] given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
+	// ErrInvalidName fails startup for an instance name that is empty or holds a character other than a letter, a
+	// digit, "-", "_" or ".". The error carries the name.
 	ErrInvalidName = errors.New("invalid store name")
 
-	// ErrLayeredUnder fails startup when the store a [Layered] store sits on is itself [Layered]. The error carries
-	// both names.
+	// ErrLayeredUnder fails startup when the instance a [Layered] instance sits on is itself [Layered]. The error
+	// carries both names.
 	ErrLayeredUnder = errors.New("layered store beneath a layered store")
 
 	// ErrInvalidKey is returned by every operation given a key that is empty, longer than 1024 bytes, or holds "#".
@@ -43,7 +50,7 @@ var (
 	// with nothing stored. The error carries the panic's value and stack.
 	ErrLoaderPanic = errors.New("cache loader panicked")
 
-	// ErrNotStarted is returned by every cache operation while the selected store isn't open, before the app has
+	// ErrNotStarted is returned by every cache operation while the cache's store isn't open, before the app has
 	// started or once it has begun to stop. The store isn't called.
 	ErrNotStarted = errors.New("cache not started")
 )

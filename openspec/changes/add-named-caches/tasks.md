@@ -5,26 +5,26 @@ published; then `redis/rediscache` and `cache/cachetiered` once cachetest 0.3.0 
 
 ## 1. cache: instances and Caches
 
-- [ ] 1.1 `config.go`: `Config.Mode` becomes `Default` (`default`, required) and `Memory` a `map[string]MemoryConfig`
+- [x] 1.1 `config.go`: `Config.Mode` becomes `Default` (`default`, required) and `Memory` a `map[string]MemoryConfig`
   (`validate:"-"`); `Config.Validate` stops checking memory sections (design Decision 1). Update `config_test.go`.
   Done when its tests run and pass.
-- [ ] 1.2 `store.go`, `errors.go`: export `NamedStore`; add `ProvideStores` registering a constructor's
+- [x] 1.2 `store.go`, `errors.go`: export `NamedStore`; add `ProvideStores` registering a constructor's
   `[]NamedStore` into `StoreGroup` with `,flatten` on its result tag only, and make `ProvideStore` register a
   one-element slice (Decision 2); add
   `ErrUnknownName` and `ErrStarted`, remove `ErrUnknownMode` (Decision 5). Test that `ProvideStores` and
   `ProvideStore` members both reach the group. Done when the tests run and pass.
-- [ ] 1.3 `memory.go`, `module.go`: keep `memory` (default budget) and `discard` as fixed registrations, and register
+- [x] 1.3 `memory.go`, `module.go`: keep `memory` (default budget) and `discard` as fixed registrations, and register
   one memory instance per `Config.Memory` entry through `ProvideStores`, each wrapped in an unexported store that keeps
   its name, checks its budget in `Open` and reports a negative one under `memory.<name>.max_bytes`, leaving `Memory`
   unchanged (Decision 1). Test the modified "The memory store keeps values within a byte budget" and "The discard store
   keeps nothing" requirements, two declared memory instances with different budgets, an unused instance with a negative
   budget failing nothing, and a declared entry named `memory` failing with `ErrDuplicateStore`. Done when they run and
   pass.
-- [ ] 1.4 `cache.go`: split `Cache`'s opened state, stop context and tracked work from store ownership into unexported
+- [x] 1.4 `cache.go`: split `Cache`'s opened state, stop context and tracked work from store ownership into unexported
   start and stop steps; keep `New`'s hook opening its store (and the one beneath), starting the cache, and stopping it
   before closing them; drop the selection tags from `Params.Store` and `Params.Under` (Decision 3). Done when the
   existing `cache` tests pass apart from the config and error renames.
-- [ ] 1.5 `caches.go`: `Caches`, `CachesParams` (Lifecycle, `Stores []NamedStore` from `StoreGroup`, optional Logger,
+- [x] 1.5 `caches.go`: `Caches`, `CachesParams` (Lifecycle, `Stores []NamedStore` from `StoreGroup`, optional Logger,
   TracerProvider and MeterProvider) and `NewCaches`, checking names across drivers and registering one hook that opens
   the instances in use once, plain before layered, starts every cache, and on stop stops every cache before closing
   layers then plain instances, closing in reverse what opened when one fails (Decisions 3 and 4). `Caches.Cache`
@@ -34,28 +34,35 @@ published; then `redis/rediscache` and `cache/cachetiered` once cachetest 0.3.0 
   declared instance" with gomock stores recording open and close order, under the race detector, plus names matching
   ignoring case and asking again after a stop, then restarting (Decision 4). Done when they run
   and pass.
-- [ ] 1.6 `module.go`: provide `*Caches` from `NewCaches` and the `*Cache` as `Caches.Cache(cfg.Default)`, with an
+- [x] 1.6 `module.go`: provide `*Caches` from `NewCaches` and the `*Cache` as `Caches.Cache(cfg.Default)`, with an
   invoke checking `default` through an unexported lookup that registers no cache (Decision 4). Test "The default names
   the app's default cache" under `fxtest.New`, including an unused default never opened, that an app injecting only
   `*Cache` behaves as before, and that a consumer constructor asking for another name gets a cache opened before a later
   hook runs. Done when they run and pass.
-- [ ] 1.7 `instrument.go`: a cache from `Caches` adds `cache.store` to `cache.operations`, `cache.write_failures` and
+- [x] 1.7 `instrument.go`: a cache from `Caches` adds `cache.store` to `cache.operations`, `cache.write_failures` and
   its warn logs; a cache from `New` adds nothing (Decision 7). Test "Counts and logs carry the instance's name" with an
   in-memory reader and a recording logger. Done when it runs and passes.
-- [ ] 1.8 `make -C cache generate` if a mocked interface changed (`Store` and `Layered` shouldn't). Done when
+- [x] 1.8 `make -C cache generate` if a mocked interface changed (`Store` and `Layered` shouldn't). Done when
   `git status` shows no unexpected mock changes.
-- [ ] 1.9 `cache/README.md`: the Configuration table and YAML for `default`, the built-in `memory` and `discard`,
+- [x] 1.9 `cache/README.md`: the Configuration table and YAML for `default`, the built-in `memory` and `discard`,
   `memory.<name>`, and names loading lowercased without dots, Exported Members rows
   for every added, renamed and removed symbol, a "Named caches" usage section with a consumer constructor asking for a
   cache, `Module` and "Writing a store" updated for instances, `ProvideStores` and `ErrUnknownName`, and the
   instrumentation paragraph naming `cache.store`. `docs/cache.md`: instances and named caches with Decisions 1, 3 and
   4 and the shared-instance caveats. The root README's cache row where it says the store is selected by name. Done
   when every exported symbol has a row and the tables have even columns.
-- [ ] 1.10 Bump `cache/VERSION` from 0.2.0 to 0.3.0 (minor: breaking changes before 1.0).
-- [ ] 1.11 Verification on `cache`: `make -C cache fix`, `make -C cache lint`, `make -C cache test` (race),
+- [x] 1.10 Bump `cache/VERSION` from 0.2.0 to 0.3.0 (minor: breaking changes before 1.0).
+- [x] 1.11 Verification on `cache`: `make -C cache fix`, `make -C cache lint`, `make -C cache test` (race),
   `make -C cache vulncheck`. Done when all four pass.
-- [ ] 1.12 `make sweep` across every module. It fails only in cachetest, rediscache and cachetiered until their tiers;
+- [x] 1.12 `make sweep` across every module. It fails only in cachetest, rediscache and cachetiered until their tiers;
   any other failure is fixed and both verification steps repeated. Done when those are the only failures.
+
+- [x] 1.13 Review round 1 on `cache`: fix findings 1 to 7 (locking in `Caches`' hooks, lookup before `ErrStarted`,
+  `Params` without `fx.In`, `defaultParams`, the memory budget error naming the instance once, the group test through
+  `cache.Module`, comment width), each with a test where it's a behaviour, recorded in design.md; and round 2's nits
+  (cancel every cache before draining any, with a test; the `mode` migration for a configured memory budget;
+  `ErrUnknownName`'s doc narrowed to `Caches` and `Module`). Done when the tests run and pass and 1.11 and 1.12 pass
+  again.
 
 ## 2. testing/cachetest: follow default (waits for cache 0.3.0 to be published)
 

@@ -7,9 +7,11 @@
 **Reason**: Stores are now declared as named instances, and the operator names the default instance with `default`
 instead of selecting a kind of store with `mode`.
 
-**Migration**: Set `cache.default` where `cache.mode` was; `memory`, `discard` and an instance declared under the old
-mode's name keep working. Move each other store's section under an instance name (`cache.redis.<name>`,
-`cache.memory.<name>` for a memory budget other than the default). Match `ErrUnknownName` where code matched
+**Migration**: Set `cache.default` where `cache.mode` was. `default: discard` behaves as `mode: discard` did, and
+`default: memory` as `mode: memory` with no `memory.max_bytes`: the built-in `memory` instance's budget is fixed at
+`DefaultMaxBytes`. A configured `memory.max_bytes` fails to decode once the section is a map: move it to
+`cache.memory.<name>.max_bytes` and set `default: <name>`. Move each other store's section under an instance name
+(`cache.redis.<name>`) and name it in `default` where it was the mode. Match `ErrUnknownName` where code matched
 `ErrUnknownMode`.
 
 ## MODIFIED Requirements

@@ -63,6 +63,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/lock.md](./docs/lock.md) says why lock, redislock and locktest make the promises they do.
 [docs/cache.md](./docs/cache.md) says why cache, rediscache, cachetiered and cachetest make the promises they do.
 [docs/rate-limiting.md](./docs/rate-limiting.md) says why httpratelimit and cache.Update make the promises they do.
+[docs/crypt.md](./docs/crypt.md) says why crypt makes the promises it does.
 
 ## Installation
 

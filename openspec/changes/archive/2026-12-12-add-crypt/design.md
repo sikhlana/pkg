@@ -175,3 +175,9 @@ Round 3 (2026-12-11), nits:
 ## Rationale to roll up
 
 At archive, write `docs/crypt.md` from Decisions 1-5, linked from the root README.
+
+## Outcome
+
+Shipped as one pull request carrying this archive: crypt 0.1.0. Decisions 1-5 are rolled into `docs/crypt.md`, linked
+from the root README. Follow-ups, none started: an asymmetric signing module nested under `crypt/` (generated key
+pairs, a JWKS endpoint, verifying other issuers); moving httppagination's cursor signer onto `crypt.Sign`.

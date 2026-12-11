@@ -40,8 +40,8 @@ go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRm
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
 go.saifmahmud.name/pkg/broadcast v0.4.0 h1:kwDAXyA+OMd9E/7paT8FHPiwx+We6Pa6MAUVBabarF0=
 go.saifmahmud.name/pkg/broadcast v0.4.0/go.mod h1:Me1toZkEvpZ6v6hG6x3XDt5l52hjEmNt/RYByCzmnVU=
-go.saifmahmud.name/pkg/cache v0.2.0 h1:4Pg/KXwDFPTUQQlNg5kzBRQwXZAraK8tYGhPAGlg66A=
-go.saifmahmud.name/pkg/cache v0.2.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
+go.saifmahmud.name/pkg/cache v0.3.0 h1:ZNeQgk0WBzWWdUTJ8lwY4ZTxItgxbWCq6EIm/z99WNo=
+go.saifmahmud.name/pkg/cache v0.3.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
 go.saifmahmud.name/pkg/codec v0.2.0 h1:jMFiSjGv3wZ8iFwoVHjbg6WSkwUdUjDf9Z7cIuRh2S4=
 go.saifmahmud.name/pkg/codec v0.2.0/go.mod h1:lR4q6co0oVLyXQN8F1mWPRrG90u2IDW4eqFwdLreo9s=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
@@ -50,8 +50,8 @@ go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032Y
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/testing/broadcasttest v0.2.0 h1:tUX5wsYgzIetChIAd+Kj+68H2RHCVzcrW+bKvQK5/TA=
 go.saifmahmud.name/pkg/testing/broadcasttest v0.2.0/go.mod h1:g27YU5paxuq1kaPlihrKnbONvsoGt0qUd11GZ5hefeE=
-go.saifmahmud.name/pkg/testing/cachetest v0.2.0 h1:ScUaPXCNlTHN8KqvTmIwIF4FCw+rZGMzL6Emp0e+gic=
-go.saifmahmud.name/pkg/testing/cachetest v0.2.0/go.mod h1:0dpeF8+xbk8Ol2lM449M4GKHjfmptuIsWxCFHpeg+t8=
+go.saifmahmud.name/pkg/testing/cachetest v0.3.0 h1:yhQh8ZF6MVex9enozZkKRh6ePR5Kzoij6cR5+gY6S0k=
+go.saifmahmud.name/pkg/testing/cachetest v0.3.0/go.mod h1:byykpXjq4EVimHQ6b89DHeOW8UWMRMmOXQ1ct13Mjww=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=
 go.uber.org/dig v1.19.0/go.mod h1:Us0rSJiThwCv2GteUN0Q7OKvU7n5J4dxZ9JKUXozFdE=
 go.uber.org/fx v1.24.0 h1:wE8mruvpg2kiiL1Vqd0CC+tr0/24XIB10Iwp2lLWzkg=

@@ -53,8 +53,8 @@ check that a key in another store opened that way survives the flush.
 
 ### Requirement: The fake replaces the app's store
 
-The fake SHALL replace whichever store the app's mode selects, keep values in the process like `memory` until a test
-changes its behaviour, and let a test make every store call fail with an error it chooses.
+The fake SHALL replace whichever instance the app's `default` names, keep values in the process like `memory` until a
+test changes its behaviour, and let a test make every store call fail with an error it chooses.
 
 #### Scenario: A failing store reaches the caller
 

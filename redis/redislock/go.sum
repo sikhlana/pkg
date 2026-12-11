@@ -68,6 +68,8 @@ github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e h1:Q6MvJtQK/iRcRt
 github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e/go.mod h1:autxFIvghDt3jPTLoqZ9OZ7s9qTGNAWmYCjVFWPX/zg=
 github.com/magiconair/properties v1.18.12 h1:sT9zQpvTB3B4gzrX0tmZNTEaGyg8Zw55MFYRE32Mr9I=
 github.com/magiconair/properties v1.18.12/go.mod h1:Dhd985XPs7jluiymwWYZ0G4Z61jb3vdS329zhj2hYo0=
+github.com/maypok86/otter/v2 v2.4.0 h1:1XpRRWaq9DRIqZV7UtglS4VLzYKSsnFOQmzV+KZxLb0=
+github.com/maypok86/otter/v2 v2.4.0/go.mod h1:NknZPtvzEpW76MeRAmAuHvIAtdKAwFu+H6gLh0T45/I=
 github.com/mdelapenya/tlscert v0.2.0 h1:7H81W6Z/4weDvZBNOfQte5GpIMo0lGYEeWbkGp5LJHI=
 github.com/mdelapenya/tlscert v0.2.0/go.mod h1:O4njj3ELLnJjGdkN7M/vIVCpZ+Cf0L6muqOG4tLSl8o=
 github.com/moby/docker-image-spec v1.3.1 h1:jMKff3w6PgbfSa69GfNg+zN/XLhfXJGnEx3Nl2EsFP0=
@@ -146,14 +148,14 @@ go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQP
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
 go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
 go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
-go.saifmahmud.name/pkg/lock v0.1.1 h1:cKaXb4IrUpXpWGA8LsXtA/nefoRr/VPFH1dM4tZzLKU=
-go.saifmahmud.name/pkg/lock v0.1.1/go.mod h1:yNf3M+6Sc2300xKTF7IuhjKnT0vtPXhQswdg8VUgRZA=
+go.saifmahmud.name/pkg/lock v0.3.0 h1:BRzer8y71lEnbV1FII2FAXT7BQHX8Ie4tFaH7U4Q/4U=
+go.saifmahmud.name/pkg/lock v0.3.0/go.mod h1:L/IJC/vlLviJR9T9SZYZ8xAlCgpUN27VcbHLL8sRrkQ=
 go.saifmahmud.name/pkg/redis/redisclient v0.2.0 h1:mjzJTBvxb7fBSJ9r1Cru5TgmaoSpT+lPY++VeV+Ozt0=
 go.saifmahmud.name/pkg/redis/redisclient v0.2.0/go.mod h1:jlTbGms0JwSKY2sHxqXea5Hv4SYqi+C8G4i7LAVAgu4=
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 h1:AWDqJ0syy0k/TDaW90QpiB/Z6pxSr9G7YJafTNsY0IY=
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0/go.mod h1:+AdisfZRDjTOsOaY5nA5YjxEwoKnNICagooHjzd9/sE=
-go.saifmahmud.name/pkg/testing/locktest v0.1.0 h1:z6aQWQVipmjXdV3BjWr2jRpxtvOIKwLRlPH3ga+sfL4=
-go.saifmahmud.name/pkg/testing/locktest v0.1.0/go.mod h1:bA1HF2wGASh39PHBSvMxiv3U/SzKZ8kVHAY8cZmac9g=
+go.saifmahmud.name/pkg/testing/locktest v0.2.0 h1:bX4MNoY3cO6u8TM/uZm/7CGiorCi5V245ziL5AjpUNs=
+go.saifmahmud.name/pkg/testing/locktest v0.2.0/go.mod h1:Q/+h/rtQPGgmHQjJbH+/WCLrLBa7eIDtL4OGiYk/8AA=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0/go.mod h1:RIjQziUUe72KUyEtIwYlqQKYrxpjhNTjo9Bj2+gortM=
 go.uber.org/atomic v1.12.0 h1:BvcXdFKuviU4fTL/f+SxdQ5qJX/Jix8pAkgdUcb3XOE=

@@ -9,9 +9,9 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/lock v0.1.1
+	go.saifmahmud.name/pkg/lock v0.3.0
 	go.saifmahmud.name/pkg/redis/redisclient v0.2.0
-	go.saifmahmud.name/pkg/testing/locktest v0.1.0
+	go.saifmahmud.name/pkg/testing/locktest v0.2.0
 	go.uber.org/fx v1.24.0
 )
 
@@ -43,6 +43,7 @@ require (
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
 	github.com/magiconair/properties v1.18.12 // indirect
+	github.com/maypok86/otter/v2 v2.4.0 // indirect
 	github.com/mdelapenya/tlscert v0.2.0 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.3 // indirect

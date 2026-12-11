@@ -3,6 +3,9 @@ package redislock
 import "errors"
 
 var (
+	// errNotOpen is what a call returns on a store no [Store.Open] has succeeded on yet.
+	errNotOpen = errors.New("redis lock store not opened")
+
 	// ErrInvalidKeyPrefix fails validation, under redis.key_prefix, for a prefix holding a character other than a
 	// letter, a digit, "-", "_" or ".", such as a colon, which would let one service's prefix and lock name make
 	// another's key.

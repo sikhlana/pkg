@@ -23,3 +23,7 @@ The bucket changes through `cache.Update`, which hands a function the value, the
 Each round of swaps on one key has one winner, so a request loses at most one round per other request in flight on that key, and with up to 32 at once every request is decided by its limit. Past that, after eight calls with a short random wait between them, the request is refused as over its limit: letting it through would let a flood of concurrent requests on one key walk past the limit. Contention only happens while tokens remain, since a refusal writes nothing, so a flood on an empty bucket costs one read per request and the limiter never multiplies the load on the store.
 
 A cache that fails is different: the request goes through, the failure is counted and logged. A broken cache shouldn't take the service down, and an error is not a reason to refuse.
+
+## Retry-After travels with the refusal
+
+A refusal's `Retry-After` is carried by `LimitedError` itself, through httpproblem's `Headerer`, rather than set on the response by the middleware, so a handler that checks a limiter with `Allow` and returns a `*LimitedError` answers the same 429 as the middleware does. It's whole seconds rounded up and never below one, since `Retry-After: 0` tells a client to retry at once. The `X-RateLimit-*` headers stay with the middleware, because allowed responses carry them too.

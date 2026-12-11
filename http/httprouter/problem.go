@@ -18,17 +18,36 @@ type problemErrorer interface {
 	ProblemError() *echo.ProblemError
 }
 
-// errorHandler returns the router's error handler: it renders err through w, as renderable adapts it, and renders
-// nothing once the response is committed.
+// errorHandler returns the router's error handler: it renders err through w, as renderable adapts it, with the
+// headers of the outermost [httpproblem.Headerer] in err's own chain, and renders nothing once the response is
+// committed. The headers are taken from err, not from what renderable returns, since renderable may replace or unwrap
+// past the error carrying them.
 func errorHandler(w *httpproblem.Writer) echo.HTTPErrorHandler {
 	return func(c *echo.Context, err error) {
 		if resp, _ := echo.UnwrapResponse(c.Response()); resp != nil && resp.Committed {
 			return
 		}
 
-		w.WriteError(c.Response(), c.Request(), renderable(err))
+		rendered := renderable(err)
+
+		if h, ok := errors.AsType[httpproblem.Headerer](err); ok {
+			rendered = &headeredError{error: rendered, header: h.Header()}
+		}
+
+		w.WriteError(c.Response(), c.Request(), rendered)
 	}
 }
+
+// headeredError carries the headers of the error a handler returned over the error renderable made of it, which
+// contributes every member.
+type headeredError struct {
+	error
+
+	header http.Header
+}
+
+func (e *headeredError) Header() http.Header { return e.header }
+func (e *headeredError) Unwrap() error       { return e.error }
 
 // responseStatus returns the status the client gets for err. Once the response is committed, that's the status
 // already sent, whatever err says. Otherwise it's the status errorHandler renders.

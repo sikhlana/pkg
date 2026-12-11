@@ -30,25 +30,25 @@ Two tiers, one pull request each (design Migration Plan): `http/httpproblem`; th
 
 ## 2. http/httpratelimit: Retry-After from the error (waits for httpproblem 0.4.0 to be published)
 
-- [ ] 2.1 Raise `http/httpratelimit/go.mod`'s httpproblem requirement to v0.4.0; add `LimitedError.Header()` returning
+- [x] 2.1 Raise `http/httpratelimit/go.mod`'s httpproblem requirement to v0.4.0; add `LimitedError.Header()` returning
   `Retry-After` in whole seconds rounded up, and stop the middleware setting it (Decision 4). Rewrite `LimitedError`'s
   and `Middleware`'s godocs to say the header comes from the error. Add `var _ httpproblem.Headerer =
   (*httpratelimit.LimitedError)(nil)` to a test file. Test "A refusal carries its Retry-After wherever it's rendered" (a
   handler returning a `*LimitedError` through a real Echo router with httpproblem rendering), keep the existing
   middleware refusal tests passing unchanged on the wire, and assert the middleware itself no longer sets `Retry-After`
   before returning. Done when they run and pass.
-- [ ] 2.2 `http/httpratelimit/README.md`: the `LimitedError.Header` row, the `LimitedError` and `Limiter.Middleware`
+- [x] 2.2 `http/httpratelimit/README.md`: the `LimitedError.Header` row, the `LimitedError` and `Limiter.Middleware`
   rows saying `Retry-After` comes from the error, and a note that rendering errors without httpproblem's writer drops
   it. Done when the rows are there and the tables have even columns.
-- [ ] 2.3 Bump `http/httpratelimit/VERSION` from 0.1.0 to 0.2.0 (minor: a new exported method and a raised
+- [x] 2.3 Bump `http/httpratelimit/VERSION` from 0.1.0 to 0.2.0 (minor: a new exported method and a raised
   requirement).
-- [ ] 2.4 Verification on `http/httpratelimit`: `make fix`, `make lint`, `make test` (race), `make vulncheck`. Done
+- [x] 2.4 Verification on `http/httpratelimit`: `make fix`, `make lint`, `make test` (race), `make vulncheck`. Done
   when all four pass.
-- [ ] 2.5 `make sweep` across every module. If it fails, fix and repeat 2.4 and 2.5 until it passes.
+- [x] 2.5 `make sweep` across every module. If it fails, fix and repeat 2.4 and 2.5 until it passes.
 
 ## 3. http/httprouter: headers from the original chain (waits for httpproblem 0.4.0 to be published)
 
-- [ ] 3.1 Raise `http/httprouter/go.mod`'s httpproblem requirement to v0.4.0; in `problem.go`, have `errorHandler`
+- [x] 3.1 Raise `http/httprouter/go.mod`'s httpproblem requirement to v0.4.0; in `problem.go`, have `errorHandler`
   take the outermost `httpproblem.Headerer` from the error the handler returned and, when there is one, write an
   unexported adapter around `renderable`'s result whose `Header()` returns its headers and whose `Unwrap()` returns
   the rendered error (Decision 5). Test "A rendered error's headers come from the error's own chain" through a real
@@ -56,12 +56,12 @@ Two tiers, one pull request each (design Migration Plan): `http/httpproblem`; th
   `Headerer` around an `*echo.ProblemError`, a `Headerer` around a `ProblemErrorer` (one returning a problem, one
   returning nil), and an `*echo.HTTPError` wrapping a `Headerer`; keep the existing
   problem-rendering tests passing unchanged. Done when they run and pass.
-- [ ] 3.2 `http/httprouter/README.md`: a sentence in the error-rendering paragraph saying an error's headers
+- [x] 3.2 `http/httprouter/README.md`: a sentence in the error-rendering paragraph saying an error's headers
   (httpproblem's `Headerer`) are written from the chain the handler returned, Echo's errors included.
-- [ ] 3.3 Bump `http/httprouter/VERSION` from 0.11.0 to 0.12.0 (minor: new behaviour and a raised requirement).
-- [ ] 3.4 Verification on `http/httprouter`: `make fix`, `make lint`, `make test` (race), `make vulncheck`. Done when
+- [x] 3.3 Bump `http/httprouter/VERSION` from 0.11.0 to 0.12.0 (minor: new behaviour and a raised requirement).
+- [x] 3.4 Verification on `http/httprouter`: `make fix`, `make lint`, `make test` (race), `make vulncheck`. Done when
   all four pass.
-- [ ] 3.5 `make sweep` across every module. If it fails, fix and repeat 3.4 and 3.5 until it passes.
+- [x] 3.5 `make sweep` across every module. If it fails, fix and repeat 3.4 and 3.5 until it passes.
 
 ## Workflow follow-up
 

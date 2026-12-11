@@ -100,6 +100,89 @@ func TestLimitedErrorMatchesErrLimited(t *testing.T) {
 	require.ErrorIs(t, err, httpratelimit.ErrLimited)
 }
 
+func TestRefusalReturnedByAHandler(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t)
+	login := limiter(t, a.limiters(t, httpratelimit.Config{
+		Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1},
+	}), "login")
+
+	a.start(t)
+
+	e := echo.New()
+	problems := httpproblem.NewWriter()
+
+	e.HTTPErrorHandler = func(c *echo.Context, err error) {
+		problems.WriteError(c.Response(), c.Request(), err)
+	}
+
+	e.POST("/login", func(c *echo.Context) error {
+		d, err := login.Allow(c.Request().Context(), "user:42")
+		if err != nil {
+			return err
+		}
+
+		if !d.Allowed {
+			return &httpratelimit.LimitedError{RetryAfter: 2500 * time.Millisecond}
+		}
+
+		return c.NoContent(http.StatusNoContent)
+	})
+
+	post := func() *http.Response {
+		rec := httptest.NewRecorder()
+
+		e.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/login", nil))
+
+		res := rec.Result()
+
+		t.Cleanup(func() { _ = res.Body.Close() })
+
+		return res
+	}
+
+	require.Equal(t, http.StatusNoContent, post().StatusCode)
+
+	res := post()
+
+	assert.Equal(t, http.StatusTooManyRequests, res.StatusCode)
+	assert.Equal(t, "application/problem+json", res.Header.Get("Content-Type"))
+	assert.Equal(t, []string{"3"}, res.Header.Values("Retry-After"))
+}
+
+func TestMiddlewareLeavesRetryAfterToTheError(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t)
+	login := limiter(t, a.limiters(t, httpratelimit.Config{
+		Default: httpratelimit.LimitConfig{Every: 12 * time.Second, Burst: 1},
+	}), "login")
+
+	a.start(t)
+
+	mw := login.Middleware(fixedKey)(func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })
+	e := echo.New()
+
+	call := func() (*httptest.ResponseRecorder, error) {
+		rec := httptest.NewRecorder()
+		c := e.NewContext(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), rec)
+
+		return rec, mw(c)
+	}
+
+	_, err := call()
+	require.NoError(t, err)
+
+	rec, err := call()
+
+	limited, ok := errors.AsType[*httpratelimit.LimitedError](err)
+	require.True(t, ok, "the middleware returns a *LimitedError")
+	assert.Equal(t, "12", limited.Header().Get("Retry-After"))
+	assert.Empty(t, rec.Header().Values("Retry-After"), "the middleware sets no Retry-After itself")
+	assert.Equal(t, "0", rec.Header().Get("X-Ratelimit-Remaining"))
+}
+
 func TestAllowedRequestCarriesTheHeaders(t *testing.T) {
 	t.Parallel()
 

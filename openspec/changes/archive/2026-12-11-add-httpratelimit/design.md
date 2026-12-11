@@ -253,3 +253,9 @@ Round 1 of the implementation review, on tier 2:
 11. Each allowed write lands one store round trip after its read, moving the bucket's time back by it, always
     stricter. No code change; Risks and the README now say precision is bounded by the round trip as well as by
     millisecond lifetimes, which only matters for a sub-second `every`.
+
+## Outcome
+
+Shipped in two pull requests: #132 (cache 0.4.0, `cache.Update`) and the tier 2 pull request (http/httpratelimit
+0.1.0) carrying this archive. Decisions 1, 2, 3 and 4 are rolled into the new `docs/rate-limiting.md`, linked from the
+root README. Follow-ups, none started: a gRPC interceptor over `Limiter.Allow`.

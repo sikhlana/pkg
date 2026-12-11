@@ -206,3 +206,15 @@ Tier 1 (`cache`):
      delta's migration text.
   3. `ErrUnknownName`'s godoc and README row say the declared names are listed for errors from `Caches` and `Module`;
      a standalone cache from `New` given a `Layered` store without `Under` reports the name beneath only.
+
+Tier 2 (`testing/cachetest`):
+
+- Review round 1, docs only:
+  1. The README's "With fx" no longer suggests a test's config can name the fake's instance for a named cache, which
+     can't work (apps pass fixed names to `Caches.Cache`, and a memory instance named `cachetest` fails with
+     `ErrDuplicateStore`). It says named caches keep their real instance, and shows faking one by leaving its name out
+     of the config and registering another `Fake` under it with `cache.ProvideStore`.
+  2. `Fake.Option`'s godoc, the `Fake` godoc and the README row say only the default `*Cache` moves onto the fake: the
+     instance `Default` named stays reachable by its own name, as do layers over it. The test is renamed
+     `TestFakeBacksTheDefaultCacheOnly`.
+  3. The README's Configuration says the fake backs the default cache, in place of the instance `Default` names.

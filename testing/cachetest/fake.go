@@ -11,12 +11,12 @@ import (
 	"go.saifmahmud.name/pkg/cache"
 )
 
-// mode is the name [Fake.Option] registers the fake under, and selects.
-const mode = "cachetest"
+// name is the instance name [Fake.Option] registers the fake under, and names as the default.
+const name = "cachetest"
 
 // Fake is a [cache.Store] for app tests. It keeps values within the process, and across the app's stops, unlike
-// [cache.Memory], until a test makes every store call fail with [Fake.Fail]. Under fx, [Fake.Option] puts it in place
-// of whichever store the app's mode selects. It's safe for concurrent use.
+// [cache.Memory], until a test makes every store call fail with [Fake.Fail]. Under fx, [Fake.Option] makes it back the
+// app's default cache. It's safe for concurrent use.
 type Fake struct {
 	memory *cache.Memory
 
@@ -31,17 +31,20 @@ func New(t testing.TB) *Fake {
 	return &Fake{memory: cache.NewMemory(cache.MemoryConfig{})}
 }
 
-// Option returns an fx option that registers the fake with [cache.ProvideStore] and decorates [cache.Config] to
-// select it, so it replaces whichever store the app's mode selects without the app's config changing.
+// Option returns an fx option that registers the fake with [cache.ProvideStore] and decorates [cache.Config.Default] to
+// name it, so the default [cache.Cache] keeps its values in the fake without the app's config changing. The instance
+// Default named stays reachable by its own name, as do layers over it, and caches asked for by name keep their real
+// instances; to fake one, leave its name out of the config and register another [Fake] under it with
+// [cache.ProvideStore].
 //
 // fx allows one decoration of a type per scope: an app decorating [cache.Config] itself puts either decoration in an
 // [fx.Module]. A decoration applies to its scope and beneath, so list Option at or above the scope listing
 // [cache.Module].
 func (f *Fake) Option() fx.Option {
 	return fx.Options(
-		cache.ProvideStore(mode, func() cache.Store { return f }),
+		cache.ProvideStore(name, func() cache.Store { return f }),
 		fx.Decorate(func(c cache.Config) cache.Config {
-			c.Mode = mode
+			c.Default = name
 
 			return c
 		}),

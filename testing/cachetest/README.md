@@ -4,7 +4,7 @@ Test helpers for [cache](../../cache/README.md): a conformance suite that proves
 
 ## Configuration
 
-None. The helpers take no settings: under fx the fake replaces whichever store the app's own cache config selects.
+None. The helpers take no settings: under fx the fake backs the app's default cache, in place of the instance the app's own cache config names as default.
 
 ## Exported Members
 
@@ -13,7 +13,7 @@ None. The helpers take no settings: under fx the fake replaces whichever store t
 | Conformance | Runs cache's store contract against a store as subtests, one per case, so a failure names the case. Each subtest opens the store open returns, which must not be nil, over a fresh cache.Memory when it's cache.Layered, closes it when the subtest ends, and uses fresh random keys. Opening, Close and every store call must return within 5s without error or panic, and the opening context ends when opening returns. Each call of open must return a store of its own whose Flush removes only the keys written through it. |
 | New | Returns a Fake for a test, holding no values and failing nothing. |
 | Fake | A cache.Store for app tests: it keeps values within the process, and across the app's stops, unlike cache.Memory, until a test makes the store fail. Safe for concurrent use. |
-| Fake.Option | Returns an fx option that registers the fake with cache.ProvideStore and decorates cache.Config to select it, so it replaces whichever store the app's mode selects. |
+| Fake.Option | Returns an fx option that registers the fake with cache.ProvideStore and decorates cache.Config's Default to name it, so the default Cache keeps its values in the fake. The instance Default named stays reachable by its own name, as do layers over it, and caches asked for by name keep their real instances. |
 | Fake.Fail | Makes every Get, Put, CompareAndSwap, Increment, Forget and Flush fail with an error, changing nothing; nil makes them work again. Open and Close never fail. |
 | Fake.Open | Does nothing: the fake is ready once built. |
 | Fake.Get | Reads a key as cache.Memory.Get does, unless Fail set an error. |
@@ -80,7 +80,7 @@ t.Cleanup(lc.RequireStop)
 
 ### With fx
 
-List the fake's Option beside the app's modules. It registers the fake as a store and decorates cache.Config to select it, so the app's own config, whatever mode it names, stays as it is:
+List the fake's Option beside the app's modules. It registers the fake as a store instance and decorates cache.Config's Default to name it, so the app's own config, whatever default it names, stays as it is. Only the default Cache moves onto the fake: the instance the config named as default stays reachable by its own name, and a cache asked for by name keeps its real instance:
 
 ```go
 func TestReportServedWhenCached(t *testing.T) {
@@ -109,6 +109,16 @@ fake.Fail(errDown)
 
 _, err := reports.Monthly(t.Context(), "acme")
 require.ErrorIs(t, err, errDown)
+```
+
+To fake a named cache too, leave its name out of the test config's driver section and register another Fake under that name:
+
+```go
+limits := cachetest.New(t)
+
+app := fxtest.New(t, appModules, fake.Option(),
+	cache.ProvideStore("limiter", func() cache.Store { return limits }),
+	fx.Populate(&reports))
 ```
 
 fx allows one decoration of a type per scope: an app decorating cache.Config itself puts either decoration in an fx.Module. A decoration applies to its scope and beneath, so list Option at or above the scope listing cache.Module.

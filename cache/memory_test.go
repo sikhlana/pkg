@@ -3,6 +3,7 @@ package cache_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
@@ -14,8 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/cache"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 func TestMemoryFullBudgetEvicts(t *testing.T) {
@@ -385,4 +389,118 @@ func TestMemoryLongestLifetimeDoesNotWrap(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, found, "a stored value is held")
 	assert.Equal(t, int64(2), n)
+}
+
+// startModule starts an app over cache's Module, cfg and opts, stopped when the test ends.
+func startModule(t *testing.T, cfg cache.Config, opts ...fx.Option) {
+	t.Helper()
+
+	app := fxtest.New(t, append([]fx.Option{cache.Module, fx.Supply(cfg)}, opts...)...)
+
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+}
+
+func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
+	t.Parallel()
+
+	var caches *cache.Caches
+
+	startModule(t,
+		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"small": {MaxBytes: 1024}, "big": {}}},
+		fx.Populate(&caches),
+		fx.Invoke(func(caches *cache.Caches) error {
+			for _, name := range []string{"small", "big"} {
+				if _, err := caches.Cache(name); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		}),
+	)
+
+	small, big := mustCache(t, caches, "small"), mustCache(t, caches, "big")
+
+	value := strings.Repeat("v", 100)
+	keys := make([]string, 100)
+
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k%02d", i)
+
+		require.NoError(t, small.Put(t.Context(), keys[i], value, time.Minute))
+		require.NoError(t, big.Put(t.Context(), keys[i], value, time.Minute))
+	}
+
+	inSmall, err := cache.Many[string](t.Context(), small, keys)
+	require.NoError(t, err)
+	assert.Less(t, len(inSmall), 100)
+
+	inBig, err := cache.Many[string](t.Context(), big, keys)
+	require.NoError(t, err)
+	assert.Len(t, inBig, 100)
+}
+
+func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
+	t.Parallel()
+
+	app := fx.New(fx.NopLogger,
+		cache.Module,
+		fx.Supply(cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxBytes: -1}}}),
+		fx.Invoke(func(*cache.Cache) {}),
+	)
+	require.NoError(t, app.Err())
+
+	err := app.Start(t.Context())
+
+	require.Error(t, err)
+
+	verr, ok := errors.AsType[*configvalidator.Error](err)
+	require.True(t, ok)
+	assert.Equal(t, "memory.limiter.max_bytes", verr.Key)
+	assert.Equal(t, "opening cache store limiter: memory.limiter.max_bytes: fails gte=0", err.Error())
+}
+
+func TestMemoryInstanceNegativeBudgetUnusedFailsNothing(t *testing.T) {
+	t.Parallel()
+
+	startModule(t,
+		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"unused": {MaxBytes: -1}}},
+		fx.Invoke(func(*cache.Cache) {}),
+	)
+}
+
+func TestMemoryInstanceNamedLikeABuiltIn(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"memory", "discard"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := fx.New(
+				fx.NopLogger,
+				cache.Module,
+				fx.Supply(
+					cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{name: {MaxBytes: 1024}}},
+				),
+			).Err()
+
+			require.ErrorIs(t, err, cache.ErrDuplicateStore)
+		})
+	}
+}
+
+func TestMemoryBuiltInNeedsNoSection(t *testing.T) {
+	t.Parallel()
+
+	var c *cache.Cache
+
+	startModule(t, cache.Config{Default: "memory"}, fx.Populate(&c))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	v, found, err := cache.Get[string](t.Context(), c, "k")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "v", v)
 }

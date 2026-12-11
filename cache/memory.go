@@ -3,7 +3,9 @@ package cache
 import (
 	"bytes"
 	"context"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -11,9 +13,12 @@ import (
 
 	"github.com/maypok86/otter/v2"
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
-// Memory is a store in the process's memory, bounded by a byte budget, the one [Module] registers as memory. Each entry
+// Memory is a store in the process's memory, bounded by a byte budget, the one [Module] registers as memory, with the
+// default budget, and as each memory instance declared in [Config.Memory]. Each entry
 // weighs its key plus its value; the budget excludes otter's own overhead per entry, roughly 100 bytes, so many small
 // entries use well over it. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the
 // background: expired entries are cleared by later writes and maintenance on the caller. It builds its entries on
@@ -75,16 +80,49 @@ func (deadlineExpiry) ExpireAfterRead(entry otter.Entry[string, memoryEntry]) ti
 	return entry.ExpiresAfter()
 }
 
-// memoryParams is the input of the memory store [Module] registers.
+// memoryParams is the input of the memory instances [Module] registers.
 type memoryParams struct {
 	fx.In
 
 	Config Config
 }
 
-// newMemoryStore returns the memory store over p's memory section.
-func newMemoryStore(p memoryParams) Store {
-	return NewMemory(p.Config.Memory)
+// newMemoryStores returns a memory instance per entry of p's memory section, in name order.
+func newMemoryStores(p memoryParams) []NamedStore {
+	stores := make([]NamedStore, 0, len(p.Config.Memory))
+
+	for _, name := range slices.Sorted(maps.Keys(p.Config.Memory)) {
+		c := p.Config.Memory[name]
+		stores = append(
+			stores,
+			NamedStore{Name: name, Store: &memoryInstance{Memory: NewMemory(c), name: name, config: c}},
+		)
+	}
+
+	return stores
+}
+
+// memoryInstance is a declared memory instance: a [Memory] that checks its section when it opens.
+type memoryInstance struct {
+	*Memory
+
+	name   string
+	config MemoryConfig
+}
+
+// memorySection holds one memory instance's section where an operator writes it, so its problems are keyed
+// memory.<name>.<key>.
+type memorySection struct {
+	Memory map[string]MemoryConfig `mapstructure:"memory" validate:"dive"`
+}
+
+// Open checks the instance's section, then opens its [Memory].
+func (m *memoryInstance) Open(ctx context.Context) error {
+	if err := configvalidator.Validate(&memorySection{Memory: map[string]MemoryConfig{m.name: m.config}}); err != nil {
+		return err //nolint:wrapcheck // Wrapped by the caller, which names the instance.
+	}
+
+	return m.Memory.Open(ctx)
 }
 
 // NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxBytes] when it's zero or less. It builds

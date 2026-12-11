@@ -1,17 +1,21 @@
 # cache
 
-Keeps values by key for a lifetime, encoded as JSON, with typed reads, read-through, stale-while-revalidate and counters. Key checks, encoding, lifetimes, shared loads and telemetry are the core's and the same whatever keeps the values; a store the operator selects by name only keeps bytes by key.
+Keeps values by key for a lifetime, encoded as JSON, with typed reads, read-through, stale-while-revalidate and counters. Key checks, encoding, lifetimes, shared loads and telemetry are the core's and the same whatever keeps the values; each store instance the operator declares by name only keeps bytes by key.
 
 ## Configuration
 
-cache's keys sit in the app's cache section, beside one section per store the app registers.
+cache's keys sit in the app's cache section, beside one section per store driver the app registers. Each driver's section declares instances by name, `<driver>.<name>`, and the app's caches are over those instances. memory and discard are built-in instances that need no section; the built-in memory instance's budget is fixed at DefaultMaxBytes, 64 MiB.
+
+Upgrading from mode: set default where mode was. `default: memory` and `default: discard` behave as those modes did, except that a configured `memory.max_bytes` no longer exists: it fails to decode once memory is a map of instances. Move it to `memory.<name>.max_bytes` and set `default: <name>`.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the store that keeps the values: memory, discard, or one registered with ProvideStore. Required: an unset or unknown mode fails startup, naming the registered stores. |
-| memory.max_bytes | int64 | The memory store's byte budget, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxBytes, 64 MiB. Checked only when mode is memory, where a negative budget fails validation; in any other mode it's ignored. |
+| default | string | The name of the instance the app's default cache uses: memory, discard, or one declared under a driver's section. Required: an unset or unknown default fails startup with ErrUnknownName, naming the declared instances, even when nothing uses the default cache. |
+| `memory.<name>.max_bytes` | int64 | A further memory instance's byte budget, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxBytes, 64 MiB. Checked when the instance opens, where a negative budget fails startup under `memory.<name>.max_bytes`; an instance no cache uses is never checked. |
 
-The app's cache section embeds Config, squashed, and holds each other store's section under the store's name, marked `validate:"-"`. A store validates its own section when it opens, so a section the mode doesn't select is never checked. Two stores come as modules of their own: [redis/rediscache](../redis/rediscache/README.md), registered as redis, keeps values in Redis shared by a service's processes, and [cache/cachetiered](cachetiered/README.md), registered as tiered, puts an in-process copy in front of another registered store and keeps replicas' copies in step through broadcast.
+Instance names are unique across drivers, the built-in memory and discard included, and are matched ignoring case: the config loader lowercases section keys, so `default: Limiter` finds the instance loaded as limiter. A name holds only letters, digits, -, _ and the dot, though a config section can't give one a dot, since the loader reads it as nesting. A name declared twice fails startup with ErrDuplicateStore, and one with any other character with ErrInvalidName.
+
+The app's cache section embeds Config, squashed, and holds each other driver's map of instances under the driver's name, marked `validate:"-"`. An instance validates its own section when it opens, so an instance no cache uses is never checked. Two drivers come as modules of their own: [redis/rediscache](../redis/rediscache/README.md), declared under redis, keeps values in Redis shared by a service's processes, and [cache/cachetiered](cachetiered/README.md), declared under tiered, puts an in-process copy in front of another declared instance and keeps replicas' copies in step through broadcast.
 
 ```go
 type CacheConfig struct {
@@ -21,23 +25,27 @@ type CacheConfig struct {
 
 ```yaml
 cache:
-  mode: memory
+  default: memory
   memory:
-    max_bytes: 134217728
+    limiter:
+      max_bytes: 134217728
 ```
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Config | cache's operator config: mode, and the memory store's section. |
-| Config.Validate | Checks the memory section, reporting each problem under memory., such as memory.max_bytes, only when mode is memory. |
-| MemoryConfig | The memory store's section: MaxBytes. |
-| DefaultMaxBytes | The memory store's byte budget when max_bytes is zero: 64 MiB. |
-| Module | Provides one Cache over the store Config.Mode selects, and registers a Memory within the memory section's budget as memory, and Discard as discard. Takes Config from the graph. Fails startup with ErrUnknownMode, ErrDuplicateStore or ErrLayeredUnder for a mode that selects no single store, or a layered one with no plain store beneath it, opening nothing. |
-| Cache | Keeps values by key on the selected store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
-| New | Returns a Cache that opens the store, over the one beneath it when the store is Layered, when the app starts, and closes them when the app stops. |
-| Params | New's input: Lifecycle, the selected Store, the Under store beneath a Layered one, and optional Logger, TracerProvider and MeterProvider. |
+| Config | cache's operator config: Default, the instance the app's default cache uses, and Memory, the declared memory instances by name. |
+| MemoryConfig | A memory instance's section: MaxBytes. |
+| DefaultMaxBytes | A memory instance's byte budget when max_bytes is zero: 64 MiB. |
+| Module | Provides Caches over the declared instances and the Cache over the instance Config.Default names, and registers a Memory with the default budget as memory, Discard as discard, and a Memory per entry of Config.Memory. Takes Config from the graph. Fails startup with ErrUnknownName, ErrDuplicateStore, ErrInvalidName or ErrLayeredUnder for a default that names no single instance, or a layered one with no plain instance beneath it, opening nothing. |
+| Caches | Hands out a Cache per declared instance, by name, and owns the instances: each one in use opens once when the app starts, plain before layered, and closes once when it stops, after every cache over it has stopped. Safe for concurrent use. |
+| Caches.Cache | Returns the cache over the instance of a name, ignoring case, the same one for every call with the name. Fails with ErrUnknownName, ErrLayeredUnder, or ErrStarted for a new name while the app runs. |
+| NewCaches | Returns Caches over the registered instances, opening nothing until the app starts. Fails with ErrInvalidName or ErrDuplicateStore. |
+| CachesParams | NewCaches' input: Lifecycle, the Stores registered in StoreGroup, and optional Logger, TracerProvider and MeterProvider. |
+| Cache | Keeps values by key on one store, opened and closed by Caches or by New's lifecycle hook. Safe for concurrent use. |
+| New | Returns a standalone Cache that opens the store, over the one beneath it when the store is Layered, when the app starts, and closes them when the app stops. |
+| Params | New's input, a plain struct filled by hand rather than an fx parameter object: Lifecycle, the Store, the Under store beneath a Layered one, and optional Logger, TracerProvider and MeterProvider. |
 | Get | Returns a key's value decoded as a type, reporting false with a nil error when the key holds none. A value that doesn't decode is an error, not a miss. |
 | Many | Returns the values of several keys decoded as a type, by key, missing keys left out; in one call when the store is a ManyStore. Counts one outcome per call: hit when any key held a value. |
 | Pull | Returns a key's value decoded as a type and removes it in one compare-and-swap. Fails with ErrContended when concurrent writes keep winning. |
@@ -52,10 +60,12 @@ cache:
 | Cache.IncrementOrAdd | Increments a counter, or creates it at the amount for a lifetime when the key holds none. |
 | Cache.Forget | Removes a key. |
 | Cache.Flush | Removes every value the store keeps for this service, and no one else's. |
-| ProvideStore | Registers the store a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
-| StoreGroup | The fx group tag stores are registered in. |
-| Layered | A store that sits on another registered store, which the Cache opens first, passes to OpenOver, and closes after the layer. |
-| Layered.Under | Returns the name of the store beneath. |
+| ProvideStore | Registers the one store a constructor builds from the graph under a fixed instance name. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
+| ProvideStores | Registers the stores a constructor builds from the graph as a slice of NamedStore, one per declared instance. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
+| NamedStore | A member of StoreGroup: a store instance and the Name it's declared under. |
+| StoreGroup | The fx group tag stores are registered in, as NamedStores. |
+| Layered | A store that sits on another declared instance, which is opened first, passed to OpenOver, and closed after the layer. |
+| Layered.Under | Returns the name of the instance beneath, matched ignoring case. |
 | Layered.OpenOver | Opens the layer over the store beneath, in place of Open. An error fails startup. |
 | Store | Keeps bytes by key, each with a lifetime on the store's own clock. Building one opens nothing. Its methods are called concurrently, with valid keys and positive lifetimes only. |
 | Store.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
@@ -70,7 +80,7 @@ cache:
 | ManyStore.GetMany | Returns an Entry per key, in order, with a nil value for a missing key. |
 | ManyStore.PutMany | Stores several values for one lifetime. |
 | Entry | A value GetMany read, with the lifetime it has left: Value and TTL. |
-| Memory | The store Module registers as memory: values in the process's memory within a byte budget, excluding roughly 100 bytes of overhead an entry, running nothing in the background. Builds its entries on first use. |
+| Memory | The store Module registers as memory, and as each declared memory instance: values in the process's memory within a byte budget, excluding roughly 100 bytes of overhead an entry, running nothing in the background. Builds its entries on first use. |
 | NewMemory | Returns an empty Memory bounded by a MemoryConfig's budget. |
 | Memory.Open | Does nothing. |
 | Memory.Get | Returns a key's value and its remaining lifetime, as Store.Get does. |
@@ -89,10 +99,11 @@ cache:
 | Discard.Forget | Does nothing. |
 | Discard.Flush | Does nothing. |
 | Discard.Close | Does nothing. |
-| ErrUnknownMode | mode names no registered store, or is empty, or a Layered store's Under names none. Carries the mode and the registered names. |
-| ErrDuplicateStore | Two stores registered under one name. Carries the name. |
-| ErrInvalidName | A store name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
-| ErrLayeredUnder | A Layered store beneath another Layered store. Carries both names. |
+| ErrUnknownName | A name, empty included, that matches no declared instance, from default, a Layered instance's Under or Caches.Cache. Carries the name, and, from Caches and Module, the declared names, sorted; a standalone Cache from New given a Layered store and no Under returns it at start with the name beneath only. |
+| ErrStarted | Caches.Cache for a name not asked for before the app started, until it stops. |
+| ErrDuplicateStore | Two instances declared under one name, ignoring case, across every driver. Carries the name. |
+| ErrInvalidName | An instance name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
+| ErrLayeredUnder | A Layered instance beneath another Layered instance. Carries both names. |
 | ErrInvalidKey | A key that is empty, longer than 1024 bytes, or holds the hash sign. The store isn't called. Carries the key. |
 | ErrInvalidLifetime | A Flexible fresh window that isn't above zero and below the lifetime. The store isn't called. |
 | ErrNotInteger | An increment of a value that isn't a decimal integer in canonical form: an optional minus sign, then 0 alone or digits not starting with 0, with no plus sign and no spaces, as Redis reads them. The value is unchanged. |
@@ -105,7 +116,7 @@ cache:
 
 ### Standalone
 
-Build the store the operator's mode names, and hand it to New:
+Build a store and hand it to New:
 
 ```go
 c, err := cache.New(cache.Params{Lifecycle: lc, Store: cache.NewMemory(cache.MemoryConfig{})})
@@ -129,7 +140,7 @@ return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 
 ### With fx
 
-List the Module, and the Module of any other store the operator may select besides memory and discard, and take Config from the app's config:
+List the Module, and the Module of each other driver the operator may declare instances of besides memory, and take Config from the app's config:
 
 ```go
 fx.Options(
@@ -148,7 +159,24 @@ func (s *Reports) Monthly(ctx context.Context, tenant string) (Report, error) {
 }
 ```
 
-The selected store opens when the app starts, once something injects the Cache, so an unreachable store fails startup. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
+The Cache is the one over the instance default names, which opens when the app starts, once something injects the Cache, so an unreachable store fails startup. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
+
+#### Named caches
+
+A consumer that keeps its values apart from the app's, on another instance, asks Caches for the cache over that instance's name in its own constructor. Asking while the graph is built means the cache opens when the app starts, before the consumer's own hooks run; asking for a new name while the app runs fails with ErrStarted. The name usually comes from the consumer's own config:
+
+```go
+func NewLimiter(caches *cache.Caches, cfg LimiterConfig) (*Limiter, error) {
+	c, err := caches.Cache(cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Limiter{cache: c}, nil
+}
+```
+
+Every request for one name returns the same Cache, and the one for default's name is the app's default cache. An instance no cache asks for is never opened. An instance shared by several caches, directly or beneath a layer, opens once, before any layer over it, and closes once, after every cache over it has stopped. Two caveats come with sharing: a plain cache over an instance a layer also sits on bypasses the layer, so its writes don't drop the layer's copies and the same key read through both goes stale, so read a key through one cache; and Flush on a shared instance removes every cache's keys in it.
 
 #### Keys and values
 
@@ -170,17 +198,17 @@ Every store error reaches the caller, read-through included; nothing turns an er
 
 #### Instrumentation
 
-With a trace.TracerProvider or metric.MeterProvider in the graph, cache.operations counts each operation by operation (get, many, pull, remember, flexible, has, put, put_many, add, touch, increment, increment_or_add, forget or flush) and outcome (hit, miss, stored, not_stored or error), one per call (a Many call is a hit when any of its keys held a value) and with no key; cache.write_failures counts loaded values the store failed to keep, by operation; and a cache.load span wraps each loader call, carrying the key as cache.key. Store calls aren't traced by the core: a store's client traces its own. Input the core rejects reaches no store and isn't counted. Without them nothing is recorded, and OpenTelemetry's globals are never read.
+With a trace.TracerProvider or metric.MeterProvider in the graph, cache.operations counts each operation by operation (get, many, pull, remember, flexible, has, put, put_many, add, touch, increment, increment_or_add, forget or flush) and outcome (hit, miss, stored, not_stored or error), one per call (a Many call is a hit when any of its keys held a value) and with no key; cache.write_failures counts loaded values the store failed to keep, by operation; and a cache.load span wraps each loader call, carrying the key as cache.key. A cache from Caches adds its instance name as cache.store to both counters and to its warn logs, so caches over different instances are told apart; a standalone cache from New adds nothing. Store calls aren't traced by the core: a store's client traces its own. Input the core rejects reaches no store and isn't counted. Without them nothing is recorded, and OpenTelemetry's globals are never read.
 
 #### Built-in stores
 
-The memory store keeps values in the process within a byte budget, each entry weighing its key plus its value. The budget excludes the store's own overhead, roughly 100 bytes an entry, so a budget filled with small entries uses several times its size: size it for the values, with headroom for their count. The memory store builds its entries on first use, so it costs nothing in any other mode, and closing it empties it, though a write racing the stop may survive into the next start. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the background: expired entries are cleared by later writes. It caches within one process only, which is one reason mode has no default. The discard store keeps nothing, for turning caching off without changing code.
+The memory store keeps values in the process within a byte budget, each entry weighing its key plus its value. The budget excludes the store's own overhead, roughly 100 bytes an entry, so a budget filled with small entries uses several times its size: size it for the values, with headroom for their count. The memory store builds its entries on first use, so an instance no cache uses costs nothing, and closing it empties it, though a write racing the stop may survive into the next start. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the background: expired entries are cleared by later writes. It caches within one process only, which is one reason default has no default. Declare further memory instances under `memory.<name>` for budgets of their own. The discard store keeps nothing, for turning caching off without changing code.
 
 #### Writing a store
 
-A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch and Pull from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. Register the store under a name for mode to select. Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called at each start on the selected store, validates its own section, reporting each problem under the store's name, builds what it needs and proves the store reachable within the start context; Close releases what Open acquired. A failed Open, or OpenOver, releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
+A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch and Pull from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. A driver whose instances the operator declares registers one store per entry of its section with ProvideStores, each a NamedStore under the entry's name; a single fixed-name store registers with ProvideStore. Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called once at each start on an instance some cache uses, validates its own section, reporting each problem under `<driver>.<name>.`, builds what it needs and proves the store reachable within the start context; Close releases what Open acquired. A failed Open, or OpenOver, releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
 
-A store that sits in front of another implements Layered. Under names the store beneath; the core opens that one first, from the same registrations, and passes it to OpenOver, never calling the layered store's Open. The core owns the store beneath and closes it after the layer, so the layer's Close never closes it. An unknown store beneath fails startup with ErrUnknownMode, and a layered one with ErrLayeredUnder.
+A store that sits in front of another implements Layered. Under names the instance beneath; the core opens that one first, from the same registrations, and passes it to OpenOver, never calling the layered store's Open. The core owns the instance beneath and closes it after the layer, so the layer's Close never closes it. An unknown instance beneath fails with ErrUnknownName, and a layered one with ErrLayeredUnder.
 
 Prove the store honours this contract with [testing/cachetest](../testing/cachetest/README.md)'s Conformance, run from the store's own tests: it opens the store for each case, over a fresh memory store when it's layered, and fails the test naming any case it breaks.
 
@@ -199,7 +227,7 @@ The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted
 
 ## Test Helpers
 
-[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a store, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option registers it with ProvideStore and decorates Config to select it, so it replaces whichever store the app's mode selects:
+[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a store, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option registers it with ProvideStore and decorates Config's default to name it, so it replaces whichever instance the app's default cache uses:
 
 ```go
 fake := cachetest.New(t)

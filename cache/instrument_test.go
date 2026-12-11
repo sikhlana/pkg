@@ -123,7 +123,7 @@ func TestTelemetryOutcomesCounted(t *testing.T) {
 	app := fxtest.New(t,
 		cache.Module,
 		fx.Supply(
-			cache.Config{Mode: "memory"},
+			cache.Config{Default: "memory"},
 			fx.Annotate(tel.tracer, fx.As(new(trace.TracerProvider))),
 			fx.Annotate(tel.meter, fx.As(new(metric.MeterProvider))),
 		),
@@ -235,4 +235,90 @@ func TestTelemetryManyCountsOnePerCall(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]int64{"put/stored": 1, "many/hit": 1, "many/miss": 1}, tel.operations(t))
+}
+
+// stores returns, for each counter, the cache.store each data point carries, by counter name, "" for none.
+func (tel telemetry) stores(t *testing.T) map[string]map[string]int64 {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+
+	require.NoError(t, tel.reader.Collect(t.Context(), &rm))
+
+	out := map[string]map[string]int64{}
+
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+
+			if !ok {
+				continue
+			}
+
+			for _, dp := range sum.DataPoints {
+				store, _ := dp.Attributes.Value("cache.store")
+
+				if out[m.Name] == nil {
+					out[m.Name] = map[string]int64{}
+				}
+
+				out[m.Name][store.AsString()] += dp.Value
+			}
+		}
+	}
+
+	return out
+}
+
+func TestTelemetryCountsAndLogsCarryTheInstanceName(t *testing.T) {
+	t.Parallel()
+
+	tel := newTelemetry(t)
+	out := &logs{}
+	failing := NewMockStore(gomock.NewController(t))
+
+	failing.EXPECT().Open(gomock.Any()).Return(nil)
+	failing.EXPECT().Close(gomock.Any()).Return(nil)
+	failing.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), nil)
+	failing.EXPECT().Put(gomock.Any(), "k", []byte("1"), time.Minute).Return(errStore)
+
+	lc := fxtest.NewLifecycle(t)
+	caches, err := cache.NewCaches(cache.CachesParams{
+		Lifecycle:     lc,
+		Stores:        append(memoryStores("app", "limiter"), cache.NamedStore{Name: "failing", Store: failing}),
+		Logger:        out.logger(),
+		MeterProvider: tel.meter,
+	})
+	require.NoError(t, err)
+
+	app, limiter, flaky := mustCache(t, caches, "app"), mustCache(t, caches, "limiter"), mustCache(t, caches, "failing")
+
+	lc.RequireStart()
+	defer lc.RequireStop()
+
+	for _, c := range []*cache.Cache{app, limiter} {
+		_, _, err = cache.Get[int](t.Context(), c, "k")
+		require.NoError(t, err)
+	}
+
+	_, err = cache.Remember(t.Context(), flaky, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]map[string]int64{
+		"cache.operations":     {"app": 1, "limiter": 1, "failing": 1},
+		"cache.write_failures": {"failing": 1},
+	}, tel.stores(t))
+	assert.Contains(t, out.String(), "cache.store=failing")
+}
+
+func TestTelemetryStandaloneCacheCarriesNoInstanceName(t *testing.T) {
+	t.Parallel()
+
+	tel := newTelemetry(t)
+	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
+
+	_, _, err := cache.Get[int](t.Context(), c, "k")
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]map[string]int64{"cache.operations": {"": 1}}, tel.stores(t))
 }

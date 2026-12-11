@@ -1,12 +1,12 @@
 # Queue
 
-[queue/README.md](../queue/README.md) says how to send, handle, configure the policy and write a connector; [amqp/amqpqueue/README.md](../amqp/amqpqueue/README.md) says how to configure and provision the RabbitMQ connector, and [testing/queuetest/README.md](../testing/queuetest/README.md) how to test code that sends or handles. This page says why the module is shaped the way it is. The full discussion, with every review fix, is in the [add-queue](../openspec/changes/archive/2026-12-08-add-queue/design.md) change. For fan-out to every replica of a service, rather than one consumer per message, see [broadcast](./broadcast.md).
+[queue/README.md](../queue/README.md) says how to send, handle, configure the policy and write a backend; [amqp/amqpqueue/README.md](../amqp/amqpqueue/README.md) says how to configure and provision the RabbitMQ backend, and [testing/queuetest/README.md](../testing/queuetest/README.md) how to test code that sends or handles. This page says why the module is shaped the way it is. The full discussion, with every review fix, is in the [add-queue](../openspec/changes/archive/2026-12-08-add-queue/design.md) change. For fan-out to every replica of a service, rather than one consumer per message, see [broadcast](./broadcast.md).
 
-## The core owns the policy; connectors own mechanics
+## The core owns the policy; backends own mechanics
 
 What a handler's error means, how many attempts a message gets, how long between them and what happens at the end are decided once, in the core, the same whatever carries the messages. go-modules' messaging, the prior art, left "transient" to each backend: Storage Queue let a visibility timeout lapse, Service Bus abandoned, and AMQP nacked with requeue, which redelivers at once, so a failing handler spun. An app couldn't change mode without changing its failure behaviour.
 
-The brokers a connector has to fit agree on very little:
+The brokers a backend has to fit agree on very little:
 
 | | RabbitMQ | Service Bus | Storage Queue | SQS |
 |---|---|---|---|---|
@@ -16,13 +16,13 @@ The brokers a connector has to fit agree on very little:
 | Lock | none; consumer timeout | up to 5 min, renewable | up to 7 days, renewable | up to 12 h from receive |
 | Metadata | headers | application properties | none | 10 attributes |
 
-So a connector implements the verbs every broker can, fetch, acknowledge, retry after a delay, release, dead-letter and, where the broker locks a message, renew, and nothing else. Its settlements report ErrLeaseLost when the message is no longer its to settle, and its OpenReceiver refuses, with ErrPolicyUnsupported, a policy its broker can't honour, such as a handler timeout longer than SQS will hold a message, or more attempts than Service Bus' MaxDeliveryCount allows. A mismatch fails startup instead of turning into duplicates or early dead letters.
+So a backend implements the verbs every broker can, fetch, acknowledge, retry after a delay, release, dead-letter and, where the broker locks a message, renew, and nothing else. Its settlements report ErrLeaseLost when the message is no longer its to settle, and its OpenReceiver refuses, with ErrPolicyUnsupported, a policy its broker can't honour, such as a handler timeout longer than SQS will hold a message, or more attempts than Service Bus' MaxDeliveryCount allows. A mismatch fails startup instead of turning into duplicates or early dead letters.
 
-Messages travel as broker messages, not opaque frames as broadcast's do: queues cross service boundaries, and a dead letter readable in the broker's console, or a queue a consumer in another language reads, needs the broker's own properties. The exported frame is only for brokers with none (Storage Queue) or too few (SQS). Its `.proto` sits at a package-shaped path, for the reason [broadcast's](./broadcast.md#connectors-carry-opaque-frames) does.
+Messages travel as broker messages, not opaque frames as broadcast's do: queues cross service boundaries, and a dead letter readable in the broker's console, or a queue a consumer in another language reads, needs the broker's own properties. The exported frame is only for brokers with none (Storage Queue) or too few (SQS). Its `.proto` sits at a package-shaped path, for the reason [broadcast's](./broadcast.md#backends-carry-opaque-frames) does.
 
 ## Receiving is pull
 
-The core's workers call Receive; the connector doesn't call the core. The core owns concurrency, so a queue's concurrency is a policy key like any other, and stopping is just not calling Receive again. A push client adapts with a channel, as amqpqueue does over go-rabbitmq's consumer. A connector fetches no more than its concurrency ahead, because a fetched message's lock or consumer timeout runs while it waits.
+The core's workers call Receive; the backend doesn't call the core. The core owns concurrency, so a queue's concurrency is a policy key like any other, and stopping is just not calling Receive again. A push client adapts with a channel, as amqpqueue does over go-rabbitmq's consumer. A backend fetches no more than its concurrency ahead, because a fetched message's lock or consumer timeout runs while it waits.
 
 ## The core renews the lease
 
@@ -40,17 +40,17 @@ amqpqueue declares nothing, and a send to a queue that doesn't exist is confirme
 
 Each consumer passes RabbitMQ 4.3's x-consumer-timeout argument, at the worker's hold on a message plus a minute, so the broker doesn't take back a message a long handler still holds. It's a consumer argument rather than a queue argument because queue arguments can't change once a queue exists, and handler timeouts do.
 
-A broker before 4.3 ignores the argument, which is why the README prescribes a `consumer-timeout` policy there instead. Without one, such a broker enforces its node-wide consumer timeout only on its channel tick, once a minute by default, and then closes the consumer's channel rather than cancelling the consumer: the held settlement fails with ErrLeaseLost and the message comes back as the next attempt, so the timeout can fire up to a tick late, but never early ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+A broker before 4.3 ignores the argument, which is why the README prescribes a `consumer-timeout` policy there instead. Without one, such a broker enforces its node-wide consumer timeout only on its channel tick, once a minute by default, and then closes the consumer's channel rather than cancelling the consumer: the held settlement fails with ErrLeaseLost and the message comes back as the next attempt, so the timeout can fire up to a tick late, but never early ([add-backend-integration-tests](../openspec/changes/archive/2026-12-09-add-backend-integration-tests/design.md)).
 
 A quorum queue whose consumer's node crashes hands that consumer's unacknowledged messages back only after `consumer_disconnected_timeout`, a minute by default. Sends and handling move to another node at once, but a message checked out on the lost node is handled again only after that hold.
 
-## Each connector tests its own contract
+## Each backend tests its own contract
 
-A connector's tests live in its own module and check it against the doc comments on queue's Connector, Receiver and Delivery, which are the checklist: what each half does when its context ends, what a settlement does after Close, and what a lost lease returns. There's no shared conformance suite in queue or queuetest: one would tie every connector's tests to an exported harness with capability flags for no-route detection, leases and retry granularity, make each new check a breaking change for upstream connectors, and have the core's test kit know this repo's connectors. A new connector is audited against the comments instead ([add-connector-integration-tests](../openspec/changes/archive/2026-12-09-add-connector-integration-tests/design.md)).
+A backend's tests live in its own module and check it against the doc comments on queue's Backend, Receiver and Delivery, which are the checklist: what each half does when its context ends, what a settlement does after Close, and what a lost lease returns. There's no shared conformance suite in queue or queuetest: one would tie every backend's tests to an exported harness with capability flags for no-route detection, leases and retry granularity, make each new check a breaking change for upstream backends, and have the core's test kit know this repo's backends. A new backend is audited against the comments instead ([add-backend-integration-tests](../openspec/changes/archive/2026-12-09-add-backend-integration-tests/design.md)).
 
-## Connectors upstream projects write
+## Backends upstream projects write
 
-The interface is shaped so Service Bus, Storage Queue and SQS connectors, which stay in upstream projects, each fit:
+The interface is shaped so Service Bus, Storage Queue and SQS backends, which stay in upstream projects, each fit:
 
 - Service Bus: Retry schedules a copy carrying the attempt count and completes the original; Release abandons; DeadLetter is native; the lock is a Lease, renewed by the core; a MaxDeliveryCount below max_attempts fails OpenReceiver with ErrPolicyUnsupported; a deterministic WithID lets duplicate detection drop a re-send.
 - Storage Queue: Retry and Release update the message's visibility; DeadLetter copies to a poison queue and deletes; the visibility timeout is a Lease; the message travels in the exported frame, since the queue has no properties.

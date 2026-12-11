@@ -207,7 +207,7 @@ func TestTwoAppsBroadcastOverTLS(t *testing.T) {
 	require.NoError(t, b.receiver.HeartbeatCheck()(t.Context()))
 }
 
-func TestUnselectedConnectorBindsNothing(t *testing.T) {
+func TestUnselectedBackendBindsNothing(t *testing.T) {
 	t.Parallel()
 
 	built := &capture{}

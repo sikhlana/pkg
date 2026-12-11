@@ -7,8 +7,8 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// Config is the redis connector's section of the app's cache config, under the key redis. The connector validates it
-// when it opens, reporting each problem under redis., so the app's section marks it validate:"-".
+// Config is the redis store's section of the app's cache config, under the key redis. The store validates it when
+// it opens, reporting each problem under redis., so the app's section marks it validate:"-".
 type Config struct {
 	// KeyPrefix namespaces the service's values: each lives under the key named by the prefix, "/cache/" and the cache
 	// key. Required, and limited to letters, digits, "-", "_" and ".", so no prefix and key can make another's key. A
@@ -16,7 +16,7 @@ type Config struct {
 	// share a key even under the same prefix.
 	KeyPrefix string `mapstructure:"key_prefix"`
 
-	// Client is the Redis client the connector keeps its values through.
+	// Client is the Redis client the store keeps its values through.
 	Client redisclient.Config `mapstructure:"client"`
 }
 

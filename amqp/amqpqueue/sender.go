@@ -19,14 +19,14 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// sender is the amqp connector's send half: a connection and a publisher in confirm mode on it, which every send and
+// sender is the amqp backend's send half: a connection and a publisher in confirm mode on it, which every send and
 // every republish goes through.
 type sender struct {
 	conn *rabbitmq.Conn
 	pub  *rabbitmq.Publisher
 
 	// shut is set once Close has begun, so a publish fails at once rather than waiting on a channel that won't come
-	// back; closed tells the Connector the half has closed.
+	// back; closed tells the Backend the half has closed.
 	shut      atomic.Bool
 	closed    func()
 	closeOnce sync.Once

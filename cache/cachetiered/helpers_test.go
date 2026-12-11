@@ -26,18 +26,18 @@ import (
 // under.
 const backingMode = "backing"
 
-// opened is a connector counting how many times it opened.
+// opened is a store counting how many times it opened.
 type opened struct {
-	cache.Connector
+	cache.Store
 
 	opens atomic.Int32
 }
 
-// Open counts the open, then opens the connector.
-func (o *opened) Open(ctx context.Context) (cache.Store, error) {
+// Open counts the open, then opens the store.
+func (o *opened) Open(ctx context.Context) error {
 	o.opens.Add(1)
 
-	return o.Connector.Open(ctx)
+	return o.Store.Open(ctx)
 }
 
 // receiverParams is the input of the hooks a test app runs its broadcast receiver with, as broadcast's ProvideRunner
@@ -55,7 +55,7 @@ type receiverParams struct {
 func replica(
 	t *testing.T,
 	hub *broadcasttest.Hub,
-	backing cache.Connector,
+	backing cache.Store,
 	mode string,
 	cfg cachetiered.Config,
 ) *cache.Cache {
@@ -71,8 +71,8 @@ func replica(
 		cache.Module,
 		broadcast.Module,
 		fx.Supply(cache.Config{Mode: mode}, cfg, broadcast.Config{Mode: "hub"}),
-		broadcast.ProvideConnector("hub", hub.Connector),
-		cache.ProvideConnector(backingMode, func() cache.Connector { return backing }),
+		broadcast.ProvideBackend("hub", hub.Backend),
+		cache.ProvideStore(backingMode, func() cache.Store { return backing }),
 		cachetiered.Module,
 		fx.Populate(&c, &receiver),
 		fx.Invoke(func(p receiverParams) {
@@ -99,6 +99,50 @@ func replica(
 	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
 
 	return c
+}
+
+// detached returns a tiered store with cfg that receives drops from the other replicas on hub, through an app
+// serving a broadcast receiver with its subscriber, without cache's core, so a test opens and closes the store itself.
+// Its own drops go to a spy. It waits for the receiver to serve, and stops it all when the test ends.
+func detached(t *testing.T, hub *broadcasttest.Hub, cfg cachetiered.Config) *cachetiered.Store {
+	t.Helper()
+
+	s, err := cachetiered.New(cachetiered.Params{Config: cfg, Sender: &broadcasttest.Spy{}})
+	require.NoError(t, err)
+
+	var receiver *broadcast.Receiver
+
+	app := fxtest.New(t,
+		fx.NopLogger,
+		broadcast.Module,
+		fx.Supply(broadcast.Config{Mode: "hub"}),
+		broadcast.ProvideBackend("hub", hub.Backend),
+		fx.Provide(fx.Annotate(s.Subscriber, fx.ResultTags(broadcast.SubscriberGroup))),
+		fx.Populate(&receiver),
+		fx.Invoke(func(p receiverParams) {
+			p.Lifecycle.Append(fx.Hook{OnStart: p.Receiver.Start, OnStop: p.Receiver.Stop})
+		}),
+	)
+
+	app.RequireStart()
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { _ = receiver.Serve(ctx) })
+
+	t.Cleanup(func() {
+		cancel()
+		wg.Wait()
+		app.RequireStop()
+	})
+
+	check := receiver.Check()
+
+	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+
+	return s
 }
 
 // tiered builds and starts one replica caching in mode tiered over backing.

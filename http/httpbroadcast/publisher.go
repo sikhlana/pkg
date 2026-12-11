@@ -31,14 +31,14 @@ const frameType = "application/x-protobuf"
 // firstRetryDelay is the wait before a peer's second attempt, before jitter; each later wait grows, up to the cap.
 const firstRetryDelay = 50 * time.Millisecond
 
-// publisher is the http connector's publish half.
+// publisher is the http backend's publish half.
 type publisher struct {
-	conn   *Connector
-	cfg    PublishConfig
-	client *http.Client
-	scheme string
-	key    *configvalue.Reloader[string]
-	self   map[netip.Addr]bool
+	backend *Backend
+	cfg     PublishConfig
+	client  *http.Client
+	scheme  string
+	key     *configvalue.Reloader[string]
+	self    map[netip.Addr]bool
 
 	// failing holds each peer whose last post failed, so only the first failure of an episode logs.
 	mu      sync.Mutex
@@ -53,8 +53,8 @@ type result struct {
 }
 
 // OpenPublisher validates the Config, builds the HTTP client and opens the first pre-shared key.
-func (c *Connector) OpenPublisher(context.Context) (broadcast.Publisher, error) {
-	if err := validate(c.cfg); err != nil {
+func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
+	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
@@ -63,26 +63,26 @@ func (c *Connector) OpenPublisher(context.Context) (broadcast.Publisher, error) 
 		return nil, err
 	}
 
-	keys, err := c.openKeys(c.cfg.Publish.PreSharedKeys[:min(1, len(c.cfg.Publish.PreSharedKeys))], "publish")
+	keys, err := b.openKeys(b.cfg.Publish.PreSharedKeys[:min(1, len(b.cfg.Publish.PreSharedKeys))], "publish")
 	if err != nil {
 		return nil, err
 	}
 
-	client, err := c.clients(c.cfg.Publish.Config, httpclient.WithName("broadcast"))
+	client, err := b.clients(b.cfg.Publish.Config, httpclient.WithName("broadcast"))
 	if err != nil {
 		return nil, fmt.Errorf("building client: %w", err)
 	}
 
 	p := &publisher{
-		conn:    c,
-		cfg:     c.cfg.Publish,
+		backend: b,
+		cfg:     b.cfg.Publish,
 		client:  client,
 		scheme:  "http",
 		self:    self,
 		failing: map[string]bool{},
 	}
 
-	if c.cfg.Publish.TLS.Enabled {
+	if b.cfg.Publish.TLS.Enabled {
 		p.scheme = "https"
 	}
 
@@ -100,7 +100,7 @@ func (c *Connector) OpenPublisher(context.Context) (broadcast.Publisher, error) 
 // with an address of each family in a dual-stack cluster gets each frame once. A name that resolves to nothing fails
 // with ErrNoPeers. It returns once every post has, and each post ends with ctx.
 func (p *publisher) Publish(ctx context.Context, _ string, frame []byte) error {
-	addrs, err := p.conn.resolver.LookupHost(ctx, p.cfg.Service)
+	addrs, err := p.backend.resolver.LookupHost(ctx, p.cfg.Service)
 
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
 		return fmt.Errorf("%w: %q", ErrNoPeers, p.cfg.Service)
@@ -171,13 +171,13 @@ func (p *publisher) outcome(ctx context.Context, results []result) error {
 		}
 
 		if p.failed(r.addr) {
-			p.conn.logger.WarnContext(ctx, "broadcast peer not accepting frames",
+			p.backend.logger.WarnContext(ctx, "broadcast peer not accepting frames",
 				slog.String("peer", r.addr),
 				slog.String("error", r.err.Error()),
 			)
 		}
 
-		p.conn.failures.Add(ctx, 1, metric.WithAttributes(peerErrorType(r.err)))
+		p.backend.failures.Add(ctx, 1, metric.WithAttributes(peerErrorType(r.err)))
 
 		errs = append(errs, fmt.Errorf("peer %s: %w", r.addr, r.err))
 	}

@@ -89,7 +89,7 @@ func TestRegisteredButNotSelectedOpensAndDropsNothing(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	shared := backed()
-	idleBacking := &opened{Connector: backed()}
+	idleBacking := &opened{Store: backed()}
 
 	idle := replica(t, hub, idleBacking, "memory", cachetiered.Config{Under: backingMode})
 	writer := replica(t, hub, shared, "tiered", cachetiered.Config{Under: backingMode})
@@ -107,7 +107,7 @@ func TestRegisteredButNotSelectedOpensAndDropsNothing(t *testing.T) {
 	require.Eventually(t, func() bool { return read(t, observer) == "new" }, 5*time.Second, time.Millisecond)
 
 	assert.Equal(t, "idle", read(t, idle), "the drop left the idle replica's value")
-	assert.Zero(t, idleBacking.opens.Load(), "the unselected tiered connector opened nothing beneath it")
+	assert.Zero(t, idleBacking.opens.Load(), "the unselected tiered store opened nothing beneath it")
 }
 
 func TestACopyOfANearlyExpiredValueExpiresWithIt(t *testing.T) {

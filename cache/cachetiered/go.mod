@@ -5,10 +5,10 @@ go 1.27
 require (
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel/metric v1.48.0
-	go.saifmahmud.name/pkg/broadcast v0.3.0
-	go.saifmahmud.name/pkg/cache v0.1.1
-	go.saifmahmud.name/pkg/testing/broadcasttest v0.1.1
-	go.saifmahmud.name/pkg/testing/cachetest v0.1.0
+	go.saifmahmud.name/pkg/broadcast v0.4.0
+	go.saifmahmud.name/pkg/cache v0.2.0
+	go.saifmahmud.name/pkg/testing/broadcasttest v0.2.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.2.0
 	go.uber.org/fx v1.24.0
 )
 

@@ -29,7 +29,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
-// self is the sender's own address in tests: a loopback address, so the connector recognises it as its own.
+// self is the sender's own address in tests: a loopback address, so the backend recognises it as its own.
 const self = "127.0.0.1"
 
 // resolver is a Resolver answering from a list the test sets, counting lookups.

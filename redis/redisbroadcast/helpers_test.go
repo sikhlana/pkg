@@ -158,7 +158,7 @@ func (s server) waitClusterOK(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond)
 }
 
-// config returns a connector section for prefix on s.
+// config returns a backend section for prefix on s.
 func (s server) config(prefix string) redisbroadcast.Config {
 	return redisbroadcast.Config{
 		ChannelPrefix: prefix,

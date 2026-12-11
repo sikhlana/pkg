@@ -65,23 +65,25 @@ module takes a minor VERSION bump. Between tiers the workspace sweep fails in th
 
 ## 3. Stores and backends (tier 3, after tier 2 is published)
 
-- [ ] 3.1 Waits for the four doubles' 0.2.0 releases. Raise the six modules' requirements to the tier 1 and tier 2
+- [x] 3.1 Waits for the four doubles' 0.2.0 releases. Raise the six modules' requirements to the tier 1 and tier 2
   releases.
-- [ ] 3.2 `redis/redislock`, `redis/rediscache`, `cache/cachetiered`: `Connector` and its unexported store merge into
+- [x] 3.2 `redis/redislock`, `redis/rediscache`, `cache/cachetiered`: `Connector` and its unexported store merge into
   an exported `Store` with `Open` (Decision 2), registered with `ProvideStore`; cachetiered's store implements
   `Layered`. Rename files, godoc and tests. Done when each runs its conformance suite and its tests pass.
-- [ ] 3.3 `redis/redisbroadcast`, `http/httpbroadcast`, `amqp/amqpqueue`: `Connector` becomes `Backend`, registered
+- [x] 3.3 `redis/redisbroadcast`, `http/httpbroadcast`, `amqp/amqpqueue`: `Connector` becomes `Backend`, registered
   with `ProvideBackend`. Rename files, godoc and tests. Done when their tests pass.
-- [ ] 3.4 READMEs of the six modules and their root README rows, and `docs/lock.md`, `docs/cache.md`,
+- [x] 3.4 READMEs of the six modules and their root README rows, and `docs/lock.md`, `docs/cache.md`,
   `docs/broadcast.md` and `docs/queue.md`: "store" for lock and cache, "backend" for broadcast and queue; lock's and
   cache's pages say a store is built cheaply and opened at start. Done when no "connector" remains outside archived
   changes, the five spec Purpose lines (3.12) and the MySQL driver's connector.
-- [ ] 3.5 Bump `redis/redislock`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.6 Bump `redis/rediscache`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.7 Bump `cache/cachetiered`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.8 Bump `redis/redisbroadcast`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.9 Bump `http/httpbroadcast`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.10 Bump `amqp/amqpqueue`'s VERSION as a minor, to 0.2.0.
-- [ ] 3.11 Verification on each of the six (fix, lint, test, vulncheck), then `make sweep`, repeating until all pass.
+- [x] 3.5 Bump `redis/redislock`'s VERSION as a minor, to 0.2.0.
+- [x] 3.6 Bump `redis/rediscache`'s VERSION as a minor, to 0.2.0.
+- [x] 3.7 Bump `cache/cachetiered`'s VERSION as a minor, to 0.2.0.
+- [x] 3.8 Bump `redis/redisbroadcast`'s VERSION as a minor, to 0.2.0.
+- [x] 3.9 Bump `http/httpbroadcast`'s VERSION as a minor, to 0.2.0.
+- [x] 3.10 Bump `amqp/amqpqueue`'s VERSION as a minor, to 0.2.0.
+- [x] 3.11a Interim PR releases redis/redislock 0.2.0 alone; once published, raise rediscache's test requirement to
+  redislock v0.2.0 and switch TestACacheKeySparesALockOfTheSameName to `require.NoError(t, locks.Open(ctx))`.
+- [x] 3.11 Verification on each of the six (fix, lint, test, vulncheck), then `make sweep`, repeating until all pass.
 - [ ] 3.12 When archiving, edit the Purpose lines of `openspec/specs/lock`, `cache`, `locktest`, `broadcast` and
   `queue` that name a connector (design Decision 4).

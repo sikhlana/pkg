@@ -1,6 +1,6 @@
 # amqp/amqpqueue
 
-A [queue](../../queue/README.md) connector over RabbitMQ, on queues the operator provisions: sends are confirmed and persistent, retries wait on the broker in one retry queue per delay tier, dead letters move to the queue's dead-letter queue with their reason, and a long handler keeps its message through a per-consumer acknowledgement timeout. It declares nothing.
+A [queue](../../queue/README.md) backend over RabbitMQ, on queues the operator provisions: sends are confirmed and persistent, retries wait on the broker in one retry queue per delay tier, dead letters move to the queue's dead-letter queue with their reason, and a long handler keeps its message through a per-consumer acknowledgement timeout. It declares nothing.
 
 ## Configuration
 
@@ -38,15 +38,15 @@ The longest tier should reach the queue's retry_max_delay (5m by default, which 
 
 | Name | Description |
 |------|-------------|
-| Module | Registers the connector, built by New, as amqp for queue's mode. Takes Config and an amqpclient.Provider from the graph, so the app lists amqpclient.Module too. Built but not selected, it connects to nothing. |
-| Config | The connector's section: Client and RetryTiers. |
+| Module | Registers the backend, built by New, as amqp for queue's mode. Takes Config and an amqpclient.Provider from the graph, so the app lists amqpclient.Module too. Built but not selected, it connects to nothing. |
+| Config | The backend's section: Client and RetryTiers. |
 | Config.Validate | Returns every problem, each under its key: the client's, and each invalid tier's. |
 | DefaultRetryTiers | Returns the powers of two from 1s to 512s, the tiers an empty RetryTiers stands for. |
-| Connector | The connector. Building it connects to nothing; each half validates the Config and builds its own connection when it opens. |
-| New | Returns a Connector over its Params. |
+| Backend | The amqp backend. Building it connects to nothing; each half validates the Config and builds its own connection when it opens. |
+| New | Returns a Backend over its Params. |
 | Params | New's input: Config, the amqpclient Provider, and an optional Logger for go-rabbitmq's lines and capped retry delays. |
-| Connector.OpenSender | Validates the Config and opens the send half: the queue-send connection and a confirming publisher. |
-| Connector.OpenReceiver | Validates the Config and starts a consumer on the queue that declares nothing, on the queue-receive connection, returning once it consumes. Fails with ErrSendNotOpen before the send half opens, and naming the queue when it doesn't exist. |
+| Backend.OpenSender | Validates the Config and opens the send half: the queue-send connection and a confirming publisher. |
+| Backend.OpenReceiver | Validates the Config and starts a consumer on the queue that declares nothing, on the queue-receive connection, returning once it consumes. Fails with ErrSendNotOpen before the send half opens, and naming the queue when it doesn't exist. |
 | ErrInvalidRetryTier | A tier that isn't a positive whole number of seconds, under amqp.retry_tiers[i]. |
 | ErrSendNotOpen | A receiving half opened while the send half isn't, since its settlements republish through it, or a send or republish after the send half has closed. |
 | ErrUnconfirmed | A publish that got no confirmation, on a channel whose confirm mode isn't back on after a reconnect; retried until its context ends. |
@@ -91,16 +91,16 @@ The connection's user needs write permission on the default exchange, amq.defaul
 
 ### Standalone
 
-Build the connector over an amqpclient Provider and hand it to queue's Producer and Worker as their Connector:
+Build the backend over an amqpclient Provider and hand it to queue's Producer and Worker as their Backend:
 
 ```go
-conn := amqpqueue.New(amqpqueue.Params{
+backend := amqpqueue.New(amqpqueue.Params{
 	Config:   amqpqueue.Config{Client: clientConfig},
 	Provider: amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger}),
 	Logger:   logger,
 })
 
-p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: cfg, Connector: conn})
+p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: cfg, Backend: backend})
 ```
 
 The Worker's receiving halves open only once the Producer's send half has: every settlement but an acknowledgement republishes through it.

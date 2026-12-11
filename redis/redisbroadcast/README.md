@@ -1,10 +1,10 @@
 # redis/redisbroadcast
 
-A [broadcast](../../broadcast/README.md) connector that carries frames between a service's replicas over Redis pub/sub, on a single node, a Sentinel setup or a cluster. Each topic travels on a channel named by a required prefix and the topic, so services sharing one Redis never read each other's messages, and each replica subscribes to exactly the topics it has subscribers for.
+A [broadcast](../../broadcast/README.md) backend that carries frames between a service's replicas over Redis pub/sub, on a single node, a Sentinel setup or a cluster. Each topic travels on a channel named by a required prefix and the topic, so services sharing one Redis never read each other's messages, and each replica subscribes to exactly the topics it has subscribers for.
 
 ## Configuration
 
-The connector's section sits under redis in the app's broadcast section, beside broadcast's own keys, and is marked `validate:"-"` there. The connector validates it when one of its halves opens, and only when mode is redis, reporting each problem under redis., such as redis.channel_prefix: a staged section never fails startup until mode selects it.
+The backend's section sits under redis in the app's broadcast section, beside broadcast's own keys, and is marked `validate:"-"` there. The backend validates it when one of its halves opens, and only when mode is redis, reporting each problem under redis., such as redis.channel_prefix: a staged section never fails startup until mode selects it.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -25,24 +25,24 @@ broadcast:
 
 | Name | Description |
 |------|-------------|
-| Config | The connector's section: ChannelPrefix and Client. |
+| Config | The backend's section: ChannelPrefix and Client. |
 | Config.Validate | Returns every problem, each under its key: a missing channel_prefix, an invalid one with ErrInvalidChannelPrefix, and the client's own problems. When a half opens, a failed validate tag in the client's settings never hides the prefix's problem: one report lists every problem. |
-| Module | Registers the connector, built by New, as redis for broadcast's mode to select. Takes Config and a redisclient.Provider from the graph. |
-| Connector | The redis connector. Building it connects to nothing; each half validates the whole Config and builds its own client when it opens. |
-| New | Returns a Connector over its Params. |
+| Module | Registers the backend, built by New, as redis for broadcast's mode to select. Takes Config and a redisclient.Provider from the graph. |
+| Backend | The redis backend. Building it connects to nothing; each half validates the whole Config and builds its own client when it opens. |
+| New | Returns a Backend over its Params. |
 | Params | New's input: Config and the redisclient.Provider each half builds its client through. |
-| Connector.OpenPublisher | Validates the Config and builds the publishing client, named broadcast-publish. |
-| Connector.OpenSubscriber | Validates the Config, builds the subscribing client, named broadcast-subscribe, and subscribes to one channel per topic, returning once Redis has confirmed every subscription. |
+| Backend.OpenPublisher | Validates the Config and builds the publishing client, named broadcast-publish. |
+| Backend.OpenSubscriber | Validates the Config, builds the subscribing client, named broadcast-subscribe, and subscribes to one channel per topic, returning once Redis has confirmed every subscription. |
 | ErrInvalidChannelPrefix | A channel_prefix holding a character other than a letter, a digit, -, _ or the dot. Reported under redis.channel_prefix. |
 
 ## Usage
 
 ### Standalone
 
-Build the connector with redisclient's Provider and hand it to broadcast's constructors as their Connector:
+Build the backend with redisclient's Provider and hand it to broadcast's constructors as their Backend:
 
 ```go
-conn := redisbroadcast.New(redisbroadcast.Params{
+backend := redisbroadcast.New(redisbroadcast.Params{
 	Config:   cfg.Broadcast.Redis,
 	Provider: redisclient.NewProvider(redisclient.ProviderParams{Logger: logger}),
 })

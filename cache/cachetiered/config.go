@@ -5,7 +5,7 @@ import "time"
 // DefaultMaxTTL caps how long L1 keeps a copy when [Config].MaxTTL is zero or less: 30s.
 const DefaultMaxTTL = 30 * time.Second
 
-// Config is the tiered connector's section of the app's cache config, under the key tiered, which the app's section
+// Config is the tiered store's section of the app's cache config, under the key tiered, which the app's section
 // marks validate:"-".
 type Config struct {
 	// Under names the mode of the registered store L1 sits in front of, its L2, such as redis. Unset, unknown, or

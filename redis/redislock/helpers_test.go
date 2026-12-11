@@ -173,7 +173,7 @@ func (s server) waitClusterOK(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond)
 }
 
-// config returns a connector section for prefix on s.
+// config returns a store section for prefix on s.
 func (s server) config(prefix string) redislock.Config {
 	return redislock.Config{
 		KeyPrefix: prefix,
@@ -181,7 +181,7 @@ func (s server) config(prefix string) redislock.Config {
 	}
 }
 
-// clusterConfig returns a connector section for prefix on the cluster nodes make up, seeded with every node.
+// clusterConfig returns a store section for prefix on the cluster nodes make up, seeded with every node.
 func clusterConfig(nodes []server, prefix string) redislock.Config {
 	addrs := make([]string, 0, len(nodes))
 
@@ -331,12 +331,12 @@ func (hook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.Proces
 	return next
 }
 
-// open opens a connector with cfg through rec, on the test's context, and closes its store when the test ends.
+// open opens a store with cfg through rec, on the test's context, and closes it when the test ends.
 func open(t *testing.T, cfg redislock.Config, rec *recorder) lock.Store {
 	t.Helper()
 
-	s, err := redislock.New(redislock.Params{Config: cfg, Provider: rec.provider()}).Open(t.Context())
-	require.NoError(t, err)
+	s := redislock.New(redislock.Params{Config: cfg, Provider: rec.provider()})
+	require.NoError(t, s.Open(t.Context()))
 
 	t.Cleanup(func() { _ = s.Close(context.WithoutCancel(t.Context())) })
 

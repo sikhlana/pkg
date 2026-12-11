@@ -33,7 +33,7 @@ func TestSelectingRedisStoresLocksInRedis(t *testing.T) {
 	assert.Zero(t, raw.Exists(t.Context(), "billing:nightly").Val())
 }
 
-func TestUnselectedConnectorBuildsNoClient(t *testing.T) {
+func TestUnselectedStoreBuildsNoClient(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
@@ -51,5 +51,5 @@ func TestUnselectedConnectorBuildsNoClient(t *testing.T) {
 	ok, err := l.Lock("nightly", time.Minute).TryAcquire(t.Context())
 	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.Zero(t, rec.builds.Load(), "an unselected connector builds no client and checks no section")
+	assert.Zero(t, rec.builds.Load(), "an unselected store builds no client and checks no section")
 }

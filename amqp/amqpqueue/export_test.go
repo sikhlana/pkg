@@ -21,10 +21,10 @@ func Retryable(err error) bool {
 	return retryable(err)
 }
 
-// SetConsumerTimeoutMargin sets what c adds to the worker's hold on a message for each consumer's timeout. Call it
+// SetConsumerTimeoutMargin sets what b adds to the worker's hold on a message for each consumer's timeout. Call it
 // before opening a receiving half.
-func SetConsumerTimeoutMargin(c *Connector, d time.Duration) {
-	c.margin = d
+func SetConsumerTimeoutMargin(b *Backend, d time.Duration) {
+	b.margin = d
 }
 
 // Confirmed waits for confirms as a publish does.

@@ -70,7 +70,7 @@ func TestAnIncrementedCounterKeepsItsExpiry(t *testing.T) {
 	assert.False(t, ok, "the counter expired with its first lifetime")
 }
 
-func TestUnselectedConnectorBuildsNoClient(t *testing.T) {
+func TestUnselectedStoreBuildsNoClient(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
@@ -86,5 +86,5 @@ func TestUnselectedConnectorBuildsNoClient(t *testing.T) {
 	c := started(t, "memory", cfg, rec)
 
 	require.NoError(t, c.Put(t.Context(), "greeting", "hello", time.Minute))
-	assert.Zero(t, rec.builds.Load(), "an unselected connector builds no client and checks no section")
+	assert.Zero(t, rec.builds.Load(), "an unselected store builds no client and checks no section")
 }

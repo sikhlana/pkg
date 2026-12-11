@@ -13,7 +13,7 @@ import (
 // maxDefaultTier is the longest of DefaultRetryTiers: 512s, past the core's default 5m retry_max_delay.
 const maxDefaultTier = 512 * time.Second
 
-// Config is the amqp connector's section of the app's queue config, under the key amqp. The connector validates it
+// Config is the amqp backend's section of the app's queue config, under the key amqp. The backend validates it
 // when one of its halves opens, reporting each problem under amqp., so the app's section marks it validate:"-".
 type Config struct {
 	// Client is the RabbitMQ connection both halves connect with, each its own.

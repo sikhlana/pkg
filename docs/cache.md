@@ -20,9 +20,13 @@ A store error is returned from every call, read-through included, and never read
 
 A flexible value is stored for its lifetime with a marker key for its fresh window, both expiring on the store's clock, so replicas never compare wall clocks. Once the marker lapses, the read returns the stale value at once, and the one replica that claims the refresh, through an atomic add bounded by the value's remaining lifetime, reloads it in the background. A claim bounded by the remaining lifetime can't outlive the value it guards, and a failed refresh gives its claim up, so the next stale read tries again.
 
+## A store is built cheaply and opened at start
+
+Every registered store is built when the graph is, whether the mode selects it or not, so building one keeps its inputs and nothing more: it reads no file and dials nothing. The `Cache` calls the selected store's `Open` when the app starts, which builds its client and proves the store reachable, failing startup otherwise, and `Close` when it stops. Building and opening are two steps of one `Store`, not two types, so the module names one thing. `Open` may run again after `Close`, when the app starts again, and the memory store begins that run empty.
+
 ## Layers are opened by the core
 
-A store may sit on another: a `Layered` connector names the store beneath it, and the core opens that store first and hands it over, then closes it after the layer. The tiered store needs no access to the registered connectors, so no constructor depends on the group it registers into.
+A store may sit on another: a `Layered` store names the store beneath it, and the core opens that store first and opens the layer over it with `OpenOver`, then closes it after the layer. The tiered store needs no access to the registered stores, so no constructor depends on the group it registers into.
 
 ## rediscache: its own namespace, a flush that touches only it
 

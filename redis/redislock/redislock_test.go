@@ -22,7 +22,7 @@ func TestAHungRedisIsntTakenForABusyName(t *testing.T) {
 
 	l, err := lock.New(lock.Params{
 		Lifecycle: lc,
-		Connector: redislock.New(redislock.Params{
+		Store: redislock.New(redislock.Params{
 			Config:   srv.config("hung"),
 			Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
 		}),

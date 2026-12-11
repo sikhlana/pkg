@@ -4,19 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/fx"
 
-	"go.saifmahmud.name/pkg/lock"
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// mode is the name Module registers the connector under.
+// mode is the name Module registers the store under.
 const mode = "redis"
 
-// clientName is the name the connector's client is built with, which its logs carry.
+// clientName is the name the store's client is built with, which its logs carry.
 const clientName = "lock"
 
 // The scripts each touch one key, KEYS[1], so a cluster routes them to the node owning it. ARGV[1] is the owner and
@@ -50,54 +50,59 @@ return 0`
 type Params struct {
 	fx.In
 
-	// Config is the connector's section. It's validated when the connector opens, never when it's built.
+	// Config is the store's section. It's validated when the store opens, never when it's built.
 	Config Config
 
-	// Provider builds the connector's client from [Config].Client when the connector opens.
+	// Provider builds the store's client from [Config].Client when the store opens.
 	Provider redisclient.Provider
 }
 
-// Connector is the redis lock connector. Building it connects to nothing and reads no file: [Connector.Open] validates
-// the [Config] and builds the client.
-type Connector struct {
+// Store is the redis lock store. Building it connects to nothing and reads no file: [Store.Open] validates the
+// [Config] and builds the client. Its calls need a successful Open first: before one, they fail and [Store.Close]
+// does nothing.
+type Store struct {
 	cfg      Config
 	provider redisclient.Provider
+	acquire  *redis.Script
+	refresh  *redis.Script
+	release  *redis.Script
+
+	// client is the client the last successful [Store.Open] built. It's atomic because a call in flight when a stop
+	// began may still read it while the next start's Open replaces it.
+	client atomic.Pointer[redis.UniversalClient]
 }
 
-// store is the redis connector's [lock.Store].
-type store struct {
-	cfg     Config
-	client  redis.UniversalClient
-	acquire *redis.Script
-	refresh *redis.Script
-	release *redis.Script
-}
-
-// New returns a [Connector] over p.
-func New(p Params) *Connector {
-	return &Connector{cfg: p.Config, provider: p.Provider}
+// New returns a [Store] over p.
+func New(p Params) *Store {
+	return &Store{
+		cfg:      p.Config,
+		provider: p.Provider,
+		acquire:  redis.NewScript(acquireSource),
+		refresh:  redis.NewScript(refreshSource),
+		release:  redis.NewScript(releaseSource),
+	}
 }
 
 // Open validates the [Config], builds the client, named lock, and pings Redis within ctx, closing the client and
 // failing when Redis doesn't answer or ctx ends first, by deadline or cancellation, with an error matching ctx's, since
-// the client connects lazily. The store's calls run on their own contexts, never on ctx. Each returns once its context
-// ends, even while Redis doesn't answer, as on a single node, where by default the client has no socket timeout: when
-// the context is cancelled, with an error matching the context's; when it reaches its deadline without an answer or
-// with a timeout, with [ErrNoAnswer], beside go-redis's own error where there is one; an error reply Redis sent comes
-// back as it is, and so does go-redis's own timeout error when a read_timeout shorter than the context ends the call
-// first. A refresh's or release's [ErrNoAnswer] matches [context.DeadlineExceeded] too, as other connectors' calls do;
-// an acquire's never does, so lock reports a Redis that didn't answer within a wait apart from a busy name. A call
-// abandoned that way may still reach Redis afterwards: an acquire abandoned when its context is cancelled before any
-// deadline can land after lock's own release, leaving the name held until its TTL ends, with no handle believing it
-// holds it, but never lets two owners hold it. Closing the store closes the client.
-func (c *Connector) Open(ctx context.Context) (lock.Store, error) {
-	if err := validate(c.cfg); err != nil {
-		return nil, fmt.Errorf("validating config: %w", err)
+// the client connects lazily. Opening again after [Store.Close] builds a fresh client. The store's calls run on their
+// own contexts, never on ctx. Each returns once its context ends, even while Redis doesn't answer, as on a single
+// node, where by default the client has no socket timeout: when the context is cancelled, with an error matching the
+// context's; when it reaches its deadline without an answer or with a timeout, with [ErrNoAnswer], beside go-redis's
+// own error where there is one; an error reply Redis sent comes back as it is, and so does go-redis's own timeout error
+// when a read_timeout shorter than the context ends the call first. A refresh's or release's [ErrNoAnswer] matches
+// [context.DeadlineExceeded] too, as other stores' calls do; an acquire's never does, so lock reports a Redis that
+// didn't answer within a wait apart from a busy name. A call abandoned that way may still reach Redis afterwards: an
+// acquire abandoned when its context is cancelled before any deadline can land after lock's own release, leaving the
+// name held until its TTL ends, with no handle believing it holds it, but never lets two owners hold it.
+func (s *Store) Open(ctx context.Context) error {
+	if err := validate(s.cfg); err != nil {
+		return fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := c.provider(c.cfg.Client, redisclient.WithName(clientName))
+	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientName))
 	if err != nil {
-		return nil, fmt.Errorf("building client: %w", err)
+		return fmt.Errorf("building client: %w", err)
 	}
 
 	err, done := await(ctx, func() error { return client.Ping(ctx).Err() })
@@ -112,43 +117,46 @@ func (c *Connector) Open(ctx context.Context) (lock.Store, error) {
 	}
 
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pinging redis: %w", err), client.Close())
+		return errors.Join(fmt.Errorf("pinging redis: %w", err), client.Close())
 	}
 
-	return &store{
-		cfg:     c.cfg,
-		client:  client,
-		acquire: redis.NewScript(acquireSource),
-		refresh: redis.NewScript(refreshSource),
-		release: redis.NewScript(releaseSource),
-	}, nil
+	s.client.Store(&client)
+
+	return nil
 }
 
 // Acquire takes name's key for owner when it's absent or already owner's, with ttl rounded up to whole milliseconds.
-func (s *store) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+func (s *Store) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	return s.run(ctx, s.acquire, name, owner, true, millis(ttl))
 }
 
 // Refresh resets name's key to ttl, rounded up to whole milliseconds, while owner holds it.
-func (s *store) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+func (s *Store) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	return s.run(ctx, s.refresh, name, owner, false, millis(ttl))
 }
 
 // Release deletes name's key while owner holds it.
-func (s *store) Release(ctx context.Context, name, owner string) (bool, error) {
+func (s *Store) Release(ctx context.Context, name, owner string) (bool, error) {
 	return s.run(ctx, s.release, name, owner, false)
 }
 
-// Close closes the client.
-func (s *store) Close(context.Context) error {
-	return s.client.Close()
+// Close closes the client [Store.Open] built, and does nothing when none has. A call still in flight then fails with
+// an error, go-redis's closed-client error or a connection error.
+func (s *Store) Close(context.Context) error {
+	client := s.client.Load()
+
+	if client == nil {
+		return nil
+	}
+
+	return (*client).Close()
 }
 
 // run runs script on name's key with owner and args and reports whether it returned 1. Once ctx ends it returns the
 // error [ended] gives, hiding the deadline when hideDeadline is set, even while Redis doesn't answer; a script
 // abandoned that way ends when Redis answers or the store closes, and may still take, extend or free the name, which
 // the error leaves as an unknown outcome.
-func (s *store) run(
+func (s *Store) run(
 	ctx context.Context,
 	script *redis.Script,
 	name, owner string,
@@ -159,7 +167,13 @@ func (s *store) run(
 
 	argv := append([]any{owner}, args...)
 
-	cmd, done := await(ctx, func() *redis.Cmd { return script.Run(ctx, s.client, keys, argv...) })
+	client := s.client.Load()
+
+	if client == nil {
+		return false, errNotOpen
+	}
+
+	cmd, done := await(ctx, func() *redis.Cmd { return script.Run(ctx, *client, keys, argv...) })
 
 	if !done {
 		return false, ended(ctx, nil, hideDeadline)
@@ -246,7 +260,7 @@ func pingEnded(ctx context.Context, err error) error {
 // timeout or a context error, beside err unless err is the deadline itself, which says no more; any other error, such
 // as a refused connection, comes back unchanged. With hideDeadline, for an acquire, [ErrNoAnswer] never matches
 // [context.DeadlineExceeded], which lock reads as its wait running out on a busy name, so an err matching it keeps only
-// its text; without it, for a refresh or a release, [ErrNoAnswer] matches ctx's error too, as other connectors' calls
+// its text; without it, for a refresh or a release, [ErrNoAnswer] matches ctx's error too, as other stores' calls
 // do.
 func ended(ctx context.Context, err error, hideDeadline bool) error {
 	if _, ok := errors.AsType[redis.Error](err); ok {

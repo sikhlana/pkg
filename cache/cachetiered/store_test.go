@@ -17,12 +17,15 @@ import (
 	"go.saifmahmud.name/pkg/testing/cachetest"
 )
 
-var _ cache.Layered = (*cachetiered.Connector)(nil)
+var (
+	_ cache.Layered   = (*cachetiered.Store)(nil)
+	_ cache.ManyStore = (*cachetiered.Store)(nil)
+)
 
 func TestConformanceOverMemory(t *testing.T) {
 	t.Parallel()
 
-	cachetest.Conformance(t, func(t *testing.T) cache.Connector {
+	cachetest.Conformance(t, func(t *testing.T) cache.Store {
 		t.Helper()
 
 		c, err := cachetiered.New(cachetiered.Params{
@@ -43,7 +46,7 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 
 	var logs syncBuffer
 
-	conn, err := cachetiered.New(cachetiered.Params{
+	s, err := cachetiered.New(cachetiered.Params{
 		Config:        cachetiered.Config{Under: backingMode},
 		Sender:        spy,
 		MeterProvider: meterProvider{counter: failures},
@@ -53,8 +56,7 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	spy.SetError(errors.New("redis down"))
 
@@ -67,22 +69,20 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 	assert.JSONEq(t, `"hello"`, string(got), "the value reads back from L2")
 
 	// Drops go out on goroutines of their own, so each phase closes its store, which waits for its drops in flight,
-	// and the next phase opens another on the same connector, whose run of failures carries over.
+	// and the next phase opens it again, whose run of failures carries over.
 	require.NoError(t, s.Close(t.Context()))
 	assert.Equal(t, int64(3), failures.n.Load(), "every failed drop is counted")
 	assert.Equal(t, 1, logs.count("broadcasting cache drop"), "logged once per run of failures")
 
 	spy.SetError(nil)
 
-	s, err = conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 	require.NoError(t, s.Forget(t.Context(), "greeting"))
 	require.NoError(t, s.Close(t.Context()))
 
 	spy.SetError(errors.New("redis down"))
 
-	s, err = conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 	require.NoError(t, s.Put(t.Context(), "greeting", []byte(`"hello"`), time.Minute))
 	require.NoError(t, s.Close(t.Context()))
 	assert.Equal(t, 2, logs.count("broadcasting cache drop"), "a success ends the run")
@@ -98,13 +98,12 @@ func TestCountersAndSwapsGoToL2(t *testing.T) {
 
 	spy := &broadcasttest.Spy{}
 
-	conn, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: spy})
+	s, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: spy})
 	require.NoError(t, err)
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	require.NoError(t, s.Put(t.Context(), "hits", []byte("1"), time.Minute))
 
@@ -137,25 +136,24 @@ func TestCountersAndSwapsGoToL2(t *testing.T) {
 func TestOpenAloneFails(t *testing.T) {
 	t.Parallel()
 
-	conn, err := cachetiered.New(cachetiered.Params{Sender: &broadcasttest.Spy{}})
+	s, err := cachetiered.New(cachetiered.Params{Sender: &broadcasttest.Spy{}})
 	require.NoError(t, err)
 
-	_, err = conn.Open(t.Context())
+	err = s.Open(t.Context())
 	require.ErrorIs(t, err, cachetiered.ErrOpenedAlone)
 }
 
 func TestACopyReportsTheLifetimeItsValueHasLeft(t *testing.T) {
 	t.Parallel()
 
-	conn, err := cachetiered.New(
+	s, err := cachetiered.New(
 		cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: &broadcasttest.Spy{}},
 	)
 	require.NoError(t, err)
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	put(t, backing, "hello", time.Minute)
 
@@ -175,15 +173,14 @@ func TestACopyReportsTheLifetimeItsValueHasLeft(t *testing.T) {
 func TestConcurrentWritersLeaveL1InStepWithL2(t *testing.T) {
 	t.Parallel()
 
-	conn, err := cachetiered.New(
+	s, err := cachetiered.New(
 		cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: &broadcasttest.Spy{}},
 	)
 	require.NoError(t, err)
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	for round := range 500 {
 		var wg sync.WaitGroup
@@ -246,7 +243,7 @@ func TestADropOutlivesItsCallersContext(t *testing.T) {
 	sender := &ctxSender{}
 	failures := &counter{}
 
-	conn, err := cachetiered.New(cachetiered.Params{
+	s, err := cachetiered.New(cachetiered.Params{
 		Config:        cachetiered.Config{Under: backingMode},
 		Sender:        sender,
 		MeterProvider: meterProvider{counter: failures},
@@ -256,8 +253,7 @@ func TestADropOutlivesItsCallersContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	s, err := conn.OpenOver(t.Context(), cancelAfterPut{Store: backed(), cancel: cancel})
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), cancelAfterPut{Store: backed(), cancel: cancel}))
 
 	require.NoError(t, s.Put(ctx, key, []byte(`"hello"`), time.Minute))
 	require.NoError(t, s.Close(t.Context()), "closing waits for the drop in flight")
@@ -272,13 +268,12 @@ func TestOnlyChangesThatMayHaveWrittenBroadcast(t *testing.T) {
 
 	spy := &broadcasttest.Spy{}
 
-	conn, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: spy})
+	s, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: spy})
 	require.NoError(t, err)
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	require.NoError(t, backing.Put(t.Context(), "word", []byte(`"abc"`), time.Minute))
 	require.NoError(t, backing.Put(t.Context(), "max", []byte("9223372036854775807"), time.Minute))
@@ -297,17 +292,14 @@ func TestOnlyChangesThatMayHaveWrittenBroadcast(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, swapped)
 
-	many, ok := s.(cache.ManyStore)
-	require.True(t, ok)
-	require.NoError(t, many.PutMany(t.Context(), map[string][]byte{}, time.Minute))
+	require.NoError(t, s.PutMany(t.Context(), map[string][]byte{}, time.Minute))
 	require.NoError(t, s.Close(t.Context()), "closing waits for any drop in flight")
 
 	assert.Empty(t, spy.Calls(), "nothing changed, so nothing is broadcast")
 
 	failing := errors.New("redis down")
 
-	s, err = conn.OpenOver(t.Context(), failingStore{Store: backing, err: failing})
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), failingStore{Store: backing, err: failing}))
 
 	_, _, err = s.Increment(t.Context(), "word", 1)
 	require.ErrorIs(t, err, failing)
@@ -356,13 +348,12 @@ func TestAHungBroadcastDoesntHoldUpWrites(t *testing.T) {
 
 	sender := blockingSender{release: make(chan struct{})}
 
-	conn, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: sender})
+	s, err := cachetiered.New(cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: sender})
 	require.NoError(t, err)
 
 	backing := backed()
 
-	s, err := conn.OpenOver(t.Context(), backing)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), backing))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
@@ -420,7 +411,7 @@ func (s *duringGet) Get(ctx context.Context, k string) ([]byte, time.Duration, e
 func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	t.Parallel()
 
-	conn, err := cachetiered.New(
+	s, err := cachetiered.New(
 		cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: &broadcasttest.Spy{}},
 	)
 	require.NoError(t, err)
@@ -428,8 +419,7 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	backing := backed()
 	under := &duringGet{Store: backing, key: key}
 
-	s, err := conn.OpenOver(t.Context(), under)
-	require.NoError(t, err)
+	require.NoError(t, s.OpenOver(t.Context(), under))
 
 	// Another key in a stripe of its own, so its change doesn't discard the read's copy.
 	other := "other"
@@ -454,15 +444,12 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `"old"`, string(got), "the copy survived the change to another key")
 
-	many, ok := s.(cache.ManyStore)
-	require.True(t, ok)
-
 	under.once = sync.Once{}
 
 	require.NoError(t, s.Forget(t.Context(), key))
 	put(t, backing, "batched", time.Minute)
 
-	entries, err := many.GetMany(t.Context(), []string{key})
+	entries, err := s.GetMany(t.Context(), []string{key})
 	require.NoError(t, err)
 	require.JSONEq(t, `"batched"`, string(entries[0].Value))
 
@@ -471,4 +458,86 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	got, _, err = s.Get(t.Context(), key)
 	require.NoError(t, err)
 	assert.JSONEq(t, `"batched"`, string(got), "the batched read's copy survived the change to another key")
+}
+
+func TestANeverOpenedStoreFailsItsCallsAndClosesQuietly(t *testing.T) {
+	t.Parallel()
+
+	s, err := cachetiered.New(
+		cachetiered.Params{Config: cachetiered.Config{Under: backingMode}, Sender: &broadcasttest.Spy{}},
+	)
+	require.NoError(t, err)
+
+	calls := map[string]func() error{
+		"get": func() error {
+			_, _, getErr := s.Get(t.Context(), key)
+
+			return getErr
+		},
+		"get many": func() error {
+			_, getErr := s.GetMany(t.Context(), []string{key})
+
+			return getErr
+		},
+		"put": func() error {
+			return s.Put(t.Context(), key, []byte(`"v"`), time.Minute)
+		},
+		"put many": func() error {
+			return s.PutMany(t.Context(), map[string][]byte{key: []byte(`"v"`)}, time.Minute)
+		},
+		"compare-and-swap": func() error {
+			_, swapErr := s.CompareAndSwap(t.Context(), key, nil, []byte(`"v"`), time.Minute)
+
+			return swapErr
+		},
+		"increment": func() error {
+			_, _, incrementErr := s.Increment(t.Context(), key, 1)
+
+			return incrementErr
+		},
+		"forget": func() error {
+			return s.Forget(t.Context(), key)
+		},
+		"flush": func() error {
+			return s.Flush(t.Context())
+		},
+	}
+
+	for name, call := range calls {
+		require.NotPanics(t, func() { require.Error(t, call(), name) }, name)
+	}
+
+	require.NotPanics(t, func() { require.NoError(t, s.Close(t.Context())) })
+}
+
+func TestReopeningStartsWithAnEmptyL1AndTakesDrops(t *testing.T) {
+	t.Parallel()
+
+	hub := broadcasttest.NewHub()
+	backing := backed()
+	other := replica(t, hub, backing, "tiered", cachetiered.Config{Under: backingMode})
+	s := detached(t, hub, cachetiered.Config{Under: backingMode})
+
+	value := func() string {
+		got, _, err := s.Get(t.Context(), key)
+		require.NoError(t, err)
+
+		return string(got)
+	}
+
+	require.NoError(t, s.OpenOver(t.Context(), backing))
+	put(t, backing, "old", time.Minute)
+	require.JSONEq(t, `"old"`, value(), "the read copies the value into L1")
+	require.NoError(t, s.Close(t.Context()))
+
+	put(t, backing, "new", time.Minute)
+
+	require.NoError(t, s.OpenOver(t.Context(), backing))
+	assert.JSONEq(t, `"new"`, value(), "the reopened store's L1 starts empty")
+
+	require.NoError(t, other.Put(t.Context(), key, "newest", time.Minute))
+	assert.Eventually(t, func() bool {
+		return value() == `"newest"`
+	}, 5*time.Second, time.Millisecond, "another replica's drop reaches the reopened store")
+	require.NoError(t, s.Close(t.Context()))
 }

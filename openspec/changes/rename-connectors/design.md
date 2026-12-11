@@ -179,3 +179,32 @@ Tier 2, review round 1 (nits):
 7. cachetest opens the fresh `cache.Memory` beneath a layered store before `OpenOver`, as cache does, and closes it if
    the layer's open fails; the godoc and README say the flush case doesn't check a layer's effect on the store
    beneath, since each opened layer sits on a fresh memory store of its own.
+
+Tier 3, the redislock dependency (Saif's decision):
+
+1. rediscache's TestACacheKeySparesALockOfTheSameName uses redislock, which rediscache requires at its published
+   v0.1.0, so with `GOWORK=off` the test needs the old `Open`, and the workspace sweep the new one. An interim PR,
+   committed from origin/main, releases redis/redislock 0.2.0 alone (the module and its root README row); once it's
+   published, rediscache's requirement moves to v0.2.0 and the test calls `locks.Open(ctx)` (task 3.11a). Until then
+   the test stays on v0.1.0 and the sweep fails in rediscache only.
+
+Tier 3, review round 1 (nits):
+
+1. redislock's and rediscache's `Store` and cachetiered's `Store` hold their per-open state behind an atomic pointer
+   (the client, or the opened layer), since a call in flight across a stop may read it while the next start's open
+   replaces it. A call before the first successful open returns an unexported not-opened error instead of panicking,
+   and `Close` then returns nil; the godocs say an open must succeed first. Each module tests that a never-opened
+   store's calls fail and its `Close` succeeds, without a panic.
+2. The redis stores' `Close` godocs say a call still in flight fails with an error, go-redis's closed-client error or
+   a connection error, rather than naming only the first.
+3. cachetiered tests that reopening starts with an empty L1, reading L2's changed value, and that a drop another
+   replica broadcasts after the reopen reaches the new layer.
+
+Tier 3, security fix carried by the tier:
+
+1. http/httpbroadcast raises golang.org/x/net from v0.63.0 to v0.64.0 for GO-2026-7051 (reached through the publish
+   half's http.Client.Do and idna's ToASCII), which would fail CI's vulncheck on a module tier 3 touches. x/net's own
+   requirement moves golang.org/x/crypto from v0.59.0 to v0.60.0. httpbroadcast's VERSION stays at the planned 0.2.0.
+
+Noted, not acted on: a write in flight across an in-process stop and restart can leave a stale copy in the new L1;
+it predates this change and needs a restart with a call in flight across both.

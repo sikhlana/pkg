@@ -136,8 +136,8 @@ go.saifmahmud.name/pkg/amqp/amqpfaults v0.1.0 h1:xkBF6vVCDhRrntNTO9Z9ihefhwa+Xcv
 go.saifmahmud.name/pkg/amqp/amqpfaults v0.1.0/go.mod h1:rP7bsS3hdGvZFvQ9r6vzX8XFfNsan87TQigahrLlQ0o=
 go.saifmahmud.name/pkg/broadcast v0.1.1 h1:snv1/TSh051UsUIMS22VYf/Ck8pgOb3WL9l6+eSsNBI=
 go.saifmahmud.name/pkg/broadcast v0.1.1/go.mod h1:DQQiVI6EX9CfwkHfDpVlp/dnSNh9n8TFL0ROR4QiYhw=
-go.saifmahmud.name/pkg/codec v0.1.0 h1:mb9pq9bJFoUTDKsjCor5ePjX1gHc1GTTl/7kQ+e7OcA=
-go.saifmahmud.name/pkg/codec v0.1.0/go.mod h1:lR4q6co0oVLyXQN8F1mWPRrG90u2IDW4eqFwdLreo9s=
+go.saifmahmud.name/pkg/codec v0.2.0 h1:jMFiSjGv3wZ8iFwoVHjbg6WSkwUdUjDf9Z7cIuRh2S4=
+go.saifmahmud.name/pkg/codec v0.2.0/go.mod h1:lR4q6co0oVLyXQN8F1mWPRrG90u2IDW4eqFwdLreo9s=
 go.saifmahmud.name/pkg/config/configvalidator v0.3.0 h1:o6YzJY61FmDb15J/8bT1HWgmDuTHsadlAww9Tvp1cuA=
 go.saifmahmud.name/pkg/config/configvalidator v0.3.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
@@ -146,8 +146,8 @@ go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUA
 go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
-go.saifmahmud.name/pkg/queue v0.1.0 h1:05acJFeGuMNl/pm3xNV/CENnAeTesQw86kA7+aY2Ca8=
-go.saifmahmud.name/pkg/queue v0.1.0/go.mod h1:U8+begVrCqh/fZqRPNRZqwtlHFu6/QJusaXwtKyUdVM=
+go.saifmahmud.name/pkg/queue v0.3.0 h1:plpXDhkS1enB4qIR7MaxXjRP00O9DWqvnl+XuaDakIQ=
+go.saifmahmud.name/pkg/queue v0.3.0/go.mod h1:ibNGKvUkLrph+MCqak1oQQdTNfKbQP9ohnDLpHmtrjo=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0/go.mod h1:RIjQziUUe72KUyEtIwYlqQKYrxpjhNTjo9Bj2+gortM=
 go.saifmahmud.name/pkg/url/urlmask v0.2.0 h1:rSGq77wUl3IoMWmxobICNq3fhDOG3MbJsraQQ9FCMgI=

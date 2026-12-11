@@ -21,7 +21,7 @@ const (
 	DefaultBodyLimit = 1 << 20
 )
 
-// Config is the http connector's section of the app's broadcast config, under the key http. The connector validates
+// Config is the http backend's section of the app's broadcast config, under the key http. The backend validates
 // it when one of its halves opens, reporting each problem under http., so the app's section marks it validate:"-".
 type Config struct {
 	// Publish configures sending.
@@ -31,7 +31,7 @@ type Config struct {
 	Subscribe SubscribeConfig `mapstructure:"subscribe"`
 }
 
-// Validate returns both halves' problems, and the connector's own, each under its key: a missing publish.service or
+// Validate returns both halves' problems, and the backend's own, each under its key: a missing publish.service or
 // publish.port, a publish.port out of range, a negative retry setting or body_limit, a missing publish.tls.server_name
 // with TLS enabled, and a subscribe.port that is unset or differs from publish.port, since every replica dials its
 // peers on publish.port and a server listening anywhere else, a random port included, never receives a frame.
@@ -42,7 +42,7 @@ func (c Config) Validate() error {
 	}, problems(c)...)...)
 }
 
-// problems returns the connector's own problems with c, keyed from the section: the checks no library's validate tag
+// problems returns the backend's own problems with c, keyed from the section: the checks no library's validate tag
 // or Validate method makes. They're kept out of validate tags, since a failed tag would stop the walk reaching
 // Validate and hide the rest.
 func problems(c Config) []error {
@@ -173,7 +173,7 @@ type section struct {
 }
 
 // validate returns every problem with cfg, each under http. A failed validate tag in a library's settings stops the walk
-// reaching Config.Validate, so the connector's own problems are added here too, each once, and one report lists them
+// reaching Config.Validate, so the backend's own problems are added here too, each once, and one report lists them
 // all.
 func validate(cfg Config) error {
 	err := configvalidator.Validate(&section{HTTP: cfg})

@@ -7,7 +7,7 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// Config is the redis connector's section of the app's broadcast config, under the key redis. The connector validates
+// Config is the redis backend's section of the app's broadcast config, under the key redis. The backend validates
 // it when one of its halves opens, reporting each problem under redis., so the app's section marks it validate:"-".
 type Config struct {
 	// ChannelPrefix namespaces the service's channels: each topic travels on the channel named by the prefix, a colon

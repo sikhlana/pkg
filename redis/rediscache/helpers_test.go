@@ -174,7 +174,7 @@ func (s server) waitClusterOK(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond)
 }
 
-// config returns a connector section for prefix on s.
+// config returns a store section for prefix on s.
 func (s server) config(prefix string) rediscache.Config {
 	return rediscache.Config{
 		KeyPrefix: prefix,
@@ -182,7 +182,7 @@ func (s server) config(prefix string) rediscache.Config {
 	}
 }
 
-// clusterConfig returns a connector section for prefix on the cluster nodes make up, seeded with every node.
+// clusterConfig returns a store section for prefix on the cluster nodes make up, seeded with every node.
 func clusterConfig(nodes []server, prefix string) rediscache.Config {
 	addrs := make([]string, 0, len(nodes))
 
@@ -321,19 +321,16 @@ func (hook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.Proces
 	return next
 }
 
-// open opens a connector with cfg through rec, on the test's context, and closes its store when the test ends.
-func open(t *testing.T, cfg rediscache.Config, rec *recorder) cache.ManyStore {
+// open opens a store with cfg through rec, on the test's context, and closes it when the test ends.
+func open(t *testing.T, cfg rediscache.Config, rec *recorder) *rediscache.Store {
 	t.Helper()
 
-	s, err := rediscache.New(rediscache.Params{Config: cfg, Provider: rec.provider()}).Open(t.Context())
-	require.NoError(t, err)
+	s := rediscache.New(rediscache.Params{Config: cfg, Provider: rec.provider()})
+	require.NoError(t, s.Open(t.Context()))
 
 	t.Cleanup(func() { _ = s.Close(context.WithoutCancel(t.Context())) })
 
-	m, ok := s.(cache.ManyStore)
-	require.True(t, ok, "the store batches")
-
-	return m
+	return s
 }
 
 // app is a test app with cache in mode, rediscache with cfg and rec's Provider.

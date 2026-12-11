@@ -106,12 +106,12 @@ func TestOnlySubscribedTopicsReachTheConnection(t *testing.T) {
 	t.Parallel()
 
 	srv := startServer(t)
-	conn := redisbroadcast.New(redisbroadcast.Params{
+	backend := redisbroadcast.New(redisbroadcast.Params{
 		Config:   srv.config("orders"),
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
 	})
 
-	sub, err := conn.OpenSubscriber(t.Context(), []string{"a"})
+	sub, err := backend.OpenSubscriber(t.Context(), []string{"a"})
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = sub.Close(context.WithoutCancel(t.Context())) })
@@ -158,12 +158,12 @@ func TestPublishReturnsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
 
 	srv := startServer(t)
-	conn := redisbroadcast.New(redisbroadcast.Params{
+	backend := redisbroadcast.New(redisbroadcast.Params{
 		Config:   srv.config("orders"),
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
 	})
 
-	pub, err := conn.OpenPublisher(t.Context())
+	pub, err := backend.OpenPublisher(t.Context())
 	require.NoError(t, err)
 
 	t.Cleanup(func() { _ = pub.Close(context.WithoutCancel(t.Context())) })
@@ -224,12 +224,12 @@ func TestClosingTheSubscriptionUnsubscribes(t *testing.T) {
 	t.Parallel()
 
 	srv := startServer(t)
-	conn := redisbroadcast.New(redisbroadcast.Params{
+	backend := redisbroadcast.New(redisbroadcast.Params{
 		Config:   srv.config("orders"),
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
 	})
 
-	sub, err := conn.OpenSubscriber(t.Context(), []string{"a"})
+	sub, err := backend.OpenSubscriber(t.Context(), []string{"a"})
 	require.NoError(t, err)
 
 	raw := srv.raw(t)
@@ -279,7 +279,7 @@ func TestReconnectsWithoutReplaying(t *testing.T) {
 	assert.Equal(t, []string{"after"}, got.waitFor(t, 1), "the message in between is never replayed")
 }
 
-func TestUnselectedConnectorBuildsNoClient(t *testing.T) {
+func TestUnselectedBackendBuildsNoClient(t *testing.T) {
 	t.Parallel()
 
 	var builds atomic.Int32
@@ -331,9 +331,11 @@ func TestInvalidPrefixFailsStartup(t *testing.T) {
 func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	t.Parallel()
 
-	conn := redisbroadcast.New(redisbroadcast.Params{Provider: redisclient.NewProvider(redisclient.ProviderParams{})})
+	backend := redisbroadcast.New(
+		redisbroadcast.Params{Provider: redisclient.NewProvider(redisclient.ProviderParams{})},
+	)
 
-	_, err := conn.OpenPublisher(t.Context())
+	_, err := backend.OpenPublisher(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "redis.channel_prefix")
@@ -343,7 +345,7 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
 	t.Parallel()
 
-	conn := redisbroadcast.New(redisbroadcast.Params{
+	backend := redisbroadcast.New(redisbroadcast.Params{
 		Config: redisbroadcast.Config{
 			ChannelPrefix: "orders:eu",
 			Client: redisclient.Config{
@@ -354,7 +356,7 @@ func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
 		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
 	})
 
-	_, err := conn.OpenPublisher(t.Context())
+	_, err := backend.OpenPublisher(t.Context())
 
 	require.ErrorIs(t, err, redisbroadcast.ErrInvalidChannelPrefix)
 	assert.Contains(t, err.Error(), "redis.client.connect_timeout")

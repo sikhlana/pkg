@@ -98,7 +98,7 @@ func newCluster(t *testing.T, cfg httpbroadcast.PublishConfig, peers map[string]
 	c.res.set(hosts...)
 
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(c.reader))
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: cfg, Subscribe: subscribeOn("key")},
 		ServerProvider: servers(),
 		ClientProvider: c.net.clients(),
@@ -108,7 +108,7 @@ func newCluster(t *testing.T, cfg httpbroadcast.PublishConfig, peers map[string]
 	})
 	require.NoError(t, err)
 
-	pub, err := conn.OpenPublisher(t.Context())
+	pub, err := backend.OpenPublisher(t.Context())
 	require.NoError(t, err)
 
 	c.pub = pub
@@ -332,14 +332,14 @@ func TestTLSNeedsAServerName(t *testing.T) {
 
 	cfg := publishTo("key")
 	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(newAuthority(t).certPEM)}
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: cfg, Subscribe: subscribeOn("key")},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
 	})
 	require.NoError(t, err)
 
-	_, err = conn.OpenPublisher(t.Context())
+	_, err = backend.OpenPublisher(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "http.publish.tls.server_name")
@@ -348,14 +348,14 @@ func TestTLSNeedsAServerName(t *testing.T) {
 func TestStagedSectionIsReportedUnderItsKeys(t *testing.T) {
 	t.Parallel()
 
-	conn, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Params{
 		Config:         httpbroadcast.Config{},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
 	})
 	require.NoError(t, err, "building an incomplete section reports nothing")
 
-	_, err = conn.OpenPublisher(t.Context())
+	_, err = backend.OpenPublisher(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "http.publish.service")

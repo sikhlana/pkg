@@ -9,7 +9,7 @@ the copies of a service's replicas in step through broadcast.
 
 ### Requirement: The tiered store sits in front of another registered store
 
-The module SHALL register a cache connector named `tiered`, whose section names the mode of another registered store
+The module SHALL register a cache store named `tiered`, whose section names the mode of another registered store
 as its L2. An unset or unknown L2, or an L2 that is itself layered, SHALL fail startup. Reads SHALL check L1, then L2,
 copying an L2 hit into L1; writes and removals SHALL reach L2 before L1. Registered but not selected, it SHALL open
 nothing and drop nothing.

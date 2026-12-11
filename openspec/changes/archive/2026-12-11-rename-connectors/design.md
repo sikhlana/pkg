@@ -131,6 +131,17 @@ the repo upgrade by renaming: `ProvideConnector` → `ProvideStore` or `ProvideB
 `Params.Store` or `Params.Backend`, and for lock and cache stores `Open(ctx) (Store, error)` → `Open(ctx) error` on
 the store itself.
 
+## What happened
+
+- Shipped in four pull requests rather than three: tier 1, the cores (#125); tier 2, the test doubles (#126); an
+  interim PR releasing redislock 0.2.0 alone (#127, Saif's call, since rediscache's tests take a real redislock lease);
+  and tier 3, the other five stores and backends with the archive. The tiers took 2, 1 and 1 review rounds; every
+  fix is listed under Review fixes.
+- Deviations from the plan: the suites gained a reopen case, kept a nil check from open and catch a repeated store
+  (the reopen case is in both suite specs); the redis and tiered stores hold per-open state behind an atomic pointer
+  and fail calls made before a first open; httpbroadcast carries a golang.org/x/net security bump.
+- The five spec Purpose lines were edited by hand at archive (task 3.12). No open follow-ups.
+
 ## Rollup at archive
 
 No new docs page: `docs/lock.md`, `docs/cache.md`, `docs/broadcast.md` and `docs/queue.md` take the new words in tier

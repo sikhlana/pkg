@@ -32,7 +32,7 @@ negative amounts, keeps the lifetime, doesn't create a missing key and refuses a
 
 ### Requirement: The suite runs isolated and tolerates slow stores
 
-The suite SHALL open the connector it's given, over a fresh memory store when it layers over another, close the
+The suite SHALL open the store it's given, over a fresh memory store when it layers over another, close the
 store when the test ends, use fresh random keys in every case, and wait for expiry by polling rather than fixed
 sleeps, so it can share a store with other tests and pass against a store that adds latency.
 
@@ -60,3 +60,13 @@ changes its behaviour, and let a test make every store call fail with an error i
 
 - **WHEN** an app wired with the fake has the fake fail with an error and reads a key
 - **THEN** the read returns an error matching the test's error
+
+### Requirement: The suite proves a closed store opens again
+
+The suite SHALL fail the test, naming the case, unless a store that was opened and closed opens again and works, since
+an app reopens the same store each time it starts.
+
+#### Scenario: A store that can't reopen fails
+
+- **WHEN** the suite runs against a store that works once but fails after being closed and opened again
+- **THEN** the reopen case fails, naming the case, while storing a value and reading it back on a fresh store passes

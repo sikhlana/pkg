@@ -22,9 +22,9 @@ The spy SHALL stand in for an app's broadcaster wherever the app injects the bro
 - **WHEN** the test sets an error on the spy and the code broadcasts
 - **THEN** the broadcast returns that error and is still recorded
 
-### Requirement: The in-memory connector links apps as replicas
+### Requirement: The in-memory backend links apps as replicas
 
-Apps registering the in-memory connector on one shared hub SHALL behave as replicas of one service: a broadcast from one SHALL reach every app on the hub whose receiver runs, the sender's own included as an echo the core drops, through the core's frame, under the core's delivery rules.
+Apps registering the in-memory backend on one shared hub SHALL behave as replicas of one service: a broadcast from one SHALL reach every app on the hub whose receiver runs, the sender's own included as an echo the core drops, through the core's frame, under the core's delivery rules.
 
 #### Scenario: Two apps
 - **WHEN** apps A and B share a hub, both run their receivers, and A broadcasts on a topic B subscribes to

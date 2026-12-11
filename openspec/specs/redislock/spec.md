@@ -7,9 +7,9 @@ through the lock module.
 
 ## Requirements
 
-### Requirement: The redis connector is registered for lock's mode
+### Requirement: The redis store is registered for lock's mode
 
-The module SHALL register a lock connector named `redis`. Registered but not selected, it SHALL build no client and
+The module SHALL register a lock store named `redis`. Registered but not selected, it SHALL build no client and
 read no file.
 
 #### Scenario: Selecting redis
@@ -34,9 +34,9 @@ reported under `redis.key_prefix`.
 - **WHEN** the `redis` section sets `key_prefix` to `billing:prod`
 - **THEN** startup fails with `ErrInvalidKeyPrefix` reported under `redis.key_prefix`
 
-### Requirement: The connector meets the lock contract on every topology
+### Requirement: The store meets the lock contract on every topology
 
-The connector SHALL pass the lock connector conformance suite against standalone Redis and Redis Cluster, each lock
+The store SHALL pass the lock store conformance suite against standalone Redis and Redis Cluster, each lock
 operation touching a single key.
 
 #### Scenario: Racing owners on a cluster
@@ -76,9 +76,9 @@ SHALL fail with `ErrNoAnswer` matching the deadline too. An error reply Redis se
 - **WHEN** Redis answers a lease call with an error reply as its context ends
 - **THEN** the call fails with that reply, not `ErrNoAnswer`
 
-### Requirement: The Redis client is built when the connector opens
+### Requirement: The Redis client is built when the store opens
 
-The connector SHALL validate its section, build its Redis client, named `lock`, and confirm Redis answers, only when it
+The store SHALL validate its section, build its Redis client, named `lock`, and confirm Redis answers, only when it
 opens, and SHALL close the client when it closes. An invalid section or an unreachable Redis SHALL fail startup.
 
 #### Scenario: An invalid client section fails startup

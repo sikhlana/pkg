@@ -9,7 +9,7 @@ cache through the cache module.
 
 ### Requirement: The redis store is registered for cache's mode
 
-The module SHALL register a cache connector named `redis`. Registered but not selected, it SHALL build no client and
+The module SHALL register a cache store named `redis`. Registered but not selected, it SHALL build no client and
 read no file.
 
 #### Scenario: Selecting redis

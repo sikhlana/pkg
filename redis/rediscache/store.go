@@ -10,17 +10,14 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/cache"
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// mode is the name Module registers the store under.
-const mode = "redis"
-
-// clientName is the name the store's client is built with, which its logs carry.
-const clientName = "cache"
+// clientPrefix starts the name each store's client is built with, followed by its instance name, which the client's
+// logs, spans and pool metrics carry.
+const clientPrefix = "cache."
 
 // scanCount is the COUNT hint each SCAN of a flush passes, and so roughly how many keys each UNLINK batch holds.
 const scanCount = 500
@@ -63,9 +60,12 @@ end
 return redis.call("INCRBY", KEYS[1], ARGV[1])`
 )
 
-// Params is [New]'s input.
+// Params is [New]'s input, a plain struct: [Module] builds one store per declared instance, and a caller building a
+// store by hand fills it.
 type Params struct {
-	fx.In
+	// Name is the instance name the store is declared under, which names its client and keys its section's problems
+	// redis.<name>.<key>. Required: letters, digits, "-", "_" and "." only.
+	Name string
 
 	// Config is the store's section. It's validated when the store opens, never when it's built.
 	Config Config
@@ -78,6 +78,7 @@ type Params struct {
 // [Store.Open] validates the [Config] and builds the client. Its calls need a successful Open first: before one, they
 // fail and [Store.Close] does nothing.
 type Store struct {
+	name      string
 	cfg       Config
 	provider  redisclient.Provider
 	namespace string
@@ -90,31 +91,37 @@ type Store struct {
 	client atomic.Pointer[redis.UniversalClient]
 }
 
-// New returns a [Store] over p.
-func New(p Params) *Store {
+// New returns a [Store] over p. It fails with [cache.ErrInvalidName] for an empty name or one holding a character other
+// than a letter, a digit, "-", "_" or ".".
+func New(p Params) (*Store, error) {
+	if p.Name == "" || !plain(p.Name) {
+		return nil, fmt.Errorf("%w: %q", cache.ErrInvalidName, p.Name)
+	}
+
 	return &Store{
+		name:      p.Name,
 		cfg:       p.Config,
 		provider:  p.Provider,
 		namespace: p.Config.namespace(),
 		get:       redis.NewScript(getSource),
 		swap:      redis.NewScript(swapSource),
 		increment: redis.NewScript(incrementSource),
-	}
+	}, nil
 }
 
-// Open validates the [Config], builds the client, named cache, and pings Redis within ctx, closing the client and
-// failing when Redis doesn't answer or ctx ends first, with an error matching ctx's, since the client connects lazily.
-// Opening again after [Store.Close] builds a fresh client. The store's calls run on their own contexts, never on ctx,
-// and each returns once its context ends, even while Redis doesn't answer, as on a single node, where by default the
-// client has no socket timeout, with an error matching the context's: at the deadline when the context has one, even
-// if it's cancelled earlier, and on cancellation when it has none. An error reply Redis sent comes back as it is. A
-// write abandoned on cancellation may still reach Redis afterwards. The same holds for ctx and the ping.
+// Open validates the [Config], builds the client, named cache.<name>, and pings Redis within ctx, closing the client
+// and failing when Redis doesn't answer or ctx ends first, with an error matching ctx's, since the client connects
+// lazily. Opening again after [Store.Close] builds a fresh client. The store's calls run on their own contexts, never
+// on ctx, and each returns once its context ends, even while Redis doesn't answer, as on a single node, where by
+// default the client has no socket timeout, with an error matching the context's: at the deadline when the context has
+// one, even if it's cancelled earlier, and on cancellation when it has none. An error reply Redis sent comes back as it
+// is. A write abandoned on cancellation may still reach Redis afterwards. The same holds for ctx and the ping.
 func (s *Store) Open(ctx context.Context) error {
-	if err := validate(s.cfg); err != nil {
+	if err := validate(s.name, s.cfg); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientName))
+	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientPrefix+s.name))
 	if err != nil {
 		return fmt.Errorf("building client: %w", err)
 	}

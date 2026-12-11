@@ -142,8 +142,8 @@ go.opentelemetry.io/otel/sdk/metric v1.48.0 h1:zu7cDV8E+M/ZMSHuG4xXp+mJerzJZ9Gvd
 go.opentelemetry.io/otel/sdk/metric v1.48.0/go.mod h1:QuH0bjjuGpdityXBrF3+JmVRvyvKRJeCk3NxBgiQzCo=
 go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
-go.saifmahmud.name/pkg/cache v0.2.0 h1:4Pg/KXwDFPTUQQlNg5kzBRQwXZAraK8tYGhPAGlg66A=
-go.saifmahmud.name/pkg/cache v0.2.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
+go.saifmahmud.name/pkg/cache v0.3.0 h1:ZNeQgk0WBzWWdUTJ8lwY4ZTxItgxbWCq6EIm/z99WNo=
+go.saifmahmud.name/pkg/cache v0.3.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
@@ -158,8 +158,8 @@ go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 h1:AWDqJ0syy0k/TDaW90QpiB/Z6pxSr
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0/go.mod h1:+AdisfZRDjTOsOaY5nA5YjxEwoKnNICagooHjzd9/sE=
 go.saifmahmud.name/pkg/redis/redislock v0.2.0 h1:7mXIGqyNFVUy3xJLoAHTziYX60MYu3QKaqqt3RB0rC0=
 go.saifmahmud.name/pkg/redis/redislock v0.2.0/go.mod h1:4DOf7KfSHLJLN+j1Jvw3shsjs86I7UNDm60A+ZgdgIY=
-go.saifmahmud.name/pkg/testing/cachetest v0.2.0 h1:ScUaPXCNlTHN8KqvTmIwIF4FCw+rZGMzL6Emp0e+gic=
-go.saifmahmud.name/pkg/testing/cachetest v0.2.0/go.mod h1:0dpeF8+xbk8Ol2lM449M4GKHjfmptuIsWxCFHpeg+t8=
+go.saifmahmud.name/pkg/testing/cachetest v0.3.0 h1:yhQh8ZF6MVex9enozZkKRh6ePR5Kzoij6cR5+gY6S0k=
+go.saifmahmud.name/pkg/testing/cachetest v0.3.0/go.mod h1:byykpXjq4EVimHQ6b89DHeOW8UWMRMmOXQ1ct13Mjww=
 go.saifmahmud.name/pkg/testing/locktest v0.2.0 h1:bX4MNoY3cO6u8TM/uZm/7CGiorCi5V245ziL5AjpUNs=
 go.saifmahmud.name/pkg/testing/locktest v0.2.0/go.mod h1:Q/+h/rtQPGgmHQjJbH+/WCLrLBa7eIDtL4OGiYk/8AA=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=

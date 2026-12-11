@@ -7,8 +7,8 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// Config is the redis store's section of the app's cache config, under the key redis. The store validates it when
-// it opens, reporting each problem under redis., so the app's section marks it validate:"-".
+// Config is one redis instance's section of the app's cache config, under the key redis.<name>. The store validates
+// it when it opens, reporting each problem under redis.<name>., so the app's section marks its map validate:"-".
 type Config struct {
 	// KeyPrefix namespaces the service's values: each lives under the key named by the prefix, "/cache/" and the cache
 	// key. Required, and limited to letters, digits, "-", "_" and ".", so no prefix and key can make another's key. A
@@ -58,16 +58,21 @@ func plain(s string) bool {
 	return true
 }
 
-// section holds Config under its key in cache's config, so problems are reported as an operator writes them.
+// Configs is the app's redis section: one [Config] per instance, by instance name. The app provides it from its cache
+// config, under the key redis, marked validate:"-".
+type Configs map[string]Config
+
+// section holds one instance's Config under its key in cache's config, so problems are reported as an operator writes
+// them.
 type section struct {
-	Redis Config `mapstructure:"redis"`
+	Redis map[string]Config `mapstructure:"redis" validate:"dive"`
 }
 
-// validate returns every problem with cfg, each under redis. A failed validate tag in the client's settings, such as a
-// negative timeout, stops the walk reaching [Config.Validate], so the prefix's problem is added here too, once, and one
-// report lists them all.
-func validate(cfg Config) error {
-	err := configvalidator.Validate(&section{Redis: cfg})
+// validate returns every problem with the instance name's cfg, each under redis.<name>. A failed validate tag in the
+// client's settings, such as a negative timeout, stops the walk reaching [Config.Validate], so the prefix's problem is
+// added here too, once, and one report lists them all.
+func validate(name string, cfg Config) error {
+	err := configvalidator.Validate(&section{Redis: map[string]Config{name: cfg}})
 
 	p, ok := prefixProblem(cfg.KeyPrefix).(*configvalidator.Error) //nolint:errorlint // prefixProblem returns one.
 
@@ -75,7 +80,7 @@ func validate(cfg Config) error {
 		return err
 	}
 
-	keyed := &configvalidator.Error{Key: "redis." + p.Key, Err: p.Err}
+	keyed := &configvalidator.Error{Key: "redis." + name + "." + p.Key, Err: p.Err}
 
 	for _, e := range leaves(err) {
 		if e.Error() == keyed.Error() {

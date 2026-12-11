@@ -321,11 +321,21 @@ func (hook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.Proces
 	return next
 }
 
+// newStore returns the store rediscache.New builds from p, failing the test when it fails.
+func newStore(t *testing.T, p rediscache.Params) *rediscache.Store {
+	t.Helper()
+
+	s, err := rediscache.New(p)
+	require.NoError(t, err)
+
+	return s
+}
+
 // open opens a store with cfg through rec, on the test's context, and closes it when the test ends.
 func open(t *testing.T, cfg rediscache.Config, rec *recorder) *rediscache.Store {
 	t.Helper()
 
-	s := rediscache.New(rediscache.Params{Config: cfg, Provider: rec.provider()})
+	s := newStore(t, rediscache.Params{Name: instance, Config: cfg, Provider: rec.provider()})
 	require.NoError(t, s.Open(t.Context()))
 
 	t.Cleanup(func() { _ = s.Close(context.WithoutCancel(t.Context())) })
@@ -333,22 +343,27 @@ func open(t *testing.T, cfg rediscache.Config, rec *recorder) *rediscache.Store 
 	return s
 }
 
-// app is a test app with cache in mode, rediscache with cfg and rec's Provider.
-func app(t *testing.T, mode string, cfg rediscache.Config, rec *recorder, opts ...fx.Option) *fx.App {
+// instance is the name the test apps declare their redis instance under.
+const instance = "app"
+
+// app is a test app with cache's default naming def, rediscache with cfg as the instance named instance, and rec's
+// Provider.
+func app(t *testing.T, def string, cfg rediscache.Config, rec *recorder, opts ...fx.Option) *fx.App {
 	t.Helper()
 
 	return fx.New(
 		fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: mode}, cfg, rec.provider()),
+		fx.Supply(cache.Config{Default: def}, rediscache.Configs{instance: cfg}, rec.provider()),
 		rediscache.Module,
 		fx.Options(opts...),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 }
 
-// started builds and starts an app with mode, cfg and rec, populating the Cache, and stops it when the test ends.
-func started(t *testing.T, mode string, cfg rediscache.Config, rec *recorder) *cache.Cache {
+// started builds and starts an app with def, cfg and rec, as app does, populating the Cache, and stops it when the test
+// ends.
+func started(t *testing.T, def string, cfg rediscache.Config, rec *recorder) *cache.Cache {
 	t.Helper()
 
 	var c *cache.Cache
@@ -356,7 +371,7 @@ func started(t *testing.T, mode string, cfg rediscache.Config, rec *recorder) *c
 	a := fxtest.New(t,
 		fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Mode: mode}, cfg, rec.provider()),
+		fx.Supply(cache.Config{Default: def}, rediscache.Configs{instance: cfg}, rec.provider()),
 		rediscache.Module,
 		fx.Populate(&c),
 	)

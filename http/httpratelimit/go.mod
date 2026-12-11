@@ -10,7 +10,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.saifmahmud.name/pkg/cache v0.4.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
-	go.saifmahmud.name/pkg/http/httpproblem v0.3.0
+	go.saifmahmud.name/pkg/http/httpproblem v0.4.0
 	go.saifmahmud.name/pkg/http/httpserver v0.9.0
 	go.saifmahmud.name/pkg/testing/cachetest v0.3.0
 	go.uber.org/fx v1.24.0

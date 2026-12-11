@@ -85,8 +85,8 @@ go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0 h1:I7wPb7y7cscF8aX77tQDZNq0rh
 go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0/go.mod h1:nEVNobDIZ9+h3MtsuJSjAWqqRmicfvsff4Jr1NrnK8M=
 go.saifmahmud.name/pkg/http/httppagination v0.1.0 h1:0r+YKzPAL8IM8k5GpHbCpFXR7KqL7/rroUrgdJ3psv0=
 go.saifmahmud.name/pkg/http/httppagination v0.1.0/go.mod h1:FEeT5wnd3fJbbkksH3WrIANHEa6lHx1vvUYsae664sQ=
-go.saifmahmud.name/pkg/http/httpproblem v0.2.0 h1:5ROF73uYbrXiQig03hqCTXbm12g7yyGShvl2FRwIS3s=
-go.saifmahmud.name/pkg/http/httpproblem v0.2.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
+go.saifmahmud.name/pkg/http/httpproblem v0.4.0 h1:3LJ/0xKpsHcFnH4CxbQkSZxSaRPTMQabmZ0pDVnBga0=
+go.saifmahmud.name/pkg/http/httpproblem v0.4.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
 go.saifmahmud.name/pkg/http/httpserver v0.7.0 h1:mNI+KgbEXnkvek0U8YBUNr+V24D0vKAhdOjUlb7cdws=
 go.saifmahmud.name/pkg/http/httpserver v0.7.0/go.mod h1:Bq+NDktXCUMURX+qPRwMXgwrsWcgL6yEivwSP72Q3Ag=
 go.saifmahmud.name/pkg/http/httpvalidation v0.3.0 h1:p6JS8HyJigOYIeDubmb4CL6wjBkIQUl4z/UoA+WVX8s=

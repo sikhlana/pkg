@@ -44,7 +44,7 @@ ratelimit:
 | Limiters | Hands out a Limiter per name. Safe for concurrent use. |
 | Limiters.Limiter | Returns the limiter of a name, ignoring case, the same one for every call with the name. Ask for it in a handler's constructor, so the cache instance opens when the app starts. Fails with ErrInvalidName, and with cache.ErrUnknownName or cache.ErrStarted for the instance. |
 | Limiter | One named token bucket per key, in a cache instance. Safe for concurrent use. |
-| Limiter.Middleware | Returns Echo middleware taking a token from the bucket of the key a KeyFunc returns: an allowed request goes on with X-RateLimit-Limit and X-RateLimit-Remaining, a refused one gets both, Retry-After in whole seconds rounded up, and a LimitedError. An empty key, or a cache failure, lets the request through setting no headers, leaving any an outer limiter set; an ended request context returns its error. |
+| Limiter.Middleware | Returns Echo middleware taking a token from the bucket of the key a KeyFunc returns: an allowed request goes on with X-RateLimit-Limit and X-RateLimit-Remaining, a refused one gets both and a LimitedError, whose Header carries Retry-After; the middleware doesn't set it. An empty key, or a cache failure, lets the request through setting no headers, leaving any an outer limiter set; an ended request context returns its error. |
 | Limiter.Allow | Takes a token from a key's bucket in one atomic cache update and returns the Decision, for limiting outside Echo. An empty key is allowed without touching the cache. Fails on a cache failure, logged at warn once per run of failures, and with the context's error once it ends. |
 | Decision | How a limiter decided a request. |
 | Decision.Allowed | Whether the request may go ahead. |
@@ -53,13 +53,14 @@ ratelimit:
 | Decision.RetryAfter | How long until a refused request would be allowed, 0 for an allowed one. |
 | KeyFunc | Returns the key whose bucket a request takes a token from, from the request's context and the request. An empty key leaves the request unlimited. |
 | ByClientIP | A KeyFunc keying by client IP, resolved through the server's trusted proxies by httpserver's clientip package: an IPv4-mapped address counts as its IPv4 address and an IPv6 address as its /64. A remote address clientip can't resolve, such as a Unix socket's, gives an empty key. |
-| LimitedError | The error the middleware returns for a refused request. Matches ErrLimited and renders through httpproblem as a 429 titled Too Many Requests, with a detail naming nothing internal. |
+| LimitedError | The error the middleware returns for a refused request. Matches ErrLimited and renders through httpproblem as a 429 titled Too Many Requests, with a detail naming nothing internal and Retry-After from its Header, wherever a router renders it. |
 | LimitedError.RetryAfter | How long until the request would be allowed. |
 | LimitedError.Error | Returns ErrLimited's message. |
 | LimitedError.Unwrap | Returns ErrLimited. |
 | LimitedError.StatusCode | Returns 429. |
 | LimitedError.Title | Returns Too Many Requests. |
 | LimitedError.Detail | Says the request was refused and to retry after Retry-After. |
+| LimitedError.Header | Returns Retry-After: RetryAfter in whole seconds, rounded up, and at least 1, so a zero or negative RetryAfter doesn't tell a client to retry at once. httpproblem's writer sets it on the response, as an httpproblem.Headerer. |
 | DefaultEvery | A limit's interval when every is zero: 1s. |
 | DefaultBurst | A limit's bucket size when burst is zero: 60. |
 | Config | The operator config; see Configuration. |
@@ -155,7 +156,7 @@ func byUser(ctx context.Context, _ *http.Request) string {
 
 byUser reads the user ID the app's auth middleware put on the request's context, before the limiter runs; auth stands for the app's own package. A key function never reads the body: the handler hasn't parsed it yet, and a JSON body has no form values. An empty key means the request isn't limited, so an anonymous request passes the per-user limiter and is limited per client IP alone.
 
-Each limiter that decides from a bucket sets X-RateLimit-Limit and X-RateLimit-Remaining as it runs, so the innermost of those, the last before the handler, sets the ones sent; a refusal sends the refusing limiter's. A limiter that decides nothing, for an empty key or on a cache failure, sets neither and leaves any an outer limiter set. A refusal returns a LimitedError, which httprouter's error handler renders as a 429 problem with Retry-After.
+Each limiter that decides from a bucket sets X-RateLimit-Limit and X-RateLimit-Remaining as it runs, so the innermost of those, the last before the handler, sets the ones sent; a refusal sends the refusing limiter's. A limiter that decides nothing, for an empty key or on a cache failure, sets neither and leaves any an outer limiter set. A refusal returns a LimitedError, which httprouter's error handler renders as a 429 problem with Retry-After. The header comes from the error, not the middleware, so a handler checking a limiter with Allow and returning a LimitedError gets it too; an app rendering errors without httpproblem's writer drops it.
 
 A cache failure never refuses a request: the request goes through with no headers of this limiter's, counted as an error and logged at warn once per run of failures. Time is measured on the store's own clock, so replicas never compare wall clocks. Precision is bounded by the store's millisecond lifetimes and by its round trip, since an allowed write lands one round trip after its read and moves the bucket's time back by it, always stricter, never more lenient; both only matter for a sub-second every. A bucket's entry expires when it's full again, so a quiet key costs nothing.
 

@@ -49,8 +49,8 @@ go.saifmahmud.name/pkg/cache v0.4.0 h1:qTB6/ROx3BtbG6Ay7KkLacAIJAlCocT9vGfogvG/T
 go.saifmahmud.name/pkg/cache v0.4.0/go.mod h1:9O9zdk6/kd4Ysl9B/7iqA2F5z69EuYaa/6T1B9E59Ng=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
-go.saifmahmud.name/pkg/http/httpproblem v0.3.0 h1:/PjjlAvmzZOa0fCUntJS2oMie0Q1ql5p5ogBZaYB164=
-go.saifmahmud.name/pkg/http/httpproblem v0.3.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
+go.saifmahmud.name/pkg/http/httpproblem v0.4.0 h1:3LJ/0xKpsHcFnH4CxbQkSZxSaRPTMQabmZ0pDVnBga0=
+go.saifmahmud.name/pkg/http/httpproblem v0.4.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
 go.saifmahmud.name/pkg/http/httpserver v0.9.0 h1:SloaDj7cebfhiGzkzDElJXKLBU4dCzW/WIBwtFg4rYA=
 go.saifmahmud.name/pkg/http/httpserver v0.9.0/go.mod h1:7n11G87Et6JidtK9CHH/VeQDsJKBqFBnPxojwuQZVko=
 go.saifmahmud.name/pkg/testing/cachetest v0.3.0 h1:yhQh8ZF6MVex9enozZkKRh6ePR5Kzoij6cR5+gY6S0k=

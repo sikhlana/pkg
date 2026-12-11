@@ -18,8 +18,8 @@ by the error it returns and written when the router renders it, and `X-RateLimit
 
 ### Requirement: A refusal carries its Retry-After wherever it's rendered
 
-The error a refusal returns SHALL carry its `Retry-After` header itself, in whole seconds rounded up, so a router
-rendering it writes the header whether the middleware or other code returned it.
+The error a refusal returns SHALL carry its `Retry-After` header itself, in whole seconds rounded up, at least 1, so a
+router rendering it writes the header whether the middleware or other code returned it.
 
 #### Scenario: A refusal returned by a handler
 

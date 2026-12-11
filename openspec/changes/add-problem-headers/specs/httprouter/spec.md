@@ -19,6 +19,12 @@ render as before. An error carrying no headers SHALL render as before.
 - **WHEN** a handler returns an error carrying `WWW-Authenticate: Bearer` that wraps Echo's unauthorized error
 - **THEN** the response is a 401 problem with `WWW-Authenticate: Bearer`
 
+#### Scenario: Headers around an Echo HTTP error with a message
+
+- **WHEN** a handler returns an error carrying `WWW-Authenticate: Bearer` that wraps an Echo HTTP error with status 401
+  and the message `token expired`
+- **THEN** the response is a 401 problem with detail `token expired` and `WWW-Authenticate: Bearer`
+
 #### Scenario: Headers around Echo's problem error
 
 - **WHEN** a handler returns an error carrying `Retry-After: 5` that wraps Echo's problem error with status 429 and a

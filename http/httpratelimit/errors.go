@@ -3,6 +3,7 @@ package httpratelimit
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -19,9 +20,10 @@ var (
 	ErrInvalidName = errors.New("invalid limiter name")
 )
 
-// LimitedError is the error a limiter's middleware returns for a request over its limit, after setting its
-// Retry-After header. It matches [ErrLimited] and renders as a 429 problem, its status, title and detail read by
-// httpproblem through their methods.
+// LimitedError is the error a limiter's middleware returns for a request over its limit. It matches [ErrLimited] and
+// renders as a 429 problem, its status, title, detail and Retry-After header read by httpproblem through their
+// methods, so it answers with Retry-After wherever a router renders it, the middleware or a handler having returned
+// it. An error handler rendering errors without httpproblem's writer drops the header.
 type LimitedError struct {
 	// RetryAfter is how long until the request would be allowed.
 	RetryAfter time.Duration
@@ -50,4 +52,15 @@ func (*LimitedError) Title() string {
 // Detail says the request was refused and when to retry, naming nothing internal.
 func (*LimitedError) Detail() string {
 	return "Too many requests. Retry after the time the Retry-After header gives."
+}
+
+// headerRetryAfter is the header [LimitedError.Header] carries.
+const headerRetryAfter = "Retry-After"
+
+// Header returns the Retry-After header: [LimitedError.RetryAfter] in whole seconds, rounded up, and at least 1, so a
+// zero or negative RetryAfter doesn't tell a client to retry at once.
+func (e *LimitedError) Header() http.Header {
+	seconds := max(int64((e.RetryAfter+time.Second-1)/time.Second), 1)
+
+	return http.Header{headerRetryAfter: {strconv.FormatInt(seconds, 10)}}
 }

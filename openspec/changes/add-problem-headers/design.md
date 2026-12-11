@@ -145,3 +145,29 @@ Round 2 of the implementation review, on tier 1:
 9. Decision 3 and task 1.1 described a canonical-name skip; they now describe the ordering, and the README's
    `Writer.WriteError` row says the error's headers are applied first, then the writer clears and sets its own. The
    ordering note above the numbered list became item 5.
+
+Implementing tier 2:
+
+10. Finding 1's example was off: `echo.ErrUnauthorized` is Echo's unexported `*httpError`, not an `*echo.HTTPError`,
+    so `renderable` passes it through and a `Headerer` around it kept its headers already. The `*echo.HTTPError`
+    branch loses them only for an error built with `echo.NewHTTPError`. The httprouter delta gained the scenario
+    "Headers around an Echo HTTP error with a message" and the test the matching case; the `echo.ErrUnauthorized` case
+    stays. Without the adapter, the `*echo.HTTPError`, `*echo.ProblemError` and both `ProblemErrorer` cases fail.
+
+Round 1 of the implementation review, on tier 2:
+
+11. httprouter's README claimed every Echo case keeps its headers from 0.12.0, including ones that already did (a
+    `Headerer` inside an `*echo.HTTPError`, or around `echo.ErrUnauthorized`). It now names only a `Headerer` around
+    an `*echo.HTTPError` built with a message, an `*echo.ProblemError` or a `ProblemErrorer`.
+12. `headeredError` takes pointer receivers and is wrapped as `&headeredError{...}`, as the constitution asks of error
+    types.
+13. A `LimitedError` built with a zero `RetryAfter` sent `Retry-After: 0`, telling clients to retry at once.
+    `Header()` floors at 1 second; its godoc, the README row and the requirement "A refusal carries its Retry-After
+    wherever it's rendered" say so, and `TestLimitedErrorCarriesRetryAfter` covers a zero and a negative
+    `RetryAfter`.
+14. `TestErrorWithoutHeadersRendersAsBefore` couldn't fail. It now renders an `*echo.HTTPError` with a message
+    wrapping a shaped error and compares the status, the headers as sent and the whole problem body to a fixed
+    expectation.
+15. `headerRetryAfter` moved beside `LimitedError.Header` in `errors.go`; the middleware's const block names only the
+    X-RateLimit headers again.
+16. `TestLimitedErrorCarriesRetryAfter` and the `httpproblem.Headerer` check moved to a new `errors_test.go`.

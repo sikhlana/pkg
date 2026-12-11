@@ -12,6 +12,7 @@ use (
 	./config/configloader
 	./config/configvalidator
 	./config/configvalue
+	./crypt
 	./faults
 	./http/httpbroadcast
 	./http/httpclient

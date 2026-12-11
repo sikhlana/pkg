@@ -244,3 +244,11 @@ Tier 3 (`redis/rediscache`, `cache/cachetiered`):
      instances count apart (Decision 7).
   4. cache's README and `docs/cache.md` state the one check made on an unused instance's section, rediscache's
      comparison of key prefixes, pointing at its README.
+
+## Outcome
+
+Shipped in three pull requests: #129 (cache 0.3.0), #130 (testing/cachetest 0.3.0), and the tier 3 pull request
+(redis/rediscache 0.3.0, cache/cachetiered 0.3.0) carrying this archive. Decisions 1, 3, 4 and 6 and the two
+shared-instance caveats are rolled into `docs/cache.md`. The cache spec's Purpose was edited by hand at archive to
+describe instances rather than a selected store. Follow-up: httpratelimit, whose operator config names the instance its
+counters use.

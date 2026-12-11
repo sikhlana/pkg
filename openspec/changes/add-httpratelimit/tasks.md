@@ -5,7 +5,7 @@ published. httpratelimit is new and starts at 0.1.0.
 
 ## 1. cache: Update
 
-- [ ] 1.1 `cache.go`, `store.go`, `errors.go`: extend the internal swap loop to pass the remaining lifetime and to swap
+- [x] 1.1 `cache.go`, `store.go`, `errors.go`: extend the internal swap loop to pass the remaining lifetime and to swap
   from a missing key, and add `Update[T]` on it, reading from the store beneath when the store is `Layered` and swapping
   through the layer, decoding the current value as `Get` does, writing only when the function asks, failing with
   `ErrContended` after the existing retry bound, and counted as operation `update` with outcomes `stored`, `not_stored`
@@ -16,15 +16,15 @@ published. httpratelimit is new and starts at 0.1.0.
   `ErrContended` with a gomock store that always loses, a non-positive lifetime removing the key, and a gomock layer
   capping its copies over a memory instance). Done when they run and pass, and the existing `Touch` and `Pull` tests
   still pass.
-- [ ] 1.2 `cache/README.md`: the `Update` row, a usage paragraph on read-modify-write (the function may run several
+- [x] 1.2 `cache/README.md`: the `Update` row, a usage paragraph on read-modify-write (the function may run several
   times, so it keeps no side effects), `update` in the instrumentation operations list, and the `Layered` row's new
   statement that the store beneath holds the same keys, values and lifetimes. Done when the row is there and the tables
   have even columns.
-- [ ] 1.3 Bump `cache/VERSION` to 0.4.0 (minor: a new export). If add-named-caches' tier 3 has merged, the base is
+- [x] 1.3 Bump `cache/VERSION` to 0.4.0 (minor: a new export). If add-named-caches' tier 3 has merged, the base is
   0.3.1; either way the result is 0.4.0.
-- [ ] 1.4 Verification on `cache`: `make -C cache fix`, `make -C cache lint`, `make -C cache test` (race),
+- [x] 1.4 Verification on `cache`: `make -C cache fix`, `make -C cache lint`, `make -C cache test` (race),
   `make -C cache vulncheck`. Done when all four pass.
-- [ ] 1.5 `make sweep` across every module. If it fails, fix and repeat 1.4 and 1.5 until it passes.
+- [x] 1.5 `make sweep` across every module. If it fails, fix and repeat 1.4 and 1.5 until it passes.
 
 ## 2. http/httpratelimit (waits for cache 0.4.0 to be published)
 

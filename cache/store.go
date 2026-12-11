@@ -77,7 +77,8 @@ type Store interface {
 // Layered is a [Store] that sits on another declared instance. When a cache uses one, the store beneath, the instance
 // [Layered.Under] names, is opened first and passed to [Layered.OpenOver]; the layered store's [Store.Open] is never
 // called. Whoever opened the store beneath owns it, [Caches] or a standalone [Cache]: it closes it after the layer, and
-// the layer's [Store.Close] never closes it.
+// the layer's [Store.Close] never closes it. The store beneath holds the same keys, values and lifetimes as the layer
+// reports, so [Update] reads from it: a layer may answer from a copy that is stale until the layer drops it.
 type Layered interface {
 	Store
 

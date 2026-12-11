@@ -49,6 +49,7 @@ cache:
 | Get | Returns a key's value decoded as a type, reporting false with a nil error when the key holds none. A value that doesn't decode is an error, not a miss. |
 | Many | Returns the values of several keys decoded as a type, by key, missing keys left out; in one call when the store is a ManyStore. Counts one outcome per call: hit when any key held a value. |
 | Pull | Returns a key's value decoded as a type and removes it in one compare-and-swap. Fails with ErrContended when concurrent writes keep winning. |
+| Update | Changes a key's value from its current value, its remaining lifetime and whether it holds one, in one compare-and-swap, writing only when the function asks, and reports whether it wrote. Reads beneath a Layered store. Fails with ErrContended when concurrent writes keep winning. |
 | Remember | Returns a key's value, or calls a loader and stores its result for a lifetime. Concurrent misses in the process share one load, on a context detached from every caller and cancelled once all have left. |
 | Flexible | Returns a key's value, serving it stale after a fresh window while one replica refreshes it in the background, and reading through once its lifetime ends. Fails with ErrInvalidLifetime unless the fresh window is above zero and below the lifetime. |
 | Cache.Has | Reports whether a key holds a value. |
@@ -64,7 +65,7 @@ cache:
 | ProvideStores | Registers the stores a constructor builds from the graph as a slice of NamedStore, one per declared instance. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
 | NamedStore | A member of StoreGroup: a store instance and the Name it's declared under. |
 | StoreGroup | The fx group tag stores are registered in, as NamedStores. |
-| Layered | A store that sits on another declared instance, which is opened first, passed to OpenOver, and closed after the layer. |
+| Layered | A store that sits on another declared instance, which is opened first, passed to OpenOver, and closed after the layer. The store beneath holds the same keys, values and lifetimes as the layer reports. |
 | Layered.Under | Returns the name of the instance beneath, matched ignoring case. |
 | Layered.OpenOver | Opens the layer over the store beneath, in place of Open. An error fails startup. |
 | Store | Keeps bytes by key, each with a lifetime on the store's own clock. Building one opens nothing. Its methods are called concurrently, with valid keys and positive lifetimes only. |
@@ -108,7 +109,7 @@ cache:
 | ErrInvalidLifetime | A Flexible fresh window that isn't above zero and below the lifetime. The store isn't called. |
 | ErrNotInteger | An increment of a value that isn't a decimal integer in canonical form: an optional minus sign, then 0 alone or digits not starting with 0, with no plus sign and no spaces, as Redis reads them. The value is unchanged. |
 | ErrOverflow | An increment whose result wouldn't fit an int64. The value is unchanged. |
-| ErrContended | A Touch, Pull or IncrementOrAdd that kept losing to concurrent writes. |
+| ErrContended | A Touch, Pull, Update or IncrementOrAdd that kept losing to concurrent writes. |
 | ErrLoaderPanic | A Remember or Flexible loader that panicked, returned to every caller waiting on it, with nothing stored. Carries the panic's value and stack. |
 | ErrNotStarted | A cache operation while the store isn't open, before the app has started or once it has begun to stop. |
 
@@ -192,13 +193,32 @@ Flexible takes a fresh window and a longer lifetime. Within the window it return
 
 Read a key with Remember or with Flexible, never both: concurrent misses of one key share one load whichever started it, so the starter decides the lifetime stored and whether the freshness marker is written.
 
+#### Read-modify-write
+
+Update hands its function the key's current value, the lifetime it has left and whether it holds one, and stores the value and lifetime the function returns only if the key is unchanged since it was read; a returned lifetime of zero or less removes the key, and a function that declines to write leaves it untouched. Update reports whether it wrote: removing a key that holds nothing isn't a write. When a concurrent write wins, Update reads again and calls the function again, so the function may run several times: keep it free of side effects, capturing its decision in variables it overwrites on each call:
+
+```go
+var allowed bool
+
+_, err := cache.Update(ctx, c, "quota:"+tenant, func(used int, ttl time.Duration, found bool) (int, time.Duration, bool) {
+	allowed = used < limit
+	if !found {
+		ttl = time.Hour
+	}
+
+	return used + 1, ttl, allowed
+})
+```
+
+On a Layered store, Update reads the value and lifetime from the store beneath and writes through the layer, so a copy the layer keeps, which may be stale until its drop arrives, never decides what the function sees, and a stale copy can't make every swap lose until the drop lands.
+
 #### Errors
 
-Every store error reaches the caller, read-through included; nothing turns an error into a miss. One exception: when a read-through's loader succeeds but storing its result fails, the caller gets the loaded value with a nil error, and the failure is counted on cache.write_failures and logged at warn once per run of such failures. Touch and Pull read the value and swap it in one compare-and-swap, retrying from the read up to three times when a concurrent write wins, then failing with ErrContended.
+Every store error reaches the caller, read-through included; nothing turns an error into a miss. One exception: when a read-through's loader succeeds but storing its result fails, the caller gets the loaded value with a nil error, and the failure is counted on cache.write_failures and logged at warn once per run of such failures. Touch, Pull and Update read the value and swap it in one compare-and-swap, retrying from the read up to three times when a concurrent write wins, then failing with ErrContended.
 
 #### Instrumentation
 
-With a trace.TracerProvider or metric.MeterProvider in the graph, cache.operations counts each operation by operation (get, many, pull, remember, flexible, has, put, put_many, add, touch, increment, increment_or_add, forget or flush) and outcome (hit, miss, stored, not_stored or error), one per call (a Many call is a hit when any of its keys held a value) and with no key; cache.write_failures counts loaded values the store failed to keep, by operation; and a cache.load span wraps each loader call, carrying the key as cache.key. A cache from Caches adds its instance name as cache.store to both counters and to its warn logs, so caches over different instances are told apart; a standalone cache from New adds nothing. Store calls aren't traced by the core: a store's client traces its own. Input the core rejects reaches no store and isn't counted. Without them nothing is recorded, and OpenTelemetry's globals are never read.
+With a trace.TracerProvider or metric.MeterProvider in the graph, cache.operations counts each operation by operation (get, many, pull, update, remember, flexible, has, put, put_many, add, touch, increment, increment_or_add, forget or flush) and outcome (hit, miss, stored, not_stored or error), one per call (a Many call is a hit when any of its keys held a value) and with no key; cache.write_failures counts loaded values the store failed to keep, by operation; and a cache.load span wraps each loader call, carrying the key as cache.key. A cache from Caches adds its instance name as cache.store to both counters and to its warn logs, so caches over different instances are told apart; a standalone cache from New adds nothing. Store calls aren't traced by the core: a store's client traces its own. Input the core rejects reaches no store and isn't counted. Without them nothing is recorded, and OpenTelemetry's globals are never read.
 
 #### Built-in stores
 
@@ -206,7 +226,7 @@ The memory store keeps values in the process within a byte budget, each entry we
 
 #### Writing a store
 
-A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch and Pull from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. A driver whose instances the operator declares registers one store per entry of its section with ProvideStores, each a NamedStore under the entry's name; a single fixed-name store registers with ProvideStore. Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called once at each start on an instance some cache uses, validates its own section, reporting each problem under `<driver>.<name>.`, builds what it needs and proves the store reachable within the start context; Close releases what Open acquired. A failed Open, or OpenOver, releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
+A store keeps bytes only: keys, encoding, lifetimes, typed reads, read-through and telemetry are the core's. The core never passes a lifetime of zero or less with a value to store (a compare-and-swap to a nil value deletes, ignoring the lifetime), and builds Add, IncrementOrAdd, Touch, Pull and Update from CompareAndSwap and Increment, so a store implements those two atomically and the rest plainly. Get returns the lifetime a value has left, so a layer copying it never keeps it longer than the store would. Implement ManyStore as well when the backend can batch. A driver whose instances the operator declares registers one store per entry of its section with ProvideStores, each a NamedStore under the entry's name; a single fixed-name store registers with ProvideStore. Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called once at each start on an instance some cache uses, validates its own section, reporting each problem under `<driver>.<name>.`, builds what it needs and proves the store reachable within the start context; Close releases what Open acquired. A failed Open, or OpenOver, releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
 
 A store that sits in front of another implements Layered. Under names the instance beneath; the core opens that one first, from the same registrations, and passes it to OpenOver, never calling the layered store's Open. The core owns the instance beneath and closes it after the layer, so the layer's Close never closes it. An unknown instance beneath fails with ErrUnknownName, and a layered one with ErrLayeredUnder.
 

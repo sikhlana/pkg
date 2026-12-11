@@ -42,8 +42,8 @@ var (
 	// result wouldn't fit an int64. The value is unchanged.
 	ErrOverflow = errors.New("cache counter overflow")
 
-	// ErrContended is returned by [Cache.Touch], [Pull] and [Cache.IncrementOrAdd] when concurrent writes to the key
-	// keep beating their compare-and-swap, so they can't tell what the key holds.
+	// ErrContended is returned by [Cache.Touch], [Pull], [Update] and [Cache.IncrementOrAdd] when concurrent writes to
+	// the key keep beating their compare-and-swap, so they can't tell what the key holds.
 	ErrContended = errors.New("cache key contended")
 
 	// ErrLoaderPanic is returned by [Remember] and [Flexible] to every caller waiting on a load whose loader panicked,

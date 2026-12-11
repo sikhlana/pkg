@@ -36,6 +36,7 @@ const (
 	opGet            operation = "get"
 	opMany           operation = "many"
 	opPull           operation = "pull"
+	opUpdate         operation = "update"
 	opRemember       operation = "remember"
 	opFlexible       operation = "flexible"
 	opHas            operation = "has"

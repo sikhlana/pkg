@@ -80,11 +80,15 @@ contract doesn't change, so no store module changes; `Layered`'s gains one state
 already meets; `ErrContended`'s godoc and the retry bound's comment gain
 `Update`.
 
-Reading beneath a layer matters because a layer may answer from a copy whose lifetime it caps: cachetiered keeps L1
-copies no longer than `max_ttl`. A limiter reading a capped lifetime after a refusal (which writes nothing, so the copy
-stays) would allow a request it should refuse. `Update` reads the value and lifetime from the store beneath, the source
-of truth, and still swaps through the layer, which sends the swap to L2 and drops its copies. The `Layered` contract
-gains the statement that the store beneath holds the same keys, values and lifetimes as the layer reports.
+Reading beneath a layer matters because a layer may answer from a stale copy: cachetiered's L1 copy of a key another
+replica just wrote keeps the old bytes until the broadcast drop arrives (its reported lifetime is the one left on the
+L2 deadline kept with the copy, so the lifetime itself isn't the problem). Reading those old bytes, every swap
+against L2 would lose, since the bytes differ, until the drop lands, turning a hot key's updates into `ErrContended`.
+`Update` reads the value and lifetime from the store beneath, the source of truth, and still swaps through the layer,
+which sends the swap to L2 and drops its copies. The `Layered` contract gains the statement that the store beneath
+holds the same keys, values and lifetimes as the layer reports. That tightens the contract for third-party layers: a
+layer whose store beneath holds something other than what it reports (a transform, a different key space) no longer
+meets it, since `Update` would decide from what's beneath. cachetiered already meets it.
 
 `fn` may run several times; the README says to keep it free of side effects, capturing its decision in variables it
 overwrites.
@@ -198,3 +202,19 @@ The change archives on tier 2's branch. Nothing to migrate: the module is new.
 
 At archive, fold Decisions 2 (GCRA on the store's clock), 4 (contention refuses) and 1 (route-chosen limiters, operator
 limits) into a new `docs/rate-limiting.md`, linked from the root README's docs list.
+
+## Review fixes
+
+Round 1 of the implementation review, on tier 1:
+
+1. `Update` on a missing key whose function asked to remove it sent `CompareAndSwap(nil, nil)`, which stores report as
+   swapped, so it returned true and counted `stored` with nothing changed. The function's answer now counts as
+   declining: no store call, false, `not_stored`. Test and spec scenario "Removing a missing key writes nothing".
+2. `Layered`'s new statement had no requirement. Added "A layer reports what the store beneath holds" to the cache
+   delta, and recorded above that it tightens the contract for third-party layers.
+3. `Update` and the swap loop moved from `cache.go` to `update.go`, beside `update_test.go`.
+4. The rationale for reading beneath a layer claimed cachetiered caps a copy's reported lifetime; it reports the
+   lifetime left on the L2 deadline. The rationale, the requirement, the godoc and the README now rest on stale copies,
+   with a test where the layer holds an old value over a newer one beneath and `Update` sees the newer and its swap
+   wins. The capping-layer test stays, as a check that the lifetime is read beneath too.
+5. Test for a next value encoding/json can't encode: `Update` errors, the key keeps its value, counted `error`.

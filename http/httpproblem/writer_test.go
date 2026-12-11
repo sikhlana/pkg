@@ -2,6 +2,8 @@ package httpproblem_test
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -167,4 +169,139 @@ func TestWriterOutsideRouter(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Equal(t, "unauthorized", members["code"])
 	assert.Equal(t, "/files/My%20Doc", members["instance"])
+}
+
+var _ httpproblem.Headerer = headerError{}
+
+// serve writes err as a problem from a plain net/http handler that first sets the given headers, as code holding the
+// writer would before failing.
+func serve(t *testing.T, before http.Header, err error) *httptest.ResponseRecorder {
+	t.Helper()
+
+	var w httpproblem.Writer
+
+	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		maps.Copy(rw.Header(), before)
+		w.WriteError(rw, r, err)
+	})
+
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, request(t, "/"))
+
+	return rec
+}
+
+// sent returns the headers rec sent with its status, the copy taken at WriteHeader, so a header set afterwards, which
+// a real server wouldn't send, doesn't count.
+func sent(t *testing.T, rec *httptest.ResponseRecorder) http.Header {
+	t.Helper()
+
+	res := rec.Result()
+
+	t.Cleanup(func() { _ = res.Body.Close() })
+
+	return res.Header
+}
+
+func TestWriterErrorHeaders(t *testing.T) {
+	t.Run("a retry header", func(t *testing.T) {
+		rec := serve(t, nil,
+			withStatus(http.StatusServiceUnavailable, withHeader(http.Header{"Retry-After": {"30"}}, errBase)))
+
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, []string{"30"}, sent(t, rec).Values("Retry-After"))
+		assert.InDelta(t, http.StatusServiceUnavailable, decode(t, rec.Body.Bytes())["status"], 0)
+	})
+
+	t.Run("a wrapped error's headers", func(t *testing.T) {
+		err := fmt.Errorf("checking token: %w",
+			withHeader(http.Header{"Www-Authenticate": {"Bearer"}}, withStatus(http.StatusUnauthorized, errBase)))
+
+		rec := serve(t, nil, err)
+
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, []string{"Bearer"}, sent(t, rec).Values("WWW-Authenticate"))
+	})
+
+	t.Run("the outer headers win", func(t *testing.T) {
+		inner := withHeader(http.Header{"Retry-After": {"60"}, "X-Reason": {"upstream"}}, errBase)
+
+		rec := serve(t, nil, withHeader(http.Header{"Retry-After": {"10"}}, inner))
+
+		assert.Equal(t, []string{"10"}, sent(t, rec).Values("Retry-After"))
+		assert.Empty(t, sent(t, rec).Values("X-Reason"))
+	})
+
+	t.Run("an error can't change the content type", func(t *testing.T) {
+		rec := serve(t, nil, withHeader(http.Header{"Content-Type": {"text/html"}, "Retry-After": {"5"}}, errBase))
+
+		assert.Equal(t, []string{"application/problem+json"}, sent(t, rec).Values("Content-Type"))
+		assert.Equal(t, []string{"5"}, sent(t, rec).Values("Retry-After"))
+	})
+
+	t.Run("a lowercase content type is ignored", func(t *testing.T) {
+		rec := serve(t, nil, withHeader(http.Header{"content-type": {"text/html"}}, errBase))
+
+		assert.Equal(t, []string{"application/problem+json"}, sent(t, rec).Values("Content-Type"))
+		assert.NotContains(t, sent(t, rec), "content-type")
+	})
+
+	t.Run("the writer's other headers are ignored", func(t *testing.T) {
+		rec := serve(t, nil, withHeader(http.Header{
+			"Content-Encoding":    {"gzip"},
+			"content-length":      {"7"},
+			"Content-Disposition": {"attachment"},
+		}, errBase))
+
+		assert.Empty(t, sent(t, rec).Values("Content-Encoding"))
+		assert.Empty(t, sent(t, rec).Values("Content-Length"))
+		assert.Empty(t, sent(t, rec).Values("Content-Disposition"))
+	})
+
+	t.Run("a header set earlier is replaced", func(t *testing.T) {
+		rec := serve(t, http.Header{"Retry-After": {"120"}}, withHeader(http.Header{"retry-after": {"5"}}, errBase))
+
+		assert.Equal(t, []string{"5"}, sent(t, rec).Values("Retry-After"))
+		assert.NotContains(t, sent(t, rec), "retry-after")
+	})
+
+	t.Run("an error carrying Set-Cookie", func(t *testing.T) {
+		rec := serve(t,
+			http.Header{"Set-Cookie": {"_csrf=abc"}, "Vary": {"Origin"}},
+			withHeader(http.Header{"Set-Cookie": {"session=; Max-Age=0"}}, errBase),
+		)
+
+		assert.Equal(t, []string{"session=; Max-Age=0"}, sent(t, rec).Values("Set-Cookie"))
+		assert.Equal(t, []string{"Origin"}, sent(t, rec).Values("Vary"))
+	})
+
+	t.Run("a name with no values removes the header", func(t *testing.T) {
+		rec := serve(
+			t,
+			http.Header{"Cache-Control": {"max-age=60"}},
+			withHeader(http.Header{"Cache-Control": nil}, errBase),
+		)
+
+		assert.NotContains(t, sent(t, rec), "Cache-Control")
+	})
+
+	t.Run("the response doesn't share the error's values", func(t *testing.T) {
+		carried := http.Header{"Retry-After": {"5"}}
+
+		rec := serve(t, nil, withHeader(carried, errBase))
+
+		// The live map, not the snapshot sent: that's the one a handler could go on changing.
+		rec.Header()["Retry-After"][0] = "changed"
+
+		assert.Equal(t, []string{"5"}, carried["Retry-After"])
+	})
+
+	t.Run("an error carrying none leaves headers as they were", func(t *testing.T) {
+		rec := serve(t, http.Header{"Cache-Control": {"no-store"}, "Retry-After": {"120"}},
+			withStatus(http.StatusNotFound, errBase))
+
+		assert.Equal(t, []string{"no-store"}, sent(t, rec).Values("Cache-Control"))
+		assert.Equal(t, []string{"120"}, sent(t, rec).Values("Retry-After"))
+	})
 }

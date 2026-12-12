@@ -40,7 +40,7 @@ type CursorPaginator[T any] struct {
 //   - a previous cursor from the first row on every page read from a cursor except a backward page without the extra
 //     row, which is the first page, or, for an empty forward page, from page's own key.
 //
-// It fails only for a key JSON can't encode.
+// It fails for a key JSON can't encode, or when the page's keyring fails to sign.
 func NewCursorPaginator[T, K any](
 	ctx context.Context,
 	rows []T,
@@ -112,7 +112,7 @@ func encodeIf[K any](ctx context.Context, page CursorPage[K], c *Cursor[K]) (str
 		return "", nil
 	}
 
-	return EncodeCursor(ctx, page.signer, page.scope, *c)
+	return EncodeCursor(ctx, page.keyring, page.scope, *c)
 }
 
 // Items returns the page's items in forward sort order, an empty slice rather than nil for an empty page, so it

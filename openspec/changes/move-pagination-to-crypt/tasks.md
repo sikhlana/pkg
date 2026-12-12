@@ -1,0 +1,25 @@
+# Tasks
+
+## 1. httppagination signs cursors through crypt (tier 1)
+
+- [x] 1.1 Write failing tests first in `http/httppagination` for the spec delta, against a `*crypt.Keyring` built from crypt's Params: tampered cursor, other scope, reordered parameters and changed page size, scope absent from the decoded token parts and from the payload base64-decoded out of the `dat` claim, previous key still listed, key removed, a cursor that never expires (its decoded claims carry no `exp`, since crypt's clock isn't settable from outside), and a token the same keyring signed for another purpose. Verify they fail for the right reason.
+- [x] 1.2 Require `go.saifmahmud.name/pkg/crypt` in `http/httppagination/go.mod`. Change `EncodeCursor`, `DecodeCursor`, `CursorQuery.Resolve` and `CursorPage` to take or keep a `*crypt.Keyring`. Sign with the fixed purpose `httppagination` and ttl 0, carry the scope's SHA-256 in the payload, and wrap every verify, decode and scope failure in `ErrInvalidCursor` (design Decisions 1–4). Update the godocs that describe the old signer: the package doc (`httppagination.go`), `ErrInvalidCursor` (no unknown version), and `EncodeCursor` and `NewCursorPaginator` (they can now also fail when signing fails). Verify the 1.1 tests and the existing cursor, cursor-page and cursor-query tests pass with `-race`.
+- [x] 1.3 Delete `signer.go`, `config.go`, `module.go`, `ErrNoKeys`, `ErrShortKey` and their tests, `NewSignerWithInterval` in `export_test.go`, the version byte and `tagSize`. Move the remaining test helpers onto a keyring. Verify nothing in the module refers to them (`grep -rn "Signer\|ErrNoKeys\|ErrShortKey\|cursorVersion" http/httppagination` is empty).
+- [x] 1.4 Update `http/httppagination/README.md`: drop the Configuration section's keys and the Module, document the keyring arguments and the `crypt.Module` wiring, note that cursors issued before 0.4.0 fail once as `invalid_cursor`, and mark the purpose `httppagination` as reserved. The usage examples that show httprouter's `pagination.Pages` switch to `Pages{Keyring: keyring}`, noting that form needs httprouter 0.13.0. Update the root `README.md` module row so it no longer says the keys rotate from operator config. Verify every exported member listed exists in `go doc`.
+- [x] 1.5 Rewrite `docs/pagination.md`'s "Cursors are signed, scope-bound and unencrypted" and rotation sections for crypt: the fixed purpose, the scope hash and why it isn't the purpose, the length trade-off, and rotation through crypt's key list. Change `docs/crypt.md` line 17 so it no longer refers to httppagination's separate keys. Verify both pages' links resolve.
+- [x] 1.6 Bump `http/httppagination/VERSION` to 0.4.0 (minor: breaking API change before 1.0).
+- [x] 1.7 Run the constitution's chain on `http/httppagination` (`make -C http/httppagination fix`, `lint`, `test`, `vulncheck`) and verify each passes.
+- [x] 1.8 Run `make sweep` and verify it passes apart from `http/httprouter`. In workspace mode httprouter builds against the local httppagination and no longer compiles until tier 2; that failure, and only that one, is expected on the tier-1 branch.
+
+## 2. httprouter takes a keyring (tier 2: after `http/httppagination/v0.4.0` is published)
+
+- [ ] 2.1 Write failing tests first in `http/httprouter/pagination`: the cursor handler scenarios run with `Pages.Keyring`, and a handler with no keyring panics with `pagination: Cursor:` and renders as a 500. Verify they fail for the right reason.
+- [ ] 2.2 Once `http/httppagination/v0.4.0` is published and in sumdb, require it and `go.saifmahmud.name/pkg/crypt` directly in `http/httprouter/go.mod`. httprouter requires httppagination v0.1.0 on origin/main, so this also picks up 0.2.0's `Map` removal and the 0.3.x changes; fix anything they break. Replace `Pages.Signer` with `Pages.Keyring *crypt.Keyring`, and change the nil guard and its panic message to name the keyring. Verify the 2.1 tests and the rest of the pagination tests pass with `-race`.
+- [ ] 2.3 Update `http/httprouter/README.md`: the Pages and Pages.Keyring rows, the Cursor row, and the usage example's constructor, which takes a `*crypt.Keyring`. Verify the example compiles as written, by copying it into a test file under `.scratch/`.
+- [ ] 2.4 Bump `http/httprouter/VERSION` to 0.13.0 (minor: breaking API change before 1.0).
+- [ ] 2.5 Run the constitution's chain on `http/httprouter` (`make -C http/httprouter fix`, `lint`, `test`, `vulncheck`) and verify each passes.
+
+## 3. Integration
+
+- [ ] 3.1 On the tier-2 branch, run `make sweep` (`go test -short ./...` across every module in `go.work`) and verify it passes with no exceptions. If it fails, fix it and repeat 2.5 until it passes.
+- [ ] 3.2 Check that nothing else refers to the removed API: `grep -rnE "httppagination\.(Signer|New\(|Params|Module|Config|ErrNoKeys|ErrShortKey|NewSignerWithInterval)\b|Pages\{Signer|Pages\.Signer" --include=*.go --include=*.md --exclude-dir=openspec --exclude-dir=.scratch .` is empty (httpopenapi's README and tests included).

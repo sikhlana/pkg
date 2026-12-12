@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/crypt"
 	"go.saifmahmud.name/pkg/http/httppagination"
 	"go.saifmahmud.name/pkg/http/httpproblem"
 )
@@ -49,16 +50,16 @@ func filtered(status string) []order {
 // defaulting to 5 items and capped at 10, over plain net/http, rendering failures through http/httpproblem. reads
 // counts the requests that got as far as reading rows.
 type ordersHandler struct {
-	signer   *httppagination.Signer
+	keyring  *crypt.Keyring
 	problems *httpproblem.Writer
 	reads    *atomic.Int64
 }
 
-// newServer serves an ordersHandler signing with s, returning the server and the handler.
-func newServer(t *testing.T, s *httppagination.Signer) (*httptest.Server, ordersHandler) {
+// newServer serves an ordersHandler signing with k, returning the server and the handler.
+func newServer(t *testing.T, k *crypt.Keyring) (*httptest.Server, ordersHandler) {
 	t.Helper()
 
-	h := ordersHandler{signer: s, problems: httpproblem.NewWriter(), reads: &atomic.Int64{}}
+	h := ordersHandler{keyring: k, problems: httpproblem.NewWriter(), reads: &atomic.Int64{}}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /offset", h.offset)
@@ -103,7 +104,7 @@ func (h ordersHandler) cursor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, err := q.Resolve[int](r, h.signer, 5, 10)
+	page, err := q.Resolve[int](r, h.keyring, 5, 10)
 	if err != nil {
 		h.problems.WriteError(w, r, err)
 
@@ -204,7 +205,7 @@ func walk(t *testing.T, srv *httptest.Server, ref, rel string) ([][]int, *url.UR
 }
 
 func TestEndToEnd(t *testing.T) {
-	srv, _ := newServer(t, newSigner(t, key("a")))
+	srv, _ := newServer(t, newKeyring(t, key("a")))
 
 	open := []int{1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22, 23}
 	forward := [][]int{open[0:5], open[5:10], open[10:15], open[15:16]}
@@ -225,7 +226,7 @@ func TestEndToEnd(t *testing.T) {
 }
 
 func TestEndToEndChangingPageSize(t *testing.T) {
-	srv, _ := newServer(t, newSigner(t, key("a")))
+	srv, _ := newServer(t, newKeyring(t, key("a")))
 
 	base := mustURL(t, srv.URL)
 
@@ -261,7 +262,7 @@ func fetchProblem(t *testing.T, srv *httptest.Server, ref string) problem {
 }
 
 func TestEndToEndFailuresReadNoRows(t *testing.T) {
-	srv, h := newServer(t, newSigner(t, key("a")))
+	srv, h := newServer(t, newKeyring(t, key("a")))
 
 	_, links, _ := fetchPage(t, srv, mustURL(t, srv.URL), "/cursor?status=open")
 	cursor := mustURL(t, links["next"]).Query().Get("cursor")

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/crypt"
 	"go.saifmahmud.name/pkg/http/httppagination"
 	"go.saifmahmud.name/pkg/http/httpproblem"
 )
@@ -15,7 +16,7 @@ import (
 func TestCursorQueryFirstPageDefaults(t *testing.T) {
 	page, err := httppagination.CursorQuery{}.Resolve[orderKey](
 		newRequest(t, "/orders"),
-		newSigner(t, key("a")),
+		newKeyring(t, key("a")),
 		20,
 		100,
 	)
@@ -30,19 +31,19 @@ func TestCursorQueryFirstPageDefaults(t *testing.T) {
 }
 
 func TestCursorQueryResolvesItsCursor(t *testing.T) {
-	s := newSigner(t, key("a"))
+	k := newKeyring(t, key("a"))
 	r := newRequest(t, "/orders?status=open")
 
-	text, err := httppagination.EncodeCursor(t.Context(), s, httppagination.Scope(r.URL),
+	text, err := httppagination.EncodeCursor(t.Context(), k, httppagination.Scope(r.URL),
 		httppagination.Cursor[orderKey]{Key: at(7), Backward: true})
 	require.NoError(t, err)
 
-	page, err := httppagination.CursorQuery{Cursor: text, PerPage: new(5)}.Resolve[orderKey](r, s, 20, 100)
+	page, err := httppagination.CursorQuery{Cursor: text, PerPage: new(5)}.Resolve[orderKey](r, k, 20, 100)
 	require.NoError(t, err)
 
-	k, ok := page.Key()
+	got, ok := page.Key()
 	require.True(t, ok)
-	assert.Equal(t, at(7), k)
+	assert.Equal(t, at(7), got)
 	assert.True(t, page.Backward())
 	assert.Equal(t, 5, page.Size)
 }
@@ -60,7 +61,7 @@ func TestCursorQueryValidation(t *testing.T) {
 
 func TestCursorQueryAboveCap(t *testing.T) {
 	_, err := httppagination.CursorQuery{PerPage: new(500)}.Resolve[orderKey](
-		newRequest(t, "/orders"), newSigner(t, key("a")), 20, 100)
+		newRequest(t, "/orders"), newKeyring(t, key("a")), 20, 100)
 
 	require.ErrorIs(t, err, httppagination.ErrPerPageTooLarge)
 
@@ -75,10 +76,10 @@ func TestCursorQueryAboveCap(t *testing.T) {
 }
 
 func TestCursorQueryInvalidCursor(t *testing.T) {
-	s := newSigner(t, key("a"))
+	k := newKeyring(t, key("a"))
 	issued := newRequest(t, "/orders?status=open")
 
-	text := encodeWith(t, s, issued)
+	text := encodeWith(t, k, issued)
 
 	tampered := []byte(text)
 	tampered[len(tampered)/2] ^= 1
@@ -91,14 +92,14 @@ func TestCursorQueryInvalidCursor(t *testing.T) {
 		{name: "tampered", target: "/orders?status=open", cursor: string(tampered)},
 		{name: "another listing", target: "/orders?status=closed", cursor: text},
 		{name: "not a cursor", target: "/orders?status=open", cursor: "not-a-cursor"},
-		{name: "another key", target: "/orders?status=open", cursor: encodeWith(t, newSigner(t, key("b")), issued)},
+		{name: "another key", target: "/orders?status=open", cursor: encodeWith(t, newKeyring(t, key("b")), issued)},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := httppagination.CursorQuery{Cursor: tt.cursor}.Resolve[orderKey](
 				newRequest(t, tt.target),
-				s,
+				k,
 				20,
 				100,
 			)
@@ -125,11 +126,11 @@ func TestCursorQueryInvalidCursor(t *testing.T) {
 	}
 }
 
-// encodeWith signs a cursor at 7 for r's scope with s.
-func encodeWith(t *testing.T, s *httppagination.Signer, r *http.Request) string {
+// encodeWith signs a cursor at 7 for r's scope with k.
+func encodeWith(t *testing.T, k *crypt.Keyring, r *http.Request) string {
 	t.Helper()
 
-	text, err := httppagination.EncodeCursor(t.Context(), s, httppagination.Scope(r.URL),
+	text, err := httppagination.EncodeCursor(t.Context(), k, httppagination.Scope(r.URL),
 		httppagination.Cursor[orderKey]{Key: at(7)})
 	require.NoError(t, err)
 

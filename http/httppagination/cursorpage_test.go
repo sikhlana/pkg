@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/crypt"
 	"go.saifmahmud.name/pkg/http/httppagination"
 )
 
@@ -42,9 +43,9 @@ func fetch(store []int, page httppagination.CursorPage[orderKey]) []int {
 
 // cursorClient pages through a store of ids with a page size of 3, as a client following cursors would.
 type cursorClient struct {
-	t      *testing.T
-	signer *httppagination.Signer
-	store  []int
+	t       *testing.T
+	keyring *crypt.Keyring
+	store   []int
 }
 
 // pageAt requests the listing with cursor, empty for the first page, and returns the paginator.
@@ -58,7 +59,7 @@ func (c cursorClient) pageAt(cursor string) *httppagination.CursorPaginator[int]
 		nil,
 	)
 
-	page, err := httppagination.CursorQuery{Cursor: cursor}.Resolve[orderKey](r, c.signer, 3, 100)
+	page, err := httppagination.CursorQuery{Cursor: cursor}.Resolve[orderKey](r, c.keyring, 3, 100)
 	require.NoError(c.t, err)
 
 	p, err := httppagination.NewCursorPaginator(c.t.Context(), fetch(c.store, page), page, at)
@@ -91,7 +92,7 @@ func prev(t *testing.T, p *httppagination.CursorPaginator[int]) string {
 func newClient(t *testing.T) cursorClient {
 	t.Helper()
 
-	return cursorClient{t: t, signer: newSigner(t, key("a")), store: seq(1, 10)}
+	return cursorClient{t: t, keyring: newKeyring(t, key("a")), store: seq(1, 10)}
 }
 
 func TestCursorFirstPage(t *testing.T) {

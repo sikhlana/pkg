@@ -14,7 +14,7 @@ jwx pins the key-wrap algorithm from the key it's given but reads the content en
 
 ## One key list, a key per use
 
-The operator lists one set of keys, as for httppagination's cursors. Each is stretched with HKDF-SHA256 into an encryption key and a signing key, so one list rotates both and no key does two jobs, which is the classic way shared-key schemes go wrong. The HKDF info strings are wire constants: changing them, even for a new major import path, would make every issued value unreadable. Each derived key is named by its RFC 7638 thumbprint, so a value finds its key in one lookup rather than by trying every key, and encryption and signing names never collide. The thumbprint hashes secret material, harmless for random keys, which is why keys are generated randomly rather than typed as passphrases.
+The operator lists one set of keys, which also sign httppagination's cursors. Each is stretched with HKDF-SHA256 into an encryption key and a signing key, so one list rotates both and no key does two jobs, which is the classic way shared-key schemes go wrong. The HKDF info strings are wire constants: changing them, even for a new major import path, would make every issued value unreadable. Each derived key is named by its RFC 7638 thumbprint, so a value finds its key in one lookup rather than by trying every key, and encryption and signing names never collide. The thumbprint hashes secret material, harmless for random keys, which is why keys are generated randomly rather than typed as passphrases.
 
 ## A value belongs to its purpose
 

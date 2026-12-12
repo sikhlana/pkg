@@ -1,7 +1,6 @@
 package httppagination
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -39,18 +38,10 @@ var (
 		code:   codeValidationFailed,
 	}
 
-	// ErrInvalidCursor is a cursor that doesn't decode, fails its signature, has an unknown version, was issued for
-	// another listing, or holds a key the endpoint's key type can't read. It renders through http/httpproblem as a
-	// 400 problem with code invalid_cursor, which never says which check failed.
+	// ErrInvalidCursor is a cursor that doesn't decode, fails its signature, was issued for another listing, or holds
+	// a key the endpoint's key type can't read. It renders through http/httpproblem as a 400 problem with code
+	// invalid_cursor, which never says which check failed.
 	ErrInvalidCursor error = &statusError{msg: "invalid cursor", status: http.StatusBadRequest, code: "invalid_cursor"}
-
-	// ErrNoKeys is building a Signer from a Config without signing keys, which validating the Config reports under
-	// keys instead.
-	ErrNoKeys = errors.New("no signing keys")
-
-	// ErrShortKey is a signing key, given as a literal or read from its file, shorter than 32 bytes. It carries the
-	// key's position in the list.
-	ErrShortKey = errors.New("signing key shorter than 32 bytes")
 )
 
 // codeValidationFailed is http/httpvalidation's problem code.

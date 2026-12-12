@@ -32,6 +32,7 @@ use (
 	./log
 	./mysql/mysqlclient
 	./mysql/mysqlfaults
+	./password
 	./postgres/postgresclient
 	./postgres/postgresfaults
 	./proto/protoenum

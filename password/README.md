@@ -1,0 +1,181 @@
+# password
+
+Hashes passwords with argon2id into PHC strings that carry their own parameters, verifies them, and reports when a hash should be redone under the parameters the operator now configures, so the cost of cracking rises with hardware without forcing resets.
+
+## Configuration
+
+The Config holds the cost parameters and the concurrency cap. configloader validates it when it loads it. Each unset field means its default.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| memory_bytes | int64 | Memory each hash uses, in bytes, rounded down to whole KiB: 8 MiB to 1 GiB. Defaults to 64 MiB. |
+| iterations | int | Passes over memory, up to 16. Defaults to 3. |
+| parallelism | int | Lanes, up to 255. Defaults to 4. |
+| max_concurrent | int | Hashes and verifications running at once; further calls wait. Defaults to GOMAXPROCS at startup, which follows CPUs, not memory: on a large node, or without a CPU limit, set it against the memory limit (see below). |
+
+The defaults are RFC 9106's recommendation for when memory is constrained. Memory outside 8 MiB to 1 GiB, more than 16 iterations, more than 255 lanes, or a negative value of any field fails startup, reported under its key.
+
+```yaml
+password:
+  memory_bytes: 67108864
+  iterations: 3
+  parallelism: 4
+  max_concurrent: 8
+```
+
+### Sizing memory with max_concurrent
+
+The default cap follows CPUs, not memory: a 64-core node with no CPU limit allows 64 hashes at once, 4 GiB at the default memory, and a 1 GiB memory limit gets the replica killed in a burst. Set max_concurrent explicitly there.
+
+Each running hash holds memory_bytes, but each verification holds the memory its stored hash was made with, up to 1 GiB, so a replica's peak is max_concurrent times the largest memory among the hashes it verifies: 64 MiB and a cap of 8 need 512 MiB on top of everything else while every stored hash is at 64 MiB. After lowering memory_bytes, hashes made under the old value keep needing it until their users sign in again, and a corrupt or hostile row can ask for up to 1 GiB, so the worst case is max_concurrent GiB. Size max_concurrent against the replica's memory limit with the largest memory stored hashes may carry, and raise memory_bytes only as far as the cap and the limit allow. Calls beyond the cap wait for a slot under their context, so a burst of sign-ins queues rather than exhausting memory; a deadline on the request bounds the wait.
+
+Raising a parameter doesn't invalidate stored hashes: each hash carries the parameters it was made with and verifies under them, and Verify reports it as needing a rehash, so it's redone at the user's next sign-in. A stored hash is refused with ErrInvalidHash, deriving nothing, when its parameters are outside fixed bounds far above any sane config (1 to 16 iterations, 1 to 255 lanes, 8 KiB per lane up to 1 GiB of memory, a salt of 8 to 64 bytes, a key of 16 to 64 bytes, at most 512 bytes in all), so a corrupt or hostile row can't crash the process or exhaust memory.
+
+## Exported Members
+
+| Name | Description |
+|------|-------------|
+| Module | Provides the app's *Hasher from its Config. List it once; the app supplies or provides the Config from its own config. |
+| Config | The cost parameters and concurrency cap, described under Configuration. |
+| DefaultMemoryBytes | The memory each hash uses when memory_bytes is unset: 64 MiB. |
+| DefaultIterations | The passes over memory when iterations is unset: 3. |
+| DefaultParallelism | The lanes when parallelism is unset: 4. |
+| Hasher | Hashes and verifies passwords under its Config's parameters, with at most max_concurrent calls running at once. Safe for concurrent use. |
+| New | Returns a Hasher over Params.Config, each unset field resolved to its default. It trusts the Config as given. |
+| Params | New's input. |
+| Params.Config | The cost parameters and concurrency cap. |
+| Hasher.Hash | Returns a password's argon2id PHC string under the configured parameters, with a random 16-byte salt and a 32-byte key, so two hashes of one password differ. Fails with ErrTooLong for a password over 1024 bytes, and with the context's error when it ends while waiting for a slot, hashing nothing. |
+| Hasher.Verify | Reports whether a password matches a stored hash, under the hash's own parameters, comparing in constant time. A wrong password is a non-match with a nil error. Fails with ErrTooLong for a password over 1024 bytes, with ErrInvalidHash for a hash that isn't a well-formed argon2id PHC string of version 19 or is out of bounds, and with the context's error when it ends while waiting for a slot, deriving nothing. |
+| Result | What Hasher.Verify reports. |
+| Result.Match | Reports that the password matches the hash. |
+| Result.NeedsRehash | Reports, on a match only, that the hash's memory, iterations or lanes differ from the configured ones, or its salt isn't 16 bytes or its key 32, so the caller should hash the password again and store it. |
+| ErrInvalidHash | A stored hash that isn't a well-formed argon2id PHC string of version 19, or whose parameters, salt or key are out of bounds. |
+| ErrTooLong | A password longer than 1024 bytes, which is neither hashed nor verified. |
+
+## Usage
+
+Passwords are hashed as the bytes given: the module doesn't normalise Unicode, so normalise consistently in the app, if at all, before both Hash and Verify. Password policy, such as a minimum length, is the app's validation.
+
+### Standalone
+
+New trusts its Config and checks nothing, so validate a hand-built Config first: one the validator never saw, such as 256 lanes, can make Hash panic or write hashes Verify refuses.
+
+```go
+cfg := password.Config{MemoryBytes: 32 << 20}
+if err := configvalidator.Validate(&cfg); err != nil {
+	return err
+}
+
+hasher := password.New(password.Params{Config: cfg})
+
+hash, err := hasher.Hash(ctx, plaintext)
+if err != nil {
+	return err
+}
+
+res, err := hasher.Verify(ctx, plaintext, hash)
+if err != nil {
+	return err
+}
+
+if !res.Match {
+	return errWrongPassword
+}
+```
+
+Tests configure small parameters so the suite stays fast, below memory_bytes' 8 MiB floor, so they skip the validator. Keep them inside the bounds Verify accepts, at least 8 KiB of memory per lane, or Verify refuses the hashes they make: 64 KiB, 1 iteration and 1 lane is enough.
+
+```go
+hasher := password.New(password.Params{
+	Config: password.Config{MemoryBytes: 64 << 10, Iterations: 1, Parallelism: 1},
+})
+```
+
+### With fx
+
+```go
+app := fx.New(
+	password.Module,
+	fx.Provide(func(c AppConfig) password.Config { return c.Password }),
+	fx.Provide(NewAccounts),
+	fx.Invoke(register),
+)
+```
+
+Sign-up hashes the password; sign-in verifies it and rehashes it when the parameters have changed since it was stored. For an unknown user, sign-in verifies against a dummy hash made with Hash at startup, so it carries the current parameters and takes about as long as signing in a user whose hash is under the current parameters; a user whose hash is under older ones takes their cost until it's rehashed, so timing doesn't reveal which accounts exist among users on the current parameters. For the same reason, every outcome a caller sees is the same for known and unknown users: an overlong password fails Verify with ErrTooLong against either hash, and a known user's corrupt hash, ErrInvalidHash, which fails at once without deriving, is logged on the server, verified against the dummy to take the same time, and answered as wrong credentials. Only a context ending while Verify waits for a slot comes back as an error, and it can happen to either.
+
+```go
+type AccountsParams struct {
+	fx.In
+
+	Hasher  *password.Hasher
+	Queries *db.Queries
+	Logger  *slog.Logger
+}
+
+type Accounts struct {
+	hasher  *password.Hasher
+	queries *db.Queries
+	logger  *slog.Logger
+	dummy   string
+}
+
+func NewAccounts(p AccountsParams) (*Accounts, error) {
+	dummy, err := p.Hasher.Hash(context.Background(), "dummy password for unknown users")
+	if err != nil {
+		return nil, err
+	}
+
+	return &Accounts{hasher: p.Hasher, queries: p.Queries, logger: p.Logger, dummy: dummy}, nil
+}
+
+func (a *Accounts) SignUp(ctx context.Context, email, plaintext string) error {
+	hash, err := a.hasher.Hash(ctx, plaintext)
+	if err != nil {
+		return err
+	}
+
+	return a.queries.CreateUser(ctx, db.CreateUserParams{Email: email, PasswordHash: hash})
+}
+
+func (a *Accounts) SignIn(ctx context.Context, email, plaintext string) (int64, error) {
+	user, err := a.queries.UserByEmail(ctx, email)
+	known := err == nil
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		user.PasswordHash = a.dummy
+	case err != nil:
+		return 0, err
+	}
+
+	res, err := a.hasher.Verify(ctx, plaintext, user.PasswordHash)
+
+	switch {
+	case errors.Is(err, password.ErrTooLong):
+		return 0, errWrongCredentials
+	case errors.Is(err, password.ErrInvalidHash):
+		a.logger.ErrorContext(ctx, "stored password hash is invalid", slog.Int64("user_id", user.ID))
+
+		if _, err := a.hasher.Verify(ctx, plaintext, a.dummy); err != nil {
+			return 0, err
+		}
+
+		return 0, errWrongCredentials
+	case err != nil:
+		return 0, err
+	case !known || !res.Match:
+		return 0, errWrongCredentials
+	}
+
+	if res.NeedsRehash {
+		if hash, err := a.hasher.Hash(ctx, plaintext); err == nil {
+			_ = a.queries.SetPasswordHash(ctx, db.SetPasswordHashParams{ID: user.ID, PasswordHash: hash})
+		}
+	}
+
+	return user.ID, nil
+}
+```
+
+An unknown user is refused even when the password matches the dummy hash. A failed rehash leaves the old hash in place, which still verifies; the next sign-in tries again.

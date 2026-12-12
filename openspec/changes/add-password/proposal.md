@@ -16,8 +16,8 @@ code and its PHC string parsed with `Sscanf`, unchecked, so a corrupt row can cr
   constrained memory as the default (64 MiB, 3 iterations, 4 lanes); a hash made under other parameters still
   verifies.
 - Every field of a stored hash is checked before deriving: a hash with parameters outside fixed bounds (more than
-  1 GiB or 16 iterations, too short a salt or key) is refused, so a corrupt or hostile row can't crash the process,
-  exhaust memory, or let wrong passwords match.
+  1 GiB or 16 iterations, a salt shorter than 8 bytes or longer than 64, too short a key, or a string over 512 bytes)
+  is refused, so a corrupt or hostile row can't crash the process, exhaust memory, or let wrong passwords match.
 - Concurrent hashes are capped (by default at `GOMAXPROCS`), so a burst of sign-ins queues instead of
   exhausting memory; a caller waiting for a slot gives up when its context ends.
 - A password over 1024 bytes is refused without being hashed.

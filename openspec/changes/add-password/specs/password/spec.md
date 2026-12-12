@@ -48,9 +48,9 @@ string that isn't a well-formed argon2id PHC hash of the supported version SHALL
 ### Requirement: A stored hash is checked before it's used
 
 Verifying SHALL refuse with `ErrInvalidHash`, without deriving a key, a hash whose iterations aren't 1 to 16, whose
-lanes aren't 1 to 255, whose memory is under 8 KiB per lane or over 1 GiB, whose salt is under 8 bytes or whose key
-isn't 16 to 64 bytes, so a corrupt or hostile hash can't crash the process, exhaust memory or let a wrong password
-match.
+lanes aren't 1 to 255, whose memory is under 8 KiB per lane or over 1 GiB, whose salt isn't 8 to 64 bytes, whose
+key isn't 16 to 64 bytes, or which is longer than 512 bytes, so a corrupt or hostile hash can't crash the process,
+exhaust memory or let a wrong password match.
 
 #### Scenario: Zero iterations
 
@@ -67,16 +67,27 @@ match.
 - **WHEN** a password is verified against an argon2id hash carrying 4 GiB of memory
 - **THEN** verification fails with `ErrInvalidHash`, without allocating it
 
+#### Scenario: An outsized salt
+
+- **WHEN** a password is verified against an argon2id hash whose salt is 65 bytes
+- **THEN** verification fails with `ErrInvalidHash`
+
 ### Requirement: A hash under other parameters needs rehashing
 
 Verifying a matching password SHALL report that its hash needs rehashing when the hash's memory, iterations or
-parallelism differ from the configured ones or its key isn't 32 bytes, and not otherwise; a password that doesn't
-match SHALL never be reported as needing rehashing. A caller rehashes on sign-in, so a change of parameters spreads
-without resets.
+parallelism differ from the configured ones, or its salt isn't 16 bytes or its key 32, and not otherwise; a password
+that doesn't match SHALL never be reported as needing rehashing. A caller rehashes on sign-in, so a change of parameters
+spreads without resets.
 
 #### Scenario: Raised parameters
 
 - **GIVEN** a hash made with 2 iterations and the operator now configuring 3
+- **WHEN** the right password is verified
+- **THEN** it matches and needs rehashing
+
+#### Scenario: A short salt
+
+- **GIVEN** a hash with an 8-byte salt made with the configured parameters
 - **WHEN** the right password is verified
 - **THEN** it matches and needs rehashing
 

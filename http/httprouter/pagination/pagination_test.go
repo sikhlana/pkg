@@ -70,7 +70,7 @@ func TestPageSizeAboveTheCapRunsNoQuery(t *testing.T) {
 	offsets := &offsetStore{rows: orders(1, 45)}
 
 	routers := map[string]*echo.Echo{
-		"cursor": cursorRouter(t, pagination.Pages{Signer: newSigner(t), DefaultSize: 20, MaxSize: 100}, cursors),
+		"cursor": cursorRouter(t, pagination.Pages{Keyring: newKeyring(t), DefaultSize: 20, MaxSize: 100}, cursors),
 		"offset": offsetRouter(t, offsetPages(), offsets),
 	}
 

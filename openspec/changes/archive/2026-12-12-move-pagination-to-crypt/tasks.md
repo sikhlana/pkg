@@ -13,13 +13,13 @@
 
 ## 2. httprouter takes a keyring (tier 2: after `http/httppagination/v0.4.0` is published)
 
-- [ ] 2.1 Write failing tests first in `http/httprouter/pagination`: the cursor handler scenarios run with `Pages.Keyring`, and a handler with no keyring panics with `pagination: Cursor:` and renders as a 500. Verify they fail for the right reason.
-- [ ] 2.2 Once `http/httppagination/v0.4.0` is published and in sumdb, require it and `go.saifmahmud.name/pkg/crypt` directly in `http/httprouter/go.mod`. httprouter requires httppagination v0.1.0 on origin/main, so this also picks up 0.2.0's `Map` removal and the 0.3.x changes; fix anything they break. Replace `Pages.Signer` with `Pages.Keyring *crypt.Keyring`, and change the nil guard and its panic message to name the keyring. Verify the 2.1 tests and the rest of the pagination tests pass with `-race`.
-- [ ] 2.3 Update `http/httprouter/README.md`: the Pages and Pages.Keyring rows, the Cursor row, and the usage example's constructor, which takes a `*crypt.Keyring`. Verify the example compiles as written, by copying it into a test file under `.scratch/`.
-- [ ] 2.4 Bump `http/httprouter/VERSION` to 0.13.0 (minor: breaking API change before 1.0).
-- [ ] 2.5 Run the constitution's chain on `http/httprouter` (`make -C http/httprouter fix`, `lint`, `test`, `vulncheck`) and verify each passes.
+- [x] 2.1 Write failing tests first in `http/httprouter/pagination`: the cursor handler scenarios run with `Pages.Keyring`, and a handler with no keyring panics with `pagination: Cursor:` and renders as a 500. Verify they fail for the right reason.
+- [x] 2.2 Once `http/httppagination/v0.4.0` is published and in sumdb, require it and `go.saifmahmud.name/pkg/crypt` directly in `http/httprouter/go.mod`. httprouter requires httppagination v0.1.0 on origin/main, so this also picks up 0.2.0's `Map` removal and the 0.3.x changes; fix anything they break. Replace `Pages.Signer` with `Pages.Keyring *crypt.Keyring`, and change the nil guard and its panic message to name the keyring. Verify the 2.1 tests and the rest of the pagination tests pass with `-race`.
+- [x] 2.3 Update `http/httprouter/README.md`: the Pages and Pages.Keyring rows, the Cursor row, and the usage example's constructor, which takes a `*crypt.Keyring`. Verify the example compiles as written, by copying it into a test file under `.scratch/`.
+- [x] 2.4 Bump `http/httprouter/VERSION` to 0.13.0 (minor: breaking API change before 1.0).
+- [x] 2.5 Run the constitution's chain on `http/httprouter` (`make -C http/httprouter fix`, `lint`, `test`, `vulncheck`) and verify each passes.
 
 ## 3. Integration
 
-- [ ] 3.1 On the tier-2 branch, run `make sweep` (`go test -short ./...` across every module in `go.work`) and verify it passes with no exceptions. If it fails, fix it and repeat 2.5 until it passes.
-- [ ] 3.2 Check that nothing else refers to the removed API: `grep -rnE "httppagination\.(Signer|New\(|Params|Module|Config|ErrNoKeys|ErrShortKey|NewSignerWithInterval)\b|Pages\{Signer|Pages\.Signer" --include=*.go --include=*.md --exclude-dir=openspec --exclude-dir=.scratch .` is empty (httpopenapi's README and tests included).
+- [x] 3.1 On the tier-2 branch, run `make sweep` (`go test -short ./...` across every module in `go.work`) and verify it passes with no exceptions. If it fails, fix it and repeat 2.5 until it passes.
+- [x] 3.2 Check that nothing else refers to the removed API: `grep -rnE "httppagination\.(Signer|New\(|Params|Module|Config|ErrNoKeys|ErrShortKey|NewSignerWithInterval)\b|Pages\{Signer|Pages\.Signer" --include=*.go --include=*.md --exclude-dir=openspec --exclude-dir=.scratch .` is empty (httpopenapi's README and tests included).

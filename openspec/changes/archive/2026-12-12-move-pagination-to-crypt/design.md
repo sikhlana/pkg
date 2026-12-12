@@ -81,3 +81,14 @@ Implementation review, round 1 (all nits):
 4. The README's fx example listed `crypt.Module` inside the api server's module; it now lists it once at the app level, with the api module only injecting the keyring.
 5. The spec delta's removed "Signing keys rotate" reason no longer cites file-key reload, which crypt's README advises against for rotation; it points at list-edit rotation.
 6. `docs/pagination.md` no longer ties the purpose's being reserved to its being a wire constant; the two reasons are stated separately.
+
+Implementation review, tier 2, round 1 (one nit):
+
+1. httprouter's `TestCursorTamperedCursorIsInvalid` flipped the low bit of the token's last character, which in an HS256 signature can carry only padding bits, so it passed only for some tokens. It now replaces a character in the middle of the signature segment, which always changes the signature's bytes.
+
+## What happened
+
+- Shipped in the two planned tiers: httppagination 0.4.0 (#139, f9c3774), then httprouter 0.13.0 on this branch. No deviations from the decisions above.
+- httprouter moved from httppagination v0.1.0 straight to v0.4.0; the 0.2.0 `Map` removal and the 0.3.x changes broke nothing.
+- The proposal review ran three rounds; its fixes (the task 3.2 grep, the dependency cost, the migration advice, the scope test, missed godocs) are in the artifacts above.
+- Follow-up, not started: split httppagination's cursor half, and httprouter's pagination package, into their own modules, so offset-only users stop compiling crypt and jwx. Worth doing only once that cost bites.

@@ -167,3 +167,9 @@ One tier: `password` 0.1.0, new. Nothing to migrate.
 ## Rationale to roll up
 
 At archive, write `docs/password.md` from Decisions 1-6, linked from the root README.
+
+## Outcome
+
+Shipped as one pull request carrying this archive: password 0.1.0. Decisions 1-6 are rolled into `docs/password.md`,
+linked from the root README. It also covers the argon2 module on the mercator port list. No follow-ups started; a
+pepper stays parked.

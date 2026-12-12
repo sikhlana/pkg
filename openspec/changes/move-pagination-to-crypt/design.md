@@ -58,7 +58,7 @@ httppagination requires crypt (go.saifmahmud.name/pkg/crypt), and through it les
 ## Risks / Trade-offs
 
 - **Longer cursors.** By estimate, not measurement, a cursor grows two to four times: about 85 characters to about 330 for a small integer key, and about 185 to about 460 for a `(created_at, uuid)` key. The growth comes from the JWS header with its 43-character `kid`, crypt's base64 of the payload inside the claims, and the scope hash. → URLs and headers allow kilobytes; the test suite asserts nothing about length beyond round-tripping.
-- **Cursors in flight at deploy.** They fail once as `invalid_cursor`, and the client restarts from page one. → Called out in httppagination's README and in the Migration Plan. A cursor is a position, not a credential, so no old-format fallback is kept.
+- **Cursors in flight at deploy.** While old and new replicas serve side by side, each rejects the other's cursors as `invalid_cursor`, so a client mid-scroll can restart from page one more than once until every replica runs the new version. → Called out in httppagination's README and in the Migration Plan. A cursor is a position, not a credential, so no old-format fallback is kept.
 - **Dependency trees grow** by crypt, jwx and jwx's indirect requirements: every httppagination importer compiles them, offset-only users included, and httprouter requires crypt directly. That's against the constitution's "small dependency trees" principle. → Accepted because signing is crypt's job and jwx is crypt's chosen library. The alternative is splitting httppagination's cursor half, and httprouter's pagination subpackage, into their own modules, which is a larger change. It's noted as a follow-up, not part of this one.
 - **Key reuse across uses.** Cursors and the app's own crypt tokens share a key list. → crypt derives a signing subkey and binds every token to its purpose, so a cursor and another token can never stand in for each other (spec scenario "Signed value from another use").
 
@@ -66,7 +66,18 @@ httppagination requires crypt (go.saifmahmud.name/pkg/crypt), and through it les
 
 1. Merge and release httppagination 0.4.0 (tier 1).
 2. Once `http/httppagination/v0.4.0` is published and in sumdb, httprouter moves to it and releases 0.13.0 (tier 2).
-3. For each app paging by cursor: drop `httppagination.Module` and its config, including its keys. Don't move them into crypt: old cursors fail whatever keys are configured, and a moved key would also sign, encrypt and open every other crypt value, becoming the active key if listed first. If the app has no crypt keys yet, generate fresh ones and list `crypt.Module`. Set `Pages.Keyring`. Expect a single `invalid_cursor` per client mid-scroll at deploy.
-4. Rollback: redeploy the previous version. Cursors issued by the new version then fail once, the same way.
+3. For each app paging by cursor: drop `httppagination.Module` and its config, including its keys. Don't move them into crypt: old cursors fail whatever keys are configured, and a moved key would also sign, encrypt and open every other crypt value, becoming the active key if listed first. If the app has no crypt keys yet, generate fresh ones and list `crypt.Module`. Set `Pages.Keyring`. Expect `invalid_cursor` for clients mid-scroll, on any replica running the other version, until the rollout finishes.
+4. Rollback: redeploy the previous version. Cursors issued by the new version then fail on replicas running the previous one, the same way.
 
 At archive, the durable rationale (cursor signing through crypt, the scope hash, the length trade-off) rolls into `docs/pagination.md`'s "Cursors are signed, scope-bound and unencrypted" and rotation sections. Those sections are rewritten in task 1, so the archive only checks them. Syncing deltas doesn't touch a spec's Purpose, so the archiver also rewrites `openspec/specs/httppagination/spec.md`'s Purpose line, which still says keys come from operator config.
+
+## Review fixes
+
+Implementation review, round 1 (all nits):
+
+1. "Fails once" at deploy was wrong for a rolling deploy: old and new replicas reject each other's cursors until the rollout finishes. Corrected in httppagination's README, the proposal's Operators line, Risks and Migration Plan steps 3 and 4.
+2. httppagination's README implied 0.4.0 works with httprouter 0.12 or earlier. MVS selects 0.4.0 app-wide and `Pages.Signer` stops compiling, so the README now says to move to httppagination 0.4.0 and httprouter 0.13.0 together.
+3. The README's Standalone snippet now builds a keyring with `crypt.New` and resolves a `CursorQuery` with it, as its text promised.
+4. The README's fx example listed `crypt.Module` inside the api server's module; it now lists it once at the app level, with the api module only injecting the keyring.
+5. The spec delta's removed "Signing keys rotate" reason no longer cites file-key reload, which crypt's README advises against for rotation; it points at list-edit rotation.
+6. `docs/pagination.md` no longer ties the purpose's being reserved to its being a wire constant; the two reasons are stated separately.

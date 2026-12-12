@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -18,20 +16,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/crypt"
 	"go.saifmahmud.name/pkg/http/httppagination"
 	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
-// validate checks v's validate tags as http/httpvalidation's struct validator and configvalidator do, on
-// go-playground/validator, naming each field by its query or mapstructure tag.
+// validate checks v's validate tags as http/httpvalidation's struct validator does, on go-playground/validator, naming
+// each field by its query tag.
 func validate(v any) error {
 	val := validator.New(validator.WithRequiredStructEnabled())
 
 	val.RegisterTagNameFunc(func(f reflect.StructField) string {
-		for _, tag := range []string{"query", "mapstructure"} {
-			if name, _, _ := strings.Cut(f.Tag.Get(tag), ","); name != "" {
-				return name
-			}
+		if name, _, _ := strings.Cut(f.Tag.Get("query"), ","); name != "" {
+			return name
 		}
 
 		return f.Name
@@ -177,52 +174,39 @@ func literals(keys ...string) []configvalue.Bytes {
 	return values
 }
 
-// keyFile writes contents to a new file and returns a config value backed by it.
-func keyFile(t *testing.T, contents string) (configvalue.Bytes, string) {
+// newKeyring builds a crypt keyring over the literal keys, the first signing.
+func newKeyring(t *testing.T, keys ...string) *crypt.Keyring {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "key")
-
-	writeKey(t, path, contents)
-
-	var v configvalue.Bytes
-
-	require.NoError(t, v.UnmarshalText([]byte("file://"+path)))
-
-	return v, path
-}
-
-// writeKey replaces the file at path with contents.
-func writeKey(t *testing.T, path, contents string) {
-	t.Helper()
-
-	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
-}
-
-// newSigner builds a Signer over the literal keys.
-func newSigner(t *testing.T, keys ...string) *httppagination.Signer {
-	t.Helper()
-
-	s, err := httppagination.New(httppagination.Params{
-		Config: httppagination.Config{Keys: literals(keys...)},
+	k, err := crypt.New(crypt.Params{
+		Config: crypt.Config{Keys: literals(keys...)},
 		Logger: slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
 
-	return s
+	return k
 }
 
-// reloading builds a Signer over keys that checks its key files at every use.
-func reloading(t *testing.T, keys ...configvalue.Bytes) *httppagination.Signer {
+// scope is the listing the tests' cursors are bound to.
+const scope = "/orders?status=open"
+
+// encode signs a cursor at id with k for scope, failing the test on an error.
+func encode(t *testing.T, k *crypt.Keyring, id int) string {
 	t.Helper()
 
-	s, err := httppagination.NewSignerWithInterval(httppagination.Params{
-		Config: httppagination.Config{Keys: keys},
-		Logger: slog.New(slog.DiscardHandler),
-	}, time.Nanosecond)
+	text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[orderKey]{Key: at(id)})
 	require.NoError(t, err)
 
-	return s
+	return text
+}
+
+// accepts reports whether k verifies text as a cursor for scope.
+func accepts(t *testing.T, k *crypt.Keyring, text string) bool {
+	t.Helper()
+
+	_, err := httppagination.DecodeCursor[orderKey](t.Context(), k, scope, text)
+
+	return err == nil
 }
 
 // orderKey is the tests' cursor key type: a listing sorted by creation time, then ID.

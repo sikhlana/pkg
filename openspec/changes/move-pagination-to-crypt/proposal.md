@@ -29,4 +29,4 @@ None.
 - **http/httprouter:** the exported API changes (`Pages.Keyring`). It requires crypt directly, since `Pages` holds a `*crypt.Keyring`. Minor bump, to 0.13.0, after httppagination 0.4.0 is published.
 - **crypt:** unchanged. No new API; `docs/crypt.md` loses its reference to httppagination's separate key list.
 - **Docs:** `docs/pagination.md` (signing and rotation) and `docs/crypt.md`.
-- **Operators:** an app paging by cursor must configure crypt keys and can drop its pagination keys. Clients mid-scroll at deploy time get one `invalid_cursor`.
+- **Operators:** an app paging by cursor must configure crypt keys and can drop its pagination keys. Clients mid-scroll during the rolling deploy get `invalid_cursor` from any replica running the other version, until every replica runs the new one.

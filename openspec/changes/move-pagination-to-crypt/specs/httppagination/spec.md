@@ -47,7 +47,7 @@ Cursors SHALL be signed under the first key the operator lists for the app's cry
 ## REMOVED Requirements
 
 ### Requirement: Signing keys rotate
-**Reason**: Cursors are signed by the app's crypt keyring, whose own spec makes the same rotation guarantee: the first key signs and every listed key verifies, with file keys re-read within the reload interval.
+**Reason**: Cursors are signed by the app's crypt keyring, whose own spec makes the same rotation guarantee: the first key signs and every listed key verifies. Keys rotate by editing crypt's key list, one rolling restart per step, as crypt's README describes.
 **Migration**: Rotate the app's crypt keys instead of pagination keys. Rotation of cursor signing is covered by the scenarios under "Cursors are signed by the app's crypt keyring".
 
 ### Requirement: Signing key configuration

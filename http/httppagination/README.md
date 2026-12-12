@@ -4,30 +4,16 @@ Paginates list endpoints over SQL the handler writes and runs: offset pages with
 
 ## Configuration
 
-The Config holds the cursor signing keys; only an app with cursor endpoints needs it. configloader validates it when it loads it.
+httppagination has no config of its own. Cursors are signed with the app's [crypt](../../crypt/README.md) keyring, so an app with cursor endpoints lists crypt.Module and configures crypt's keys; rotating those keys rotates cursor signing. Offset-only endpoints need neither.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| keys | []configvalue.Bytes | The cursor signing keys, at least one, each a literal or a file: URI by [config/configvalue](../../config/configvalue/README.md)'s rules, and each at least 32 bytes. A key is used byte for byte as given: a literal's text, or a file's whole contents, trailing newline included, with no base64 decoding. Configure every replica the same way, since a literal and a file holding the same text plus a newline are different keys. The first key signs; every key verifies. The list is read once, at startup; a key file's contents are re-read at most every 30 seconds, as it rotates. |
+Cursors are signed for the crypt purpose `httppagination`. It's reserved: don't use it for the app's own crypt tokens. Cursors never expire.
 
-A Config without keys fails its validate tag under keys. A key under 32 bytes, as a literal or in its file, fails startup with ErrShortKey; a rotated file holding one is rejected and logged, and the keys in use stay in use.
-
-```toml
-[api.pagination]
-keys = ["file:///run/secrets/pagination-key"]
-```
+Cursors issued before 0.4.0 used another format and httppagination's own keys. During a rolling deploy, a replica on either version rejects cursors issued by the other as a 400 invalid_cursor, so a client mid-scroll can get it more than once until every replica runs 0.4.0; each time it starts again from the first page. Drop the old pagination keys rather than moving them into crypt's list, where they would also sign and encrypt every other crypt value.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the app's *Signer from its Config and *slog.Logger. List it once; the app supplies or provides the Config from its own config. |
-| Config | The cursor signing settings, described under Configuration. |
-| Signer | Signs cursors with the first key and verifies them with every key. Safe for concurrent use; one Signer serves every endpoint's key type. |
-| New | Returns a Signer over Params.Config's keys. Fails with ErrNoKeys without keys, with ErrShortKey for a key under 32 bytes, and with configvalue's errors for a key file it can't read. |
-| Params | New's input. |
-| Params.Config | The signing keys. |
-| Params.Logger | Receives the keys' load and reload records. |
 | OffsetQuery | An offset request's page and per_page query parameters, to embed in a handler's request struct. Absent values stay nil; a sent value below 1, or a page above 4294967295, fails validation. |
 | OffsetQuery.Page | The 1-based page number, nil when the request sent none. |
 | OffsetQuery.PerPage | The page size, nil when the request sent none. |
@@ -61,14 +47,14 @@ keys = ["file:///run/secrets/pagination-key"]
 | CursorQuery | A cursor request's cursor and per_page query parameters, to embed in a handler's request struct. No cursor means the first page; per_page is validated as OffsetQuery's is. |
 | CursorQuery.Cursor | The opaque cursor, empty for the first page. |
 | CursorQuery.PerPage | The page size, nil when the request sent none. |
-| CursorQuery.Resolve | Returns the CursorPage the request asks for, decoding its cursor into the endpoint's key type against the request's Scope. A page size above the cap fails with an error matching ErrPerPageTooLarge, and a bad cursor with one matching ErrInvalidCursor. |
+| CursorQuery.Resolve | Returns the CursorPage the request asks for, decoding its cursor into the endpoint's key type with the app's *crypt.Keyring against the request's Scope. The page keeps the keyring to sign its neighbours' cursors. A page size above the cap fails with an error matching ErrPerPageTooLarge, and a bad cursor with one matching ErrInvalidCursor. |
 | CursorPage | One cursor page: its size, and the key and direction it starts from. |
 | CursorPage.Size | The most items the page holds. |
 | CursorPage.Key | The sort-key values the page starts after and true, or false on the first page. |
 | CursorPage.Backward | Reports whether the page reads the rows before its key, in reverse sort order. |
 | CursorPage.FetchSize | Size plus one, to bind as LIMIT. |
 | CursorPaginator | One keyset page with its neighbours' signed cursors. |
-| NewCursorPaginator | Returns the CursorPaginator for a CursorPage from up to CursorPage.FetchSize rows, as the query returned them, and a function returning a row's key. Drops the extra row, puts a backward page's rows in forward order, and signs the neighbours' cursors. Fails only for a key JSON can't encode. |
+| NewCursorPaginator | Returns the CursorPaginator for a CursorPage from up to CursorPage.FetchSize rows, as the query returned them, and a function returning a row's key. Drops the extra row, puts a backward page's rows in forward order, and signs the neighbours' cursors with the page's keyring. Fails for a key JSON can't encode, or when signing fails. |
 | CursorPaginator.Items | The page's items in forward sort order, an empty slice rather than nil. |
 | CursorPaginator.Map | Returns a CursorPaginator with each item transformed and the same cursors. |
 | CursorPaginator.PerPage | The page size. |
@@ -78,8 +64,8 @@ keys = ["file:///run/secrets/pagination-key"]
 | Cursor | A decoded cursor over the endpoint's key type. |
 | Cursor.Key | The boundary row's sort-key values. |
 | Cursor.Backward | Reports whether the page reads the rows before Key. |
-| EncodeCursor | Signs a Cursor for a scope. CursorPaginator calls it; call it directly only to issue a cursor outside a paginator. |
-| DecodeCursor | Returns the Cursor a cursor holds, checked against a scope. Every failure matches ErrInvalidCursor. |
+| EncodeCursor | Signs a Cursor for a scope with a *crypt.Keyring. CursorPaginator calls it; call it directly only to issue a cursor outside a paginator. Fails for a key JSON can't encode, or when signing fails. |
+| DecodeCursor | Returns the Cursor a cursor holds, verified with a *crypt.Keyring and checked against a scope. Every failure matches ErrInvalidCursor. |
 | Scope | The listing a cursor for a request URL is bound to: its path and its query parameters other than cursor and per_page, in key order. |
 | HeaderLink | Link, the header's name. |
 | HeaderPage | Pagination-Page, the header's name. |
@@ -91,9 +77,7 @@ keys = ["file:///run/secrets/pagination-key"]
 | HeaderPrevCursor | Pagination-Prev-Cursor, the header's name. |
 | HeaderNextCursor | Pagination-Next-Cursor, the header's name. |
 | ErrPerPageTooLarge | A page size above the endpoint's cap. Renders through http/httpproblem as http/httpvalidation's failures do: a 422 with code validation_failed and one errors entry for per_page, in query, rule lte, the cap as its param. |
-| ErrInvalidCursor | A cursor that doesn't decode, fails its signature, has an unknown version, was issued for another listing, or doesn't fit the key type. Renders as a 400 with code invalid_cursor, never saying which check failed. |
-| ErrNoKeys | Building a Signer from a Config without keys. |
-| ErrShortKey | A signing key under 32 bytes. Carries the key's position. |
+| ErrInvalidCursor | A cursor that doesn't decode, fails its signature, was issued for another listing, or doesn't fit the key type. Renders as a 400 with code invalid_cursor, never saying which check failed. |
 
 ## Usage
 
@@ -139,23 +123,13 @@ Embed OffsetQuery or CursorQuery in the handler's request struct beside its filt
 
 A cursor key is the endpoint's own struct of its sort columns, and it must end in a unique column, as (created_at, id) does: without a total order, keyset pages skip or repeat rows. Its fields need json tags, since the key travels as JSON, and a cursor whose payload doesn't decode into the struct exactly, as after a field is renamed, fails as invalid_cursor.
 
-A cursor is signed, not encrypted: its values come from a row the client already has. The signature covers the listing, the request path and its query parameters other than cursor and per_page, in any order, so a client can change the page size mid-scroll but can't move a cursor to another filter or path. The query's own WHERE still enforces tenancy and permissions.
+A cursor is a crypt token, signed, not encrypted: its values come from a row the client already has. The signature covers the listing, the request path and its query parameters other than cursor and per_page, in any order, as a hash rather than the listing itself, so a client can change the page size mid-scroll but can't move a cursor to another filter or path. The query's own WHERE still enforces tenancy and permissions.
 
 A backward page reads in reverse sort order; NewCursorPaginator puts its rows back in forward order. A forward page from a cursor that finds no rows, because the rows after it were deleted, has no next cursor and a previous cursor from the incoming key. Comparisons are strict, so that way back starts one row past the row the incoming cursor was built from, and likewise forwards from an empty backward page. Keep the comparisons strict anyway: an inclusive one repeats a row on every ordinary page.
 
 ### Rotating keys
 
-Each replica loads the keys list once, at startup, and re-reads only the contents of key files, at most every 30 seconds, after the platform's own secret sync delay. So a key rotates one of two ways.
-
-Within a fixed slot, by replacing a key file's contents: the new contents are picked up within the reload interval plus the secret sync delay, without a restart. Give each key its own file, and rotate through the slots in the steps below, waiting each time until every replica has reloaded.
-
-By editing the list: every change is a full rolling restart, finished on every replica before the next change starts.
-
-1. Add the new key second, so every replica verifies it before any signs with it.
-2. Move it first, and keep the old key listed until clients holding old cursors have moved on.
-3. Remove the old key. A cursor it signed is then a 400 invalid_cursor.
-
-Moving the new key first in one change would have replicas still on the old keys reject cursors signed by those already on the new ones. To retire a leaked key, remove it at once and accept brief invalid_cursor responses until every replica has it. [docs/pagination.md](../../docs/pagination.md) says why the headers, links and cursors are shaped this way.
+Cursor signing rotates with the app's crypt keys: the first key signs and every listed key verifies, so follow [crypt's rotation steps](../../crypt/README.md#rotating-keys). A cursor signed under a key that has been removed is a 400 invalid_cursor. [docs/pagination.md](../../docs/pagination.md) says why the headers, links and cursors are shaped this way.
 
 ### Queries
 
@@ -196,15 +170,21 @@ LIMIT @lim;
 
 ### Standalone
 
-Without fx, build the Signer with New and fill the query structs from the request yourself:
+Without fx, fill the query structs from the request yourself. An offset listing needs no keyring; a cursor listing builds one with crypt.New and passes it to CursorQuery.Resolve:
 
 ```go
-signer, err := httppagination.New(httppagination.Params{Config: cfg.Pagination, Logger: logger})
+keyring, err := crypt.New(crypt.Params{Config: cfg.Crypt, Logger: logger})
 if err != nil {
 	return err
 }
 
-// In a net/http handler, after parsing and validating page and per_page:
+// In a net/http handler for a cursor listing, after parsing and validating cursor and per_page:
+cursorPage, err := httppagination.CursorQuery{Cursor: cursor, PerPage: perPage}.Resolve[orderKey](r, keyring, 20, 100)
+if err != nil {
+	return err // render through httpproblem.Writer
+}
+
+// In a net/http handler for an offset listing, after parsing and validating page and per_page:
 page, err := httppagination.OffsetQuery{Page: pageNumber, PerPage: perPage}.Resolve(20, 100)
 if err != nil {
 	return err // render through httpproblem.Writer
@@ -226,24 +206,28 @@ p.WriteHeaders(w.Header(), r.URL)
 
 ### With fx
 
-List Module and provide its Config from the app's config, then inject the Signer into the handlers with cursor endpoints:
+List crypt.Module once, at the app level, with its Config from the app's config. The API server's module only injects the *crypt.Keyring into the handlers with cursor endpoints:
 
 ```go
-// Config is the API server's operator config: its router's settings, with the cursor signing keys beside them.
-type Config struct {
-	httprouter.Config `mapstructure:",squash"`
-
-	Pagination httppagination.Config `mapstructure:"pagination"`
+// AppConfig is the app's operator config: the API server's router settings and the crypt keys.
+type AppConfig struct {
+	API   httprouter.Config `mapstructure:"api"`
+	Crypt crypt.Config      `mapstructure:"crypt"`
 }
 
+app := fx.New(
+	crypt.Module,
+	fx.Provide(func(c AppConfig) crypt.Config { return c.Crypt }),
+	api.Module,
+)
+
+// In package api:
 var Module = fx.Module("api",
-	httppagination.Module,
-	fx.Provide(func(c Config) httppagination.Config { return c.Pagination }),
-	httprouter.ProvideServer("api", func(c Config) httprouter.Config { return c.Config }, NewOrdersHandler),
+	httprouter.ProvideServer("api", func(c AppConfig) httprouter.Config { return c.API }, NewOrdersHandler),
 )
 ```
 
-In an httprouter handler, bind and validate, then hand the query to [httprouter/pagination](../httprouter/README.md#pagination), which resolves the page, runs it, writes the headers and responds:
+In an httprouter handler, bind and validate, then hand the query to [httprouter/pagination](../httprouter/README.md#pagination), which resolves the page, runs it, writes the headers and responds. `Pages{Keyring: keyring}` needs httprouter 0.13.0. httprouter 0.12 and earlier need httppagination 0.3.x or earlier, so move to httppagination 0.4.0 and httprouter 0.13.0 together:
 
 ```go
 type orderKey struct {
@@ -262,8 +246,8 @@ type OrdersHandler struct {
 	pages pagination.Pages
 }
 
-func NewOrdersHandler(q *db.Queries, signer *httppagination.Signer) *OrdersHandler {
-	return &OrdersHandler{q: q, pages: pagination.Pages{Signer: signer, DefaultSize: 20, MaxSize: 100}}
+func NewOrdersHandler(q *db.Queries, keyring *crypt.Keyring) *OrdersHandler {
+	return &OrdersHandler{q: q, pages: pagination.Pages{Keyring: keyring, DefaultSize: 20, MaxSize: 100}}
 }
 
 func (h *OrdersHandler) list(c *echo.Context) error {
@@ -309,7 +293,7 @@ func (h *OrdersHandler) list(c *echo.Context) error {
 		return err
 	}
 
-	page, err := req.Resolve[orderKey](c.Request(), h.pages.Signer, h.pages.DefaultSize, h.pages.MaxSize)
+	page, err := req.Resolve[orderKey](c.Request(), h.pages.Keyring, h.pages.DefaultSize, h.pages.MaxSize)
 	if err != nil {
 		return err
 	}

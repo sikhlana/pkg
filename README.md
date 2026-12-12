@@ -39,6 +39,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [log](./log) | Builds the app's slog logger from developer wiring: level, format, destination, pluggable text handlers and record middleware |
 | [mysql/mysqlclient](./mysql/mysqlclient) | Named MySQL pools for fx apps through database/sql, or one per tenant by hand: built only where injected, pinged at start, configured from separate fields rather than a DSN, with a password re-read per connection, rotating TLS and times scanned in UTC |
 | [mysql/mysqlfaults](./mysql/mysqlfaults) | Turns MySQL errors into faults: a named sentinel per common error number, shared with the other stores where they report the same failure, a category saying how to retry, and a message that never repeats a value from the failed call |
+| [password](./password) | Hashes passwords with argon2id under cost parameters the operator tunes, into PHC strings carrying their own parameters: verification under each hash's own parameters in constant time, a rehash flag when they differ from the configured ones, every stored field checked against fixed bounds before deriving, a cap on concurrent hashes, and overlong passwords refused |
 | [postgres/postgresclient](./postgres/postgresclient) | Named Postgres pools for fx apps, or one per tenant by hand: built only where injected, pinged at start, configured from separate fields and never the PG* environment, with a password re-read per connection, rotating TLS and no plaintext fallback |
 | [postgres/postgresfaults](./postgres/postgresfaults) | Turns Postgres errors into faults: a named sentinel per common SQLSTATE, shared with the other stores where they report the same failure, a category saying how to retry, the constraint's name, and a message that never repeats a value from the failed call |
 | [proto/protoenum](./proto/protoenum) | Projects a generated protobuf enum into its full value names in enum order, the zero value withheld unless asked for, and resolves names back to values, failing closed |
@@ -64,6 +65,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/cache.md](./docs/cache.md) says why cache, rediscache, cachetiered and cachetest make the promises they do.
 [docs/rate-limiting.md](./docs/rate-limiting.md) says why httpratelimit and cache.Update make the promises they do.
 [docs/crypt.md](./docs/crypt.md) says why crypt makes the promises it does.
+[docs/password.md](./docs/password.md) says why password makes the promises it does.
 
 ## Installation
 

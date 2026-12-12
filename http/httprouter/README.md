@@ -80,13 +80,13 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 
 | Name | Description |
 |------|-------------|
-| Pages | One endpoint's paging settings, built once in the handler's constructor: Signer, DefaultSize and MaxSize. Every helper panics, naming itself, before resolving the page when DefaultSize is below 1 or MaxSize is below DefaultSize, and Cursor when Signer is nil; the router renders the panic as a 500. |
-| Pages.Signer | The app's *httppagination.Signer, read only by Cursor. Offset endpoints leave it unset. |
+| Pages | One endpoint's paging settings, built once in the handler's constructor: Keyring, DefaultSize and MaxSize. Every helper panics, naming itself, before resolving the page when DefaultSize is below 1 or MaxSize is below DefaultSize, and Cursor when Keyring is nil; the router renders the panic as a 500. |
+| Pages.Keyring | The app's *crypt.Keyring, which signs and verifies the cursors, read only by Cursor. Offset endpoints leave it unset. |
 | Pages.DefaultSize | The page size of a request that sends no per_page. |
 | Pages.MaxSize | The largest per_page a request may send; a larger one is httppagination's 422 validation_failed problem. |
 | Offset | Answers an offset request with a total: resolves the bound OffsetQuery, runs the count, then the list for the page, skipping the list when the page starts at or past the count, and responds 200 with the page's body and headers through httpnegotiation.Respond. |
 | Simple | Answers an offset request without a total: resolves the bound OffsetQuery and runs the list, which binds Page.FetchSize as its limit, reporting a next page when the extra row comes back. Responds as Offset does. |
-| Cursor | Answers a keyset request: resolves the bound CursorQuery with Pages.Signer, runs the fetch, which binds CursorPage.FetchSize and returns a backward page in reverse sort order, builds the neighbouring cursors with the key function, and responds as Offset does, the rows in forward order. |
+| Cursor | Answers a keyset request: resolves the bound CursorQuery with Pages.Keyring, runs the fetch, which binds CursorPage.FetchSize and returns a backward page in reverse sort order, builds the neighbouring cursors with the key function, and responds as Offset does, the rows in forward order. |
 | Option | Sets the response body a helper builds from the page's rows. Without one the body is the rows; given several, the last applies. |
 | Body | An Option whose body is what a function builds from the page's rows, such as a proto list message. |
 | Map | An Option whose body is the page's rows, each mapped by a function, in order; an empty page encodes as an empty list. |
@@ -168,7 +168,7 @@ The pagination package cuts a list handler to its bind, its validate, its querie
 
 A Simple list and a Cursor fetch bind FetchSize, one more than the page size, as their limit, not Limit: the extra row is how the helper knows another page follows, and binding Limit never shows a next page. An Offset list binds Limit and Offset.
 
-A cursor handler takes the app's signer in its constructor, and switches on the page's key and direction to pick the first, after or before query:
+A cursor handler takes the app's [crypt](../../crypt/README.md) keyring in its constructor, and switches on the page's key and direction to pick the first, after or before query:
 
 ```go
 type OrdersHandler struct {
@@ -176,8 +176,8 @@ type OrdersHandler struct {
 	pages pagination.Pages
 }
 
-func NewOrdersHandler(q *db.Queries, signer *httppagination.Signer) *OrdersHandler {
-	return &OrdersHandler{q: q, pages: pagination.Pages{Signer: signer, DefaultSize: 20, MaxSize: 100}}
+func NewOrdersHandler(q *db.Queries, keyring *crypt.Keyring) *OrdersHandler {
+	return &OrdersHandler{q: q, pages: pagination.Pages{Keyring: keyring, DefaultSize: 20, MaxSize: 100}}
 }
 
 type orderKey struct {
@@ -223,7 +223,7 @@ func orderKeyOf(o db.Order) orderKey {
 }
 ```
 
-An offset handler leaves the signer unset and passes a count and a list; the list doesn't run for a page past the last:
+An offset handler leaves the keyring unset and passes a count and a list; the list doesn't run for a page past the last:
 
 ```go
 type listCustomersRequest struct {

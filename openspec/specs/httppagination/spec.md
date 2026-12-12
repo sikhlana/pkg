@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Paginates list endpoints over caller-written SQL: offset pages with or without a total and keyset cursor pages, with request parsing, a per-endpoint page-size cap, navigation and counts in response headers, and signed, scope-bound cursors whose keys rotate.
+Paginates list endpoints over caller-written SQL: offset pages with or without a total and keyset cursor pages, with request parsing, a per-endpoint page-size cap, navigation and counts in response headers, and scope-bound cursors signed with the app's crypt keyring.
 
 ## Requirements
 
@@ -140,7 +140,7 @@ A cursor page's response SHALL carry `Pagination-Per-Page`, and `Pagination-Next
 
 ### Requirement: Cursors are signed and scope-bound
 
-A cursor SHALL be opaque to clients and signed by the server. Its signature SHALL cover the listing's scope: the request path and its query parameters other than `cursor` and `per_page`, in any order. A cursor that doesn't decode, fails its signature, holds a key the endpoint can't read, or was issued for another scope SHALL fail as a 400 problem with code `invalid_cursor`, matching an exported sentinel, and SHALL NOT be read as the first page.
+A cursor SHALL be opaque to clients and signed by the server. Its signature SHALL cover the listing's scope: the request path and its query parameters other than `cursor` and `per_page`, in any order; the scope SHALL NOT be sent in the cursor. A cursor that doesn't decode, fails its signature, holds a key the endpoint can't read, or was issued for another scope SHALL fail as a 400 problem with code `invalid_cursor`, matching an exported sentinel, and SHALL NOT be read as the first page.
 
 #### Scenario: Tampered cursor
 - **WHEN** a client changes one character of a cursor
@@ -154,34 +154,26 @@ A cursor SHALL be opaque to clients and signed by the server. Its signature SHAL
 - **WHEN** a cursor issued for `/orders?status=open&sort=created&per_page=20` is sent to `/orders?sort=created&status=open&per_page=50`
 - **THEN** it is accepted and the page holds up to 50 items
 
-### Requirement: Signing keys rotate
+#### Scenario: Scope stays off the wire
+- **WHEN** a cursor is issued for `/orders?status=open`
+- **THEN** neither the path nor the filter value appears in the cursor's decoded parts, nor in its payload once that is decoded from the token's claims
 
-The cursor signer SHALL sign with the first configured key and SHALL accept a cursor signed by any configured key. A key given as a file SHALL be re-read within the reload interval after the file changes, without a restart.
+### Requirement: Cursors are signed by the app's crypt keyring
 
-#### Scenario: Old key still listed
-- **WHEN** a new key is put first and the old key stays second
-- **THEN** cursors signed with the old key are still accepted, and new cursors are signed with the new key
+Cursors SHALL be signed under the first key the operator lists for the app's crypt keyring and SHALL verify under any listed key, so rotating the crypt keys rotates cursor signing. A cursor SHALL NOT expire. A value the keyring signed for another use SHALL NOT be accepted as a cursor.
 
-#### Scenario: Old key removed
-- **WHEN** the old key is removed from the list
-- **THEN** a cursor signed with it fails as `invalid_cursor`
+#### Scenario: Previous crypt key still listed
+- **WHEN** a new crypt key is put first and the old key stays second
+- **THEN** cursors signed under the old key are still accepted, and new cursors are signed under the new key
 
-### Requirement: Signing key configuration
+#### Scenario: Crypt key removed
+- **WHEN** the crypt key a cursor was signed under is removed from the list
+- **THEN** the cursor fails as `invalid_cursor`
 
-The pagination config SHALL require at least one signing key; a config without one SHALL be invalid under the `keys` config key, and a signer built from it without config validation SHALL fail with an error matching an exported sentinel. Every key, given as a literal or read from its file, SHALL hold at least 32 bytes; a shorter one SHALL fail startup with an error matching an exported sentinel. A rotated file holding a shorter key SHALL be rejected, and the keys in use SHALL stay in use.
+#### Scenario: Old cursor never expires
+- **WHEN** a cursor issued a year ago is sent while its key is still listed
+- **THEN** it is accepted
 
-#### Scenario: No keys
-- **WHEN** an app loads a pagination config that sets no keys
-- **THEN** loading fails naming the `keys` config key
-
-#### Scenario: No keys without config validation
-- **WHEN** a signer is built directly from a config with no keys
-- **THEN** building it fails with the no-keys sentinel
-
-#### Scenario: Short key
-- **WHEN** a key, as a literal or in its file, holds 16 bytes
-- **THEN** startup fails with the short-key sentinel
-
-#### Scenario: Short key rotated in
-- **WHEN** a running app's key file is replaced with one holding 16 bytes
-- **THEN** cursors are still signed and verified with the keys read before
+#### Scenario: Signed value from another use
+- **WHEN** a token the same keyring signed for another purpose is sent as a cursor
+- **THEN** the response is a 400 problem with code `invalid_cursor`

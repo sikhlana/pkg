@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v5"
@@ -81,7 +82,7 @@ func follow(t *testing.T, h http.Header, rel string) string {
 
 func TestCursorWalksForwardAndBack(t *testing.T) {
 	s := &cursorStore{rows: orders(1, 45)}
-	e := cursorRouter(t, pagination.Pages{Signer: newSigner(t), DefaultSize: 20, MaxSize: 100}, s)
+	e := cursorRouter(t, pagination.Pages{Keyring: newKeyring(t), DefaultSize: 20, MaxSize: 100}, s)
 
 	first := get(t, e, "/orders?per_page=20", "")
 
@@ -116,13 +117,13 @@ func TestCursorPanicsOnUnusableSettings(t *testing.T) {
 	}{
 		{
 			name:  "default above the cap",
-			pages: pagination.Pages{Signer: newSigner(t), DefaultSize: 50, MaxSize: 20},
+			pages: pagination.Pages{Keyring: newKeyring(t), DefaultSize: 50, MaxSize: 20},
 			want:  "pagination: Cursor: max page size 20 below default page size 50",
 		},
 		{
-			name:  "no signer",
+			name:  "no keyring",
 			pages: pagination.Pages{DefaultSize: 20, MaxSize: 100},
-			want:  "pagination: Cursor: nil signer",
+			want:  "pagination: Cursor: nil keyring",
 		},
 	}
 
@@ -144,13 +145,22 @@ func TestCursorPanicsOnUnusableSettings(t *testing.T) {
 
 func TestCursorTamperedCursorIsInvalid(t *testing.T) {
 	s := &cursorStore{rows: orders(1, 45)}
-	e := cursorRouter(t, pagination.Pages{Signer: newSigner(t), DefaultSize: 20, MaxSize: 100}, s)
+	e := cursorRouter(t, pagination.Pages{Keyring: newKeyring(t), DefaultSize: 20, MaxSize: 100}, s)
 
 	next := get(t, e, "/orders", "").Header().Get(httppagination.HeaderNextCursor)
 	require.NotEmpty(t, next)
 
 	s.pages = nil
-	tampered := next[:len(next)-1] + string(next[len(next)-1]^1)
+	// A character in the middle of the signature always changes its bytes; the last one may carry only padding bits.
+	dot := strings.LastIndex(next, ".")
+	i := dot + (len(next)-dot)/2
+	swap := byte('A')
+
+	if next[i] == swap {
+		swap = 'B'
+	}
+
+	tampered := next[:i] + string(swap) + next[i+1:]
 
 	w := get(t, e, "/orders?cursor="+url.QueryEscape(tampered), "")
 

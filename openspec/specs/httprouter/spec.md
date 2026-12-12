@@ -512,7 +512,7 @@ A paginated simple handler SHALL resolve the page from the request's bound offse
 
 ### Requirement: Paginated cursor handlers
 
-A paginated cursor handler SHALL resolve the cursor page from the request's bound cursor query with the endpoint's signer, default page size and cap, run the handler's fetch for that page, build the neighbouring cursors from the rows with the handler's key function, and respond with status 200, the page's rows in forward sort order as the body and the pagination headers http/httppagination defines for a cursor page.
+A paginated cursor handler SHALL resolve the cursor page from the request's bound cursor query with the endpoint's crypt keyring, default page size and cap, run the handler's fetch for that page, build the neighbouring cursors from the rows with the handler's key function, and respond with status 200, the page's rows in forward sort order as the body and the pagination headers http/httppagination defines for a cursor page.
 
 #### Scenario: First page
 - **WHEN** a request without a cursor asks for a page of 20 and the fetch returns 21 rows
@@ -525,14 +525,6 @@ A paginated cursor handler SHALL resolve the cursor page from the request's boun
 #### Scenario: Following the prev link
 - **WHEN** a request follows a later page's `prev` link and the fetch returns its rows in reverse sort order, as a backward query does
 - **THEN** the fetch receives a backward cursor page, and the body lists the rows in forward sort order
-
-### Requirement: Cursor handlers need a signer
-
-A paginated cursor handler run with endpoint settings that have no signer SHALL panic with a message naming the package and the helper, before resolving the page, so the wiring mistake surfaces on the first request; the router's panic recovery renders it as a 500 problem.
-
-#### Scenario: No signer
-- **WHEN** a cursor handler runs with settings whose signer is unset
-- **THEN** it panics with a message starting `pagination: Cursor:`, and a request through a router gets a 500 problem
 
 ### Requirement: Handlers need usable page sizes
 
@@ -651,3 +643,11 @@ render as before. An error carrying no headers SHALL render as before.
 
 - **WHEN** a handler returns an Echo HTTP error with status 401 wrapping an error carrying `WWW-Authenticate: Bearer`
 - **THEN** the response is a 401 problem with `WWW-Authenticate: Bearer`
+
+### Requirement: Cursor handlers need a keyring
+
+A paginated cursor handler run with endpoint settings that have no keyring SHALL panic with a message naming the package and the helper, before resolving the page, so the wiring mistake surfaces on the first request; the router's panic recovery renders it as a 500 problem.
+
+#### Scenario: No keyring
+- **WHEN** a cursor handler runs with settings whose keyring is unset
+- **THEN** it panics with a message starting `pagination: Cursor:`, and a request through a router gets a 500 problem

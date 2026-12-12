@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/crypt"
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
 	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
 	"go.saifmahmud.name/pkg/http/httppagination"
@@ -147,17 +148,17 @@ func linksOf(t *testing.T, h http.Header) map[string]string {
 	return links
 }
 
-// newSigner returns a Signer over one literal key.
-func newSigner(t *testing.T) *httppagination.Signer {
+// newKeyring returns a crypt keyring over one literal key.
+func newKeyring(t *testing.T) *crypt.Keyring {
 	t.Helper()
 
-	s, err := httppagination.New(httppagination.Params{
-		Config: httppagination.Config{Keys: []configvalue.Bytes{configvalue.Literal([]byte(strings.Repeat("k", 32)))}},
+	k, err := crypt.New(crypt.Params{
+		Config: crypt.Config{Keys: []configvalue.Bytes{configvalue.Literal([]byte(strings.Repeat("k", 32)))}},
 		Logger: slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
 
-	return s
+	return k
 }
 
 // offsetRequest is an offset list request.

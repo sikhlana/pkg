@@ -71,6 +71,8 @@ func (e *Embedder) Embed(ctx context.Context, inputs []string) ([][]float32, Usa
 		err = matchInputs(vectors, len(inputs))
 	}
 
+	err = classify(err)
+
 	end(outcome{attempt: 1, usage: usage, err: err})
 
 	if err != nil {

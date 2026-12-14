@@ -163,6 +163,8 @@ go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7q
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
+go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
+go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
 go.saifmahmud.name/pkg/http/httpclient v0.4.0 h1:7yMOjn1Qk/xtdSUF+bXpAt/fZN/47G30/Qgj4N5zIxo=
 go.saifmahmud.name/pkg/http/httpclient v0.4.0/go.mod h1:TeOk0bJzpMYEgzVgZdBnTPbcKYH/RylI2CuCOTNcw7E=
 go.saifmahmud.name/pkg/llm/llmschema v0.1.0 h1:Kbtu/w7XhUKKG9tiBFCJtmqQeBiOQabwRhSJj5sd3UI=

@@ -42,13 +42,14 @@ type ProviderParams struct {
 // implements [EmbeddingModel].
 type Model interface {
 	// Complete sends one call and returns its answer. The request's [Schema], when set, holds the wire form Wire
-	// returned. A refusal returns [ErrContentFiltered] beside a [Response] carrying the usage, and an answer with no
-	// choice [ErrNoChoices].
+	// returned. A refusal of the answer returns [ErrContentFiltered] beside a [Response] carrying the usage, and an
+	// answer with no choice [ErrNoChoices]. A failure the provider reports, a refusal of the prompt included, is a
+	// [*ProviderError] carrying its type and code, so the client gives it its sentinel and fault category.
 	Complete(ctx context.Context, req Request) (Response, error)
 
 	// Stream sends one streamed call, hands each piece of answer text to onDelta in order, and returns how it ended. A
-	// refusal returns [ErrContentFiltered] beside the usage that arrived, and an error from onDelta stops reading and
-	// is returned.
+	// refusal returns [ErrContentFiltered] beside the usage that arrived, zero for a refusal of the prompt, and an error
+	// from onDelta stops reading and is returned. A failure the provider reports is a [*ProviderError].
 	Stream(ctx context.Context, req Request, onDelta func(string) error) (StreamResult, error)
 
 	// Wire returns schema, a full schema as [llmschema.Wire] takes it, in the form the provider's call carries.
@@ -69,7 +70,8 @@ type Capabilities struct {
 
 // EmbeddingModel is a [Model] that embeds text.
 type EmbeddingModel interface {
-	// Embed returns one vector per input, in order, and the call's usage.
+	// Embed returns one vector per input, in order, and the call's usage. A failure the provider reports is a
+	// [*ProviderError], so the client gives it its sentinel and fault category.
 	Embed(ctx context.Context, inputs []string) ([][]float32, Usage, error)
 }
 

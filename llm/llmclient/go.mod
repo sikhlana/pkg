@@ -14,6 +14,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/faults v0.1.0
 	go.saifmahmud.name/pkg/http/httpclient v0.4.0
 	go.saifmahmud.name/pkg/llm/llmschema v0.1.0
 	go.uber.org/fx v1.24.0

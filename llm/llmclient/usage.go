@@ -254,6 +254,20 @@ func errorType(err error) string {
 		return "content_filter"
 	case errors.Is(err, ErrNoChoices):
 		return "no_choices"
+	case errors.Is(err, ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, ErrOverloaded):
+		return "overloaded"
+	case errors.Is(err, ErrDenied):
+		return "denied"
+	case errors.Is(err, ErrModelNotFound):
+		return "model_not_found"
+	case errors.Is(err, ErrRejected):
+		return "rejected"
+	case errors.Is(err, ErrProviderUnavailable):
+		return "provider_unavailable"
+	case errors.Is(err, ErrProviderTimeout):
+		return "provider_timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):

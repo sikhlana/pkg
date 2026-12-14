@@ -35,7 +35,8 @@ const defaultSchemaName = "answer"
 // failing the same way returns [ErrInvalidAnswer] wrapping its violations or decode error. An answer cut off at the
 // output cap returns [ErrTruncated] without a retry, and a transport, provider or refusal error returns at once.
 //
-// Nothing is sent for a schema that can't be built, compiled or shaped, which fails with its own error, nor for a
+// Nothing is sent for a schema that can't be built, compiled or shaped, which fails with [ErrInvalidRequest] wrapping
+// its own error, nor for a
 // request carrying tools or a schema name outside OpenAI's pattern, which fail with [ErrUnsupportedSetting]. The
 // returned [Usage] sums every attempt, and each is recorded with its own outcome: an answer that fails its schema or
 // decoding, or stops at the output cap, is recorded as that attempt's error.
@@ -43,12 +44,12 @@ func Structured[T any](ctx context.Context, c *Client, req Request) (T, Usage, e
 	var zero T
 
 	if len(req.Tools) > 0 {
-		return zero, Usage{}, fmt.Errorf("%w: tools in a structured request", ErrUnsupportedSetting)
+		return zero, Usage{}, classify(fmt.Errorf("%w: tools in a structured request", ErrUnsupportedSetting))
 	}
 
 	schema, err := structuredSchema[T](req.Schema)
 	if err != nil {
-		return zero, Usage{}, err
+		return zero, Usage{}, invalidRequest(err)
 	}
 
 	req.Schema = schema

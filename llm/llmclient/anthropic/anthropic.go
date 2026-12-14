@@ -154,7 +154,7 @@ func (m *model) Complete(ctx context.Context, req llmclient.Request) (llmclient.
 
 	msg, err := m.client.Messages.New(ctx, params, opts...)
 	if err != nil {
-		return llmclient.Response{}, fmt.Errorf("calling messages: %w", err)
+		return llmclient.Response{}, fmt.Errorf("calling messages: %w", providerError(err))
 	}
 
 	out := llmclient.Response{
@@ -235,7 +235,7 @@ func (m *model) Stream(
 	}
 
 	if err = stream.Err(); err != nil {
-		return result, fmt.Errorf("streaming messages: %w", err)
+		return result, fmt.Errorf("streaming messages: %w", providerError(err))
 	}
 
 	if result.Stop == llmclient.StopContentFilter {

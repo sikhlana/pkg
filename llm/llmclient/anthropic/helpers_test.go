@@ -9,8 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/faults"
 	"go.saifmahmud.name/pkg/llm/llmclient"
 	"go.saifmahmud.name/pkg/llm/llmclient/anthropic"
 )
@@ -127,4 +129,39 @@ func quote(s string) string {
 	}
 
 	return string(raw)
+}
+
+// failWith returns a respond func answering status with Anthropic's error body of errorType.
+func failWith(status int, errorType string) func(http.ResponseWriter, received) {
+	return func(w http.ResponseWriter, _ received) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":`+quote(errorType)+`,`+
+			`"message":"your prompt was: secret"}}`)
+	}
+}
+
+// noRetries returns a Config against h with the SDK's retries off.
+func noRetries(h *host) llmclient.Config {
+	cfg := config(h)
+	cfg.MaxRetries = new(0)
+
+	return cfg
+}
+
+// assertCategory checks err matches sentinel with category and code, and its message holds no part of the body.
+func assertCategory(t *testing.T, err, sentinel error, category faults.Category, code string) {
+	t.Helper()
+
+	require.ErrorIs(t, err, sentinel)
+
+	got, ok := faults.CategoryOf(err)
+	require.True(t, ok, "no category on %v", err)
+	assert.Equal(t, category, got)
+
+	gotCode, ok := faults.CodeOf(err)
+	require.True(t, ok)
+	assert.Equal(t, code, gotCode)
+
+	assert.NotContains(t, err.Error(), "secret")
 }

@@ -1,0 +1,51 @@
+// Test messages for llmschema's protobuf package. go generate in the package compiles them into
+// messages_test.go and builds descriptors.binpb, the descriptor set with source info the comment
+// tests read.
+syntax = "proto3";
+
+package acme.llm.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "go.saifmahmud.name/pkg/llm/llmschema/protobuf;protobuf_test";
+
+enum Mood {
+  MOOD_UNSPECIFIED = 0;
+  MOOD_HAPPY = 1;
+  MOOD_SAD = 2;
+}
+
+message Answer {
+  // The mood the text shows.
+  Mood mood = 1;
+  optional string note = 2;
+  optional string title = 3 [(buf.validate.field).required = true];
+  oneof contact {
+    string email = 4;
+    string phone = 5;
+  }
+  string summary = 6 [(buf.validate.field).string.max_len = 80];
+  int64 count = 7;
+  google.protobuf.Timestamp at = 8;
+}
+
+message Labelled {
+  map<string, string> labels = 1;
+}
+
+message Tree {
+  string value = 1;
+  repeated Tree children = 2;
+}
+
+message Choices {
+  oneof single {
+    string only = 1;
+  }
+  oneof triple {
+    string first = 2;
+    string second = 3;
+    string third = 4;
+  }
+}

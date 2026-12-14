@@ -35,6 +35,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [http/httpvalidation](./http/httpvalidation) | Request validation for routers and plain net/http handlers: structs checked against their tags and app-wide custom rules, proto messages against protovalidate constraints when plugged in, and failures rendered as a 422 problem naming each field as the client sent it |
 | [kernel](./kernel) | Turns cobra commands into fx apps run by kernelrun, with the logging flags, the event logger, opt-in config loading through Options.Config, and failures reported once in the log's format |
 | [kernelrun](./kernelrun) | Runs an fx app's named runners between its start and stop: the first to return stops the rest, panics become crashes, and OnStop hooks see the outcome |
+| [llm/llmclient](./llm/llmclient) | Named model clients over providers registered by name, openai and anthropic built in: completion, streaming, structured answers validated against their full schema with one retry carrying the violations, embeddings, every attempt's usage recorded through OpenTelemetry and an app Recorder, client-side pacing, HTTP through httpclient, and API keys re-read as they rotate, never from the environment |
 | [llm/llmprompt](./llm/llmprompt) | Renders a package's markdown prompt templates from an fs.FS as one set, so prompts include each other by file name, under an allowlisted, deterministic function set with a missing map key an error |
 | [llm/llmschema](./llm/llmschema) | Structured-output schemas generated strict from Go types and proto messages or made strict from published fragments: open objects and recursion refused, runtime enums by path, wire forms per provider with removed limits written into descriptions in property order, and answers validated against the full schema with every violation by JSON Pointer |
 | [lock](./lock) | Named lease locks across a service's replicas, in a store the operator selects by name: owner-checked acquire, refresh and release, waiting with jittered backoff, functions run under a lease kept alive and cancelled when it's lost, an in-process local mode, and spans and metrics by injection |
@@ -68,7 +69,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/rate-limiting.md](./docs/rate-limiting.md) says why httpratelimit and cache.Update make the promises they do.
 [docs/crypt.md](./docs/crypt.md) says why crypt makes the promises it does.
 [docs/password.md](./docs/password.md) says why password makes the promises it does.
-[docs/llm.md](./docs/llm.md) says why llmschema and llmprompt make the promises they do.
+[docs/llm.md](./docs/llm.md) says why llmschema, llmprompt and llmclient make the promises they do.
 
 ## Installation
 

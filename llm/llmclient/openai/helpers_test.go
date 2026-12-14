@@ -1,0 +1,126 @@
+package openai_test
+
+import (
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"go.saifmahmud.name/pkg/llm/llmclient"
+	"go.saifmahmud.name/pkg/llm/llmclient/openai"
+)
+
+// received is one request a fake host saw.
+type received struct {
+	path   string
+	header http.Header
+	body   map[string]any
+}
+
+// host is a fake OpenAI-compatible host that answers every request with respond.
+type host struct {
+	*httptest.Server
+
+	mu       sync.Mutex
+	requests []received
+	respond  func(w http.ResponseWriter, r received)
+}
+
+// newHost starts a host answering with respond.
+func newHost(t *testing.T, respond func(w http.ResponseWriter, r received)) *host {
+	t.Helper()
+
+	h := &host{respond: respond}
+	h.Server = httptest.NewServer(http.HandlerFunc(h.serve))
+	t.Cleanup(h.Close)
+
+	return h
+}
+
+func (h *host) serve(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+
+	var body map[string]any
+
+	_ = json.Unmarshal(raw, &body)
+
+	rec := received{path: r.URL.Path, header: r.Header.Clone(), body: body}
+
+	h.mu.Lock()
+	h.requests = append(h.requests, rec)
+	h.mu.Unlock()
+
+	h.respond(w, rec)
+}
+
+// Requests returns the requests seen so far.
+func (h *host) Requests() []received {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return slices.Clone(h.requests)
+}
+
+// reply returns a respond func writing body as JSON.
+func reply(body string) func(http.ResponseWriter, received) {
+	return func(w http.ResponseWriter, _ received) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+// sse returns a respond func writing each event as a server-sent event, then [DONE].
+func sse(events ...string) func(http.ResponseWriter, received) {
+	return func(w http.ResponseWriter, _ received) {
+		w.Header().Set("Content-Type", "text/event-stream")
+
+		for _, e := range events {
+			_, _ = io.WriteString(w, "data: "+e+"\n\n")
+		}
+
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}
+}
+
+// config returns a Config for the openai provider against h.
+func config(h *host) llmclient.Config {
+	return llmclient.Config{Provider: "openai", Model: "gpt-test", BaseURL: h.URL + "/v1"}
+}
+
+// client builds a client for cfg through the openai provider.
+func client(t *testing.T, cfg llmclient.Config, hc *http.Client) *llmclient.Client {
+	t.Helper()
+
+	c, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: openai.New, HTTPClient: hc})
+	require.NoError(t, err)
+
+	return c
+}
+
+// ask is a request of one user message.
+func ask(text string) llmclient.Request {
+	return llmclient.Request{Messages: []llmclient.Message{llmclient.UserMessage(text)}}
+}
+
+// completion is a Chat Completions response with one choice.
+func completion(content, finish string) string {
+	return `{"id":"c1","object":"chat.completion","created":1,"model":"gpt-test","choices":[{"index":0,` +
+		`"message":{"role":"assistant","content":` + quote(content) + `},"finish_reason":"` + finish + `",` +
+		`"logprobs":null}],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25,` +
+		`"prompt_tokens_details":{"cached_tokens":8},"completion_tokens_details":{"reasoning_tokens":2}}}`
+}
+
+// quote returns s as a JSON string.
+func quote(s string) string {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
+	}
+
+	return string(raw)
+}

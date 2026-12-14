@@ -1,0 +1,189 @@
+# llmclient Specification
+
+## Purpose
+
+Gives services named clients for one model on one host, over providers registered by name, with completion, streaming, structured answers validated against their schema, embeddings, usage recorded for every call, client-side pacing and rotating API keys.
+
+## Requirements
+
+### Requirement: Clients are named and built from operator config
+
+An app SHALL declare a client by name with a constructor returning its config. The config's `provider` key SHALL pick a registered provider, and `model` SHALL name the model every call sends. A missing provider or model, an invalid client name, or a provider name nobody registered SHALL fail startup with an error matching an exported sentinel and naming the client. A client name declared twice SHALL fail startup naming the client. Building a client SHALL make no network call.
+
+#### Scenario: Provider chosen by config
+- **WHEN** a client's config names `anthropic` and the anthropic provider is registered
+- **THEN** the client sends its calls through the anthropic provider with the configured model
+
+#### Scenario: Unregistered provider
+- **WHEN** a client's config names `gemini` and no provider of that name is registered
+- **THEN** startup fails with the unknown-provider sentinel, naming the client and `gemini`
+
+### Requirement: Settings come only from config
+
+No client setting SHALL come from a provider SDK's environment variables (such as `OPENAI_BASE_URL`, `OPENAI_CUSTOM_HEADERS` or `ANTHROPIC_AUTH_TOKEN`); an empty base URL SHALL mean the provider's production endpoint.
+
+#### Scenario: SDK environment ignored
+- **WHEN** `OPENAI_BASE_URL` and `OPENAI_CUSTOM_HEADERS` are set in the environment and a client's config sets neither
+- **THEN** the client sends to the configured or production endpoint, without those headers
+
+### Requirement: Providers register by name
+
+A provider SHALL be registered by name, and the built-in `openai` and `anthropic` providers SHALL register the same way, so a consumer's own provider behaves as the built-ins do: usage recording, telemetry, pacing and structured answers apply to it unchanged. Registering a name twice SHALL fail startup with an exported sentinel, even when no client is declared.
+
+#### Scenario: Custom provider
+- **WHEN** an app registers its own provider as `local` and a client names it
+- **THEN** calls through that client reach the app's provider, and their usage is recorded as for a built-in provider
+
+#### Scenario: Duplicate provider
+- **WHEN** two providers are registered as `openai`
+- **THEN** startup fails with the duplicate-provider sentinel
+
+### Requirement: Provider settings are checked at startup
+
+Each provider SHALL validate its own settings when the client is built: the shared ones it can't honour, and those in its own `options`. A setting the provider can't honour SHALL fail startup with an error matching an exported sentinel, naming the setting and the provider, rather than being dropped or failing on the first call.
+
+#### Scenario: Thinking on OpenAI
+- **WHEN** a client for `openai` sets the anthropic-only `thinking` option
+- **THEN** startup fails with the unsupported-setting sentinel naming `thinking` and `openai`
+
+### Requirement: Completion
+
+Completing a request SHALL return the answer's text, any tool calls with their arguments, how the answer stopped (`end`, `length`, `tool_calls`, `content_filter`, or empty when unreported, the same for every provider), and the call's token usage, cached input counted within input. A request whose last message is empty SHALL fail with an exported sentinel before anything is sent. A non-streaming call SHALL be bounded by the client's timeout, defaulting to 10 minutes.
+
+#### Scenario: Text answer
+- **WHEN** a request asks a question and the model answers in text
+- **THEN** the response carries the text, a stop of `end`, and input and output token counts
+
+#### Scenario: Empty final message
+- **WHEN** a request's last message is whitespace with no images
+- **THEN** it fails with the empty-message sentinel and the provider receives nothing
+
+### Requirement: Refusals keep their usage
+
+When a provider declines to answer (a content-filter stop or a refusal), the call SHALL fail with an error matching an exported sentinel, and the response SHALL still carry the usage, since the call was billed.
+
+#### Scenario: Refusal
+- **WHEN** the provider refuses a request after reading 120 input tokens
+- **THEN** the call fails with the content-filtered sentinel and the response's usage reports 120 input tokens
+
+### Requirement: Streaming
+
+Streaming a request SHALL hand each piece of answer text to the caller's callback in order, then return how the answer stopped and its usage, reporting whether the provider sent any usage. An error from the callback SHALL stop reading and be returned. The client's timeout SHALL NOT apply to a stream. A client built stream-only SHALL refuse to complete with an exported sentinel.
+
+#### Scenario: Pieces in order
+- **WHEN** the provider streams `Hel`, `lo`
+- **THEN** the callback receives `Hel` then `lo`, and the result reports a stop of `end`
+
+#### Scenario: Callback stops the stream
+- **WHEN** the callback returns an error on the first piece
+- **THEN** streaming stops and returns that error
+
+#### Scenario: Refusal mid-stream
+- **WHEN** the provider refuses partway through a stream
+- **THEN** streaming fails with the content-filtered sentinel and the result carries the usage that arrived
+
+#### Scenario: Long stream not cut
+- **WHEN** a stream runs longer than httpclient's default request timeout
+- **THEN** it completes, since neither the client's timeout nor an HTTP timeout applies to it
+
+### Requirement: Structured answers
+
+Asking for a structured answer of type `T` SHALL:
+1. use the schema the caller built when one is given, otherwise build `T`'s;
+2. send it in the provider's wire form;
+3. validate the answer against the full schema;
+4. decode it into `T`, as protojson when `T` is a proto message.
+
+A schema that can't be built or shaped SHALL fail before anything is sent. An answer cut off at the output cap SHALL fail at once with an exported sentinel, without a retry.
+
+#### Scenario: Valid answer decoded
+- **WHEN** a structured answer is asked for a struct with a `summary` field and the model answers `{"summary":"ok"}`
+- **THEN** the call returns the struct with `Summary` set to `ok`
+
+#### Scenario: Unshapeable type
+- **WHEN** a structured answer is asked for a type holding a map field
+- **THEN** it fails with llmschema's open-object error and the provider receives nothing
+
+#### Scenario: Caller's schema with runtime enum
+- **WHEN** the caller builds the schema with an enum of categories loaded at runtime and the model answers outside it
+- **THEN** validation uses the caller's schema, and the violation names the category
+
+#### Scenario: Proto answer
+- **WHEN** a structured answer is asked for a proto message with a schema from `FromProto`
+- **THEN** the valid answer is decoded with protojson into the message
+
+#### Scenario: Truncated answer
+- **WHEN** the answer stops at the output cap
+- **THEN** the call fails with the truncated sentinel and no second request is sent
+
+### Requirement: One retry on violations
+
+When a structured answer violates its schema, or passes it but fails to decode, the client SHALL ask once more. The retry carries the failed answer and a message listing every violation, worded so the model can correct it. If the retry also violates the schema, the call SHALL fail with an exported sentinel wrapping the violations. A transport or provider error SHALL NOT trigger this retry. The returned usage SHALL sum both attempts.
+
+#### Scenario: Fixed on retry
+- **WHEN** the first answer misses a required field and the second is valid
+- **THEN** the call returns the decoded value, the second request carries the first answer and the violation, and the usage sums both calls
+
+#### Scenario: Proto oneof set twice is retried
+- **WHEN** a proto answer sets two members of a oneof and the retry sets one
+- **THEN** the first answer's decode error is sent as the retry message, and the call returns the decoded message
+
+#### Scenario: Still invalid
+- **WHEN** both answers miss a required field
+- **THEN** the call fails with the invalid-answer sentinel, and the violations are reachable from the error
+
+### Requirement: Every attempt's usage is recorded
+
+Every model call, retries, refusals and failures included, SHALL be recorded before its error is handled:
+- an OpenTelemetry client span and gen_ai token-usage and duration metrics, through the injected providers and never OpenTelemetry's globals;
+- the app's recorder, when provided, given the call's context values and what the call was, used and returned.
+
+The recorder's context SHALL stay usable after cancellation, and a recorder SHALL NOT be able to fail the call.
+
+#### Scenario: Failed call recorded
+- **WHEN** a call is refused by the provider and the app provides a recorder
+- **THEN** the recorder receives the call with its usage and the content-filtered error, and a span records the failure
+
+#### Scenario: Tenant from context
+- **WHEN** the app puts a tenant into the call's context and provides a recorder
+- **THEN** the recorder receives that context, so it can attach the tenant
+
+#### Scenario: Cancelled call still metered
+- **WHEN** a call's context is cancelled mid-call
+- **THEN** the recorder receives a context that isn't cancelled and still carries the tenant
+
+### Requirement: Requests are paced per client
+
+A client configured with a request rate SHALL space its calls so they don't exceed that rate, waiting rather than failing, and stopping the wait when the call's context ends. A client with no rate configured SHALL not pace.
+
+#### Scenario: Paced burst
+- **WHEN** a client limited to 60 requests per minute makes 3 calls at once
+- **THEN** they reach the provider about a second apart
+
+### Requirement: HTTP goes through httpclient
+
+Each client's HTTP SHALL go through an http/httpclient client of the same name, so httpclient's TLS, middleware and instrumentation apply. An overall HTTP timeout set in the client's HTTP config SHALL be refused at startup, since the client's own timeout bounds calls.
+
+#### Scenario: Middleware applies
+- **WHEN** an app registers httpclient middleware for the client's name
+- **THEN** every request the provider sends passes through that middleware
+
+### Requirement: API keys rotate without a restart
+
+A client whose API key is given as a file SHALL send the file's current contents within the reload interval after the file changes, without a restart.
+
+#### Scenario: Rotated key
+- **WHEN** the key file is replaced while the app runs
+- **THEN** calls after the reload interval carry the new key
+
+### Requirement: Embeddings
+
+An app SHALL be able to declare a named embedding client for any provider whose model can embed, built from the same config with the same HTTP, key handling, usage recording and pacing. A provider whose model can't embed (`anthropic`, or a custom provider without the capability) SHALL fail startup with the unsupported-setting sentinel.
+
+#### Scenario: Embedding
+- **WHEN** an app embeds two texts through an openai embedding client
+- **THEN** it receives one vector per text and the usage is recorded
+
+#### Scenario: Provider without embeddings
+- **WHEN** an embedding client's config names `anthropic`
+- **THEN** startup fails with the unsupported-setting sentinel

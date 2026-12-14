@@ -1,0 +1,21 @@
+// Test messages for llmclient's structured answers. go generate in the package compiles them into messages_test.go.
+syntax = "proto3";
+
+package acme.llmclient.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "go.saifmahmud.name/pkg/llm/llmclient;llmclient_test";
+
+message Contact {
+  string summary = 1;
+  oneof reach {
+    string email = 2;
+    string phone = 3;
+  }
+}
+
+message Event {
+  string title = 1;
+  google.protobuf.Timestamp at = 2;
+}

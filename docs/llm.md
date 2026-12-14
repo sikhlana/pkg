@@ -1,6 +1,6 @@
 # LLM
 
-Why [llmschema](../llm/llmschema/README.md) and [llmprompt](../llm/llmprompt/README.md) make the promises they do.
+Why [llmschema](../llm/llmschema/README.md), [llmprompt](../llm/llmprompt/README.md) and [llmclient](../llm/llmclient/README.md) make the promises they do.
 
 ## One full schema; the wire form is cut from it
 
@@ -53,3 +53,39 @@ That text is for one retry: re-ask once with the violations, then fail with a st
 ## Prompts render hermetically
 
 llmprompt renders every prompt of a package as one `text/template` set, so a prompt includes another by file name, with `missingkey=error` so a missing key fails rather than rendering `<no value>` into a prompt. Its functions are an explicit allowlist from sprig: `HermeticTxtFuncMap` isn't hermetic despite its name, keeping `ago`, `shuffle`, `randInt`, local-time-zone dates and key generators. Map-iterating functions such as `keys` are out too, because their order is random. The same prompt with the same data renders the same text, so a run can be reproduced and an eval compares like with like. sprig was last released in August 2024 and isn't archived; its maintained fork, go-sprout/sprout, is the way out if a vulnerability appears with no fix.
+
+## The client: one path for every model call
+
+llmclient splits a model call into what every provider shares and what only one provider knows. A `Provider` is a function from a client's `Config` to a `Model`, and a `Model` only completes, streams, shapes a schema for its own wire form and reports its capabilities. Everything else lives in core and wraps the Model: the timeout, pacing, the API key's current value, usage recording and the structured-answer loop. So a provider an app registers itself, through the same `ProvideProvider` the built-in openai and anthropic providers use, gets the same metering, pacing and retries without reimplementing them, and a service never rebuilds that loop and gets part of it wrong.
+
+Providers register by name, and the config's `provider` key picks one. mercator's client hard-coded two backends in one package behind a factory each caller invoked, which compiled both SDKs into every service and gave a custom provider no way in; a mode-dispatching constructor over a fixed set has the same compile cost and is closed the same way. Here each SDK sits in its own subpackage, so an app compiles only the providers it lists. A provider takes its own settings from a raw `options` map it decodes strictly at startup, so a new setting needs no change to core's `Config`, at the cost of some type safety at the config boundary.
+
+## HTTP goes through httpclient, without its timeout
+
+Every client composes an http/httpclient client of the same name, so an app's httpclient middleware, TLS, proxy and HTTP spans apply to model calls as to any other outbound call, and httpclient's duplicate-name check covers LLM clients too.
+
+httpclient's timeout can't be turned off, and its 30-second default would cut every stream and every slow reasoning call. llmclient hands the provider a shallow copy of the client with `Timeout` zero, and bounds non-streaming calls with its own `timeout` context instead: 10 minutes by default, the anthropic SDK's own guard on non-streaming calls. A stream is bounded only by the caller's context, since a long answer is legitimate. A nonzero `http.timeout` is refused at startup rather than silently ignored. The SDKs' own retries on 429 and 5xx stay, under `max_retries`, since they read the providers' retry headers.
+
+## Keys rotate, and no SDK reads the environment
+
+Providers never bake the API key into an SDK client. Core opens the `api_key` reloader and hands the provider a function returning the key's current value, which the provider applies with its SDK's per-request option on every call. A rotated key file takes effect within configvalue's reload interval without a restart, and core never imports an SDK.
+
+Both SDKs read the environment by default: openai-go takes `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS`, and anthropic-sdk-go takes `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS`. A stray variable on a host would then redirect calls or leak headers, against the constitution's rule that settings come from config. The openai provider builds its services directly, skipping the SDK's environment defaults, and the anthropic provider passes `WithoutEnvironmentDefaults`; both always pass an explicit base URL, the config's or the provider's production endpoint. The anthropic provider sends the key as the `x-api-key` header the Messages API authenticates with, rather than through the SDK's `WithAPIKey`, which in anthropic-sdk-go v2 sends it as an `Authorization` bearer header. anthropic-sdk-go also emits its own spans through OpenTelemetry's global provider unless told not to, so the anthropic provider turns them off: llmclient's span is the one per call.
+
+## Structured answers: validate, retry once, then fail
+
+`Structured[T]` runs the loop llmschema's docs describe. The schema is the caller's when given, for runtime enums, and otherwise `T`'s own: from its descriptor through `FromProto` for a proto message, since protojson decodes the answer and disagrees with the generated Go struct on well-known types such as `Timestamp`, and reflected from the Go type for anything else. A schema that can't be built, compiled or shaped fails before anything is sent. The answer is validated against the full schema, so a limit the wire form dropped is still enforced, then decoded, with protojson for a proto message and encoding/json/v2 otherwise.
+
+An answer that violates the schema, or passes it and fails to decode, gets exactly one retry. A proto answer setting two members of a oneof passes the schema, since exclusivity can't be expressed in either wire form, and fails protojson; that decode error is the retry text. The retry carries the original messages, the failed answer as an assistant turn and the violations one per line, and appends `-retry` to the idempotency key, so a provider honouring the key can't replay the first answer. A second failure returns `ErrInvalidAnswer` wrapping the violations, and the caller falls back. An answer cut off at the output cap fails at once with `ErrTruncated`, since a retry would be cut off too, and a transport, provider or refusal error isn't retried, since repeating the same request won't fix it. `Structured` refuses tools: running a tool loop inside it would hide calls the caller should see.
+
+## Every attempt is recorded
+
+Every model call is recorded when it returns and before its error is handled: each `Structured` attempt, embeddings, refusals, provider errors and cancelled calls, since every one of them may have been billed. Recording happens in core, so a custom provider is metered exactly as a built-in one.
+
+Each call gets a client span, parent to httpclient's HTTP spans because one call can cover several HTTP requests through SDK retries, and the gen_ai client token-usage and operation-duration histograms. The trace and meter providers are injected and optional, with no-ops when absent, never OpenTelemetry's globals. The gen_ai attributes and instruments come from semconv v1.41.0's `genaiconv`, while everything else in the repo uses v1.43.0: the Go semconv packages dropped gen_ai from v1.42.0 on, and v1.41.0 is the last that carries it, in the same otel module, so it costs no dependency. Moving to a later package is a change of import once gen_ai returns to one.
+
+An app's `Recorder` receives each call with `context.WithoutCancel` of the call's context. It keeps the context's values, so the app attaches the tenant or metered service the request carried, and stays usable when the call itself was cancelled, since a cancelled call may still have been billed. It runs synchronously and returns nothing: metering never fails a model call, and a slow recorder hands off to its own queue. An app has one; several sinks fan out inside it.
+
+## Pacing smooths bursts; it isn't a quota
+
+`requests_per_minute` paces a client's calls with an x/time/rate limiter of burst 1, waited on before each call and given up when the call's context ends. A wait that would outlast the call's deadline fails at once, as `context.DeadlineExceeded`. It's in-process, per client and per replica: it keeps one process from bursting into a provider's rate limit, and it doesn't share a budget across replicas. A quota across replicas needs a shared store, which is httpratelimit's job, not the client's.

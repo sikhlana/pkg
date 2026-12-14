@@ -28,6 +28,7 @@ use (
 	./http/httpvalidation
 	./kernel
 	./kernelrun
+	./llm/llmclient
 	./llm/llmprompt
 	./llm/llmschema
 	./lock

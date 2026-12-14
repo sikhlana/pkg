@@ -1,0 +1,11 @@
+// A proto2 test message for llmschema's protobuf package, for presence a required label gives.
+syntax = "proto2";
+
+package acme.llm.v1;
+
+option go_package = "go.saifmahmud.name/pkg/llm/llmschema/protobuf;protobuf_test";
+
+message Legacy {
+  required string name = 1;
+  optional string nick = 2;
+}

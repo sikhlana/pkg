@@ -28,6 +28,8 @@ use (
 	./http/httpvalidation
 	./kernel
 	./kernelrun
+	./llm/llmprompt
+	./llm/llmschema
 	./lock
 	./log
 	./mysql/mysqlclient

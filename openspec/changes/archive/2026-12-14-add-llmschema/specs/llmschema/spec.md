@@ -11,7 +11,7 @@ Builds the JSON schemas a structured-output LLM call needs: generated strict fro
 A schema generated from a Go type SHALL be strict when returned:
 - every object closed to unknown properties;
 - every property listed as required;
-- a property the type marks optional (`omitempty`) made nullable, so the model may still answer null.
+- a property the type marks optional (`omitempty` or `omitzero`) made nullable, so the model may still answer null.
 
 It SHALL be fully inlined, with no `$ref`, `$schema` or `$id`.
 
@@ -109,12 +109,12 @@ A JSON schema fragment published elsewhere SHALL be convertible to a strict copy
 
 ### Requirement: Wire forms per provider
 
-A schema with an object root SHALL convert to the form one provider's call carries, as JSON in the schema's property order, leaving the schema unmodified:
-- `openai`: string length and `pattern` removed;
-- `anthropic`: numeric range, string length, array size and `uniqueItems` removed, `oneOf` renamed `anyOf`;
-- both: any `format` value the provider doesn't support removed.
+A schema with an object root SHALL convert to one provider's wire form, as JSON in the schema's property order, leaving the schema unmodified:
+- `openai`: string length, `pattern`, `uniqueItems`, property counts and `default` removed;
+- `anthropic`: numeric range, string length, array size, `uniqueItems` and property counts removed;
+- both: unsupported `format` values, unneeded annotations and `x-` extensions removed, `oneOf` renamed `anyOf`.
 
-Only limits are removed; a keyword that shapes the answer is never dropped (see the failure requirement).
+A keyword that shapes the answer is never dropped.
 
 #### Scenario: Anthropic wire form
 - **WHEN** a schema with `maxLength`, `minimum` and a `oneOf` is converted for anthropic
@@ -122,7 +122,7 @@ Only limits are removed; a keyword that shapes the answer is never dropped (see 
 
 #### Scenario: OpenAI wire form
 - **WHEN** the same schema is converted for openai
-- **THEN** the result has no `maxLength` and keeps `minimum` and `oneOf`
+- **THEN** the result has no `maxLength`, keeps `minimum`, and its `oneOf` is an `anyOf`
 
 #### Scenario: Unsupported formats dropped
 - **WHEN** a schema generated from a proto message with an `int64` field is converted for each provider
@@ -148,8 +148,9 @@ When a wire form removes a limit or a format from a property, it SHALL append it
 
 Converting a schema SHALL fail with an error matching an exported sentinel, naming the cause and path, when:
 - the provider is unknown, or the root isn't an object;
-- the schema holds a keyword that shapes the answer and the provider refuses it: `not`, `if`/`then`/`else` or a dependent keyword on either, `allOf` on `openai`;
-- for `anthropic`, a node holds `oneOf` beside `anyOf`, or `anyOf` beside `type` or `properties`.
+- the schema holds any keyword outside the allowlist of structure, annotation, removable-limit and `format` keywords, such as `allOf`, `not` or `if`;
+- a node holds `oneOf` beside `anyOf`, on either provider;
+- for `anthropic`, a node holds `anyOf` beside `type` or `properties`.
 
 #### Scenario: Unknown provider
 - **WHEN** a schema is converted for `gemini`
@@ -160,7 +161,7 @@ Converting a schema SHALL fail with an error matching an exported sentinel, nami
 - **THEN** it fails with the matching sentinel, naming the node's path
 
 #### Scenario: Shaping keyword refused
-- **WHEN** a fragment whose `allOf` carries its properties is converted for openai
+- **WHEN** a fragment whose `allOf` carries its properties is converted for either provider
 - **THEN** it fails with the unsupported-keyword sentinel, naming the `allOf`'s path
 
 ### Requirement: Answers are validated against the full schema

@@ -5,7 +5,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
 
 ## 1. http/httpauth: guards and access keys
 
-- [ ] 1.1 Create `http/httpauth/` with a `go.mod` for `go.saifmahmud.name/pkg/http/httpauth`:
+- [x] 1.1 Create `http/httpauth/` with a `go.mod` for `go.saifmahmud.name/pkg/http/httpauth`:
   - go directive from `.go-version`;
   - requires Echo v5 at httprouter's version (v5.4.7), jwx v3 and httprc v3 at crypt's (v3.5.1, v3.0.6), fx and
     testify;
@@ -13,7 +13,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - a `VERSION` of 0.1.0 and a `Makefile` including `make/module.mk`.
 
   Run `make gowork`. Done when `go build ./...` passes in the module and `go.work` lists it.
-- [ ] 1.2 `httpauth.go`, `context.go`, `errors.go`:
+- [x] 1.2 `httpauth.go`, `context.go`, `errors.go`:
   - the package doc, `FromContext[T]` and `NewContext[T]` under a key type parameterised by `T`;
   - `ErrMissingToken`, `ErrInvalidToken` and `ErrInvalidPrefix`;
   - `UnauthenticatedError`, with pointer receivers, unwrapping to its sentinel. Its `StatusCode` is 401, its `Title` the
@@ -22,7 +22,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
 
   Test "A guard puts the authenticated principal on the request's context" at the context level (round trip, another
   type absent). Done when the tests run and pass.
-- [ ] 1.3 `guard.go`: the `Authenticator[T]` interface with `Matches`, `Authenticate` and `SecurityScheme`, then
+- [x] 1.3 `guard.go`: the `Authenticator[T]` interface with `Matches`, `Authenticate` and `SecurityScheme`, then
   `Guard[T]`, `Required` and `Optional` (design Decisions 1–3).
   - `Guard.Middleware` reads `Authorization` with the scheme matched ignoring case. Another scheme counts as no token,
     and a bare `Bearer`, with or without trailing whitespace, counts as an invalid token. It hands the token to the first
@@ -42,7 +42,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
     403, an invalid-token error renders 401).
 
   Done when the tests run and pass.
-- [ ] 1.4 `key.go`: `KeyFormat`, `NewKeyFormat` validating the prefix, and `KeyFormat.Generate` returning `Key{Token,
+- [x] 1.4 `key.go`: `KeyFormat`, `NewKeyFormat` validating the prefix, and `KeyFormat.Generate` returning `Key{Token,
   Hash, Hint}` (Decision 4).
   - Generation draws below 62^30 with `crypto/rand.Int`, renders with `big.Int.Text(62)` zero-padded to 30, then appends
     the IEEE CRC32 of everything before it, base62 zero-padded to 6.
@@ -60,7 +60,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - the key half of "A guard describes its security schemes".
 
   Done when the tests run and pass.
-- [ ] 1.5 `http/httpauth/README.md`: title, overview, and Exported Members rows for every root-package export. Usage,
+- [x] 1.5 `http/httpauth/README.md`: title, overview, and Exported Members rows for every root-package export. Usage,
   Standalone and With fx, covering:
   - a key authenticator over an sqlc lookup that wraps `sql.ErrNoRows` in `ErrInvalidToken`;
   - generating a key and storing its hash and hint;
@@ -73,12 +73,12 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
 
   Done when the README follows the constitution's section order and its tables have even columns, with no backticks in
   cells.
-- [ ] 1.6 Root `README.md`: a row for `http/httpauth`, in alphabetical order. Done when it sits directly above
+- [x] 1.6 Root `README.md`: a row for `http/httpauth`, in alphabetical order. Done when it sits directly above
   `http/httpbroadcast` and the table has even columns.
 
 ## 2. http/httpauth/jwt: JWT verifiers
 
-- [ ] 2.1 `jwt/jwt.go`, `jwt/config.go`, `jwt/errors.go`: the package doc, then `Config` with `issuers` and `IssuerConfig`
+- [x] 2.1 `jwt/jwt.go`, `jwt/config.go`, `jwt/errors.go`: the package doc, then `Config` with `issuers` and `IssuerConfig`
   (Decision 6):
   - `jwks_url` (required, url);
   - `issuer` (required);
@@ -92,7 +92,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   Test "The operator names each JWT issuer" through configvalidator: failures under `issuers.auth.audiences`,
   `issuers.auth.audiences[0]` for an empty audience, `issuers.auth.jwks_url` and `issuers.auth.leeway`. Done when the
   tests run and pass.
-- [ ] 2.2 `jwt/keys.go`: one httprc resource per distinct JWKS URL, with a transformer wrapping `jwk.Transformer` that
+- [x] 2.2 `jwt/keys.go`: one httprc resource per distinct JWKS URL, with a transformer wrapping `jwk.Transformer` that
   records each success and counts the usable keys (Decision 8).
   - Scheduled refreshes are clamped between 5 minutes and 1 hour.
   - The httprc client starts in OnStart under a context that lasts until OnStop. URLs are added without waiting, then a
@@ -120,7 +120,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - two issuers sharing one URL fetch it once.
 
   Done when the tests run and pass.
-- [ ] 2.3 `jwt/verifier.go`: `Verifiers`, `Params` (Lifecycle, Config, optional Logger, optional HTTP client), `New`,
+- [x] 2.3 `jwt/verifier.go`: `Verifiers`, `Params` (Lifecycle, Config, optional Logger, optional HTTP client), `New`,
   and `Verifiers.Verifier(name)`.
   - Names match ignoring case and fail with `ErrInvalidName`, `ErrUnknownIssuer` or `ErrStarted`.
   - An OnStart hook warns for each entry no handler asked for, only when at least one was asked for.
@@ -148,12 +148,12 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - the unused-entry warning, its absence when nothing was asked for, and the unknown-issuer failure.
 
   Done when the tests run and pass.
-- [ ] 2.4 `jwt/module.go`: `Module` (fx name `httpauth/jwt`) providing `*Verifiers`, and `AsHTTPClient`/`WithHTTPClient`
+- [x] 2.4 `jwt/module.go`: `Module` (fx name `httpauth/jwt`) providing `*Verifiers`, and `AsHTTPClient`/`WithHTTPClient`
   under an unexported name tag, with a 10-second-timeout client when none is supplied. Test the real Module under
   `fxtest.New`, supplying the Config and the test server's client, through a handler constructor that asks for a
   verifier and guards a route with it and a key authenticator. Cover "Keys and JWTs on one route" with both real
   authenticators. Done when the test runs and passes.
-- [ ] 2.5 `http/httpauth/README.md`: the Configuration section for the jwt Config, Exported Members rows for every
+- [x] 2.5 `http/httpauth/README.md`: the Configuration section for the jwt Config, Exported Members rows for every
   `httpauth/jwt` export, and Usage covering:
   - a verifier taken in a handler constructor;
   - `Claims` and a resolver method;
@@ -168,7 +168,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
 
 ## 3. http/httpopenapi: Guarded
 
-- [ ] 3.1 `guard.go`, `errors.go`: the `Guard` interface, `Guarded` and `GuardedOption`, implementing `applyRoute` and
+- [x] 3.1 `guard.go`, `errors.go`: the `Guard` interface, `Guarded` and `GuardedOption`, implementing `applyRoute` and
   `applyGroup` (Decision 9).
   - `Document.On` given guards records through an Echo subgroup of `g` carrying each guard's middleware in order, and
     keeps the guards on the recording `Group` for the document. `Use` and `Group` go through that subgroup, so they run
@@ -188,7 +188,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - a nil guard.
 
   Done when the tests run and pass.
-- [ ] 3.2 `document.go`:
+- [x] 3.2 `document.go`:
   - decode each guarded route's scheme definitions into kin-openapi's `SecurityScheme` and check them with `Validate`;
     a name outside `^[a-zA-Z0-9.\-_]+$`, a non-object definition or an invalid scheme fails with
     `ErrInvalidSecurityScheme`;
@@ -208,7 +208,7 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - "Two definitions of one scheme fail startup" (a real difference, and member order not clashing).
 
   Done when the tests run and pass and the existing document tests still pass.
-- [ ] 3.3 `http/httpopenapi/README.md`:
+- [x] 3.3 `http/httpopenapi/README.md`:
   - Exported Members rows for `Guard`, `Guard.Middleware`, `Guard.SecuritySchemes`, `Guard.Optional`, `Guarded`,
     `GuardedOption`, `ErrSecuritySchemeClash`, `ErrInvalidSecurityScheme` and `ErrUnreachableRoute`;
   - a Security subsection under Usage showing an httpauth guard on a group and on a route, the order rules (Echo group
@@ -217,15 +217,15 @@ takes a minor bump. Neither imports the other, so neither waits for a release.
   - security schemes removed from "Not documented yet".
 
   Done when the tables have even columns.
-- [ ] 3.4 Bump `http/httpopenapi/VERSION` from 0.1.0 to 0.2.0 (minor: new exports). Done when the file reads 0.2.0.
+- [x] 3.4 Bump `http/httpopenapi/VERSION` from 0.1.0 to 0.2.0 (minor: new exports). Done when the file reads 0.2.0.
 
 ## 4. Verification
 
-- [ ] 4.1 Verification on `http/httpauth`: `make -C http/httpauth fix`, `make -C http/httpauth lint`,
+- [x] 4.1 Verification on `http/httpauth`: `make -C http/httpauth fix`, `make -C http/httpauth lint`,
   `make -C http/httpauth test` (race) and `make -C http/httpauth vulncheck`. Done when all four pass.
-- [ ] 4.2 Verification on `http/httpopenapi`: `make -C http/httpopenapi fix`, `make -C http/httpopenapi lint`,
+- [x] 4.2 Verification on `http/httpopenapi`: `make -C http/httpopenapi fix`, `make -C http/httpopenapi lint`,
   `make -C http/httpopenapi test` (race) and `make -C http/httpopenapi vulncheck`. Done when all four pass.
-- [ ] 4.3 `make sweep` across every module. If it fails, fix and repeat 4.1 to 4.3 until it passes.
+- [x] 4.3 `make sweep` across every module. If it fails, fix and repeat 4.1 to 4.3 until it passes.
 
 ## Workflow follow-up
 

@@ -47,4 +47,20 @@ var (
 	// httpopenapi/protobuf module isn't listed; list it. It fails the router's build, through
 	// httprouter.ErrRouteRegistration. The error carries the route and the message's type.
 	ErrNotPluggedIn = errors.New("proto message without a schema source")
+
+	// ErrInvalidSecurityScheme is a security scheme a route's Guarded guard reports whose name falls outside OpenAPI's
+	// component-name pattern, ^[a-zA-Z0-9.\-_]+$, whose definition isn't a JSON object, or whose definition isn't a
+	// valid OpenAPI Security Scheme Object. It fails the router's build, through httprouter.ErrRouteRegistration. The
+	// error carries the scheme and the route.
+	ErrInvalidSecurityScheme = errors.New("invalid security scheme")
+
+	// ErrSecuritySchemeClash is two Guarded guards reporting one security scheme name with definitions that differ as
+	// JSON values; member order doesn't count. It fails the router's build, through httprouter.ErrRouteRegistration.
+	// The error carries the scheme and the routes that reached each definition.
+	ErrSecuritySchemeClash = errors.New("two definitions of one security scheme")
+
+	// ErrUnreachableRoute is a route whose Guarded guards share no security scheme, at least one of them required. Every
+	// guard checks the one credential a request sends, so no request can pass them all. It fails the router's build,
+	// through httprouter.ErrRouteRegistration. The error carries the route.
+	ErrUnreachableRoute = errors.New("route no request can pass")
 )

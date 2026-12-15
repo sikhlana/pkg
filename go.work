@@ -14,6 +14,7 @@ use (
 	./config/configvalue
 	./crypt
 	./faults
+	./http/httpauth
 	./http/httpbroadcast
 	./http/httpclient
 	./http/httphealth

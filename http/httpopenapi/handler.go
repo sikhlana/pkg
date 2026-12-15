@@ -72,7 +72,7 @@ func (d *Document) assemble(routes echo.Routes) ([]byte, error) {
 			Description: d.spec.Description,
 		},
 		Paths:      openapi3.NewPaths(),
-		Components: &openapi3.Components{Schemas: d.components()},
+		Components: &openapi3.Components{Schemas: d.components(), SecuritySchemes: d.securitySchemes()},
 	}
 
 	for _, u := range d.spec.Config.ServerURLs {

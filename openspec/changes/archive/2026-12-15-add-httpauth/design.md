@@ -138,7 +138,7 @@ acme_pat_ 7Hq2...(30 base62)  0aZ9kQ
 
 Alternatives considered:
 
-- A keyed checksum (truncated HMAC) or an Ed25519 signature in place of CRC32. Saif asked; rejected. Forging a CRC32
+- A keyed checksum (truncated HMAC) or an Ed25519 signature in place of CRC32. Rejected. Forging a CRC32
   buys an attacker one indexed lookup that finds nothing. A signing key could never retire while a long-lived key it
   signed is live, and scanners would lose offline validation. A per-IP limiter in front of the guard caps floods of
   well-formed fakes.
@@ -228,7 +228,7 @@ type arguments; this was checked with the repo's Go. The key authenticator has t
 
 Alternatives considered:
 
-- An interface `T` implements (Saif's first idea), called after decoding. Rejected: httpauth builds `T` from a zero
+- An interface `T` implements, called after decoding. Rejected: httpauth builds `T` from a zero
   value, so nothing fx injects is in it. Reaching a database would need a package global (a red line) or deps carried
   on the context. Anything `T` can do without deps, its own `UnmarshalJSON` already does.
 - A chain of resolvers. Rejected: a chain needs an ordering rule, and the consumer's function already calls what it
@@ -279,7 +279,7 @@ distinct JWKS URL, with a transformer that wraps `jwk.Transformer` to record eac
    every attempt. The first failure of a run is logged at warn, and the recovery at info, from the transformer. A fetched
    set with no asymmetric key is logged at warn, naming its issuers. All with typed attributes.
 
-This departs from the constitution's "a finished Start means ready" for loop modules, by Saif's choice. A provider
+This departs from the constitution's "a finished Start means ready" for loop modules, on purpose. A provider
 outage must not crash-loop new replicas, and readiness already keeps traffic away until the keys arrive. It isn't a
 runner either. The refresh is a client's background work, like a pool's, and it runs only when a handler has asked for a
 verifier, so a command that builds no router fetches nothing.
@@ -410,3 +410,59 @@ mercator's services keep their own middleware; moving them is a change in mercat
 Rationale to roll into `docs/auth.md` at archive: Decisions 2 (matching by shape and issuer), 3 (refusals versus
 failures), 4 and 5 (the key format, SHA-256, and why not argon2 or a signed checksum), 7 (resolvers as functions), 8
 (readiness instead of a blocking start) and 9 (the httpopenapi guard contract and why requirements intersect).
+
+## Implementation notes
+
+Choices the decisions above left open, made while implementing:
+
+1. httprc's error sink doesn't say which URL failed. Each source fetches through a small HTTP client of its own that
+   tags network failures and turns a response other than 200 into an error, and the transformer tags parse failures,
+   so a failure is recorded against its URL. A side effect: after an error response, httprc retries after its 5-minute
+   minimum interval rather than following that response's caching headers.
+2. Each httprc resource is added with its first scheduled fetch pushed out, so the backoff loop makes the first fetch
+   alone; otherwise every JWKS was fetched twice at startup.
+3. JWKS keys whose `use` is anything but `sig` are skipped, as jwx does for key sets.
+4. A `kid` the JWKS holds only for a symmetric or non-signing key is refused without a refresh. Only a `kid` missing
+   from the JWKS forces one.
+5. Claims that don't decode into the consumer's type are a refusal, 401, not a failure.
+6. Once the verifiers stop, no refresh starts, so an unknown `kid` gets 503 rather than racing the shutdown.
+7. `UnavailableError` exports `Issuer` and `RetryAfter`, as httpratelimit's `LimitedError` exports its fields.
+   `UnauthenticatedError`'s missing-or-invalid flag stays unexported; its zero value is the missing-token refusal.
+8. jwx's default validators also refuse an `iat` further in the future than the leeway. The README, the
+   `IssuerConfig.Leeway` godoc and `Resolve`'s godoc say so.
+9. The JWKS fetch carries one `//nolint:gosec` (G704, SSRF): the URL comes from operator config.
+
+## Review fixes
+
+The proposal review's 24 findings are folded into the decisions above: stacked guards intersect their schemes and a
+route no token can pass fails startup (Decision 9), JWT verifiers match by issuer (Decision 2), a group guard records
+through an Echo subgroup (Decision 9), and the unknown-`kid` refresh keeps its outcome for the window and runs under the
+verifiers' context (Decision 8).
+
+Round 1 of the implementation review, nits only:
+
+1. The `Guard` interface's godoc and httpopenapi's README say a guard checks the bearer credential a request sends,
+   which is why stacked guards document only the schemes they share. A guard reading another header, such as
+   `X-Api-Key`, doesn't fit.
+2. The httpauth README and godoc say `iat` is checked within the leeway (implementation note 8).
+
+Considered in that review and left as they are:
+
+- A group guard on an Echo instance that registers catch-all 404 routes would answer 401 for unmatched paths.
+  httpopenapi documents only httprouter routers, which register none, and a test covers it.
+- Two issuer entries with one `iss` in one guard: the first matches every token. One entry listing several audiences
+  covers that case.
+- A token signed with a key published less than a minute after a successful unknown-`kid` refresh gets 401 until the
+  window ends. Providers publish keys before signing with them, and the spec gives 401 here.
+- The fx name `httpauth/jwt` matches the `http/` modules' subpackages (`httpnegotiation/protobuf` and its siblings),
+  though the `llm` subpackages use their full repo path.
+- Two issuer names differing only in case collapse into one: configloader lowercases map keys, so only a hand-built
+  `Config` can hold both.
+
+## Outcome
+
+Shipped as one pull request carrying this archive: http/httpauth 0.1.0 and http/httpopenapi 0.2.0. Decisions 2, 3, 4,
+5, 7, 8 and 9 are rolled into the new `docs/auth.md`, linked from the root README. Follow-ups, none started: a gRPC
+interceptor over the authenticators, metrics and span attributes once a consumer says what it would alert on,
+credentials outside the Authorization header, a consumer-facing in-process issuer double, and a check against a real
+provider's JWKS, since every test serves its own.

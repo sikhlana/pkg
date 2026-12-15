@@ -40,7 +40,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
 
 ## 2. grpc/grpcserver: the module, its test protos and CI (tier 2, waits for httpserver 0.10.0 to be published)
 
-- [ ] 2.1 Create `grpc/grpcserver/` with a `go.mod` for `go.saifmahmud.name/pkg/grpc/grpcserver`:
+- [x] 2.1 Create `grpc/grpcserver/` with a `go.mod` for `go.saifmahmud.name/pkg/grpc/grpcserver`:
   - go directive from `.go-version`;
   - requires `http/httpserver` v0.10.0, `connectrpc.com/connect/v2` and `connectrpc.com/grpcreflect/v2` at their latest
     releases, fx, OpenTelemetry's trace API and otelhttp at httpserver's versions, and testify;
@@ -48,12 +48,12 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - a `VERSION` of 0.1.0 and a `Makefile` including `make/module.mk`.
 
   Run `make gowork`. Done when `go build ./...` passes in the module and `go.work` lists it.
-- [ ] 2.2 `mise.toml`: pin `go:connectrpc.com/connect/v2/cmd/protoc-gen-connect-go` at the connect release 2.1 requires.
+- [x] 2.2 `mise.toml`: pin `go:connectrpc.com/connect/v2/cmd/protoc-gen-connect-go` at the connect release 2.1 requires.
   Add it to the tool lists of the CI jobs that run `make check-generated`, in `.github/workflows/ci.yaml` and
   `.github/workflows/release.yaml`, and name it in `make/check-generated.sh`'s header and in its error message about
   missing tools. Done when `make tools-to-scan`
   lists it and `make lint-ci` passes.
-- [ ] 2.3 `testdata/`: a `buf.yaml`, a `buf.gen.yaml` running `protoc-gen-go` and `protoc-gen-connect-go` with
+- [x] 2.3 `testdata/`: a `buf.yaml`, a `buf.gen.yaml` running `protoc-gen-go` and `protoc-gen-connect-go` with
   `package_suffix` empty, and a small proto with a unary, a server-streaming and a bidi RPC whose `go_package` is
   `go.saifmahmud.name/pkg/grpc/grpcserver;grpcserver_test` (Decision 12). Add a `//go:generate` directive in a
   `_test.go` file that generates it and moves the output into `_test.go` files, as `llm/llmclient/structured_test.go`
@@ -61,7 +61,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
 
 ## 3. grpc/grpcserver: serving (tier 2)
 
-- [ ] 3.1 `grpcserver.go`, `config.go`, `errors.go`: the package doc and `Config` (Decision 11):
+- [x] 3.1 `grpcserver.go`, `config.go`, `errors.go`: the package doc and `Config` (Decision 11):
   - `httpserver.Config` embedded, squashed;
   - `max_message_bytes` and `max_call_duration` with `validate:"gte=0"`, and `reflection`;
   - `DefaultMaxMessageBytes` (4 MiB) and `DefaultMaxCallDuration` (5m) with unexported resolvers;
@@ -70,11 +70,11 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   Add `ErrInvalidName`, `ErrUnknownServer` and `ErrServiceRegistration`. Test the config half of "Names and config are
   checked" through configvalidator: negatives failing under their keys, and httpserver's problems reported as
   httpserver reports them. Done when the tests run and pass.
-- [ ] 3.2 `service.go`, `interceptor.go`: `Service`, `RegisterFunc` (Decision 5), `Interceptor`, `InterceptorFunc`,
+- [x] 3.2 `service.go`, `interceptor.go`: `Service`, `RegisterFunc` (Decision 5), `Interceptor`, `InterceptorFunc`,
   `OrderedInterceptor` and `Ordered`, with the ordering and nil rules of Decision 8. Test the ordering half of
   "Interceptors run in order" without fx: order, equal orders keeping their given order, `Ordered` replacing and
   unwrapping, and nil interceptors left out. Done when the tests run and pass.
-- [ ] 3.3 `provider.go`, `bound.go`, `builtin.go`: `Provider`, `NewProvider`, `ProviderParams` (optional Logger),
+- [x] 3.3 `provider.go`, `bound.go`, `builtin.go`: `Provider`, `NewProvider`, `ProviderParams` (optional Logger),
   `Option`, `WithName` and `WithInterceptors` (Decisions 5 to 8).
   - **Building:** the Provider validates the Config and builds one `*connect.Server` with the built-in interceptors (drain,
     error logging, recovery) outside the given ones. It registers each non-nil service, recovering any panic while
@@ -108,7 +108,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - "A service that fails to register fails startup" (a duplicate procedure, a panic in `Register`).
 
   Done when the tests run and pass, under the race detector.
-- [ ] 3.4 `builtin.go`: the telemetry interceptor, outermost (Decision 9). It renames the active span after the
+- [x] 3.4 `builtin.go`: the telemetry interceptor, outermost (Decision 9). It renames the active span after the
   procedure and sets:
   - `rpc.system.name` from the call info's `Protocol`;
   - `rpc.method`, or `_OTHER` with `rpc.method_original` for an unknown method;
@@ -127,7 +127,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - otelhttp's `Pattern` rename not overwriting the name.
 
   Done when the tests run and pass.
-- [ ] 3.5 `server.go`, `interceptor.go`, `module.go`:
+- [x] 3.5 `server.go`, `interceptor.go`, `module.go`:
   - `ProvideInterceptor(name, constructor, anns ...fx.Annotation)` and `InterceptorGroup(name)`;
   - `ProvideServer(name, config, services...)`, building through the Provider with `WithName` and the group through
     `WithInterceptors`, and providing it through `httpserver.ProvideServer` with `Spec.UnencryptedHTTP2` set;
@@ -142,10 +142,10 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - the server running through `httpserver.ProvideRunner`.
 
   Done when the tests run and pass.
-- [ ] 3.6 Reflection in `provider.go`: with `reflection: true`, call grpcreflect v2's `Register` on the server after the
+- [x] 3.6 Reflection in `provider.go`: with `reflection: true`, call grpcreflect v2's `Register` on the server after the
   services (Decision 10). Test "Reflection lists the served services when the operator turns it on" with grpcreflect's
   client: the list with reflection on, and `Unimplemented` with it off. Done when the tests run and pass.
-- [ ] 3.7 `grpc/grpcserver/README.md`: title, overview, Configuration, Exported Members for every export, and Usage,
+- [x] 3.7 `grpc/grpcserver/README.md`: title, overview, Configuration, Exported Members for every export, and Usage,
   Standalone and With fx, covering:
   - a service implementing `Register` with its generated register function;
   - `ProvideServer` with `httpserver.ProvideRunner`;
@@ -159,15 +159,15 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   against the test package's own generated service, since the README's `acmev1connect` doesn't exist in tests. Done
   when the README follows the constitution's section order and its
   tables have even columns, with no backticks in cells.
-- [ ] 3.8 Root `README.md`: a row for `grpc/grpcserver`, in alphabetical order. Done when it sits between `faults` and
+- [x] 3.8 Root `README.md`: a row for `grpc/grpcserver`, in alphabetical order. Done when it sits between `faults` and
   `http/httpauth` and the table has even columns.
 
 ## 4. Verification (tier 2)
 
-- [ ] 4.1 Verification on `grpc/grpcserver`: `make -C grpc/grpcserver fix`, `make -C grpc/grpcserver lint`,
+- [x] 4.1 Verification on `grpc/grpcserver`: `make -C grpc/grpcserver fix`, `make -C grpc/grpcserver lint`,
   `make -C grpc/grpcserver test` (race) and `make -C grpc/grpcserver vulncheck`, then `make check-generated` and
   `make lint-ci`. Done when all pass.
-- [ ] 4.2 `make sweep` across every module. If it fails, fix and repeat 4.1 and 4.2 until it passes.
+- [x] 4.2 `make sweep` across every module. If it fails, fix and repeat 4.1 and 4.2 until it passes.
 
 ## Workflow follow-up
 

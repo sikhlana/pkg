@@ -20,8 +20,9 @@ idiomatic_version_file_disable_files = ["go:go.mod", "go:go.work"]
 "go:go.uber.org/mock/mockgen" = "v0.6.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "v1.10.0"
 "go:golang.org/x/exp/cmd/gorelease" = "v0.0.0-20261204235906-32bfc6760be1"
-# The committed generated code was made with these two; buf 1.74.0 writes the descriptor fixtures differently.
+# The committed generated code was made with these three; buf 1.74.0 writes the descriptor fixtures differently.
 "go:github.com/bufbuild/buf/cmd/buf" = "v1.75.0"
 "go:google.golang.org/protobuf/cmd/protoc-gen-go" = "v1.36.12"
+"go:connectrpc.com/connect/v2/cmd/protoc-gen-connect-go" = "v2.2.0"
 "go:github.com/rhysd/actionlint/cmd/actionlint" = "v1.7.12"
 shellcheck = "0.12.0"

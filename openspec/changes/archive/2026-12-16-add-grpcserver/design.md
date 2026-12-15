@@ -366,3 +366,61 @@ httpserver's tree already.
 Two tiers, one pull request each: `http/httpserver` (minor: unencrypted HTTP/2 and `ShuttingDown`) first, then
 `grpc/grpcserver` 0.1.0 once that httpserver release is published. The change archives on the second tier's branch.
 Rationale to roll into `docs/grpc.md` at archive: Decisions 1, 2, 3, 4, 6, 7 and 9.
+
+## Implementation notes
+
+Choices the decisions above left open, made while implementing:
+
+1. `connecthttp` imports `github.com/coder/websocket` (ISC) for its WebSocket transport, so it's an indirect
+   requirement of grpcserver though the module never uses WebSockets. The release check accepts the licence. The tests
+   also require OpenTelemetry's SDK, for the span and metric recorders the telemetry scenarios need.
+2. A listener failure while httpserver serves never fires `ShuttingDown`: Serve closes every connection instead, which
+   ends their requests' contexts. The godoc and README say so.
+3. The drain interceptor waits for its watcher before returning, so `stop` always runs before the call-bounding
+   wrapper marks the request finished. The stopper's done flag is therefore a guard for any future caller, and the test
+   that shuts down as a stream ends proves the path is safe rather than isolating the guard.
+4. In the client-deadline test, grpc-go resets the stream at its own deadline, so the handler's context can end as
+   `Canceled` rather than `DeadlineExceeded`. The test asserts it ended, as the spec says.
+5. `make/check-generated.sh` has no "missing tools" message, so the regenerate message names the new plugin instead.
+6. Tests beyond the task list: the warn-once case when a middleware hides the connection's deadlines,
+   `httpserver.ProvideMiddleware` wrapping a gRPC server, and the metrics carrying `rpc.method`, `_OTHER` included.
+
+## Review fixes
+
+The proposal review's 38 findings are folded into the decisions above: connect-go v2 rather than v1 (Decision 1), the
+shutdown signal and ending streams on it (Decision 4), the HTTP deadline a second past the call's (Decision 6), errors
+and their codes (Decision 7), the built-in interceptor order (Decision 8) and semconv v1.43.0's attributes (Decision 9).
+
+Implementation review, tier 1, nits only:
+
+1. `ShuttingDown`'s godoc and the README say a listener failure never fires it.
+2. The README's two new httpserver sections moved out of the With fx walkthrough.
+3. New and touched godoc links the symbols it names.
+4. A test comment that named its one user now says what the type is.
+
+Implementation review, tier 2, nits only:
+
+1. An unknown method is decided from the set of procedures registered on the server, read from `server.Specs()`
+   before mounting, not from a missing `Spec.Schema`, so a procedure a service registers by hand without a schema is
+   recorded under its own name. Test `TestAMethodRegisteredWithoutASchemaIsNamed`.
+2. `drain`'s godoc and the README say a stream whose handler returns at the moment its server shuts down may still be
+   answered `Unavailable`, so streaming handlers stay idempotent. Kept as a trade-off: the window is tiny, the client
+   retries, and preferring the handler's result would let errors caused by the drain itself escape as other codes.
+3. The Provider's godoc and the README say the HTTP read and write deadlines fall a second past `max_call_duration`,
+   whatever the client's deadline.
+4. A comment claiming reflection must register after the services was corrected: grpcreflect reads the server's specs
+   on every request.
+5. `mise.toml`'s comment counts three generator pins.
+6. New godoc links the symbols it names.
+7. Tests moved beside the files they test (`service_test.go`, a new `module_test.go`).
+
+## Outcome
+
+Shipped in two pull requests: #147 (http/httpserver 0.10.0, with the proposal) and the tier 2 pull request carrying
+this archive (grpc/grpcserver 0.1.0). Decisions 1, 2, 3, 4, 6, 7 and 9 are rolled into the new `docs/grpc.md`, linked
+from the root README. Follow-ups, none started:
+- the gRPC health service, adapting httphealth's checker, once a gRPC-aware load balancer needs it;
+- a gRPC client module, Connect clients over httpclient's named clients;
+- interceptors for httpauth, httpratelimit and protovalidate;
+- mapping faults categories to Connect codes;
+- manual checks with grpcurl against reflection, and behind a real proxy speaking h2c or TLS to the backend.

@@ -19,13 +19,13 @@ One Config per server. configloader validates it when it loads it; the Provider 
 | trusted_proxies | clientip.TrustedProxies | The proxies whose X-Forwarded-For entries the server believes when it resolves a request's client IP. Trusts nothing by default. See below. |
 | public_endpoint | bool | Marks a server facing clients you don't control. On an instrumented server, each request's span starts a new trace linked to the caller's instead of continuing it, and the caller's baggage is dropped, so a client can't force sampling or push baggage downstream. Set it on any server that faces clients you don't control, such as a public API. Does nothing on a server that isn't instrumented. See Instrumentation below. |
 
-A negative timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only; cleartext HTTP/2 (h2c) isn't served.
+A negative timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only and don't serve cleartext HTTP/2 (h2c), unless built with unencrypted HTTP/2; see [Unencrypted HTTP/2](#unencrypted-http2).
 
 **Timeouts can't be turned off.** Zero means the default, so every server bounds reads and writes. A handler that streams (server-sent events, long polling) or takes large uploads extends its own deadlines per request with `http.ResponseController`'s `SetWriteDeadline` and `SetReadDeadline`, leaving the rest of the server protected from slow clients.
 
 **TLS handshakes share the shortest timeout.** net/http bounds each TLS handshake by the smallest of read_header_timeout, read_timeout and write_timeout, 5s with the defaults. Lowering any of them lowers the handshake's bound too: a handshake that runs out of time, from a client on a high-latency link or with client certificates to verify, fails with an i/o timeout that's logged only at Debug. Keep all three above a second or two when serving TLS to distant clients.
 
-**Shutdown.** When a server's runner is cancelled it first keeps accepting connections for its drain delay (WithDrainDelay, zero by default), so a load balancer still routing to a terminating instance reaches a server rather than a refused connection. It does so however the runner's context ended, including when another runner crashed at start, so a crashloop is slowed by the delay. Then it stops accepting and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. The shutdown timeout starts once the delay has passed, so keep the drain delay plus shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL. With the delay set, a preStop sleep in the pod spec is unnecessary.
+**Shutdown.** When a server's runner is cancelled it first keeps accepting connections for its drain delay (WithDrainDelay, zero by default), so a load balancer still routing to a terminating instance reaches a server rather than a refused connection. It does so however the runner's context ended, including when another runner crashed at start, so a crashloop is slowed by the delay. Then it stops accepting and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. A long-lived handler, such as a stream or a server-sent events feed, would hold the drain until it's cut, so it watches ShuttingDown and ends itself; see [Long-lived requests](#long-lived-requests). The shutdown timeout starts once the delay has passed, so keep the drain delay plus shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL. With the delay set, a preStop sleep in the pod spec is unnecessary.
 
 ### trusted_proxies
 
@@ -58,6 +58,7 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Spec | What a ProvideServer constructor says a server serves. |
 | Spec.Config | The server's Config. |
 | Spec.Handler | The handler the server serves, before its middleware. Must not be nil. |
+| Spec.UnencryptedHTTP2 | Builds the server with WithUnencryptedHTTP2, for that server alone. Set by the code that provides the server, never by its config: unencrypted_http2 isn't a config key. |
 | NameTag | Returns the name tag a server is provided under: name:"httpserver:server:NAME". |
 | MiddlewareGroup | Returns the group tag a server collects its middleware from, group:"httpserver:middleware:NAME", for injecting it elsewhere. Add to it with ProvideMiddleware: registering into the group directly skips the unknown-name check. |
 | Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, builds the server's client IP resolver from trusted_proxies, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
@@ -65,6 +66,7 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
 | WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | WithDrainDelay | Sets how long the server keeps accepting connections once its runner's context ends, before it drains. Zero, the default, drains at once. A negative delay fails the build with ErrNegativeDrainDelay. The shutdown timeout starts once the delay has passed. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
+| WithUnencryptedHTTP2 | Makes a server with TLS disabled accept HTTP/2 with prior knowledge beside HTTP/1.1, as gRPC clients speak it without TLS. Changes nothing with TLS enabled, since ALPN already offers both. Developer wiring, not operator config: under fx, set Spec.UnencryptedHTTP2. |
 | ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the servers. |
 | ProviderParams.Logger | Receives the servers' records, and net/http's own error reports, such as failed TLS handshakes, at Debug. Nil discards them. |
 | ProviderParams.TracerProvider | Starts a server span for every request, outside every middleware, when set. Under fx, the app's trace.TracerProvider, when there is one. |
@@ -73,12 +75,13 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | NewProvider | Returns a Provider whose servers log through ProviderParams.Logger and are instrumented through its providers. |
 | Server | An HTTP server split into Listen, Serve and Close. Building one opens no socket. Used once; safe for concurrent use. |
 | Server.Listen | Binds the configured host and port and logs http server listening at Info with the bound address. Fails with ErrAlreadyListening once the server has bound, and with net.Listen's error, which names the address, when the bind fails. |
-| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then keeps accepting for the drain delay, and drains for up to shutdown_timeout. A listener failure during the delay ends it. Requests' contexts carry its context's values, not its cancellation, and the server's client IP resolver for clientip.FromRequest. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
+| Server.Serve | Serves on the bound listener, over TLS when enabled, until its context ends, then keeps accepting for the drain delay, and drains for up to shutdown_timeout. A listener failure during the delay ends it. Requests' contexts carry its context's values, not its cancellation, the server's client IP resolver for clientip.FromRequest, and its shutdown signal for ShuttingDown. Returns nil after a clean drain, an error matching ErrShutdownTimeout when the drain runs out of time, and a listener failure wrapped. Fails with ErrNotListening before Listen or after Close, and ErrAlreadyServing while serving. |
 | Server.Close | Releases a listener Listen bound that Serve never took over. A no-op otherwise. |
 | Server.Ready | Returns nil while the server serves, ErrDraining from the moment its context ends until Serve returns, and ErrNotServing before Serve takes its listener or once it has returned. Never waits on requests in flight. |
 | Server.Done | Returns a channel closed once Serve has returned, however it ended, or Close has released a listener Serve never took over. A server that never bound is never done. |
 | Server.Addr | Returns the bound address, with the real port, or nil before Listen. |
-| Server.Handler | Returns the handler the server serves: the handler its Provider was given, inside its telemetry when it's instrumented, and exactly that handler when it isn't. Leaves out what Serve adds per connection: the client IP resolver, TLS and the timeouts. For in-process serving, such as tests; add the resolver with clientip.NewContext. |
+| Server.Handler | Returns the handler the server serves: the handler its Provider was given, inside its telemetry when it's instrumented, and exactly that handler when it isn't. Leaves out what Serve adds per connection: the client IP resolver and the shutdown signal, TLS and the timeouts. For in-process serving, such as tests; add the resolver with clientip.NewContext. Without the signal, ShuttingDown returns nil. |
+| ShuttingDown | Returns a channel that closes when the server that served a request shuts down: once its runner's context has ended and its drain delay has passed, as it stops accepting connections and starts draining. Unlike Server.Ready's ErrDraining, which starts as soon as the context ends and covers the drain delay, it stays open through the delay, while the server still accepts connections. A listener failure while serving never closes it, since Serve closes every connection instead, ending their requests' contexts. Returns nil, which never closes, for a context no server gave. |
 | Config | A server's operator settings. |
 | Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
 | DefaultReadTimeout | 5s, used when read_timeout is zero. |
@@ -251,6 +254,41 @@ cmd.AddCommand(
 `serve` binds both ports before either runner starts, so a port in use fails startup naming the server and the address. If either server fails while serving, the other drains and the app's error names the failed runner, `httpserver:api` or `httpserver:admin`. Injecting a server elsewhere, under its `NameTag`, builds it without binding anything.
 
 Each `ProvideRunner` also adds its server to `RunningGroup`, so a module that watches the servers a command runs, such as httphealth's readiness check, sees `api` and `admin` under `serve` and only `admin` under `serve-admin`. Inject the group through an `fx.In` field tagged with it; only `ProvideRunner` adds to it.
+
+#### Unencrypted HTTP/2
+
+A plaintext server speaks HTTP/1.1 only. A server whose clients speak HTTP/2 without TLS, such as gRPC clients, sets `UnencryptedHTTP2` in its `Spec`, so with TLS disabled it also accepts HTTP/2 with prior knowledge. It's per-server wiring, set by the code that knows what the server serves, never by the operator, and it applies to that server alone: the app's other plaintext servers stay HTTP/1.1-only. With TLS enabled it changes nothing, since ALPN already offers HTTP/2:
+
+```go
+func newServer(c Config, h *Handler) httpserver.Spec {
+	return httpserver.Spec{Config: c.Config, Handler: h, UnencryptedHTTP2: true}
+}
+```
+
+A server built without fx takes `WithUnencryptedHTTP2()` as an option to the Provider instead.
+
+#### Long-lived requests
+
+A request still running when the drain's shutdown_timeout passes is cut, and the runner reports a crash. A handler that runs as long as its client stays, such as a stream or a server-sent events feed, watches `ShuttingDown` and ends itself when it closes, once the drain delay has passed, so it finishes within shutdown_timeout:
+
+```go
+func (h *Events) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	shuttingDown := httpserver.ShuttingDown(r.Context())
+
+	for {
+		select {
+		case event := <-h.events:
+			h.write(w, event)
+		case <-shuttingDown:
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+```
+
+The channel stays open through the drain delay, while the server still accepts connections, and closes as the server stops accepting; `Server.Ready` reports `ErrDraining` from the start of the delay instead. A listener failure while the server serves never closes it: Serve closes every connection instead, which ends their requests' contexts, so the handler watches `r.Context().Done()` too, as above. A request no server served, such as one sent straight to `Server.Handler`, gets nil, which never closes.
 
 #### Middleware
 

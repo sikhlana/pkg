@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -221,6 +222,73 @@ var ok = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 var answerClientIP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, clientip.FromRequest(r))
 })
+
+// answerProto is a handler that answers with the protocol the request was served over.
+var answerProto = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.WriteString(w, r.Proto)
+})
+
+// priorKnowledge returns a client that speaks only HTTP/2 over plaintext, with prior knowledge: it opens every
+// connection with the HTTP/2 preface, as gRPC clients do without TLS.
+func priorKnowledge() *http.Client {
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+
+	return &http.Client{Transport: &http.Transport{Protocols: protocols}}
+}
+
+// protoOf requests / from the server at addr over plaintext with client, from a server answering with answerProto,
+// and returns the protocol the request was served over. It asserts nothing, so a runner's goroutine can call it, and
+// closes the client's connections before it returns.
+func protoOf(ctx context.Context, client *http.Client, addr net.Addr) (string, error) {
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr.String()+"/", nil)
+	if err != nil {
+		return "", err
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+
+	return string(body), err
+}
+
+// http2Preface is the connection preface an HTTP/2 client sends first.
+const http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+// answersPrefaceOverHTTP1 sends the HTTP/2 connection preface to the server at addr over plaintext and reports whether
+// the server answered with an HTTP/1.1 response, rather than with HTTP/2 frames.
+func answersPrefaceOverHTTP1(t *testing.T, addr net.Addr) bool {
+	t.Helper()
+
+	var d net.Dialer
+
+	conn, err := d.DialContext(t.Context(), "tcp", addr.String())
+	require.NoError(t, err)
+
+	defer conn.Close()
+
+	_, err = io.WriteString(conn, http2Preface)
+	require.NoError(t, err)
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return false
+	}
+
+	_ = resp.Body.Close()
+
+	return resp.ProtoMajor == 1
+}
 
 // through serves a request from remoteAddr, carrying xff (one X-Forwarded-For line per element), with the base context
 // and handler of the net/http server s.Serve would run, and returns the response body. A real listener always reports

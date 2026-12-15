@@ -15,11 +15,12 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a Server from a Config and the handler it serves. The Config is validated, and with TLS enabled its
-// key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they rotate;
-// a pair that can't be loaded fails the build. It returns ErrNilHandler for a nil handler, or a nil pointer or func
-// behind the interface. The Server it returns is inert until Listen is called. opts set per-build settings, such as
-// WithName, WithTLSReloadInterval and WithDrainDelay, and a nil Option is skipped.
+// Provider builds a [Server] from a [Config] and the handler it serves. The Config is validated, and with TLS enabled
+// its key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they
+// rotate; a pair that can't be loaded fails the build. It returns [ErrNilHandler] for a nil handler, or a nil pointer
+// or func behind the interface. The Server it returns is inert until [Server.Listen] is called. opts set per-build
+// settings, such as [WithName], [WithTLSReloadInterval], [WithDrainDelay] and [WithUnencryptedHTTP2], and a nil
+// [Option] is skipped.
 type Provider func(cfg Config, handler http.Handler, opts ...Option) (*Server, error)
 
 // ProviderParams is NewProvider's input.
@@ -86,13 +87,15 @@ func NewProvider(p ProviderParams) Provider {
 		}
 
 		return &Server{
-			cfg:        cfg,
-			handler:    instr.wrap(handler, o.name, cfg),
-			tlsConfig:  tlsConfig,
-			resolver:   resolver,
-			logger:     logger,
-			drainDelay: o.drainDelay,
-			done:       make(chan struct{}),
+			cfg:              cfg,
+			handler:          instr.wrap(handler, o.name, cfg),
+			tlsConfig:        tlsConfig,
+			resolver:         resolver,
+			logger:           logger,
+			drainDelay:       o.drainDelay,
+			unencryptedHTTP2: o.unencryptedHTTP2,
+			done:             make(chan struct{}),
+			shuttingDown:     make(chan struct{}),
 		}, nil
 	}
 }

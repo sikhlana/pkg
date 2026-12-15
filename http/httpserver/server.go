@@ -31,13 +31,15 @@ const (
 // context ends, and Close releases a listener that was never served. Building one opens no socket. A Server is used
 // once; after Close, or once Serve returns, build a new one. Its methods are safe for concurrent use.
 type Server struct {
-	cfg        Config
-	handler    http.Handler
-	tlsConfig  *tls.Config
-	resolver   clientip.Resolver
-	logger     *slog.Logger
-	drainDelay time.Duration
-	done       chan struct{}
+	cfg              Config
+	handler          http.Handler
+	tlsConfig        *tls.Config
+	resolver         clientip.Resolver
+	logger           *slog.Logger
+	drainDelay       time.Duration
+	unencryptedHTTP2 bool
+	done             chan struct{}
+	shuttingDown     chan struct{}
 
 	mu       sync.Mutex
 	state    state
@@ -73,14 +75,15 @@ func (s *Server) Listen(ctx context.Context) error {
 // ErrNotListening before Listen or after Close, and ErrAlreadyServing while another call is serving.
 //
 // Requests' contexts carry ctx's values, but not its cancellation: ending ctx starts the drain rather than cancelling
-// the requests in flight. They also carry the server's client IP resolver, so clientip.FromRequest resolves through
-// the Config's TrustedProxies anywhere in a request, from the outermost middleware on.
+// the requests in flight. They also carry the server's client IP resolver, so [clientip.FromRequest] resolves through
+// the Config's TrustedProxies anywhere in a request, from the outermost middleware on, and the server's shutdown
+// signal, which [ShuttingDown] returns.
 //
-// Once ctx ends, Serve keeps accepting connections for its drain delay, then stops accepting and waits up to the
-// shutdown timeout for in-flight requests, then returns nil. A listener failure during the delay ends the delay early.
-// Connections still active when the timeout passes are closed, and Serve returns an error matching
-// ErrShutdownTimeout. Any failure of the listener while serving is returned wrapped, and closes the listener and
-// every connection.
+// Once ctx ends, Serve keeps accepting connections for its drain delay, then closes the shutdown signal, stops
+// accepting and waits up to the shutdown timeout for in-flight requests, then returns nil. A listener failure during
+// the delay ends the delay early. Connections still active when the timeout passes are closed, and Serve returns an
+// error matching [ErrShutdownTimeout]. Any failure of the listener while serving is returned wrapped, and closes the
+// listener and every connection.
 func (s *Server) Serve(ctx context.Context) error {
 	s.mu.Lock()
 
@@ -114,6 +117,8 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "http server draining", slog.Duration("drain_delay", s.drainDelay))
 
 		s.delay(served)
+
+		close(s.shuttingDown)
 
 		drained <- s.drain(ctx, srv)
 	})
@@ -205,15 +210,37 @@ func (s *Server) Addr() net.Addr {
 
 // Handler returns the handler the server serves: the handler its Provider was given, inside the server's telemetry
 // when it's instrumented, and exactly that handler when it isn't. It leaves out what Serve adds per connection: the
-// client IP resolver in each request's context, TLS and the timeouts. A caller serving it in process, such as a test,
-// adds the resolver with clientip.NewContext; without one, the client IP is the request's remote address.
+// client IP resolver and the shutdown signal in each request's context, TLS and the timeouts. A caller serving it in
+// process, such as a test, adds the resolver with [clientip.NewContext]; without one, the client IP is the request's
+// remote address. Without the signal, [ShuttingDown] returns nil, which never closes.
 func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+// shuttingDownKey keys the shutdown signal in a request's context.
+type shuttingDownKey struct{}
+
+// ShuttingDown returns a channel that closes when the server that served the request ctx belongs to shuts down: once
+// its serve context has ended and its drain delay has passed, as it stops accepting connections and starts waiting
+// for requests in flight. A long-lived handler, such as a stream, watches it to end itself within the shutdown
+// timeout. It differs from [Server.Ready]'s [ErrDraining], which starts as soon as the serve context ends and covers
+// the drain delay, while the server still accepts connections and the channel stays open. A listener failure while
+// the server serves never closes it: Serve closes every connection instead, which ends their requests' contexts, so a
+// handler watches its request's context too. For a context no server gave, such as a request sent straight to
+// [Server.Handler] or one a handler replaced with a context not derived from it, it returns nil, which never closes.
+func ShuttingDown(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(shuttingDownKey{}).(chan struct{})
+
+	return ch
+}
+
 // httpServer returns the net/http server Serve runs.
 func (s *Server) httpServer(ctx context.Context) *http.Server {
-	base := clientip.NewContext(context.WithoutCancel(ctx), s.resolver)
+	base := context.WithValue(
+		clientip.NewContext(context.WithoutCancel(ctx), s.resolver),
+		shuttingDownKey{},
+		s.shuttingDown,
+	)
 
 	return &http.Server{
 		Handler:           s.handler,
@@ -224,7 +251,22 @@ func (s *Server) httpServer(ctx context.Context) *http.Server {
 		IdleTimeout:       s.cfg.idleTimeout(),
 		ErrorLog:          slog.NewLogLogger(s.logger.Handler(), slog.LevelDebug),
 		BaseContext:       func(net.Listener) context.Context { return base },
+		Protocols:         s.protocols(),
 	}
+}
+
+// protocols returns the protocols a server built with [WithUnencryptedHTTP2] and TLS disabled speaks, or nil, which
+// leaves net/http's default: HTTP/1.1 over plaintext, and HTTP/2 and HTTP/1.1 through ALPN over TLS.
+func (s *Server) protocols() *http.Protocols {
+	if !s.unencryptedHTTP2 || s.tlsConfig != nil {
+		return nil
+	}
+
+	p := new(http.Protocols)
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+
+	return p
 }
 
 // serve runs srv on l until it's shut down or l fails.
@@ -278,10 +320,15 @@ func (s *Server) drain(ctx context.Context, srv *http.Server) error {
 	return nil
 }
 
-// Spec is what a ProvideServer constructor says the server serves: its Config and its handler.
+// Spec is what a ProvideServer constructor says the server serves: its Config and its handler, and whether it speaks
+// unencrypted HTTP/2.
 type Spec struct {
 	Config  Config
 	Handler http.Handler
+
+	// UnencryptedHTTP2 builds the server with [WithUnencryptedHTTP2], for that server alone, so with TLS disabled it
+	// accepts HTTP/2 with prior knowledge beside HTTP/1.1. It's the code's call, never the operator's.
+	UnencryptedHTTP2 bool
 }
 
 // NameTag returns the fx name tag ProvideServer provides the server name under, for injecting it with fx.ParamTags or
@@ -293,12 +340,12 @@ func NameTag(name string) string {
 // builtSpec names a ProvideServer constructor's result inside the private module that builds the server from it.
 const builtSpec = `name:"httpserver:spec::built"`
 
-// ProvideServer provides the server name under NameTag(name), built through the Provider with WithName(name) from the
-// Spec constructor returns, its handler wrapped in MiddlewareGroup(name) as Chain orders them. Nothing is built until
-// something injects it; list ProvideRunner(name) to serve it. A Spec whose handler is nil, or a nil pointer or func,
-// fails startup with ErrNilHandler, and every failure to build names the server. A name provided twice fails startup,
-// and an invalid one with ErrInvalidName. anns are applied after its own; one that tags or converts the result fails
-// startup.
+// ProvideServer provides the server name under [NameTag](name), built through the [Provider] with [WithName](name),
+// and [WithUnencryptedHTTP2] when the [Spec] sets UnencryptedHTTP2, from the Spec constructor returns, its handler
+// wrapped in [MiddlewareGroup](name) as [Chain] orders them. Nothing is built until something injects it; list
+// [ProvideRunner](name) to serve it. A Spec whose handler is nil, or a nil pointer or func, fails startup with
+// [ErrNilHandler], and every failure to build names the server. A name provided twice fails startup, and an invalid
+// one with [ErrInvalidName]. anns are applied after its own; one that tags or converts the result fails startup.
 func ProvideServer(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	if err := checkName(name); err != nil {
 		return fx.Error(err)
@@ -317,7 +364,13 @@ func ProvideServer(name string, constructor any, anns ...fx.Annotation) fx.Optio
 					return nil, fmt.Errorf("building server %q: %w", name, ErrNilHandler)
 				}
 
-				s, err := p(spec.Config, Chain(spec.Handler, mws...), WithName(name))
+				opts := []Option{WithName(name)}
+
+				if spec.UnencryptedHTTP2 {
+					opts = append(opts, WithUnencryptedHTTP2())
+				}
+
+				s, err := p(spec.Config, Chain(spec.Handler, mws...), opts...)
 				if err != nil {
 					return nil, fmt.Errorf("building server %q: %w", name, err)
 				}

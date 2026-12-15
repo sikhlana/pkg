@@ -450,3 +450,11 @@ func TestDrainDelayIsNotAConfigKey(t *testing.T) {
 	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
 	assert.Contains(t, err.Error(), "http.drain_delay")
 }
+
+func TestUnencryptedHTTP2IsNotAConfigKey(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(t, "http:\n  unencrypted_http2: true\n")
+	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+	assert.Contains(t, err.Error(), "http.unencrypted_http2")
+}

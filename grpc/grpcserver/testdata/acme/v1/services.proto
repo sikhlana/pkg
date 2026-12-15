@@ -1,0 +1,52 @@
+// Test services for grpcserver. go generate in the package compiles them, with their Connect handlers, into
+// services_test.go and services_connect_test.go.
+syntax = "proto3";
+
+package acme.v1;
+
+option go_package = "go.saifmahmud.name/pkg/grpc/grpcserver;grpcserver_test";
+
+// SitesService has a unary, a server-streaming and a bidi RPC.
+service SitesService {
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+  rpc Sync(stream SyncRequest) returns (stream SyncResponse);
+}
+
+// UsersService is a second service, for a server serving two.
+service UsersService {
+  rpc Lookup(LookupRequest) returns (LookupResponse);
+}
+
+message GetRequest {
+  string name = 1;
+  bytes padding = 2;
+}
+
+message GetResponse {
+  string name = 1;
+}
+
+message WatchRequest {
+  string name = 1;
+}
+
+message WatchResponse {
+  int32 sequence = 1;
+}
+
+message SyncRequest {
+  string text = 1;
+}
+
+message SyncResponse {
+  string text = 1;
+}
+
+message LookupRequest {
+  string name = 1;
+}
+
+message LookupResponse {
+  string name = 1;
+}

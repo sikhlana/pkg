@@ -21,6 +21,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [config/configvalue](./config/configvalue) | Config values an operator gives inline or as a file: URI, opened by the module that uses them and re-read as their files rotate, keeping the last good value |
 | [crypt](./crypt) | Authenticated encryption and signed, optionally expiring tokens under keys the operator lists and rotates, as standard JOSE through jwx: every value bound to a purpose, separate encryption and signing keys derived from each listed key, every header pinned, previous keys reported for lazy re-encryption, and typed values as JSON |
 | [faults](./faults) | The vocabulary every store's faults share: a category per failure that says whether and how to retry it, sentinels for failures several stores report, and lookups that classify an error from any store without importing its module |
+| [grpc/grpcserver](./grpc/grpcserver) | gRPC services from the fx graph on named httpserver servers through connect-go v2: plain gRPC clients over h2c without TLS or HTTP/2 with it, calls bounded by their deadline and max_call_duration, streams that end with Unavailable when the server shuts down, ordered interceptors, internal errors kept off the wire and logged, optional reflection, and httpserver's span named after the procedure |
 | [http/httpauth](./http/httpauth) | Bearer-token guards that handlers attach to their own httprouter routes as Echo middleware: access keys in a prefixed, checksummed format looked up by SHA-256 through the app's own function, JWTs verified against the JWKS of issuers the operator names, the app's own principal type on the request's context, RFC 6750 refusals that never say which check failed, failures to check a token never answered 401, and guards httpopenapi documents |
 | [http/httpbroadcast](./http/httpbroadcast) | A broadcast backend over HTTP between a service's replicas: peers found through a headless service's DNS name on every broadcast, frames posted to each, retried only when they certainly weren't delivered, and accepted only from peers authenticated by mutual TLS or a rotating pre-shared key |
 | [http/httpclient](./http/httpclient) | Named outbound net/http clients for fx apps: built only where injected, with operator-tuned timeouts and pools, rotating TLS, a proxy from config alone and per-client ordered middleware |
@@ -73,6 +74,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/password.md](./docs/password.md) says why password makes the promises it does.
 [docs/llm.md](./docs/llm.md) says why llmschema, llmprompt and llmclient make the promises they do.
 [docs/auth.md](./docs/auth.md) says why httpauth and httpopenapi's Guarded make the promises they do.
+[docs/grpc.md](./docs/grpc.md) says why grpcserver and httpserver's unencrypted HTTP/2 and shutdown signal make the promises they do.
 
 ## Installation
 

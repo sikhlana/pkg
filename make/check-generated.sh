@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the buf go:generate directives (buf generate, buf build) in every go.work module holding a buf.gen.yaml,
-# with the buf and protoc-gen-go mise.toml pins, and fails when that changes or adds a file in those modules.
-# Changes already there before it ran don't fail it, but generation changing them further does. Portable to
-# macOS's bash 3.2.
+# with the buf, protoc-gen-go and protoc-gen-connect-go mise.toml pins, and fails when that changes or adds a file in
+# those modules. Changes already there before it ran don't fail it, but generation changing them further does.
+# Portable to macOS's bash 3.2.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -79,7 +79,7 @@ done
 after=$(state)
 
 if [[ "${before}" != "${after}" ]]; then
-  echo "::error::go generate changed generated protobuf code; regenerate with mise's buf and protoc-gen-go and commit the result."
+  echo "::error::go generate changed generated protobuf code; regenerate with mise's buf, protoc-gen-go and protoc-gen-connect-go and commit the result."
   changed=()
   while IFS= read -r file; do
     changed+=("${file}")

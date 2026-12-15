@@ -13,9 +13,10 @@ import (
 // Document. Make one with Document.On inside a handler's Register. A route that can't be described panics, naming it,
 // which httprouter's Provider recovers into ErrRouteRegistration, so a bad route fails startup.
 type Group struct {
-	doc   *Document
-	group *echo.Group
-	tags  []string
+	doc    *Document
+	group  *echo.Group
+	tags   []string
+	guards []Guard
 }
 
 // GET registers and records a GET route.
@@ -66,7 +67,7 @@ func (g *Group) Add(method, path string, h echo.HandlerFunc, opts ...RouteOption
 		panic(fmt.Errorf("httpopenapi: Group.Add: %w: %s %s", ErrUnrepresentableRoute, method, path))
 	}
 
-	r := route{tags: slices.Clone(g.tags)}
+	r := route{tags: slices.Clone(g.tags), guards: slices.Clone(g.guards)}
 
 	for _, o := range opts {
 		if o != nil {
@@ -83,15 +84,21 @@ func (g *Group) Add(method, path string, h echo.HandlerFunc, opts ...RouteOption
 	return info
 }
 
-// Use adds middleware to the routes the group registers afterwards, as echo.Group.Use does.
+// Use adds middleware to the routes the group registers afterwards, as echo.Group.Use does. It runs after the guards
+// given to Document.On.
 func (g *Group) Use(m ...echo.MiddlewareFunc) {
 	g.group.Use(m...)
 }
 
 // Group returns a recording group nested under prefix with m, as echo.Group.Group does. It records into the same
-// Document and starts with this group's tags.
+// Document and starts with this group's tags and guards.
 func (g *Group) Group(prefix string, m ...echo.MiddlewareFunc) *Group {
-	return &Group{doc: g.doc, group: g.group.Group(prefix, m...), tags: slices.Clone(g.tags)}
+	return &Group{
+		doc:    g.doc,
+		group:  g.group.Group(prefix, m...),
+		tags:   slices.Clone(g.tags),
+		guards: slices.Clone(g.guards),
+	}
 }
 
 // representable reports whether OpenAPI can describe a route for method at path: OpenAPI 3.1 path items have fields

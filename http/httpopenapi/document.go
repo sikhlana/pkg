@@ -1,12 +1,14 @@
 package httpopenapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httpproblem"
 )
 
 // Document is one router's OpenAPI document. Its handlers record routes into it through On while the router is
@@ -26,6 +29,7 @@ type Document struct {
 	schemas    *schemas
 	operations map[string]*openapi3.Operation
 	explicit   map[string]string
+	security   map[string]*securityScheme
 	encode     func(v any) ([]byte, error)
 
 	once sync.Once
@@ -87,11 +91,14 @@ func New(p Params) *Document {
 		schemas:    newSchemas(describers),
 		operations: map[string]*openapi3.Operation{},
 		explicit:   map[string]string{},
+		security:   map[string]*securityScheme{},
 		encode:     json.Marshal,
 	}
 }
 
 // On returns a recording Group over g, with opts as defaults for every route it records. A nil option is skipped.
+// Given Guarded options, the Group records through an Echo subgroup of g carrying each guard's middleware, in order,
+// and leaves g itself unchanged.
 func (d *Document) On(g *echo.Group, opts ...GroupOption) *Group {
 	group := &Group{doc: d, group: g}
 
@@ -149,6 +156,12 @@ func (d *Document) record(info echo.RouteInfo, r route) error {
 
 	if r.accepts != nil && !own[http.StatusUnprocessableEntity] {
 		op.Responses.Set(strconv.Itoa(http.StatusUnprocessableEntity), validationResponse())
+	}
+
+	if len(r.guards) > 0 {
+		if err := d.secure(op, key, r.guards, own[http.StatusUnauthorized]); err != nil {
+			return err
+		}
 	}
 
 	op.Responses.Set("default", problemResponse())
@@ -224,6 +237,154 @@ func (d *Document) response(r response) (*openapi3.ResponseRef, error) {
 	}
 
 	return &openapi3.ResponseRef{Value: resp}, nil
+}
+
+// securityScheme is a security scheme a guarded route reported: its definition decoded as plain JSON values, for
+// comparing, and as an OpenAPI Security Scheme Object, with the route that reported it first.
+type securityScheme struct {
+	value  any
+	scheme *openapi3.SecurityScheme
+	route  string
+}
+
+// secure documents the security of the operation of route, guarded by guards: each scheme a guard reports goes under
+// the components, the operation's security lists one requirement for each scheme every guard reports, sorted by name,
+// then the empty requirement when every guard is optional, and a 401 problem response is added unless the route
+// describes its own. It fails for a malformed scheme, a scheme defined differently before, and guards sharing no
+// scheme while one is required.
+func (d *Document) secure(op *openapi3.Operation, route string, guards []Guard, own401 bool) error {
+	var shared map[string]bool
+
+	optional := true
+
+	for i, g := range guards {
+		schemes := g.SecuritySchemes()
+		names := make(map[string]bool, len(schemes))
+
+		for _, name := range slices.Sorted(maps.Keys(schemes)) {
+			if err := d.addScheme(name, schemes[name], route); err != nil {
+				return err
+			}
+
+			names[name] = true
+		}
+
+		if i == 0 {
+			shared = names
+		}
+
+		maps.DeleteFunc(shared, func(name string, _ bool) bool { return !names[name] })
+
+		optional = optional && g.Optional()
+	}
+
+	if len(shared) == 0 && !optional {
+		return fmt.Errorf("%w: %s's guards share no security scheme", ErrUnreachableRoute, route)
+	}
+
+	security := make(openapi3.SecurityRequirements, 0, len(shared)+1)
+
+	for _, name := range slices.Sorted(maps.Keys(shared)) {
+		security = append(security, openapi3.NewSecurityRequirement().Authenticate(name))
+	}
+
+	if optional {
+		security = append(security, openapi3.NewSecurityRequirement())
+	}
+
+	op.Security = &security
+
+	if !own401 {
+		op.Responses.Set(strconv.Itoa(http.StatusUnauthorized), unauthorizedResponse())
+	}
+
+	return nil
+}
+
+// addScheme lists the security scheme name, defined by def, which route's guard reported, failing for a name outside
+// OpenAPI's component-name pattern, a definition that isn't a JSON object or a valid Security Scheme Object, and one
+// that differs, as a JSON value, from the name's definition listed before.
+func (d *Document) addScheme(name string, def json.RawMessage, route string) error {
+	if !securitySchemeName(name) {
+		return fmt.Errorf("%w: %q for %s: name outside ^[a-zA-Z0-9.\\-_]+$", ErrInvalidSecurityScheme, name, route)
+	}
+
+	var value any
+
+	if err := json.Unmarshal(def, &value); err != nil {
+		return fmt.Errorf("%w: %q for %s: %w", ErrInvalidSecurityScheme, name, route, err)
+	}
+
+	if _, ok := value.(map[string]any); !ok {
+		return fmt.Errorf("%w: %q for %s: not a JSON object", ErrInvalidSecurityScheme, name, route)
+	}
+
+	scheme := &openapi3.SecurityScheme{}
+
+	if err := json.Unmarshal(def, scheme); err != nil {
+		return fmt.Errorf("%w: %q for %s: %w", ErrInvalidSecurityScheme, name, route, err)
+	}
+
+	if err := scheme.Validate(context.Background(), openapi3.IsOpenAPI31OrLater()); err != nil {
+		return fmt.Errorf("%w: %q for %s: %w", ErrInvalidSecurityScheme, name, route, err)
+	}
+
+	if listed, ok := d.security[name]; ok {
+		if !reflect.DeepEqual(listed.value, value) {
+			return fmt.Errorf("%w: %q for %s and %s", ErrSecuritySchemeClash, name, listed.route, route)
+		}
+
+		return nil
+	}
+
+	d.security[name] = &securityScheme{value: value, scheme: scheme, route: route}
+
+	return nil
+}
+
+// securitySchemes returns the document's security schemes, or nil when no guarded route reported one.
+func (d *Document) securitySchemes() openapi3.SecuritySchemes {
+	if len(d.security) == 0 {
+		return nil
+	}
+
+	schemes := make(openapi3.SecuritySchemes, len(d.security))
+
+	for name, s := range d.security {
+		schemes[name] = &openapi3.SecuritySchemeRef{Value: s.scheme}
+	}
+
+	return schemes
+}
+
+// unauthorizedResponse returns the 401 response a guarded operation documents: a problem.
+func unauthorizedResponse() *openapi3.ResponseRef {
+	desc := http.StatusText(http.StatusUnauthorized)
+
+	return &openapi3.ResponseRef{Value: &openapi3.Response{
+		Description: &desc,
+		Content: content(
+			[]string{httpproblem.ContentType},
+			openapi3.NewSchemaRef(componentPrefix+problemComponent, nil),
+		),
+	}}
+}
+
+// securitySchemeName reports whether name matches OpenAPI's component-name pattern, ^[a-zA-Z0-9.\-_]+$.
+func securitySchemeName(name string) bool {
+	if name == "" {
+		return false
+	}
+
+	for i := range len(name) {
+		switch c := name[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // content returns the content of a body of schema ref in each of mediaTypes.

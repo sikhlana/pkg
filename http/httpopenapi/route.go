@@ -26,6 +26,7 @@ type route struct {
 	operationID string
 	tags        []string
 	middleware  []echo.MiddlewareFunc
+	guards      []Guard
 }
 
 // response is one status a route responds with: a body of type t, or no body when t is nil.

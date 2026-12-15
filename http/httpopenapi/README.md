@@ -52,6 +52,12 @@ One Config per documented server, inside the Spec its ProvideServer call's docCo
 | Middleware | Adds route middleware, as the middleware arguments of Echo's registration methods do. |
 | Tags | Tags an operation, or, given to Document.On, every operation the group records, before the route's own tags. A tag given twice is listed once. |
 | TagsOption | What Tags returns: both a RouteOption and a GroupOption. |
+| Guarded | Runs an authentication Guard's middleware on a route, or every route a recording group and the groups nested in it record, and documents its security: the guard's schemes under components.securitySchemes, the operation's security requirement, and a 401 problem unless the route describes its own. A nil guard leaves the option out. |
+| GuardedOption | What Guarded returns: both a RouteOption and a GroupOption. |
+| Guard | An authentication guard Guarded takes, such as httpauth's Guard: its Echo middleware, its security schemes and whether it's optional. httpopenapi imports nothing of httpauth's. |
+| Guard.Middleware | Returns the guard's Echo middleware. |
+| Guard.SecuritySchemes | Returns the OpenAPI Security Scheme Objects the guard accepts, as JSON, by component name. |
+| Guard.Optional | Reports whether the guard lets a request without credentials through. |
 | SchemaGroup | The fx group tag schema sources are plugged in through: group:"httpopenapi:schema". ProvideServer collects it. |
 | ProvideSchemaSource | Plugs the schema source a constructor builds from the graph into SchemaGroup. A constructor returning a nil SchemaSource plugs in nothing. |
 | SchemaSource | Describes Go types the core can't, such as proto messages. A type its Describer claims, proto message or not, is described wholly by its schema, and is a whole request body. |
@@ -70,6 +76,9 @@ One Config per documented server, inside the Spec its ProvideServer call's docCo
 | ErrNestedProtoWithoutJSON | A proto message below a route type's top level, such as a slice element or a struct field, whose type lacks MarshalJSON in a response type or UnmarshalJSON in an accepted type. Use a proto message holding it, such as a list message, or generate JSON methods with a JSON plugin. Carries the route and the message. |
 | ErrConflictingPaths | Two routes whose paths differ only in their parameters' names, such as /r/:id and /r/:rid. Fails the document's assembly, which is logged once and answered with a 500 problem. Carries both routes. |
 | ErrNotPluggedIn | A proto message reached by a route when no schema source describes it, because httpopenapi/protobuf's Module isn't listed; list it. Carries the route and the type. |
+| ErrInvalidSecurityScheme | A security scheme a route's Guarded guard reports whose name falls outside OpenAPI's component-name pattern (letters, digits, the dot, - and _), whose definition isn't a JSON object, or whose definition isn't a valid Security Scheme Object. Carries the scheme and the route. |
+| ErrSecuritySchemeClash | Two Guarded guards reporting one security scheme name with definitions that differ as JSON values; member order doesn't count. Carries the scheme and the routes that reached each. |
+| ErrUnreachableRoute | A route whose Guarded guards share no security scheme, at least one of them required, so no request can pass them all. Carries the route. |
 
 Every error a route causes, all but ErrConflictingPaths, fails the router's build wrapped in httprouter.ErrRouteRegistration, so the server doesn't start.
 
@@ -141,9 +150,35 @@ A number or boolean field with the json string option, such as `ID int64 json:"i
 | datetime=2006-01-02 | format date | not mapped | not mapped |
 | dive | not mapped | the following tags apply to elements, and keys to endkeys to map keys | not mapped |
 
+### Security
+
+Give an authentication guard, such as an [httpauth](../httpauth/README.md) guard, to Guarded rather than attaching its middleware, and one declaration both guards and documents the routes. On a recording group, the guard runs on every route the group, and any group nested in it, records:
+
+```go
+func (h *SitesHandler) Register(g *echo.Group) {
+	g.Use(h.perIP.Middleware(httpratelimit.ByClientIP))
+
+	r := h.doc.On(g, httpopenapi.Tags("sites"), httpopenapi.Guarded(h.api))
+
+	r.GET("/sites", h.list, httpopenapi.Responds[[]Site](http.StatusOK))
+	r.Group("/admin", requireAdmin).DELETE("/sites/:id", h.delete,
+		httpopenapi.Guarded(h.admins),
+		httpopenapi.RespondsEmpty(http.StatusNoContent),
+	)
+}
+```
+
+The group's guard runs through an Echo subgroup of g, which On makes and g never sees, so it runs before everything added after it: middleware the recording group adds with Use, a nested recording group's middleware, here requireAdmin, which finds the principal already on the context, and the routes' own. On a route, Guarded runs where it stands among the route's Middleware options, after the group's guards. Echo group middleware added to g before On, such as the per-IP limiter above, runs before the guard, but middleware added to g after On never reaches the recorded routes: add it before On, or through the recording group's Use. Routes registered on g directly aren't guarded. Unmatched paths still get 404, not 401, since httprouter's groups register no catch-all routes.
+
+Each scheme a guard reports is listed under components.securitySchemes, and a guarded operation documents a 401 problem unless the route describes its own; an optional guard still refuses invalid credentials, so it gets one too. A Guard checks the bearer credential a request sends in its Authorization header, as httpauth's guards do, so every guard on a route checks that one token, and a request passes only when every guard accepts it: the operation's security lists one requirement for each scheme every guard reports, sorted by name, and the empty requirement last when every guard is optional. A guard over keys and a JWT issuer documents [{"jwt.auth": []}, {"key.acme_pat": []}]; adding a route guard over jwt.auth alone narrows the route to [{"jwt.auth": []}]. Combining schemes in one requirement would mean sending both, which one header can't do. Scopes are always empty: authorisation is up to the handlers.
+
+A route whose guards share no scheme, one of them required, can pass no request and fails startup with ErrUnreachableRoute. That's also why a guard reading another header, such as X-Api-Key, doesn't fit: stacked with a bearer guard, it shares no scheme with it. Scheme definitions are checked when their route is recorded: a name outside OpenAPI's pattern, a definition that isn't a JSON object, or one OpenAPI rejects fails with ErrInvalidSecurityScheme, and two different definitions of one name with ErrSecuritySchemeClash, compared as JSON values so member order doesn't count.
+
+A guard's middleware added any other way, with Use, with the Middleware option or through Echo's own registration, runs but documents nothing, so the route is listed without security.
+
 ### Not documented yet
 
-Security schemes and response headers, such as httppagination's Link and Pagination-* headers, aren't documented. The document is served on the router it describes; serving one router's document from another isn't supported.
+Response headers, such as httppagination's Link and Pagination-* headers, aren't documented. The document is served on the router it describes; serving one router's document from another isn't supported.
 
 ### Protobuf apps
 

@@ -32,6 +32,7 @@ import (
 
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/http/httpserver/clientip"
+	"go.saifmahmud.name/pkg/kernelrun"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -450,9 +451,7 @@ func TestTLSReloadInterval(t *testing.T) {
 func TestPlaintextServesHTTP1Only(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, r.Proto)
-	}))
+	s := listening(t, httpserver.Config{}, answerProto)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -460,23 +459,64 @@ func TestPlaintextServesHTTP1Only(t *testing.T) {
 	_, body := get(t, s.Addr())
 	assert.Equal(t, "HTTP/1.1", body)
 
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-
-	h2c := &http.Client{Transport: &http.Transport{Protocols: protocols}}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+s.Addr().String(), nil)
-	require.NoError(t, err)
-
-	resp, err := h2c.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-
+	_, err := protoOf(t.Context(), priorKnowledge(), s.Addr())
 	require.Error(t, err, "cleartext HTTP/2 isn't served")
+
+	assert.True(t, answersPrefaceOverHTTP1(t, s.Addr()), "the HTTP/2 preface is answered as an HTTP/1.1 request")
+	assert.Nil(t, httpserver.HTTPServer(t.Context(), s).Protocols, "net/http's default protocols")
 
 	cancel()
 	require.NoError(t, waitFor(t, done))
+}
+
+// protoServers is the grpc and api servers a test runner injects.
+type protoServers struct {
+	fx.In
+
+	GRPC *httpserver.Server `name:"httpserver:server:grpc"`
+	API  *httpserver.Server `name:"httpserver:server:api"`
+}
+
+func TestSpecEnablesUnencryptedHTTP2ForItsServerAlone(t *testing.T) {
+	t.Parallel()
+
+	provideProto := func(name string, unencryptedHTTP2 bool) fx.Option {
+		return httpserver.ProvideServer(name, func(c configs) httpserver.Spec {
+			return httpserver.Spec{Config: c[name], Handler: answerProto, UnencryptedHTTP2: unencryptedHTTP2}
+		})
+	}
+
+	var (
+		grpcProto, apiHTTP1 string
+		grpcErr, apiErr     error
+	)
+
+	err := run(t,
+		shared(slog.New(slog.DiscardHandler), configs{"grpc": plain(), "api": plain()},
+			provideProto("grpc", true),
+			provideProto("api", false),
+		),
+		httpserver.ProvideRunner("grpc"),
+		httpserver.ProvideRunner("api"),
+		kernelrun.ProvideRunner("probe", func(s protoServers) kernelrun.Func {
+			return func(ctx context.Context) error {
+				grpcProto, grpcErr = protoOf(ctx, priorKnowledge(), s.GRPC.Addr())
+				_, apiErr = protoOf(ctx, priorKnowledge(), s.API.Addr())
+
+				var err error
+
+				_, apiHTTP1, err = fetch(ctx, s.API.Addr())
+
+				return err
+			}
+		}),
+	)
+
+	require.NoError(t, err)
+	require.NoError(t, grpcErr)
+	assert.Equal(t, "HTTP/2.0", grpcProto, "grpc serves prior-knowledge HTTP/2")
+	require.Error(t, apiErr, "api doesn't")
+	assert.Equal(t, "HTTP/1.1", apiHTTP1)
 }
 
 func TestLogsTheLifecycle(t *testing.T) {
@@ -1503,4 +1543,105 @@ func TestHandlerCarriesNoResolver(t *testing.T) {
 	spans := rec.spans.Ended()
 	require.Len(t, spans, 1)
 	assert.Equal(t, "10.1.2.3", spanClientAddress(spans[0]))
+}
+
+func TestHandlerCarriesNoShutdownSignal(t *testing.T) {
+	t.Parallel()
+
+	var signal <-chan struct{} = make(chan struct{})
+
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) {
+			signal = httpserver.ShuttingDown(r.Context())
+		},
+	))
+	require.NoError(t, err)
+
+	s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	assert.Nil(t, signal, "a nil channel, which never closes")
+}
+
+// fired reports whether signal has closed.
+func fired(signal <-chan struct{}) bool {
+	select {
+	case <-signal:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestRequestsSeeTheirServerShutDown(t *testing.T) {
+	t.Parallel()
+
+	const delay = 200 * time.Millisecond
+
+	signals := make(chan (<-chan struct{}), 1)
+	firedAt := make(chan time.Time, 1)
+
+	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			signal := httpserver.ShuttingDown(r.Context())
+
+			signals <- signal
+
+			<-signal
+
+			firedAt <- time.Now()
+
+			_, _ = io.WriteString(w, "done")
+		},
+	), httpserver.WithDrainDelay(delay))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := serving(ctx, s)
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+
+	results := make(chan result, 1)
+
+	go func() {
+		status, body, err := fetch(t.Context(), s.Addr())
+
+		results <- result{status, body, err}
+	}()
+
+	var signal <-chan struct{}
+
+	select {
+	case signal = <-signals:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for a request to arrive")
+	}
+
+	require.NotNil(t, signal)
+	assert.False(t, fired(signal), "not fired while the server's context is live")
+
+	stopped := time.Now()
+
+	cancel()
+
+	select {
+	case at := <-firedAt:
+		elapsed := at.Sub(stopped)
+
+		assert.GreaterOrEqual(t, elapsed, delay, "not fired within the drain delay")
+		assert.Less(t, elapsed, delay+time.Second, "fired once the drain delay passed")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the shutdown signal never fired")
+	}
+
+	assert.Equal(t, result{http.StatusOK, "done", nil}, <-results, "the request still finished and responded")
+	require.NoError(t, waitFor(t, done))
+}
+
+func TestNoShutdownSignalOutsideAServer(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, httpserver.ShuttingDown(t.Context()))
 }

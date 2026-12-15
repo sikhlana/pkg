@@ -5,7 +5,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
 
 ## 1. http/httpserver: unencrypted HTTP/2 and the shutdown signal (tier 1)
 
-- [ ] 1.1 `options.go`, `server.go`: `WithUnencryptedHTTP2()` and `Spec.UnencryptedHTTP2`, which `ProvideServer` turns
+- [x] 1.1 `options.go`, `server.go`: `WithUnencryptedHTTP2()` and `Spec.UnencryptedHTTP2`, which `ProvideServer` turns
   into the option for that server alone. A server built with it and TLS disabled sets `http.Server.Protocols` to
   HTTP/1.1 plus unencrypted HTTP/2; with TLS enabled, or without the option, `Protocols` stays unset (design
   Decision 3). Test, through a client whose transport speaks HTTP/2 with prior knowledge:
@@ -15,7 +15,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - TLS servers negotiating as before.
 
   Done when the tests run and pass, and the existing TLS and plaintext tests still pass.
-- [ ] 1.2 `server.go`: `ShuttingDown(ctx) <-chan struct{}` (Decision 4). The serve context's base carries a channel that
+- [x] 1.2 `server.go`: `ShuttingDown(ctx) <-chan struct{}` (Decision 4). The serve context's base carries a channel that
   Serve closes once its context has ended and the drain delay has passed, before `http.Server.Shutdown`. A context no
   server gave returns nil. Its godoc states how it differs from `Ready`'s `ErrDraining`, and `Server.Handler`'s godoc
   adds the signal to what serving adds per connection. Test:
@@ -24,7 +24,7 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
   - "No shutdown signal outside serving", under the modified "A server exposes the handler it serves".
 
   Done when the tests run and pass.
-- [ ] 1.3 `http/httpserver/README.md`:
+- [x] 1.3 `http/httpserver/README.md`:
   - rows for `WithUnencryptedHTTP2`, `Spec.UnencryptedHTTP2` and `ShuttingDown`, the last saying how it differs from
     `Ready`'s `ErrDraining`;
   - a usage note that unencrypted HTTP/2 is per-server wiring for clients that speak HTTP/2 without TLS, such as gRPC;
@@ -33,10 +33,10 @@ Two tiers, one pull request each (design Migration Plan): `http/httpserver`, the
     unencrypted HTTP/2".
 
   Done when the tables have even columns.
-- [ ] 1.4 Bump `http/httpserver/VERSION` from 0.9.0 to 0.10.0 (minor: new exports). Done when the file reads 0.10.0.
-- [ ] 1.5 Verification on `http/httpserver`: `make -C http/httpserver fix`, `make -C http/httpserver lint`,
+- [x] 1.4 Bump `http/httpserver/VERSION` from 0.9.0 to 0.10.0 (minor: new exports). Done when the file reads 0.10.0.
+- [x] 1.5 Verification on `http/httpserver`: `make -C http/httpserver fix`, `make -C http/httpserver lint`,
   `make -C http/httpserver test` (race) and `make -C http/httpserver vulncheck`. Done when all four pass.
-- [ ] 1.6 `make sweep` across every module. If it fails, fix and repeat 1.5 and 1.6 until it passes.
+- [x] 1.6 `make sweep` across every module. If it fails, fix and repeat 1.5 and 1.6 until it passes.
 
 ## 2. grpc/grpcserver: the module, its test protos and CI (tier 2, waits for httpserver 0.10.0 to be published)
 

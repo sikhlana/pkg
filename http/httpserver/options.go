@@ -10,6 +10,7 @@ type options struct {
 	name              string
 	tlsReloadInterval time.Duration
 	drainDelay        time.Duration
+	unencryptedHTTP2  bool
 }
 
 // WithName names the server: every record it logs carries the name as the server attribute, net/http's error reports
@@ -35,5 +36,14 @@ func WithTLSReloadInterval(d time.Duration) Option {
 func WithDrainDelay(d time.Duration) Option {
 	return func(o *options) {
 		o.drainDelay = d
+	}
+}
+
+// WithUnencryptedHTTP2 makes a server with TLS disabled accept HTTP/2 with prior knowledge beside HTTP/1.1, as gRPC
+// clients speak it without TLS. With TLS enabled it changes nothing, since ALPN already offers HTTP/2 and HTTP/1.1.
+// Under fx, a [ProvideServer] constructor sets it for its own server through [Spec.UnencryptedHTTP2].
+func WithUnencryptedHTTP2() Option {
+	return func(o *options) {
+		o.unencryptedHTTP2 = true
 	}
 }

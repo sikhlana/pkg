@@ -473,6 +473,13 @@ context: |
     <group>/<group><name> rule is for nested modules. Such a package
     takes its repo path as its fx.Module name and tag prefix, and
     shares its module's spec and commit scope.
+  - A module directory holds packages, not modules, with one
+    exception: code that can't join the module, because its tests run
+    the module's own consumer-facing double or it would pull a
+    sibling's dependencies into the module, is a nested module at
+    <module>/<module><name> (cache/cachetiered, which runs
+    testing/cachetest's conformance suite and needs broadcast). A
+    backend's group comes first when there is one (redis/rediscache).
   - Consumer-facing doubles are the one exception to
     <group>/<group><name>: they live at testing/<module>test
     (testing/logtest), and their package name still equals their

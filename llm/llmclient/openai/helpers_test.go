@@ -9,8 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/faults"
 	"go.saifmahmud.name/pkg/llm/llmclient"
 	"go.saifmahmud.name/pkg/llm/llmclient/openai"
 )
@@ -123,4 +125,39 @@ func quote(s string) string {
 	}
 
 	return string(raw)
+}
+
+// failWith returns a respond func answering status with OpenAI's error body under code.
+func failWith(status int, code string) func(http.ResponseWriter, received) {
+	return func(w http.ResponseWriter, _ received) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"error":{"message":"your prompt was: secret","type":"invalid_request_error",`+
+			`"param":null,"code":`+quote(code)+`}}`)
+	}
+}
+
+// noRetries returns a Config against h with the SDK's retries off.
+func noRetries(h *host) llmclient.Config {
+	cfg := config(h)
+	cfg.MaxRetries = new(0)
+
+	return cfg
+}
+
+// assertCategory checks err matches sentinel with category and code.
+func assertCategory(t *testing.T, err, sentinel error, category faults.Category, code string) {
+	t.Helper()
+
+	require.ErrorIs(t, err, sentinel)
+
+	got, ok := faults.CategoryOf(err)
+	require.True(t, ok, "no category on %v", err)
+	assert.Equal(t, category, got)
+
+	gotCode, ok := faults.CodeOf(err)
+	require.True(t, ok)
+	assert.Equal(t, code, gotCode)
+
+	assert.NotContains(t, err.Error(), "secret")
 }

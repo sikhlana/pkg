@@ -51,6 +51,7 @@ use (
 	./testing/cachetest
 	./testing/httpclienttest
 	./testing/httproutertest
+	./testing/llmclienttest
 	./testing/locktest
 	./testing/queuetest
 	./tls/tlsconfig

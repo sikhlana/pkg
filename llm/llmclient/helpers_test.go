@@ -34,6 +34,7 @@ type fakeModel struct {
 	complete func(ctx context.Context, req llmclient.Request) (llmclient.Response, error)
 	stream   func(ctx context.Context, req llmclient.Request, onDelta func(string) error) (llmclient.StreamResult, error)
 	embed    func(ctx context.Context, inputs []string) ([][]float32, llmclient.Usage, error)
+	wire     func(schema any) (jsontext.Value, error)
 }
 
 // provider returns a Provider that builds m, recording what it was built with.
@@ -97,6 +98,10 @@ func (m *fakeModel) Stream(
 }
 
 func (m *fakeModel) Wire(schema any) (jsontext.Value, error) {
+	if m.wire != nil {
+		return m.wire(schema)
+	}
+
 	return llmschema.Wire(llmschema.OpenAI, schema)
 }
 

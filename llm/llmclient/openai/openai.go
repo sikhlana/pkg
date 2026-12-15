@@ -99,7 +99,7 @@ func (m *model) Wire(schema any) (jsontext.Value, error) {
 }
 
 // Complete sends one Chat Completions call. A content-filter stop, or a refusal under a strict schema, returns
-// [llmclient.ErrContentFiltered].
+// [llmclient.ErrContentFiltered] with the usage, and a prompt the content filter refused returns it with none.
 func (m *model) Complete(ctx context.Context, req llmclient.Request) (llmclient.Response, error) {
 	params, err := m.params(req)
 	if err != nil {
@@ -108,7 +108,7 @@ func (m *model) Complete(ctx context.Context, req llmclient.Request) (llmclient.
 
 	resp, err := m.chat.New(ctx, params, m.requestOptions(req)...)
 	if err != nil {
-		return llmclient.Response{}, fmt.Errorf("calling chat completions: %w", err)
+		return llmclient.Response{}, fmt.Errorf("calling chat completions: %w", providerError(err))
 	}
 
 	// Usage first: a response with no choice, or a filtered one, was still billed.
@@ -206,7 +206,7 @@ func (m *model) Stream(
 	}
 
 	if err = stream.Err(); err != nil {
-		return result, fmt.Errorf("streaming chat completion: %w", err)
+		return result, fmt.Errorf("streaming chat completion: %w", providerError(err))
 	}
 
 	if refused {
@@ -228,7 +228,7 @@ func (m *model) Embed(ctx context.Context, inputs []string) ([][]float32, llmcli
 		Input: sdk.EmbeddingNewParamsInputUnion{OfArrayOfStrings: inputs},
 	}, option.WithAPIKey(m.apiKey()))
 	if err != nil {
-		return nil, llmclient.Usage{}, fmt.Errorf("calling embeddings: %w", err)
+		return nil, llmclient.Usage{}, fmt.Errorf("calling embeddings: %w", providerError(err))
 	}
 
 	used := llmclient.Usage{InputTokens: resp.Usage.PromptTokens}

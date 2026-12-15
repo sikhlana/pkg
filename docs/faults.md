@@ -34,6 +34,8 @@ A fault's message is the sentinel's text and the code: `unique violation (SQLSTA
 
 Callers call `From(err)` where they make the call, rather than the clients translating errors for them. pgxpool has no hook that can replace an error, and sqlc and every caller want the concrete `*pgxpool.Pool`, so Postgres can't translate inside the client; doing it only for MySQL would make the stores behave differently. Context a caller wraps around the driver error before calling `From` stays in the chain but not in the message, which is why the godoc says to call it at the call site.
 
+llmclient is the exception: it categorises its own errors, with no fault module and no `From`. Nothing stops it, since it makes those errors itself and owns both providers, and it gives every categorisable per-call failure a category before returning it, so a queue consumer reads `faults.CategoryOf` straight off a model call; the [llmclient README](../llm/llmclient/README.md#failure-categories) lists those it leaves uncategorised. Why it's shaped that way is in [llm.md](./llm.md#failures-carry-a-fault-category).
+
 Network and context failures (a dial error, a caller's own deadline) carry no store code and pass through, checked with `errors.Is` and `net.Error` as everywhere else.
 
 ## Codes by exact match

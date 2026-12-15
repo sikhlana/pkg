@@ -403,8 +403,10 @@ func (c *Client) SupportsTemperature() bool {
 // Complete sends one call, bounded by the client's timeout, and returns its answer. It fails before sending with
 // [ErrStreamOnly] on a stream-only client, [ErrEmptyFinalMessage] for no messages or an empty last message,
 // [ErrUnsupportedSetting] for a field the model's capabilities lack, images on an assistant turn or a schema name
-// outside OpenAI's pattern, or the schema's shaping error. A refusal returns [ErrContentFiltered] beside a [Response]
-// carrying the usage. Every call that reaches the provider is recorded.
+// outside OpenAI's pattern, or [ErrInvalidRequest] wrapping the schema's shaping error or a tool's parameters that
+// can't be encoded. A refusal of the answer returns [ErrContentFiltered] beside
+// a [Response] carrying the usage, and a refusal of the prompt itself, such as OpenAI's 400 with code content_filter,
+// returns it with zero usage. Every call that reaches the provider is recorded.
 func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 	return c.complete(ctx, req, 1, nil)
 }
@@ -413,12 +415,12 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 // an answer the model gave, and its error is recorded as the attempt's and returned.
 func (c *Client) complete(ctx context.Context, req Request, attempt int, judge func(Response) error) (Response, error) {
 	if c.streamOnly {
-		return Response{}, ErrStreamOnly
+		return Response{}, classify(ErrStreamOnly)
 	}
 
 	req, err := c.prepare(req)
 	if err != nil {
-		return Response{}, err
+		return Response{}, invalidRequest(err)
 	}
 
 	if err = c.pace(ctx); err != nil {
@@ -437,6 +439,9 @@ func (c *Client) complete(ctx context.Context, req Request, attempt int, judge f
 		err = judge(resp)
 	}
 
+	// Before recording, so the recorder and the span see the error the caller does.
+	err = classify(err)
+
 	end(outcome{
 		attempt:      attempt,
 		usage:        resp.Usage,
@@ -453,20 +458,21 @@ func (c *Client) complete(ctx context.Context, req Request, attempt int, judge f
 // Stream sends one streamed call, hands each piece of answer text to onDelta in order, and returns how it ended with
 // the usage. The client's timeout doesn't apply. It fails before sending as Complete does, stream-only aside, and with
 // [ErrUnsupportedSetting] for a request carrying tools or logprobs, which a [StreamResult] can't return. A refusal
-// returns [ErrContentFiltered] beside the usage that arrived, and an error from onDelta stops reading and is returned.
+// returns [ErrContentFiltered] beside the usage that arrived, and an error from onDelta stops reading and is returned
+// as onDelta returned it, without a fault category.
 func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) error) (StreamResult, error) {
 	// A [StreamResult] carries text alone, so tool calls and logprobs would be dropped.
 	if len(req.Tools) > 0 {
-		return StreamResult{}, fmt.Errorf("%w: tools in a streamed request", ErrUnsupportedSetting)
+		return StreamResult{}, classify(fmt.Errorf("%w: tools in a streamed request", ErrUnsupportedSetting))
 	}
 
 	if req.Logprobs {
-		return StreamResult{}, fmt.Errorf("%w: logprobs in a streamed request", ErrUnsupportedSetting)
+		return StreamResult{}, classify(fmt.Errorf("%w: logprobs in a streamed request", ErrUnsupportedSetting))
 	}
 
 	req, err := c.prepare(req)
 	if err != nil {
-		return StreamResult{}, err
+		return StreamResult{}, invalidRequest(err)
 	}
 
 	if err = c.pace(ctx); err != nil {
@@ -475,7 +481,8 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) e
 
 	ctx, end := c.begin(ctx, operationChat)
 
-	result, err := c.model.Stream(ctx, req, onDelta)
+	result, err := c.model.Stream(ctx, req, markCallback(onDelta))
+	err = classifyStream(err)
 
 	end(outcome{
 		attempt:      1,
@@ -489,7 +496,8 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) e
 	return result, err
 }
 
-// prepare checks req against the model and replaces its schema with the wire form.
+// prepare checks req against the model and replaces its schema with the wire form. Nothing has been sent when it
+// fails, so its callers return every error it gives as an invalid request.
 func (c *Client) prepare(req Request) (Request, error) {
 	if n := len(req.Messages); n == 0 || req.Messages[n-1].empty() {
 		return Request{}, ErrEmptyFinalMessage

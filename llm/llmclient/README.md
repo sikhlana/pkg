@@ -54,7 +54,7 @@ A thinking or reasoning_effort no model takes fails startup, and so does thinkin
 
 ### Telemetry
 
-With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Params, every call, each Structured attempt and embedding included, gets a client span named for its operation and model, and the gen_ai.client.token.usage and gen_ai.client.operation.duration histograms; a token sample is recorded only for a type with tokens, so embeddings record no output sample. The span carries gen_ai.operation.name (chat or embeddings), gen_ai.provider.name, gen_ai.request.model, gen_ai.response.model when the provider reports one, the input and output token counts when the provider reported usage, the provider's own finish reason, such as stop or end_turn, as gen_ai.response.finish_reasons (the normalised Stop for a provider that reports none), and on failure an error status and error.type: invalid_answer, truncated, embedding_mismatch, content_filter, no_choices, canceled, timeout or _OTHER. Each Structured attempt carries its own outcome, so an answer that fails its schema or decoding is recorded as that attempt's failure. It's the parent of httpclient's HTTP spans, since one call can span several requests through the SDK's retries. Each provider absent is a no-op, never OpenTelemetry's global. The gen_ai names follow OpenTelemetry semantic conventions v1.41.0.
+With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Params, every call, each Structured attempt and embedding included, gets a client span named for its operation and model, and the gen_ai.client.token.usage and gen_ai.client.operation.duration histograms; a token sample is recorded only for a type with tokens, so embeddings record no output sample. The span carries gen_ai.operation.name (chat or embeddings), gen_ai.provider.name, gen_ai.request.model, gen_ai.response.model when the provider reports one, the input and output token counts when the provider reported usage, the provider's own finish reason, such as stop or end_turn, as gen_ai.response.finish_reasons (the normalised Stop for a provider that reports none), and on failure an error status and error.type: invalid_answer, truncated, embedding_mismatch, content_filter, no_choices, rate_limited, overloaded, denied, model_not_found, rejected, provider_unavailable, provider_timeout, canceled, timeout or _OTHER. The span, the histograms and the Recorder see the error the caller does, its fault category included. Each Structured attempt carries its own outcome, so an answer that fails its schema or decoding is recorded as that attempt's failure. It's the parent of httpclient's HTTP spans, since one call can span several requests through the SDK's retries. Each provider absent is a no-op, never OpenTelemetry's global. The gen_ai names follow OpenTelemetry semantic conventions v1.41.0.
 
 ## Exported Members
 
@@ -116,7 +116,7 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | ErrDuplicateProvider | A provider name registered twice. |
 | ErrInvalidName | An empty client, embedder or provider name, or one with a character other than a letter, a digit, "-", "_" or ".". |
 | ErrUnsupportedSetting | A setting the client or its provider can't honour: an option another provider takes, a nonzero http.timeout, a request field the model lacks, images on an assistant turn, tool parameters that aren't a JSON object, tools or logprobs in a streamed request, an embedder on a provider that can't embed, a schema name outside OpenAI's pattern, or tools in a structured request. Names the setting. |
-| ErrContentFiltered | The provider declined to answer. The response or stream result still carries the usage. |
+| ErrContentFiltered | The provider declined to answer. For a refusal of the answer the response or stream result still carries the usage; for a refusal of the prompt itself, such as OpenAI's 400 with code content_filter, the usage is zero. |
 | ErrEmptyFinalMessage | A request with no messages, or whose last message has no text and no images. Nothing is sent. |
 | ErrNoChoices | The provider answered with no choice. The response still carries the usage. |
 | ErrStreamOnly | Complete on a stream-only client. |
@@ -124,6 +124,17 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | ErrTruncated | A structured answer cut off at the output cap. Not retried. |
 | ErrEmptyAPIKey | A file-backed API key that's empty: at startup it fails New, NewEmbedder and startup; on a rotation it's logged, never returned, and the last good key stays in use. |
 | ErrEmbeddingMismatch | An embedding answer without exactly one vector per input, whatever the provider. The usage is still returned. |
+| ErrRejected | The provider refused the request with a 400, 413, 422 or another 4xx no other sentinel takes, such as a schema it can't take. |
+| ErrModelNotFound | A 404 from the provider: a retired or misspelt model, or a base_url with the wrong path. |
+| ErrDenied | A 401, 402 or 403 from the provider, such as a revoked key or exhausted credit, or exhausted credit or a reached spend limit reported with any other status, mid-stream included: OpenAI's insufficient_quota, Anthropic's billing_error, or Anthropic's error codes enforced_spend_limit_reached, contract_spend_limit_reached, linked_organization_spend_limit_reached and linked_organization_billing_unavailable. |
+| ErrRateLimited | A 429 from the provider, or a rate-limit error with no error status, such as mid-stream. |
+| ErrOverloaded | Anthropic's 529, or an overloaded error with no error status, such as mid-stream. |
+| ErrProviderUnavailable | A 409 or another 5xx from the provider, or any other error it reports with no error status, such as mid-stream. |
+| ErrProviderTimeout | A 408 or 504 from the provider, or a timeout error with no error status, such as mid-stream. |
+| ErrInvalidRequest | A call refused before anything was sent for a reason no other sentinel names: a schema that can't be built, compiled or shaped, or tool parameters that can't be encoded. Wraps the cause, so errors.Is still reaches llmschema's sentinels. |
+| ProviderError | A failure the provider reported, without its SDK: Provider, StatusCode, Type (the provider's error type, such as rate_limit_error), Code (its error code, such as content_filter or, for anthropic, error.details.error_code such as enforced_spend_limit_reached; empty when none) and Err, the SDK's own error. A code the client knows is read before the type, and one it doesn't know is treated as the bare type. Without an error status, as for a mid-stream error, its fault code is Code, or Type without one, or STREAM_ERROR when both are empty. Both built-in providers return one for every API error, mid-stream ones included; a custom provider returns one for its own, so its failures get their sentinel and category. |
+| ProviderError.Error | Names the provider, the status when it's an error status, and the type and code when there are any, such as "provider anthropic answered 429: rate_limit_error, code enforced_spend_limit_reached". Never the provider's body, which can repeat the prompt. |
+| ProviderError.Unwrap | Returns Err, so errors.AsType reaches the SDK's own error, body included. |
 
 ### llmclient/openai
 
@@ -138,6 +149,35 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 |------|-------------|
 | Module | Registers New as the anthropic provider through llmclient.ProvideProvider. |
 | New | The anthropic Provider: the Messages API over anthropic-sdk-go, with the API key sent as the x-api-key header per call, nothing read from the environment and the SDK's own spans off. Fails with llmclient.ErrUnsupportedSetting for an option or value it doesn't take, or, on a client that completes, a configured max_output_tokens above the model's non-streaming limit or expected to outlast the timeout. |
+
+### Failure categories
+
+Every per-call failure below carries a [faults](../../faults/README.md) category and fault code, read with faults.CategoryOf and faults.CodeOf, while still matching its sentinel, when it has one, with errors.Is and reaching the SDK's error with errors.AsType. queue dead-letters a known category that isn't transient and requeues the rest. Its message is the error's own, with the code appended in brackets unless the message already ends with it, as a mid-stream error's does with its type, and never holds the provider's body, which can repeat the prompt.
+
+| Error | Fault code | Category |
+|-------|------------|----------|
+| ErrContentFiltered: a refusal, a content-filter stop, or OpenAI's 400 with code content_filter | CONTENT_FILTER | input |
+| ErrInvalidAnswer | INVALID_ANSWER | input |
+| ErrTruncated | TRUNCATED | input |
+| ErrEmptyFinalMessage, ErrStreamOnly, ErrUnsupportedSetting on a call, and ErrInvalidRequest for any other failure before sending, such as a schema that can't be built, compiled or shaped or tool parameters that can't be encoded (the cause, llmschema's errors included, stays in the chain) | INVALID_REQUEST | input |
+| ErrRejected | the status: 400, 413, 422 or another 4xx | input |
+| ErrModelNotFound | 404 | unavailable |
+| ErrDenied | 401, 402 or 403; for exhausted credit or a spend limit (OpenAI's insufficient_quota, Anthropic's billing_error or a spend-limit error code), its status, or the provider's code, or its type without one, mid-stream | unavailable |
+| ErrRateLimited | 429; without an error status, the provider's code, or its type without one | capacity |
+| ErrOverloaded | 529; without an error status, the provider's code, or its type without one | capacity |
+| ErrProviderTimeout | 408 or 504; without an error status, the provider's code, or its type without one | timeout |
+| ErrProviderUnavailable | 409 or another 5xx; without an error status, the provider's code, or its type without one (STREAM_ERROR when it reports neither) | unavailable |
+
+A sentinel the provider returned wins over everything else, and a code the client knows wins over the status and the type: content_filter is ErrContentFiltered, so OpenAI's prompt-side content filter isn't ErrRejected; rate_limit_exceeded (OpenAI) is ErrRateLimited; and the exhausted-credit and spend-limit codes are ErrDenied. A code it doesn't know is treated as the bare type. A mid-stream error has no error status, so it then maps by the type: overloaded_error to ErrOverloaded, rate_limit_error to ErrRateLimited, timeout_error to ErrProviderTimeout, anything else to ErrProviderUnavailable. Its fault code is the provider's code, or its type without one, or STREAM_ERROR when it reports neither.
+
+401, 402, 403 and 404, and exhausted credit or a spend limit with any status, mid-stream included, are unavailable, not denied or missing: a revoked key, exhausted credit, a retired model or a wrong base_url fails every message in flight, which then wait in the queue for the fix rather than being dead-lettered. Their sentinels and codes keep them apart in logs and alerts.
+
+**Left uncategorised**, so the queue requeues them up to its delivery limit:
+- startup errors: ErrUnknownProvider, ErrDuplicateProvider, ErrInvalidName, ErrEmptyAPIKey, and ErrUnsupportedSetting from New, NewEmbedder or startup;
+- ErrNoChoices and ErrEmbeddingMismatch, the provider misbehaving on one call;
+- context cancellation and deadlines, and transport errors that aren't a provider's answer.
+
+An error a Stream callback returns comes back exactly as the callback returned it, never classified, even when it wraps an llmclient sentinel.
 
 ## Usage
 
@@ -277,7 +317,35 @@ func NewLocal() llmclient.Provider {
 var Local = llmclient.ProvideProvider("local", NewLocal)
 ```
 
-localModel implements Model; implementing EmbeddingModel too lets an embedder use it.
+localModel implements Model; implementing EmbeddingModel too lets an embedder use it. For a failure its host reports, it returns a *llmclient.ProviderError carrying the provider's name, the HTTP status and the host's error type, wrapping its own error, so the client gives the failure its sentinel and category. A raw error gets none.
+
+**A queue consumer** returns llmclient's error, and queue settles the message by its category: a refusal, an invalid answer or a rejected request is dead-lettered, and an outage or a revoked key requeued. faults.CategoryOf reads the same category, here to wait out a rate limit or overload for a minute rather than the queue's backoff:
+
+```go
+type Document struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+func NewSummariser(chat *llmclient.Client, save func(ctx context.Context, id, summary string) error) queue.Handler {
+	return queue.NewHandler("documents", func(ctx context.Context, doc Document) error {
+		resp, err := chat.Complete(ctx, llmclient.Request{
+			System:   "Summarise the document.",
+			Messages: []llmclient.Message{llmclient.UserMessage(doc.Text)},
+		})
+
+		if category, ok := faults.CategoryOf(err); ok && category == faults.Capacity {
+			return queue.Retry(time.Minute)
+		}
+
+		if err != nil {
+			return fmt.Errorf("summarising document %s: %w", doc.ID, err)
+		}
+
+		return save(ctx, doc.ID, resp.Text)
+	})
+}
+```
 
 **Embeddings:**
 
@@ -298,4 +366,24 @@ func (i *Indexer) Index(ctx context.Context, texts []string) error {
 
 	return i.store.Put(ctx, texts, vectors)
 }
+```
+
+## Test Helpers
+
+[testing/llmclienttest](../../testing/llmclienttest/README.md) gives [testing/httpclienttest](../../testing/httpclienttest/README.md)'s fake answers shaped as OpenAI's and Anthropic's, registered under the path patterns it exports: text, tool calls, streams, refusals, embeddings and provider errors, every error answer telling the SDKs not to retry it. A real client, built with an empty base_url and max_retries 0, sends through the fake, so a test covers the provider, the classification and the recording production runs.
+
+```go
+fake := httpclienttest.New(t)
+fake.Handle(llmclienttest.OpenAIChat, llmclienttest.OpenAIError(http.StatusTooManyRequests, "rate_limit_exceeded"))
+
+c, err := llmclient.New(llmclient.Params{
+	Name:       "chat",
+	Config:     llmclient.Config{Provider: "openai", Model: "gpt-5", MaxRetries: new(0)},
+	Provider:   openai.New,
+	HTTPClient: &http.Client{Transport: fake.Transport(nil)},
+})
+require.NoError(t, err)
+
+_, err = c.Complete(t.Context(), llmclient.Request{Messages: []llmclient.Message{llmclient.UserMessage("hi")}})
+require.ErrorIs(t, err, llmclient.ErrRateLimited)
 ```

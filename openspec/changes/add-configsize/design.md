@@ -48,7 +48,10 @@ A new module in the config group, named by the `<group>/<group><name>` rule.
 
 - Rejected: putting the type in configvalue. Its job is literal-or-file values, and every configvalue consumer,
   configloader among them, would pull in the parsing library. `configvalue.Value[configsize.Bytes]` still works if
-  someone ever wants a size read from a file, since `*Bytes` decodes text.
+  someone ever wants a size read from a file, since `*Bytes` decodes text: `Value.Open` opens an operator's text and a
+  `configvalue.Literal` default alike. Only configvalue's package-level `Open`, which reads every source's bytes,
+  refuses a `Literal` Bytes source, since a literal's bytes come from a `MarshalText` Bytes doesn't have, and that
+  stays a non-goal.
 - Rejected: putting the type in configloader. Every module with a size field would then import viper's dependency
   tree.
 
@@ -67,11 +70,12 @@ turn every number into text first.
 
 ### 4. Parsing with `github.com/dustin/go-humanize`
 
-`humanize.ParseBytes` is the parser. It's a v1.x release with no dependencies of its own. It covers the unit table:
-SI and IEC suffixes, the short forms `k`, `Ki`, `M`, `Mi` that Kubernetes users write, optional `B`, matching that
-ignores case, an optional space before the unit, and fractions. Since v1.1.0 it parses whole numbers exactly, in
-uint64 arithmetic with an overflow check, rather than through float64. Hand-rolling that table, its edge cases and its
-overflow handling is the kind of solved problem the constitution sends to a library.
+`humanize.ParseBigBytes` is the parser. It's a v1.x release with no dependencies of its own. It covers the unit
+table: SI and IEC suffixes, the short forms `k`, `Ki`, `M`, `Mi` that Kubernetes users write, optional `B`, matching
+that ignores case, an optional space before the unit, and fractions. It multiplies exactly, in `big.Rat` arithmetic,
+so `1.005KB` is 1005 bytes; its uint64 sibling `ParseBytes` takes any number holding a `.` through float64 and can
+land a byte short (1004), or refuse a fraction just below the int64 maximum. Hand-rolling that table, its edge cases
+and exact arithmetic is the kind of solved problem the constitution sends to a library.
 
 - Rejected: `github.com/docker/go-units`. Its parsers ignore the `i`: `RAMInBytes` reads both `16MB` and `16MiB` as
   2^24, and `FromHumanSize` reads both as 16 × 10^6.
@@ -89,7 +93,8 @@ operator gets exactly what they wrote. Saif decided this on 2026-12-16, over the
 
 - **A comma anywhere.** go-humanize drops commas as thousands separators, so `1,5GiB`, a decimal comma, would quietly
   load as 15 GiB. Nobody needs thousands separators in config.
-- **A value above the int64 maximum.** go-humanize returns a uint64.
+- **A value above the int64 maximum.** `ParseBigBytes` returns a `big.Int` of any size, so one that isn't an int64
+  is refused.
 
 Other edge cases follow go-humanize:
 
@@ -98,7 +103,8 @@ Other edge cases follow go-humanize:
   validation then rejected. Both now fail decoding instead. Only `body_limit` keeps its key, so only it can meet a
   file's old `""`, for example a Helm value quoted while unset. An empty environment variable is still unset to
   configloader, which never reads it.
-- A fraction rounds down to whole bytes (`1.5KiB` is 1536, `0.5B` is 0, which a field reads as its default).
+- A fraction rounds down to whole bytes, exactly (`1.5KiB` is 1536, `1.005KB` is 1005, `0.5B` is 0, which a field
+  reads as its default).
 - A negative number in a config file is a number, not text, so it decodes and the field's validation rejects it, as
   it does today.
 
@@ -167,6 +173,23 @@ environment variable:
 
 Rename the environment variables too: an old one is ignored without a word (Decision 7). Existing numeric values need
 no change. To roll back, pin the previous module versions and restore the old keys.
+
+## Review fixes
+
+Implementation review, tier 1, round 1:
+
+1. A decimal size with an SI unit decoded a byte short (`1.005KB` as 1004, `1.001GB` as 1000999999), and
+   `7.9999999999999999EiB`, below the int64 maximum, was refused: `ParseBytes` takes a fraction through float64.
+   `UnmarshalText` now parses with `ParseBigBytes` and refuses a result that isn't an int64, the comma guard still
+   first (Decisions 4 and 6). The three inputs are cases in `TestUnmarshalTextRoundsFractionsDown`, which fail on
+   `ParseBytes` and pass on `ParseBigBytes`. Noted, not acted on: `ParseBigBytes` also knows ZB, YB, RB and QB and
+   their IEC forms, which `ParseBytes` refused as unknown units. A whole one is past the int64 maximum and fails, so
+   only a fraction such as `0.001ZB` decodes, which nobody writes.
+2. The README says a gte=0 tag rejects a negative number in the file, rather than any validate tag.
+3. Decision 2 says which configvalue path opens a Bytes `Literal` default. The finding expected `Value.Open` to fail
+   on one; it opens it, and only the package-level `Open` refuses it, for want of a `MarshalText`, which stays a
+   non-goal. No `MarshalText` was added.
+4. The package doc links `[Bytes]`, and the constants' comment `[MiB]`.
 
 ## Docs rollup at archive
 

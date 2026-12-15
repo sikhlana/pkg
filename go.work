@@ -10,6 +10,7 @@ use (
 	./cli
 	./codec
 	./config/configloader
+	./config/configsize
 	./config/configvalidator
 	./config/configvalue
 	./crypt

@@ -11,29 +11,29 @@ requirement.
 
 ## 1. config/configsize (tier 1)
 
-- [ ] 1.1 Create `config/configsize/` with a `go.mod` for `go.saifmahmud.name/pkg/config/configsize` (go directive
+- [x] 1.1 Create `config/configsize/` with a `go.mod` for `go.saifmahmud.name/pkg/config/configsize` (go directive
   from `.go-version`, requiring github.com/dustin/go-humanize at v1.1.0 or later, plus testify, and
   config/configloader and config/configvalidator for tests), a `VERSION` of 0.1.0 and a `Makefile` including
   `make/module.mk`, and run `make gowork`. Done when `go build ./...` passes and `go.work` lists the module.
-- [ ] 1.2 `configsize.go`: the package doc, `type Bytes int64`, the typed unit constants `KB` to `TB` and `KiB` to
-  `TiB` (design Decision 3), `ErrInvalidSize`, and `(*Bytes).UnmarshalText` over `humanize.ParseBytes`, refusing a
-  comma and anything above the int64 maximum before or after parsing (Decision 6). Test "Sizes decode from text with SI
+- [x] 1.2 `configsize.go`: the package doc, `type Bytes int64`, the typed unit constants `KB` to `TB` and `KiB` to
+  `TiB` (design Decision 3), `ErrInvalidSize`, and `(*Bytes).UnmarshalText` over `humanize.ParseBigBytes`, refusing a
+  comma before parsing and a result that isn't an int64 after it (Decision 6). Test "Sizes decode from text with SI
   and IEC units", "A fraction rounds down to whole bytes" and "Text that isn't a size fails" table-driven, including
   empty text failing, `8EiB` failing and `7EiB` decoding. Done when the tests run and pass.
-- [ ] 1.3 `configsize_test.go`: test "Sizes load through configloader as text or numbers" with a config struct
+- [x] 1.3 `configsize_test.go`: test "Sizes load through configloader as text or numbers" with a config struct
   holding a `Bytes` field, loaded from a file with a number, from a file with `2MiB` and from the environment, plus
   `lots` failing with `configloader.ErrUndecodableValue` and an error text that doesn't contain it. Test "Validation
   checks a size as bytes" with a field tagged `validate:"lte=1048576"` loaded from `2MiB` and from `1MiB`. Done when
   the tests run and pass.
-- [ ] 1.4 `config/configsize/README.md`: overview; a Configuration section saying the module has no Config of its own
+- [x] 1.4 `config/configsize/README.md`: overview; a Configuration section saying the module has no Config of its own
   and listing the accepted text (SI and IEC units, short forms, case, fractions, and the empty, comma and sign
   refusals); Exported Members for `Bytes`, `Bytes.UnmarshalText`, every unit constant and `ErrInvalidSize`; and Usage
   with a Standalone subsection (decoding text into a `Bytes`) and a With fx subsection (a Config field of type `Bytes`
   loaded through `configloader.Provide`, with its YAML). Add the `config/configsize` row to the root README's Modules
   table, in alphabetical order. Done when every exported symbol has a row and the tables have even columns.
-- [ ] 1.5 Verification on `config/configsize`: `make -C config/configsize fix`, `make -C config/configsize lint`,
+- [x] 1.5 Verification on `config/configsize`: `make -C config/configsize fix`, `make -C config/configsize lint`,
   `make -C config/configsize test` (race), `make -C config/configsize vulncheck`. Done when all four pass.
-- [ ] 1.6 `make sweep` across every module. If it fails, fix and repeat 1.5 and 1.6 until it passes.
+- [x] 1.6 `make sweep` across every module. If it fails, fix and repeat 1.5 and 1.6 until it passes.
 
 ## 2. httprouter (tier 2, waits for configsize 0.1.0 to be published)
 
@@ -133,6 +133,18 @@ requirement.
   line reads exactly as approved.
 - [ ] 8.6 `make sweep` across every module. If it fails, fix and repeat the touched module's verification and 8.6 until
   it passes.
+
+## 9. Review fixes (tier 1, round 1)
+
+- [x] 9.1 `configsize.go`: parse with `humanize.ParseBigBytes` and refuse a result that isn't an int64, the comma
+  guard still first. Cases `1.005KB` (1005), `1.001GB` (1001000000) and `7.9999999999999999EiB`
+  (9223372036854775692) in `TestUnmarshalTextRoundsFractionsDown`. design.md Decisions 4 and 6 name `ParseBigBytes`.
+- [x] 9.2 `config/configsize/README.md`: a gte=0 tag on the field, not any validate tag, rejects a negative number in
+  the file.
+- [x] 9.3 design.md Decision 2: say which configvalue path opens a Bytes `Literal` default, without adding
+  `MarshalText`.
+- [x] 9.4 `configsize.go`: the package doc links `[Bytes]` and the constants' comment `[MiB]`.
+- [x] 9.5 Re-run 1.5 and 1.6.
 
 ## Workflow follow-up
 

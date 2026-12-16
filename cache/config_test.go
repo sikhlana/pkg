@@ -28,6 +28,6 @@ func TestConfigMemorySectionsUnchecked(t *testing.T) {
 
 	require.NoError(t, configvalidator.Validate(&cache.Config{
 		Default: "memory",
-		Memory:  map[string]cache.MemoryConfig{"limiter": {MaxBytes: -1}},
+		Memory:  map[string]cache.MemoryConfig{"limiter": {MaxSize: -1}},
 	}))
 }

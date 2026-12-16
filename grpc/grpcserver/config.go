@@ -4,14 +4,15 @@ import (
 	"cmp"
 	"time"
 
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 const (
-	// DefaultMaxMessageBytes bounds an incoming message, in bytes, when MaxMessageBytes is zero: 4 MiB, gRPC's own
+	// DefaultMaxMessageSize bounds an incoming message when [Config.MaxMessageSize] is zero: 4 MiB, gRPC's own
 	// default.
-	DefaultMaxMessageBytes = 4 << 20
+	DefaultMaxMessageSize = 4 * configsize.MiB
 
 	// DefaultMaxCallDuration ends a call when MaxCallDuration is zero and the client's deadline doesn't come first.
 	DefaultMaxCallDuration = 5 * time.Minute
@@ -22,9 +23,9 @@ const (
 type Config struct {
 	httpserver.Config `mapstructure:",squash"`
 
-	// MaxMessageBytes bounds an incoming message, in bytes; a larger one is refused with ResourceExhausted before it
-	// reaches the handler. Zero means [DefaultMaxMessageBytes].
-	MaxMessageBytes int `mapstructure:"max_message_bytes" validate:"gte=0"`
+	// MaxMessageSize bounds an incoming message, a size such as 4MiB or 4194304; a larger one is refused with
+	// ResourceExhausted before it reaches the handler. Zero means [DefaultMaxMessageSize].
+	MaxMessageSize configsize.Bytes `mapstructure:"max_message_size" validate:"gte=0"`
 
 	// MaxCallDuration ends a call that the client's deadline hasn't ended first, with DeadlineExceeded. It replaces
 	// the server's read_timeout and write_timeout for calls, so streams last as long as it allows. Zero means
@@ -42,8 +43,8 @@ func (c Config) Validate() error {
 	return configvalidator.ValidateField(&c, &c.Config)
 }
 
-func (c Config) maxMessageBytes() int {
-	return cmp.Or(c.MaxMessageBytes, DefaultMaxMessageBytes)
+func (c Config) maxMessageSize() configsize.Bytes {
+	return cmp.Or(c.MaxMessageSize, DefaultMaxMessageSize)
 }
 
 func (c Config) maxCallDuration() time.Duration {

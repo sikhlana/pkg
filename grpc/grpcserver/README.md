@@ -10,9 +10,11 @@ One Config per server, holding the server's settings beside the gRPC server's. c
 |-------|------|-------------|
 | host, port, read_header_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies, public_endpoint | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them. See [http/httpserver](../../http/httpserver/README.md#configuration). |
 | read_timeout, write_timeout | duration | httpserver's keys, validated as it defines them, but they don't bound calls: max_call_duration replaces them, so a stream isn't cut after seconds. |
-| max_message_bytes | int | Bounds an incoming message, in bytes; a larger one is refused with ResourceExhausted before it reaches the handler. Zero means 4 MiB, gRPC's own default. A negative value fails validation under its key. |
+| max_message_size | configsize.Bytes | Bounds an incoming message, a size such as 8MiB or 8388608, where MB is 10^6 bytes and MiB 2^20; a larger one is refused with ResourceExhausted before it reaches the handler. Zero means 4 MiB, gRPC's own default. A negative value fails validation under its key. |
 | max_call_duration | duration | Ends a call the client's deadline hasn't ended first, with DeadlineExceeded. Zero means 5m. A negative value fails validation under its key. Lower it on a public server: a slow client can hold a stream for this long. |
 | reflection | bool | Serves the gRPC server reflection service, so grpcurl, Postman and other tools call the API without its protos. Off by default, since it publishes the API's schema. |
+
+Upgrading to 0.2.0: `max_message_bytes` is now `max_message_size`, and takes a size such as 8MiB as well as a number of bytes. Rename the key in the config file, where the old one fails startup unless the app allows unknown keys, and its environment variable, such as `MY_SVC_GRPC_MAX_MESSAGE_BYTES` to `MY_SVC_GRPC_MAX_MESSAGE_SIZE`: a stale variable is ignored without a word, so the limit drops to 4 MiB.
 
 ## Exported Members
 
@@ -41,8 +43,8 @@ One Config per server, holding the server's settings beside the gRPC server's. c
 | NewProvider | Returns a Provider whose servers log through ProviderParams.Logger. |
 | Config | A gRPC server's operator settings, its httpserver server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the gRPC server's block. |
-| Config.Validate | Returns the server's problems, each under its config key, as httpserver.Config.Validate reports them. max_message_bytes and max_call_duration are checked by their validate tags; configvalidator calls Validate only once every validate tag passed. |
-| DefaultMaxMessageBytes | 4 MiB, used when max_message_bytes is zero. |
+| Config.Validate | Returns the server's problems, each under its config key, as httpserver.Config.Validate reports them. max_message_size and max_call_duration are checked by their validate tags; configvalidator calls Validate only once every validate tag passed. |
+| DefaultMaxMessageSize | 4 MiB, a configsize.Bytes, used when max_message_size is zero. |
 | DefaultMaxCallDuration | 5m, used when max_call_duration is zero. |
 | ErrInvalidName | A ProvideServer or ProvideInterceptor name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
 | ErrUnknownServer | A ProvideInterceptor naming no server ProvideServer provided. Carries the name. |
@@ -146,7 +148,7 @@ cmd.AddCommand(app.Command("serve", "Serve the gRPC API", httpserver.ProvideRunn
 ```toml
 [grpc]
 port = 8081
-max_message_bytes = 8388608
+max_message_size = "8MiB"
 max_call_duration = "2m"
 ```
 

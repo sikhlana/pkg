@@ -184,7 +184,7 @@ func install(e *echo.Echo, cfg Config, logger *slog.Logger) error {
 	}
 
 	configs = append(configs,
-		middleware.BodyLimitConfig{LimitBytes: cfg.bodyLimit()},
+		middleware.BodyLimitConfig{LimitBytes: int64(cfg.bodyLimit())},
 		middleware.ContextTimeoutConfig{Timeout: cfg.contextTimeout()},
 	)
 

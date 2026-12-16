@@ -9,7 +9,8 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.saifmahmud.name/pkg/broadcast v0.4.0
-	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configsize v0.1.0
+	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
 	go.saifmahmud.name/pkg/http/httpclient v0.3.0
 	go.saifmahmud.name/pkg/http/httpserver v0.9.0
@@ -21,6 +22,7 @@ require (
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect

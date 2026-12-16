@@ -8,26 +8,28 @@ The Config holds the cost parameters and the concurrency cap. configloader valid
 
 | Field | Type | Description |
 |-------|------|-------------|
-| memory_bytes | int64 | Memory each hash uses, in bytes, rounded down to whole KiB: 8 MiB to 1 GiB. Defaults to 64 MiB. |
+| memory | configsize.Bytes | Memory each hash uses, a size such as 64MiB or 67108864, where MB is 10^6 bytes and MiB 2^20, rounded down to whole KiB: 8 MiB to 1 GiB. Defaults to 64 MiB. |
 | iterations | int | Passes over memory, up to 16. Defaults to 3. |
 | parallelism | int | Lanes, up to 255. Defaults to 4. |
 | max_concurrent | int | Hashes and verifications running at once; further calls wait. Defaults to GOMAXPROCS at startup, which follows CPUs, not memory: on a large node, or without a CPU limit, set it against the memory limit (see below). |
 
-The defaults are RFC 9106's recommendation for when memory is constrained. Memory outside 8 MiB to 1 GiB, more than 16 iterations, more than 255 lanes, or a negative value of any field fails startup, reported under its key.
+The defaults are RFC 9106's recommendation for when memory is constrained. Memory outside 8 MiB to 1 GiB (8MB, 8,000,000 bytes, is too little), more than 16 iterations, more than 255 lanes, or a negative value of any field fails startup, reported under its key.
 
 ```yaml
 password:
-  memory_bytes: 67108864
+  memory: 64MiB
   iterations: 3
   parallelism: 4
   max_concurrent: 8
 ```
 
+Upgrading to 0.2.0: `memory_bytes` is now `memory`, and takes a size such as 64MiB as well as a number of bytes. Rename the key in the config file, where the old one fails startup unless the app allows unknown keys, and its environment variable, such as `MY_SVC_PASSWORD_MEMORY_BYTES` to `MY_SVC_PASSWORD_MEMORY`: a stale variable is ignored without a word, so memory reverts to 64 MiB and hashes made under another value report that they need rehashing.
+
 ### Sizing memory with max_concurrent
 
 The default cap follows CPUs, not memory: a 64-core node with no CPU limit allows 64 hashes at once, 4 GiB at the default memory, and a 1 GiB memory limit gets the replica killed in a burst. Set max_concurrent explicitly there.
 
-Each running hash holds memory_bytes, but each verification holds the memory its stored hash was made with, up to 1 GiB, so a replica's peak is max_concurrent times the largest memory among the hashes it verifies: 64 MiB and a cap of 8 need 512 MiB on top of everything else while every stored hash is at 64 MiB. After lowering memory_bytes, hashes made under the old value keep needing it until their users sign in again, and a corrupt or hostile row can ask for up to 1 GiB, so the worst case is max_concurrent GiB. Size max_concurrent against the replica's memory limit with the largest memory stored hashes may carry, and raise memory_bytes only as far as the cap and the limit allow. Calls beyond the cap wait for a slot under their context, so a burst of sign-ins queues rather than exhausting memory; a deadline on the request bounds the wait.
+Each running hash holds the configured memory, but each verification holds the memory its stored hash was made with, up to 1 GiB, so a replica's peak is max_concurrent times the largest memory among the hashes it verifies: 64 MiB and a cap of 8 need 512 MiB on top of everything else while every stored hash is at 64 MiB. After lowering memory, say from 128MiB to 64MiB, hashes made under the old value keep needing it until their users sign in again, and a corrupt or hostile row can ask for up to 1 GiB, so the worst case is max_concurrent GiB. Size max_concurrent against the replica's memory limit with the largest memory stored hashes may carry, and raise memory only as far as the cap and the limit allow. Calls beyond the cap wait for a slot under their context, so a burst of sign-ins queues rather than exhausting memory; a deadline on the request bounds the wait.
 
 Raising a parameter doesn't invalidate stored hashes: each hash carries the parameters it was made with and verifies under them, and Verify reports it as needing a rehash, so it's redone at the user's next sign-in. A stored hash is refused with ErrInvalidHash, deriving nothing, when its parameters are outside fixed bounds far above any sane config (1 to 16 iterations, 1 to 255 lanes, 8 KiB per lane up to 1 GiB of memory, a salt of 8 to 64 bytes, a key of 16 to 64 bytes, at most 512 bytes in all), so a corrupt or hostile row can't crash the process or exhaust memory.
 
@@ -37,7 +39,7 @@ Raising a parameter doesn't invalidate stored hashes: each hash carries the para
 |------|-------------|
 | Module | Provides the app's *Hasher from its Config. List it once; the app supplies or provides the Config from its own config. |
 | Config | The cost parameters and concurrency cap, described under Configuration. |
-| DefaultMemoryBytes | The memory each hash uses when memory_bytes is unset: 64 MiB. |
+| DefaultMemory | The memory each hash uses when memory is unset: 64 MiB, a configsize.Bytes. |
 | DefaultIterations | The passes over memory when iterations is unset: 3. |
 | DefaultParallelism | The lanes when parallelism is unset: 4. |
 | Hasher | Hashes and verifies passwords under its Config's parameters, with at most max_concurrent calls running at once. Safe for concurrent use. |
@@ -61,7 +63,7 @@ Passwords are hashed as the bytes given: the module doesn't normalise Unicode, s
 New trusts its Config and checks nothing, so validate a hand-built Config first: one the validator never saw, such as 256 lanes, can make Hash panic or write hashes Verify refuses.
 
 ```go
-cfg := password.Config{MemoryBytes: 32 << 20}
+cfg := password.Config{Memory: 32 * configsize.MiB}
 if err := configvalidator.Validate(&cfg); err != nil {
 	return err
 }
@@ -83,11 +85,11 @@ if !res.Match {
 }
 ```
 
-Tests configure small parameters so the suite stays fast, below memory_bytes' 8 MiB floor, so they skip the validator. Keep them inside the bounds Verify accepts, at least 8 KiB of memory per lane, or Verify refuses the hashes they make: 64 KiB, 1 iteration and 1 lane is enough.
+Tests configure small parameters so the suite stays fast, below memory's 8 MiB floor, so they skip the validator. Keep them inside the bounds Verify accepts, at least 8 KiB of memory per lane, or Verify refuses the hashes they make: 64 KiB, 1 iteration and 1 lane is enough.
 
 ```go
 hasher := password.New(password.Params{
-	Config: password.Config{MemoryBytes: 64 << 10, Iterations: 1, Parallelism: 1},
+	Config: password.Config{Memory: 64 << 10, Iterations: 1, Parallelism: 1},
 })
 ```
 

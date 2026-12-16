@@ -16,6 +16,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/broadcast"
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
 	"go.saifmahmud.name/pkg/http/httpclient"
@@ -168,6 +169,22 @@ func TestServerAnswers503OnceItStops(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, http.StatusServiceUnavailable, post(t, http.DefaultClient, url, "key", frame(t, "x")),
 		"the server answers until Close, refusing every frame")
+	assert.Zero(t, in.count())
+}
+
+func TestFrameSizeLimitIsASize(t *testing.T) {
+	t.Parallel()
+
+	var in inbox
+
+	cfg := subscribeOn("key")
+	require.NoError(t, cfg.BodyLimit.UnmarshalText([]byte("1KiB")))
+	require.Equal(t, configsize.KiB, cfg.BodyLimit)
+
+	url := serving(t, cfg, &in)
+
+	code, _ := postReading(t, http.DefaultClient, url, "key", "application/x-protobuf", bytes.Repeat([]byte{0}, 1025))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
 	assert.Zero(t, in.count())
 }
 

@@ -21,13 +21,13 @@ func TestConfigRejectsNegativeLimits(t *testing.T) {
 	t.Parallel()
 
 	cfg := plain()
-	cfg.MaxMessageBytes = -1
+	cfg.MaxMessageSize = -1
 	cfg.MaxCallDuration = -time.Second
 
 	err := configvalidator.Validate(&cfg)
 
 	assert.Equal(t, map[string]error{
-		"max_message_bytes": &configvalidator.RuleError{Tag: "gte", Param: "0"},
+		"max_message_size":  &configvalidator.RuleError{Tag: "gte", Param: "0"},
 		"max_call_duration": &configvalidator.RuleError{Tag: "gte", Param: "0"},
 	}, byKey(t, err))
 }
@@ -87,7 +87,7 @@ grpc:
   host: 127.0.0.1
   port: 8081
   shutdown_timeout: 30s
-  max_message_bytes: 1024
+  max_message_size: 1024
   max_call_duration: 1m
   reflection: true
 `)
@@ -95,7 +95,7 @@ grpc:
 
 	assert.Equal(t, grpcserver.Config{
 		Host: "127.0.0.1", Port: 8081, ShutdownTimeout: 30 * time.Second,
-		MaxMessageBytes: 1024,
+		MaxMessageSize:  1024,
 		MaxCallDuration: time.Minute,
 		Reflection:      true,
 	}, cfg.GRPC)
@@ -104,10 +104,10 @@ grpc:
 func TestConfigLoadFailsUnderTheKey(t *testing.T) {
 	t.Parallel()
 
-	_, err := load(t, "grpc:\n  max_message_bytes: -1\n")
+	_, err := load(t, "grpc:\n  max_message_size: -1\n")
 
 	assert.Equal(t, map[string]error{
-		"grpc.max_message_bytes": &configvalidator.RuleError{Tag: "gte", Param: "0"},
+		"grpc.max_message_size": &configvalidator.RuleError{Tag: "gte", Param: "0"},
 	}, byKey(t, err))
 }
 

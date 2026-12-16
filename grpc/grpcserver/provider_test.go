@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/grpc/grpcserver"
 )
@@ -109,7 +110,7 @@ func TestMessagesOverTheLimitAreRefused(t *testing.T) {
 	var called atomic.Bool
 
 	cfg := plain()
-	cfg.MaxMessageBytes = 1024
+	cfg.MaxMessageSize = 1024
 
 	r := serve(t, cfg, []grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
 		called.Store(true)
@@ -130,6 +131,34 @@ func TestMessagesOverTheLimitAreRefused(t *testing.T) {
 	require.NoError(t, err, "a message under the limit is served")
 }
 
+func TestMessageLimitIsASize(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(t, "grpc:\n  host: 127.0.0.1\n  shutdown_timeout: 1s\n  max_message_size: 1KiB\n")
+	require.NoError(t, err)
+	require.Equal(t, configsize.KiB, cfg.GRPC.MaxMessageSize)
+
+	var called atomic.Bool
+
+	r := serve(
+		t,
+		cfg.GRPC,
+		[]grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
+			called.Store(true)
+
+			return &GetResponse{Name: req.GetName()}, nil
+		}}},
+	)
+
+	var res GetResponse
+
+	err = h2c(t, r).Invoke(t.Context(), SitesServiceGetProcedure, &GetRequest{Padding: make([]byte, 2048)}, &res)
+
+	code, _ := codeOf(t, err)
+	assert.Equal(t, codes.ResourceExhausted, code)
+	assert.False(t, called.Load(), "the handler isn't called")
+}
+
 func TestMessagesUpToTheDefaultLimitAreServed(t *testing.T) {
 	t.Parallel()
 
@@ -138,12 +167,12 @@ func TestMessagesUpToTheDefaultLimitAreServed(t *testing.T) {
 
 	var res GetResponse
 
-	padding := make([]byte, grpcserver.DefaultMaxMessageBytes-64)
+	padding := make([]byte, grpcserver.DefaultMaxMessageSize-64)
 
 	require.NoError(t, conn.Invoke(t.Context(), SitesServiceGetProcedure, &GetRequest{Padding: padding}, &res))
 
 	err := conn.Invoke(t.Context(), SitesServiceGetProcedure,
-		&GetRequest{Padding: make([]byte, grpcserver.DefaultMaxMessageBytes)}, &res)
+		&GetRequest{Padding: make([]byte, grpcserver.DefaultMaxMessageSize)}, &res)
 
 	code, _ := codeOf(t, err)
 	assert.Equal(t, codes.ResourceExhausted, code)

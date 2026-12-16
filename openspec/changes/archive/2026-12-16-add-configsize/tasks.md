@@ -116,22 +116,22 @@ requirement.
 
 ## 8. cachetiered (tier 3, waits for cache 0.5.0 to be published)
 
-- [ ] 8.1 Raise `cache/cachetiered/go.mod` to cache v0.5.0 and add configsize. `config.go`, `store.go`:
+- [x] 8.1 Raise `cache/cachetiered/go.mod` to cache v0.5.0 and add configsize. `config.go`, `store.go`:
   `Config.MaxBytes` becomes `MaxSize` (`max_size`), a `configsize.Bytes`, passed to `cache.MemoryConfig.MaxSize` for
   L1, with the godoc naming `cache.DefaultMaxSize`. Update the existing tests. Test "L1's budget is a size" with a
   budget decoded from `1KiB` by `UnmarshalText`, observing L1 by changing L2 behind the store's back, as the existing
   L2-hit test does. Done when the tests run and pass.
-- [ ] 8.2 `cache/cachetiered/README.md`: the Configuration table's row becomes `max_size` with Type configsize.Bytes,
+- [x] 8.2 `cache/cachetiered/README.md`: the Configuration table's row becomes `max_size` with Type configsize.Bytes,
   and the YAML uses it with a size; an upgrade note says `tiered.<name>.max_bytes` is now `tiered.<name>.max_size`,
   environment variable included, and that a stale variable is ignored; Exported Members rename `Config.MaxSize`. Done
   when every renamed symbol has its row and the tables have even columns.
-- [ ] 8.3 Bump `cache/cachetiered/VERSION` from 0.3.0 to 0.4.0 (minor: breaking change before 1.0, a raised sibling
+- [x] 8.3 Bump `cache/cachetiered/VERSION` from 0.3.0 to 0.4.0 (minor: breaking change before 1.0, a raised sibling
   requirement, new requirement).
-- [ ] 8.4 Verification on `cache/cachetiered`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
-- [ ] 8.5 `openspec/config.yaml`: add Saif's approved line to the "Config vs developer-time wiring" block, after the
+- [x] 8.4 Verification on `cache/cachetiered`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 8.5 `openspec/config.yaml`: add Saif's approved line to the "Config vs developer-time wiring" block, after the
   configvalue bullets (design Decision 7). Done when `openspec validate add-configsize --strict` still passes and the
   line reads exactly as approved.
-- [ ] 8.6 `make sweep` across every module. If it fails, fix and repeat the touched module's verification and 8.6 until
+- [x] 8.6 `make sweep` across every module. If it fails, fix and repeat the touched module's verification and 8.6 until
   it passes.
 
 ## 9. Review fixes (tier 1, round 1)

@@ -7,7 +7,8 @@ require (
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.saifmahmud.name/pkg/broadcast v0.4.0
-	go.saifmahmud.name/pkg/cache v0.3.0
+	go.saifmahmud.name/pkg/cache v0.5.0
+	go.saifmahmud.name/pkg/config/configsize v0.1.0
 	go.saifmahmud.name/pkg/testing/broadcasttest v0.2.0
 	go.saifmahmud.name/pkg/testing/cachetest v0.3.0
 	go.uber.org/fx v1.24.0
@@ -15,6 +16,7 @@ require (
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect

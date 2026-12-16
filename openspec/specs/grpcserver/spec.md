@@ -137,14 +137,22 @@ waiting. Unary calls SHALL be left to finish within the server's shutdown timeou
 - **WHEN** the server shuts down 50ms into it
 - **THEN** the call completes with its response
 
-### Requirement: Messages over max_message_bytes are refused
+### Requirement: Messages over max_message_size are refused
 
-A server SHALL refuse an incoming message larger than `max_message_bytes` with `ResourceExhausted`; the message SHALL
-never reach the handler. An unset value SHALL mean 4 MiB; a negative one SHALL fail validation under its key.
+A server SHALL refuse an incoming message larger than `max_message_size` with `ResourceExhausted`; the message SHALL
+never reach the handler. `max_message_size` SHALL take a size, as text with an SI or IEC unit, such as `8MiB` or `8MB`,
+or as a number of bytes, as configsize decodes it. An unset value SHALL mean 4 MiB; a negative number SHALL fail
+validation under its key.
 
 #### Scenario: A message too large
 
-- **GIVEN** a server with `max_message_bytes: 1024`
+- **GIVEN** a server with `max_message_size: 1024`
+- **WHEN** a client sends a 2048-byte message to a unary procedure
+- **THEN** the call fails with `ResourceExhausted` and the handler isn't called
+
+#### Scenario: A message limit with a unit
+
+- **GIVEN** a server loaded from a config setting `max_message_size: 1KiB`
 - **WHEN** a client sends a 2048-byte message to a unary procedure
 - **THEN** the call fails with `ResourceExhausted` and the handler isn't called
 
@@ -297,7 +305,7 @@ DeadlineExceeded, Unimplemented, Internal, Unavailable and DataLoss. No second s
 
 #### Scenario: A message too large is still named
 
-- **WHEN** a client sends a unary message over `max_message_bytes`
+- **WHEN** a client sends a unary message over `max_message_size`
 - **THEN** the span is named after the procedure and carries `RESOURCE_EXHAUSTED`
 
 #### Scenario: A capped call
@@ -341,6 +349,6 @@ plus its own keys, each problem reported under its key.
 
 #### Scenario: A negative message limit
 
-- **GIVEN** a server config with `max_message_bytes: -1`
+- **GIVEN** a server config with `max_message_size: -1`
 - **WHEN** the config is validated
-- **THEN** it fails under `max_message_bytes`
+- **THEN** it fails under `max_message_size`

@@ -202,8 +202,27 @@ Not acted on: the cache README's `memory.<name>.max_size` cell keeps its backtic
 since GitHub drops a bare `<name>`; and the grpcserver, httpbroadcast and cache tests check the plumbing without IEC
 boundary cases, which configsize's own tests pin.
 
+Implementation review, tier 3, round 1: clean. Not acted on: cachetiered's `max_size` keeps taking zero or less as
+cache's default, as its spec says, rather than failing a negative value as cache's memory section does; and
+`TestL1sBudgetIsASize` writes its fixed L2 values as JSON by hand rather than through the put helper.
+
+## What happened
+
+- Shipped in three pull requests, as Decision 8 planned: tier 1, config/configsize 0.1.0 with the proposal (#149);
+  tier 2, httprouter 0.14.0, httpbroadcast 0.3.0, cache 0.5.0, password 0.2.0 and grpcserver 0.2.0 (#150); and tier
+  3, cachetiered 0.4.0, the constitution line and this archive. The tiers took 2, 1 and 1 review rounds; every fix is
+  listed under Review fixes.
+- Deviations from the plan: the parser is `ParseBigBytes` rather than `ParseBytes`, after the tier 1 review found
+  `ParseBytes` truncating decimal SI sizes. Requiring configsize v0.1.0 also raised configloader to v0.5.0 and
+  configvalidator to v0.4.0 in the tier 2 modules that held older ones, which their minor bumps covered.
+- proxy.golang.org served a cached 404 for configsize v0.1.0 for about 30 minutes after #149 merged, most likely
+  because the version was asked for before its tag existed, so tier 2 worked in workspace mode until it cleared. Tier
+  3 asked for cache v0.5.0 only once its tag existed, and the proxy served it at once.
+- No open follow-ups. httprouter's README TOML example still writes `body_limit` as a number of bytes, which loads as
+  before.
+
 ## Docs rollup at archive
 
-Decisions 1 to 6 are durable rationale for a "Byte sizes" section in `docs/config.md`: a type rather than a hook, its
-own module rather than configvalue or configloader, staying an integer kind, go-humanize over go-units and
+Decisions 1 to 6 went into a "Byte sizes" section of `docs/config.md` at archive: a type rather than a hook, its own
+module rather than configvalue or configloader, staying an integer kind, go-humanize over go-units and
 `resource.Quantity`, SI and IEC units, and the guards and edge cases.

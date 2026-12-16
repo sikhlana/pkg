@@ -173,13 +173,13 @@ func (*Store) Open(context.Context) error {
 	return ErrOpenedAlone
 }
 
-// OpenOver opens the store with an empty L1, bounded by [Config].MaxBytes, over under, its L2, and makes it one of the
+// OpenOver opens the store with an empty L1, bounded by [Config].MaxSize, over under, its L2, and makes it one of the
 // layers drops naming its instance beneath, or none, reach. It batches on L2 when L2 does. Opening again after
 // [Store.Close] starts over with an empty L1. Closing it never closes under.
 func (s *Store) OpenOver(_ context.Context, under cache.Store) error {
 	l := &layer{
 		store:  s,
-		l1:     cache.NewMemory(cache.MemoryConfig{MaxBytes: s.cfg.MaxBytes}),
+		l1:     cache.NewMemory(cache.MemoryConfig{MaxSize: s.cfg.MaxSize}),
 		l2:     under,
 		maxTTL: s.cfg.maxTTL(),
 		start:  time.Now(),

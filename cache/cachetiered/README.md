@@ -8,10 +8,12 @@ The tiered section sits in the app's cache section, beside cache's own default a
 
 Upgrading from mode: move the old `tiered` section under an instance name, `tiered.<name>`, set its under to the name of the instance beneath (`redis.<name>`'s name), and set cache's `default: <name>` where mode was tiered.
 
+Upgrading to 0.4.0: `tiered.<name>.max_bytes` is now `tiered.<name>.max_size`, and takes a size such as 32MiB as well as a number of bytes. Rename the key in the config file, where the old one fails startup unless the app allows unknown keys, and its environment variable, such as `MY_SVC_CACHE_TIERED_APP_MAX_BYTES` to `MY_SVC_CACHE_TIERED_APP_MAX_SIZE`: a stale variable is ignored without a word, so L1 takes the max_size the file entry or the app's defaults give it, or 64 MiB when neither does.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | under | string | The name of the declared instance L1 sits in front of, its L2, such as a redis instance, matched ignoring case. Unset or unknown, it fails startup with cache.ErrUnknownName, and a layered one, such as another tiered instance, with cache.ErrLayeredUnder, once a cache uses this instance. |
-| max_bytes | int64 | Bounds the keys and values L1 keeps, in bytes, as cache's memory section does. Zero or less means cache.DefaultMaxBytes, 64 MiB. |
+| max_size | configsize.Bytes | Bounds the keys and values L1 keeps, a size such as 32MiB or 33554432, where MB is 10^6 bytes and MiB 2^20, as cache's memory section does. Zero or less means cache.DefaultMaxSize, 64 MiB. |
 | max_ttl | duration | Caps how long L1 keeps a copy, and so how long a copy whose drop was lost stays stale. Zero or less means DefaultMaxTTL, 30s. |
 
 ```yaml
@@ -20,7 +22,7 @@ cache:
   tiered:
     app:
       under: shared
-      max_bytes: 33554432
+      max_size: 32MiB
       max_ttl: 10s
   redis:
     shared:
@@ -33,7 +35,7 @@ cache:
 
 | Name | Description |
 |------|-------------|
-| Config | One instance's section: Under, MaxBytes and MaxTTL. |
+| Config | One instance's section: Under, MaxSize and MaxTTL. |
 | Configs | The tiered section: one Config per instance, by instance name. The app provides it from its cache config. |
 | DefaultMaxTTL | The copy cap when MaxTTL is zero or less: 30s. |
 | Topic | The broadcast topic drops travel on, cachetiered. broadcast's backends already keep one service's topics apart from another's. |

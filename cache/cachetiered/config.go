@@ -1,6 +1,10 @@
 package cachetiered
 
-import "time"
+import (
+	"time"
+
+	"go.saifmahmud.name/pkg/config/configsize"
+)
 
 // DefaultMaxTTL caps how long L1 keeps a copy when [Config].MaxTTL is zero or less: 30s.
 const DefaultMaxTTL = 30 * time.Second
@@ -12,9 +16,9 @@ type Config struct {
 	// uses the tiered instance.
 	Under string `mapstructure:"under"`
 
-	// MaxBytes bounds the keys and values L1 keeps, in bytes, as cache's memory section does. Zero or less means
-	// [cache.DefaultMaxBytes].
-	MaxBytes int64 `mapstructure:"max_bytes"`
+	// MaxSize bounds the keys and values L1 keeps, a size such as 32MiB or 33554432, as cache's memory section does.
+	// Zero or less means [cache.DefaultMaxSize].
+	MaxSize configsize.Bytes `mapstructure:"max_size"`
 
 	// MaxTTL caps how long L1 keeps a copy, and so how long a copy whose drop was lost stays stale. A copy never
 	// outlives the lifetime its value has left in L2 either. Zero or less means [DefaultMaxTTL].

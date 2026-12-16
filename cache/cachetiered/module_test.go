@@ -1,6 +1,8 @@
 package cachetiered_test
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/cache"
 	"go.saifmahmud.name/pkg/cache/cachetiered"
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/testing/broadcasttest"
 )
 
@@ -28,6 +31,50 @@ func TestAnL2HitIsServedFromL1NextTime(t *testing.T) {
 	put(t, backing, "changed", time.Minute)
 
 	assert.Equal(t, "hello", read(t, c), "served from L1 within the cap")
+}
+
+func TestL1sBudgetIsASize(t *testing.T) {
+	t.Parallel()
+
+	var budget configsize.Bytes
+
+	require.NoError(t, budget.UnmarshalText([]byte("1KiB")))
+
+	backing := backed()
+	c := tiered(t, backing, cachetiered.Config{Under: backingMode, MaxSize: budget})
+
+	first, changed := strings.Repeat("a", 100), strings.Repeat("b", 100)
+	keys := make([]string, 100)
+
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k%02d", i)
+
+		require.NoError(t, backing.Put(t.Context(), keys[i], []byte(`"`+first+`"`), time.Minute))
+	}
+
+	for _, k := range keys {
+		v, _, err := cache.Get[string](t.Context(), c, k)
+		require.NoError(t, err)
+		require.Equal(t, first, v, "read from L2")
+	}
+
+	for _, k := range keys {
+		require.NoError(t, backing.Put(t.Context(), k, []byte(`"`+changed+`"`), time.Minute))
+	}
+
+	fresh := 0
+
+	for _, k := range keys {
+		v, _, err := cache.Get[string](t.Context(), c, k)
+		require.NoError(t, err)
+		assert.Contains(t, []string{first, changed}, v, k)
+
+		if v == changed {
+			fresh++
+		}
+	}
+
+	assert.Positive(t, fresh, "L1 kept fewer than 100 copies, so some reads reach L2's new value")
 }
 
 func TestWritesReachL2AndDropL1Copies(t *testing.T) {

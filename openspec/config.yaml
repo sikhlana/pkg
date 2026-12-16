@@ -206,6 +206,9 @@ context: |
     working, or a plain string path when the module reads the file
     once itself. A *_path field is a path used as a path (a socket, a
     directory).
+  - An operator-facing byte size is a config/configsize Bytes, so
+    every size takes the same text (64MiB, 64MB); its key names what
+    it measures and never ends in _bytes.
   - Operator config reaches a module through configloader, with one
     exception: telemetry also honours OpenTelemetry's OTEL_*
     environment variables, below its Config, because operators and the

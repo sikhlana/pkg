@@ -63,6 +63,20 @@ A `Value` holds a string, bytes, an int, a float64 or anything that decodes itse
 
 `configloader` is the one module without a `Module` variable: its provider is generic over the app's config type, and a variable can't be.
 
+## Byte sizes
+
+An operator writes a byte size the way they'd say it: `64MiB`, `64MB`, or a number of bytes. Every operator-facing size is a [config/configsize](../config/configsize) `Bytes`, so the same text works for every module's key, and the key names what it measures (`max_size`, `memory`, `body_limit`) rather than ending in `_bytes`, since the unit now travels in the value.
+
+It's a field type, not a loader hook that parses units into every integer. A hook would need no module to change, but `queue_size: 16MiB` or `port: 1k` would load without complaint, and mapstructure hooks see types and values, never struct tags, so a tag couldn't mark which integers are sizes. The type has its own module rather than living in configvalue, whose job is literal-or-file values and whose consumers, the loader among them, would all pull in the parser, or in configloader, which would hand viper's dependency tree to every module with a size field.
+
+`Bytes` is an `int64` underneath, with a pointer-receiver `UnmarshalText`. That keeps three things working without the loader or the validator changing: a number in a config file decodes straight into it, since the loader turns numbers into text only for struct targets; the loader's text hook hands it a string from the file or the environment; and validate tags such as `gte=0` and `lte=1073741824` compare the byte count, whatever form the operator wrote. A struct type would have lost the tags.
+
+Parsing is go-humanize's `ParseBigBytes`: SI and IEC suffixes, the short forms Kubernetes users write (`64Mi`, `64M`), an optional `B`, any case, and fractions, multiplied exactly in `big.Rat`. Its sibling `ParseBytes` takes a fraction through float64 and loads `1.005KB` as 1004. docker/go-units ignores the `i`, so `16MB` and `16MiB` come out the same, and Kubernetes' `resource.Quantity` has no `B` suffix and brings apimachinery's dependency tree with it.
+
+MB means 10^6 bytes and MiB 2^20, for every prefix, as in Kubernetes, so an operator gets exactly what they wrote and anyone who means binary writes the `i`. The older habit where MB means 2^20 would make `MB` and `MiB` the same size.
+
+Two inputs go-humanize accepts are refused on top of it: a comma, because go-humanize drops commas as thousands separators and a decimal comma would load `1,5GiB` as 15 GiB, and anything past the int64 maximum. Empty text fails too, where weak decoding used to load `""` as zero, and a sign, a leading space or an unknown unit fails as go-humanize fails it. A fraction rounds down to whole bytes. A negative number in a file is a number rather than text, so it decodes, and the field's `gte=0` tag rejects it.
+
 ## What the loader logs
 
 The loader reports through a `*slog.Logger` it's given: `Options.Logger`, or under fx the app's logger, which `log.Module` provides. It doesn't import `log`, since `*slog.Logger` is the standard library's type, and there's no cycle: `log` builds its logger from developer wiring alone, so the logger exists before any config is loaded.

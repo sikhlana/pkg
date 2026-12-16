@@ -27,7 +27,7 @@ The backend's section sits under http in the app's broadcast section, beside bro
 | Field | Type | Description |
 |-------|------|-------------|
 | pre_shared_keys | list of configvalue.String | The keys the server accepts as a bearer token, any of them, compared in constant time. Each may be a file: URI, re-read as it rotates. |
-| body_limit | int | The largest frame the server accepts, in bytes; a larger one is answered 413. Zero means 1 MiB. |
+| body_limit | configsize.Bytes | The largest frame the server accepts, a size such as 1MiB or 1048576, where MB is 10^6 bytes and MiB 2^20; a larger one is answered 413. Zero means 1 MiB. |
 | peer_name | string | The DNS name a client certificate must carry among its subject alternative names to authenticate, compared without case, usually the shared name in publish.tls.server_name, so another workload holding a certificate from the same CA can't send frames. Required when peers authenticate by client certificate alone, or opening fails with ErrNoPeerName; empty, no certificate authenticates. |
 | host, port, tls and the rest of httpserver.Config | httpserver.Config | The server's settings, squashed into subscribe. See [http/httpserver](../httpserver/README.md). port is required and must equal publish.port, or opening fails under http.subscribe.port (ErrPortMismatch when they differ): peers are dialled on publish.port, so a server listening elsewhere, a random port included, never receives a frame. They're separate keys only because they configure different halves. |
 
@@ -57,7 +57,7 @@ broadcast:
 | SubscribeConfig | The subscribe half's settings, with httpserver.Config squashed in. |
 | DefaultRetryAttempts | 3, the attempts per peer when retry_attempts is zero. |
 | DefaultRetryMaxDelay | 1s, the cap on the wait between attempts when retry_max_delay is zero. |
-| DefaultBodyLimit | 1 MiB, the largest frame accepted when body_limit is zero. |
+| DefaultBodyLimit | 1 MiB, a configsize.Bytes, the largest frame accepted when body_limit is zero. |
 | Module | Registers the backend, built by New, as http for broadcast's mode to select. Takes Config, an httpserver.Provider and an httpclient.Provider from the graph. |
 | Backend | The http backend. Building it reads, binds and dials nothing; each half validates the whole Config when it opens. |
 | New | Returns a Backend over its Params. |

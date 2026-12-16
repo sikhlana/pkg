@@ -16,6 +16,7 @@ import (
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/broadcast/framepb"
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
@@ -39,7 +40,7 @@ type subscription struct {
 type handler struct {
 	deliver   atomic.Pointer[func(context.Context, []byte)]
 	keys      []*configvalue.Reloader[string]
-	bodyLimit int64
+	bodyLimit configsize.Bytes
 
 	// verified is set when the server requires and verifies client certificates, so a completed handshake's peer
 	// certificate is a verified one, and peerName is the DNS name such a certificate must carry to authenticate.
@@ -160,7 +161,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.bodyLimit))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(h.bodyLimit)))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			answer(w, http.StatusRequestEntityTooLarge)

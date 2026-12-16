@@ -12,7 +12,7 @@ import (
 )
 
 // small is a cost inside the stored-hash bounds that keeps the suite fast: 64 KiB, 1 iteration, 1 lane.
-var small = password.Config{MemoryBytes: 64 << 10, Iterations: 1, Parallelism: 1}
+var small = password.Config{Memory: 64 << 10, Iterations: 1, Parallelism: 1}
 
 // newHasher returns a Hasher over cfg.
 func newHasher(cfg password.Config) *password.Hasher {

@@ -9,7 +9,7 @@ One Config per server, holding the server's settings beside the router's. config
 | Field | Type | Description |
 |-------|------|-------------|
 | host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them, public_endpoint among them with httpserver 0.8.0 or later. See [http/httpserver](../httpserver/README.md#configuration). |
-| body_limit | int64 | Bounds a request body, in bytes; a larger one is rejected with a 413. Zero means 1 MiB. |
+| body_limit | configsize.Bytes | Bounds a request body, a size such as 1MiB or 1048576, where MB is 10^6 bytes and MiB 2^20; a larger one is rejected with a 413. Zero means 1 MiB. |
 | context_timeout | duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
 | cors.enabled | bool | Installs the CORS middleware. Disabled settings aren't validated, so they can be staged. |
 | cors.allow_origins | []string | The origins allowed, each scheme://host[:port] and matched exactly, ignoring case, or * for any. At least one is required. |
@@ -64,7 +64,7 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | CORSConfig.Validate | Returns ErrCORSNoOrigins, ErrCORSWildcardCredentials or ErrInvalidOrigin under allow_origins, checking the settings as if enabled. |
 | CSRFConfig | A router's CSRF settings, used only when enabled. |
 | CSRFConfig.Validate | Returns ErrCSRFInvalidSameSite, ErrCSRFSameSiteNoneRequiresSecure, ErrCSRFInvalidTokenLookup and ErrInvalidOrigin, joined, each under its key, checking the settings as if enabled. |
-| DefaultBodyLimit | 1 MiB, used when body_limit is zero. |
+| DefaultBodyLimit | 1 MiB, a configsize.Bytes, used when body_limit is zero. |
 | DefaultContextTimeout | 2.5s, used when context_timeout is zero. |
 | ErrCORSNoOrigins | Enabled CORS settings allowing no origin. |
 | ErrCORSWildcardCredentials | Enabled CORS settings allowing the * origin with credentials, which Echo refuses. |

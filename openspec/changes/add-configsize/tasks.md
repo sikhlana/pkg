@@ -37,36 +37,36 @@ requirement.
 
 ## 2. httprouter (tier 2, waits for configsize 0.1.0 to be published)
 
-- [ ] 2.1 `config.go`: `Config.BodyLimit` and `DefaultBodyLimit` become `configsize.Bytes`, the default written
+- [x] 2.1 `config.go`: `Config.BodyLimit` and `DefaultBodyLimit` become `configsize.Bytes`, the default written
   `configsize.MiB`; convert where the limit reaches Echo. Test "The body limit is a size", loading `body_limit: 2KiB`
   through configloader as the existing config tests do, with a 2048-byte body reaching the handler and a 2049-byte one
   getting a 413. Done when the new test and the existing suite run and pass.
-- [ ] 2.2 `http/httprouter/README.md`: the `body_limit` row's Type becomes configsize.Bytes and its description says
+- [x] 2.2 `http/httprouter/README.md`: the `body_limit` row's Type becomes configsize.Bytes and its description says
   it takes a size such as 1MiB or 1048576, with MB = 10^6 and MiB = 2^20; the Exported Members row for
   `DefaultBodyLimit` reflects its type. Done when the tables have even columns.
-- [ ] 2.3 Bump `http/httprouter/VERSION` from 0.13.0 to 0.14.0 (minor: breaking change before 1.0, new requirement).
-- [ ] 2.4 Verification on `http/httprouter`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 2.3 Bump `http/httprouter/VERSION` from 0.13.0 to 0.14.0 (minor: breaking change before 1.0, new requirement).
+- [x] 2.4 Verification on `http/httprouter`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
 
 ## 3. httpbroadcast (tier 2, waits for configsize 0.1.0 to be published)
 
-- [ ] 3.1 `config.go`, `subscriber.go`: `SubscribeConfig.BodyLimit` and `DefaultBodyLimit` become `configsize.Bytes`,
+- [x] 3.1 `config.go`, `subscriber.go`: `SubscribeConfig.BodyLimit` and `DefaultBodyLimit` become `configsize.Bytes`,
   the default written `configsize.MiB`; convert where the limit reaches `http.MaxBytesReader`. Test "The frame size
   limit is a size" with a subscription whose limit is decoded from `1KiB` by `UnmarshalText`, answering 413 to a larger
   frame. Done when the new test and the existing suite run and pass.
-- [ ] 3.2 `http/httpbroadcast/README.md`: the `subscribe.body_limit` row's Type becomes configsize.Bytes and its
+- [x] 3.2 `http/httpbroadcast/README.md`: the `subscribe.body_limit` row's Type becomes configsize.Bytes and its
   description says it takes a size; the `DefaultBodyLimit` row reflects its type. Done when the tables have even
   columns.
-- [ ] 3.3 Bump `http/httpbroadcast/VERSION` from 0.2.0 to 0.3.0 (minor: breaking change before 1.0, new requirement).
-- [ ] 3.4 Verification on `http/httpbroadcast`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 3.3 Bump `http/httpbroadcast/VERSION` from 0.2.0 to 0.3.0 (minor: breaking change before 1.0, new requirement).
+- [x] 3.4 Verification on `http/httpbroadcast`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
 
 ## 4. cache (tier 2, waits for configsize 0.1.0 to be published)
 
-- [ ] 4.1 `config.go`, `memory.go`: `MemoryConfig.MaxBytes` becomes `MaxSize` (`max_size`), `DefaultMaxBytes`
+- [x] 4.1 `config.go`, `memory.go`: `MemoryConfig.MaxBytes` becomes `MaxSize` (`max_size`), `DefaultMaxBytes`
   becomes `DefaultMaxSize`, both `configsize.Bytes`, the default written `64 * configsize.MiB`; rename the unexported
   resolver to match (design Decision 7). Update the existing tests, including the `memory.limiter.max_size` key a
   negative budget is reported under. Test the modified "The memory store keeps values within a byte budget" with an
   instance whose budget is decoded from `1KiB` by `UnmarshalText` evicting. Done when the tests run and pass.
-- [ ] 4.2 `cache/README.md`: the overview at line 7 names `DefaultMaxSize`; the Configuration table's budget row
+- [x] 4.2 `cache/README.md`: the overview at line 7 names `DefaultMaxSize`; the Configuration table's budget row
   becomes `max_size` with Type configsize.Bytes, and the YAML uses it with a size; the "Upgrading from mode" paragraph
   at line 9 keeps the historical `memory.max_bytes` and moves it to `memory.<name>.max_size`; a new upgrade note says
   `memory.<name>.max_bytes` is now `memory.<name>.max_size`, environment variable included, and that a stale variable is
@@ -74,44 +74,44 @@ requirement.
   `DefaultMaxSize`. `docs/cache.md` line 25: keep the historical `memory.max_bytes`, and change only its target to
   `memory.<name>.max_size` and `DefaultMaxBytes` to `DefaultMaxSize`. Done when every renamed symbol has its row and
   the tables have even columns.
-- [ ] 4.3 Bump `cache/VERSION` from 0.4.0 to 0.5.0 (minor: breaking change before 1.0, new requirement).
-- [ ] 4.4 Verification on `cache`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 4.3 Bump `cache/VERSION` from 0.4.0 to 0.5.0 (minor: breaking change before 1.0, new requirement).
+- [x] 4.4 Verification on `cache`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
 
 ## 5. password (tier 2, waits for configsize 0.1.0 to be published)
 
-- [ ] 5.1 `config.go`: `Config.MemoryBytes` becomes `Memory` (`memory`), `DefaultMemoryBytes` becomes
+- [x] 5.1 `config.go`: `Config.MemoryBytes` becomes `Memory` (`memory`), `DefaultMemoryBytes` becomes
   `DefaultMemory`, both `configsize.Bytes`, the default written `64 * configsize.MiB`, keeping the
   `eq=0|gte=8388608,lte=1073741824` tag in bytes (design Decisions 3 and 7). Update the existing tests and helpers.
   Test "Memory is a size" with values decoded by `UnmarshalText`: `8MiB`, with iterations and parallelism at 1 to keep
   the suite fast, gives hashes carrying 8 MiB, and `8MB` fails validation under `memory`. Done when the tests run and
   pass.
-- [ ] 5.2 `password/README.md`: the Configuration table's row becomes `memory` with Type configsize.Bytes, and the YAML
+- [x] 5.2 `password/README.md`: the Configuration table's row becomes `memory` with Type configsize.Bytes, and the YAML
   and sizing paragraph use it with a size; the usage example at line 64 becomes `password.Config{Memory: 32 *
   configsize.MiB}`; Test Helpers at lines 86 and 90 name `memory` and `Memory`; an upgrade note says `memory_bytes` is
   now `memory`, environment variable included, and that a stale variable is ignored; Exported Members rename
   `Config.Memory` and `DefaultMemory`. Done when every renamed symbol has its row and the tables have even columns.
-- [ ] 5.3 Bump `password/VERSION` from 0.1.0 to 0.2.0 (minor: breaking change before 1.0, new requirement).
-- [ ] 5.4 Verification on `password`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 5.3 Bump `password/VERSION` from 0.1.0 to 0.2.0 (minor: breaking change before 1.0, new requirement).
+- [x] 5.4 Verification on `password`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
 
 ## 6. grpcserver (tier 2, waits for configsize 0.1.0 to be published)
 
-- [ ] 6.1 `config.go`, `provider.go`: `Config.MaxMessageBytes` becomes `MaxMessageSize` (`max_message_size`),
+- [x] 6.1 `config.go`, `provider.go`: `Config.MaxMessageBytes` becomes `MaxMessageSize` (`max_message_size`),
   `DefaultMaxMessageBytes` becomes `DefaultMaxMessageSize`, both `configsize.Bytes`, the default written
   `4 * configsize.MiB`; clamp to `math.MaxInt` before converting to `int` for `connecthttp.WithReadMaxBytes` (design
   Risks). Update the existing tests to the new key and names. Test the renamed "Messages over max_message_size are
   refused" with `max_message_size: 1KiB` loaded through configloader, and the modified "The request span is named after
   the procedure" and "Names and config are checked" scenarios under the new key. Done when the tests run and pass.
-- [ ] 6.2 `grpc/grpcserver/README.md`: the Configuration table's row becomes `max_message_size` with Type
+- [x] 6.2 `grpc/grpcserver/README.md`: the Configuration table's row becomes `max_message_size` with Type
   configsize.Bytes, and the TOML example uses it with a size; an upgrade note says `max_message_bytes` is now
   `max_message_size`, environment variable included, and that a stale variable is ignored; Exported Members rename
   `DefaultMaxMessageSize` and update the `Config.Validate` row. Done when every renamed symbol has its row and the
   tables have even columns.
-- [ ] 6.3 Bump `grpc/grpcserver/VERSION` from 0.1.0 to 0.2.0 (minor: breaking change before 1.0, new requirement).
-- [ ] 6.4 Verification on `grpc/grpcserver`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
+- [x] 6.3 Bump `grpc/grpcserver/VERSION` from 0.1.0 to 0.2.0 (minor: breaking change before 1.0, new requirement).
+- [x] 6.4 Verification on `grpc/grpcserver`: `fix`, `lint`, `test` (race), `vulncheck`. Done when all four pass.
 
 ## 7. Tier 2 sweep
 
-- [ ] 7.1 `make sweep` across every module. It fails only in cachetiered until tier 3 (design Risks); any other
+- [x] 7.1 `make sweep` across every module. It fails only in cachetiered until tier 3 (design Risks); any other
   failure is fixed and the touched module's verification repeated. Done when that is the only failure.
 
 ## 8. cachetiered (tier 3, waits for cache 0.5.0 to be published)
@@ -145,6 +145,13 @@ requirement.
   `MarshalText`.
 - [x] 9.4 `configsize.go`: the package doc links `[Bytes]` and the constants' comment `[MiB]`.
 - [x] 9.5 Re-run 1.5 and 1.6.
+
+## 10. Review fixes (tier 2, round 1)
+
+- [x] 10.1 `cache/README.md`: the 0.5.0 upgrade note says a stale environment variable is ignored and the instance
+  keeps the budget its file entry, or the app's defaults, gives it.
+- [x] 10.2 `http/httpbroadcast/config.go`: the `bodyLimit` godoc links `[DefaultBodyLimit]`.
+- [x] 10.3 Re-run `fix` and `lint` on cache and httpbroadcast, and `openspec validate add-configsize --strict`.
 
 ## Workflow follow-up
 

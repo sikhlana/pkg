@@ -20,7 +20,7 @@ import (
 func TestHashTwiceDiffers(t *testing.T) {
 	t.Parallel()
 
-	h := newHasher(password.Config{MemoryBytes: 128 << 10, Iterations: 2, Parallelism: 2})
+	h := newHasher(password.Config{Memory: 128 << 10, Iterations: 2, Parallelism: 2})
 
 	first := hash(t, h, "correct horse")
 	second := hash(t, h, "correct horse")
@@ -56,9 +56,9 @@ func TestVerifyWrongPassword(t *testing.T) {
 func TestVerifyHashUnderOlderParameters(t *testing.T) {
 	t.Parallel()
 
-	old := hash(t, newHasher(password.Config{MemoryBytes: 32 << 20, Iterations: 2, Parallelism: 1}), "correct horse")
+	old := hash(t, newHasher(password.Config{Memory: 32 << 20, Iterations: 2, Parallelism: 1}), "correct horse")
 
-	res, err := newHasher(password.Config{MemoryBytes: 64 << 20, Iterations: 3, Parallelism: 4}).
+	res, err := newHasher(password.Config{Memory: 64 << 20, Iterations: 3, Parallelism: 4}).
 		Verify(t.Context(), "correct horse", old)
 	require.NoError(t, err)
 	assert.True(t, res.Match)
@@ -140,9 +140,9 @@ func TestVerifyNeedsRehash(t *testing.T) {
 func TestRaisedIterationsNeedRehash(t *testing.T) {
 	t.Parallel()
 
-	old := hash(t, newHasher(password.Config{MemoryBytes: 64 << 10, Iterations: 2, Parallelism: 1}), "correct horse")
+	old := hash(t, newHasher(password.Config{Memory: 64 << 10, Iterations: 2, Parallelism: 1}), "correct horse")
 
-	res, err := newHasher(password.Config{MemoryBytes: 64 << 10, Iterations: 3, Parallelism: 1}).
+	res, err := newHasher(password.Config{Memory: 64 << 10, Iterations: 3, Parallelism: 1}).
 		Verify(t.Context(), "correct horse", old)
 	require.NoError(t, err)
 	assert.Equal(t, password.Result{Match: true, NeedsRehash: true}, res)
@@ -151,7 +151,7 @@ func TestRaisedIterationsNeedRehash(t *testing.T) {
 func TestConcurrentHashesAreCapped(t *testing.T) {
 	t.Parallel()
 
-	h := newHasher(password.Config{MemoryBytes: 64 << 10, Iterations: 1, Parallelism: 1, MaxConcurrent: 2})
+	h := newHasher(password.Config{Memory: 64 << 10, Iterations: 1, Parallelism: 1, MaxConcurrent: 2})
 	stored := hash(t, h, "correct horse")
 
 	var (
@@ -211,7 +211,7 @@ func TestCancelledWaiterGivesUp(t *testing.T) {
 	// The bubble lets synctest.Wait confirm the waiter is blocked in acquire before its context is cancelled, so the
 	// test exercises giving up while waiting rather than the check made before waiting.
 	synctest.Test(t, func(t *testing.T) {
-		h := newHasher(password.Config{MemoryBytes: 64 << 10, Iterations: 1, Parallelism: 1, MaxConcurrent: 1})
+		h := newHasher(password.Config{Memory: 64 << 10, Iterations: 1, Parallelism: 1, MaxConcurrent: 1})
 
 		var (
 			unblock = make(chan struct{})

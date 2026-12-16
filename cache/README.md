@@ -4,14 +4,16 @@ Keeps values by key for a lifetime, encoded as JSON, with typed reads, read-thro
 
 ## Configuration
 
-cache's keys sit in the app's cache section, beside one section per store driver the app registers. Each driver's section declares instances by name, `<driver>.<name>`, and the app's caches are over those instances. memory and discard are built-in instances that need no section; the built-in memory instance's budget is fixed at DefaultMaxBytes, 64 MiB.
+cache's keys sit in the app's cache section, beside one section per store driver the app registers. Each driver's section declares instances by name, `<driver>.<name>`, and the app's caches are over those instances. memory and discard are built-in instances that need no section; the built-in memory instance's budget is fixed at DefaultMaxSize, 64 MiB.
 
-Upgrading from mode: set default where mode was. `default: memory` and `default: discard` behave as those modes did, except that a configured `memory.max_bytes` no longer exists: it fails to decode once memory is a map of instances. Move it to `memory.<name>.max_bytes` and set `default: <name>`.
+Upgrading from mode: set default where mode was. `default: memory` and `default: discard` behave as those modes did, except that a configured `memory.max_bytes` no longer exists: it fails to decode once memory is a map of instances. Move it to `memory.<name>.max_size` and set `default: <name>`.
+
+Upgrading to 0.5.0: `memory.<name>.max_bytes` is now `memory.<name>.max_size`, and takes a size such as 128MiB as well as a number of bytes. Rename the key in the config file, where the old one fails startup unless the app allows unknown keys, and its environment variable, such as `MY_SVC_CACHE_MEMORY_LIMITER_MAX_BYTES` to `MY_SVC_CACHE_MEMORY_LIMITER_MAX_SIZE`: a stale variable is ignored without a word, and the instance keeps the budget its file entry, or the app's defaults, gives it.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | default | string | The name of the instance the app's default cache uses: memory, discard, or one declared under a driver's section. Required: an unset or unknown default fails startup with ErrUnknownName, naming the declared instances, even when nothing uses the default cache. |
-| `memory.<name>.max_bytes` | int64 | A further memory instance's byte budget, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxBytes, 64 MiB. Checked when the instance opens, where a negative budget fails startup under `memory.<name>.max_bytes`; an instance no cache uses is never checked. |
+| `memory.<name>.max_size` | configsize.Bytes | A further memory instance's byte budget, a size such as 128MiB or 134217728, where MB is 10^6 bytes and MiB 2^20, counting each entry's key and value but not the store's overhead per entry, roughly 100 bytes, so small entries use more memory than the budget says. Zero means DefaultMaxSize, 64 MiB. Checked when the instance opens, where a negative budget fails startup under `memory.<name>.max_size`; an instance no cache uses is never checked. |
 
 Instance names are unique across drivers, the built-in memory and discard included, and are matched ignoring case: the config loader lowercases section keys, so `default: Limiter` finds the instance loaded as limiter. A name holds only letters, digits, -, _ and the dot, though a config section can't give one a dot, since the loader reads it as nesting. A name declared twice fails startup with ErrDuplicateStore, and one with any other character with ErrInvalidName.
 
@@ -28,7 +30,7 @@ cache:
   default: memory
   memory:
     limiter:
-      max_bytes: 134217728
+      max_size: 128MiB
 ```
 
 ## Exported Members
@@ -36,8 +38,8 @@ cache:
 | Name | Description |
 |------|-------------|
 | Config | cache's operator config: Default, the instance the app's default cache uses, and Memory, the declared memory instances by name. |
-| MemoryConfig | A memory instance's section: MaxBytes. |
-| DefaultMaxBytes | A memory instance's byte budget when max_bytes is zero: 64 MiB. |
+| MemoryConfig | A memory instance's section: MaxSize. |
+| DefaultMaxSize | A memory instance's byte budget when max_size is zero: 64 MiB, a configsize.Bytes. |
 | Module | Provides Caches over the declared instances and the Cache over the instance Config.Default names, and registers a Memory with the default budget as memory, Discard as discard, and a Memory per entry of Config.Memory. Takes Config from the graph. Fails startup with ErrUnknownName, ErrDuplicateStore, ErrInvalidName or ErrLayeredUnder for a default that names no single instance, or a layered one with no plain instance beneath it, opening nothing. |
 | Caches | Hands out a Cache per declared instance, by name, and owns the instances: each one in use opens once when the app starts, plain before layered, and closes once when it stops, after every cache over it has stopped. Safe for concurrent use. |
 | Caches.Cache | Returns the cache over the instance of a name, ignoring case, the same one for every call with the name. Fails with ErrUnknownName, ErrLayeredUnder, or ErrStarted for a new name while the app runs. |

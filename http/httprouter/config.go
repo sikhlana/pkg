@@ -12,13 +12,14 @@ import (
 
 	"github.com/labstack/echo/v5/middleware"
 
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 const (
-	// DefaultBodyLimit bounds a request body, in bytes, when BodyLimit is zero: 1 MiB.
-	DefaultBodyLimit int64 = 1 << 20
+	// DefaultBodyLimit bounds a request body when [Config.BodyLimit] is zero: 1 MiB.
+	DefaultBodyLimit = configsize.MiB
 
 	// DefaultContextTimeout ends each request's context when ContextTimeout is zero. It sits below httpserver's
 	// DefaultWriteTimeout, so a handler gives up and renders a 503 before net/http cuts the connection.
@@ -29,8 +30,9 @@ const (
 type Config struct {
 	httpserver.Config `mapstructure:",squash"`
 
-	// BodyLimit bounds a request body, in bytes; a larger one is rejected with a 413. Zero means DefaultBodyLimit.
-	BodyLimit int64 `mapstructure:"body_limit" validate:"gte=0"`
+	// BodyLimit bounds a request body, a size such as 1MiB or 1048576; a larger one is rejected with a 413. Zero means
+	// [DefaultBodyLimit].
+	BodyLimit configsize.Bytes `mapstructure:"body_limit" validate:"gte=0"`
 
 	// ContextTimeout ends each request's context after it, and a handler that fails because of it renders a 503. Zero
 	// means DefaultContextTimeout. Keep it below the server's write timeout, after which net/http cuts the response.
@@ -130,7 +132,7 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-func (c Config) bodyLimit() int64 {
+func (c Config) bodyLimit() configsize.Bytes {
 	return cmp.Or(c.BodyLimit, DefaultBodyLimit)
 }
 

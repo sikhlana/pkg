@@ -11,8 +11,9 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	go.saifmahmud.name/pkg/config/configloader v0.4.0
-	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configloader v0.5.0
+	go.saifmahmud.name/pkg/config/configsize v0.1.0
+	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
 	go.saifmahmud.name/pkg/crypt v0.1.0
 	go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0
@@ -28,6 +29,7 @@ require (
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/elnormous/contenttype v1.0.4 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect

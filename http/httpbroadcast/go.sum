@@ -2,6 +2,8 @@ github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1x
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
+github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
+github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
@@ -69,10 +71,12 @@ go.saifmahmud.name/pkg/broadcast v0.4.0 h1:kwDAXyA+OMd9E/7paT8FHPiwx+We6Pa6MAUVB
 go.saifmahmud.name/pkg/broadcast v0.4.0/go.mod h1:Me1toZkEvpZ6v6hG6x3XDt5l52hjEmNt/RYByCzmnVU=
 go.saifmahmud.name/pkg/codec v0.2.0 h1:jMFiSjGv3wZ8iFwoVHjbg6WSkwUdUjDf9Z7cIuRh2S4=
 go.saifmahmud.name/pkg/codec v0.2.0/go.mod h1:lR4q6co0oVLyXQN8F1mWPRrG90u2IDW4eqFwdLreo9s=
-go.saifmahmud.name/pkg/config/configloader v0.4.0 h1:xk7M44np8utodyaXwG1MUJnva5lKnSLLpJA3TQhPqws=
-go.saifmahmud.name/pkg/config/configloader v0.4.0/go.mod h1:PMCMif11TerF58tRsbswShiNlbo8ru4HW3cUDM1UEAg=
-go.saifmahmud.name/pkg/config/configvalidator v0.3.0 h1:o6YzJY61FmDb15J/8bT1HWgmDuTHsadlAww9Tvp1cuA=
-go.saifmahmud.name/pkg/config/configvalidator v0.3.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
+go.saifmahmud.name/pkg/config/configloader v0.5.0 h1:Zt0lT3/uE+iz9LVVDuv7EZ2w1+QdAMfQ9qzI0IzZjRQ=
+go.saifmahmud.name/pkg/config/configloader v0.5.0/go.mod h1:33NkxmdnUGhaY7pg3DcEjduhJHfVMI2+ekuZRWDSMjk=
+go.saifmahmud.name/pkg/config/configsize v0.1.0 h1:kL9HVkbR+RBdYWs7n2HQze8pj36vVoMlVl0yl4Vc0YI=
+go.saifmahmud.name/pkg/config/configsize v0.1.0/go.mod h1:HpTl595bsPhXBLGOWwauPbjzOjxzboQDWZlsoCP0yKM=
+go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
+go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
 go.saifmahmud.name/pkg/http/httpclient v0.3.0 h1:WhDVrLr0ja2fcO54RXlXb+nipJqJIPFWNG/Ojppsfpg=

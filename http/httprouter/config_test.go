@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/config/configloader"
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httprouter"
 	"go.saifmahmud.name/pkg/http/httpserver"
@@ -113,7 +114,7 @@ allow_origins = ["https://app.example.com"]
 	require.NoError(t, err)
 
 	assert.Equal(t, 18080, cfg.API.Port)
-	assert.Equal(t, int64(8), cfg.API.BodyLimit)
+	assert.Equal(t, configsize.Bytes(8), cfg.API.BodyLimit)
 
 	e := router(t, cfg.API, echoBody)
 
@@ -121,6 +122,24 @@ allow_origins = ["https://app.example.com"]
 
 	w := do(e, preflight(t, "/echo", "https://app.example.com"))
 	assert.Equal(t, "https://app.example.com", w.Header().Get(echo.HeaderAccessControlAllowOrigin))
+}
+
+func TestConfigBodyLimitIsASize(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("body_limit: 2KiB\n"), 0o600))
+
+	cfg, err := configloader.Load(configloader.Options[httprouter.Config]{Name: "httproutertest", Filename: path})
+	require.NoError(t, err)
+
+	e := router(t, cfg, echoBody)
+
+	atLimit := do(e, request(t, http.MethodPost, "/echo", strings.Repeat("a", 2048)))
+	assert.Equal(t, http.StatusOK, atLimit.Code)
+
+	overLimit := do(e, request(t, http.MethodPost, "/echo", strings.Repeat("a", 2049)))
+	requireProblem(t, overLimit, http.StatusRequestEntityTooLarge)
 }
 
 func TestConfigValidatesEnabledCORS(t *testing.T) {

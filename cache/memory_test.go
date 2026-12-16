@@ -19,13 +19,14 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/cache"
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
 func TestMemoryFullBudgetEvicts(t *testing.T) {
 	t.Parallel()
 
-	m := cache.NewMemory(cache.MemoryConfig{MaxBytes: 1024})
+	m := cache.NewMemory(cache.MemoryConfig{MaxSize: 1024})
 	value := bytes.Repeat([]byte("v"), 100)
 
 	for i := range 100 {
@@ -290,7 +291,7 @@ func TestMemoryEndedContext(t *testing.T) {
 func TestMemoryRunsNothingInTheBackground(t *testing.T) {
 	t.Parallel()
 
-	m := cache.NewMemory(cache.MemoryConfig{MaxBytes: 1024})
+	m := cache.NewMemory(cache.MemoryConfig{MaxSize: 1024})
 
 	for i := range 100 {
 		require.NoError(t, m.Put(t.Context(), strconv.Itoa(i), []byte("12345678"), time.Millisecond))
@@ -312,7 +313,7 @@ func TestMemoryRunsNothingInTheBackground(t *testing.T) {
 func TestMemoryNonPositiveBudgetMeansTheDefault(t *testing.T) {
 	t.Parallel()
 
-	m := cache.NewMemory(cache.MemoryConfig{MaxBytes: -1})
+	m := cache.NewMemory(cache.MemoryConfig{MaxSize: -1})
 
 	require.NoError(t, m.Put(t.Context(), "k", []byte("1"), time.Minute))
 
@@ -407,7 +408,7 @@ func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
 	var caches *cache.Caches
 
 	startModule(t,
-		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"small": {MaxBytes: 1024}, "big": {}}},
+		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"small": {MaxSize: 1024}, "big": {}}},
 		fx.Populate(&caches),
 		fx.Invoke(func(caches *cache.Caches) error {
 			for _, name := range []string{"small", "big"} {
@@ -441,12 +442,44 @@ func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
 	assert.Len(t, inBig, 100)
 }
 
+func TestMemoryInstanceBudgetIsASize(t *testing.T) {
+	t.Parallel()
+
+	var budget configsize.Bytes
+
+	require.NoError(t, budget.UnmarshalText([]byte("1KiB")))
+
+	var c *cache.Cache
+
+	startModule(t,
+		cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxSize: budget}}},
+		fx.Populate(&c),
+	)
+
+	value := strings.Repeat("v", 100)
+	keys := make([]string, 100)
+
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k%02d", i)
+
+		require.NoError(t, c.Put(t.Context(), keys[i], value, time.Minute))
+	}
+
+	remaining, err := cache.Many[string](t.Context(), c, keys)
+	require.NoError(t, err)
+	assert.Less(t, len(remaining), 100)
+
+	for key, v := range remaining {
+		assert.Equal(t, value, v, key)
+	}
+}
+
 func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
 	t.Parallel()
 
 	app := fx.New(fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxBytes: -1}}}),
+		fx.Supply(cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxSize: -1}}}),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 	require.NoError(t, app.Err())
@@ -457,15 +490,15 @@ func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
 
 	verr, ok := errors.AsType[*configvalidator.Error](err)
 	require.True(t, ok)
-	assert.Equal(t, "memory.limiter.max_bytes", verr.Key)
-	assert.Equal(t, "opening cache store limiter: memory.limiter.max_bytes: fails gte=0", err.Error())
+	assert.Equal(t, "memory.limiter.max_size", verr.Key)
+	assert.Equal(t, "opening cache store limiter: memory.limiter.max_size: fails gte=0", err.Error())
 }
 
 func TestMemoryInstanceNegativeBudgetUnusedFailsNothing(t *testing.T) {
 	t.Parallel()
 
 	startModule(t,
-		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"unused": {MaxBytes: -1}}},
+		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"unused": {MaxSize: -1}}},
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 }
@@ -481,7 +514,7 @@ func TestMemoryInstanceNamedLikeABuiltIn(t *testing.T) {
 				fx.NopLogger,
 				cache.Module,
 				fx.Supply(
-					cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{name: {MaxBytes: 1024}}},
+					cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{name: {MaxSize: 1024}}},
 				),
 			).Err()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 
@@ -22,7 +23,7 @@ import (
 // skipped.
 //
 // The handler answers the gRPC, gRPC-Web and Connect protocols for every procedure the services register, refuses an
-// incoming message over max_message_bytes with ResourceExhausted, and fails a call to an unknown method of a served
+// incoming message over max_message_size with ResourceExhausted, and fails a call to an unknown method of a served
 // service with Unimplemented, through the interceptors; an unknown service gets net/http's 404, which clients read as
 // Unimplemented. With reflection on it also serves the gRPC server reflection service. Each call runs under the
 // earlier of the client's deadline and max_call_duration, and the request's read and write deadlines fall a second
@@ -131,7 +132,8 @@ func newHandler(cfg Config, logger *slog.Logger, services []Service, interceptor
 	server.SetUnknownHandler(unknownMethod)
 
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(cfg.maxMessageBytes()))
+	// Clamped before the conversion, so a size past a 32-bit int can't wrap.
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(int(min(cfg.maxMessageSize(), math.MaxInt))))
 
 	return &bound{next: mux, maxCallDuration: cfg.maxCallDuration(), logger: logger}, nil
 }

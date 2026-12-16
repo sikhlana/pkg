@@ -125,7 +125,7 @@ func (m *memoryInstance) Open(ctx context.Context) error {
 	return m.Memory.Open(ctx)
 }
 
-// NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxBytes] when it's zero or less. It builds
+// NewMemory returns an empty [Memory] bounded by c's byte budget, [DefaultMaxSize] when it's zero or less. It builds
 // nothing until first used.
 func NewMemory(c MemoryConfig) *Memory {
 	return &Memory{config: c}
@@ -136,7 +136,7 @@ func (m *Memory) cache() *otter.Cache[string, memoryEntry] {
 	m.once.Do(func() {
 		m.clock = monotonicClock{start: time.Now()}
 		m.entries = otter.Must(&otter.Options[string, memoryEntry]{
-			MaximumWeight: uint64(m.config.maxBytes()), //nolint:gosec // maxBytes is always positive.
+			MaximumWeight: uint64(m.config.maxSize()), //nolint:gosec // maxSize is always positive.
 			Weigher: func(key string, e memoryEntry) uint32 {
 				return uint32(min(uint64(len(key))+uint64(len(e.value)), math.MaxUint32))
 			},

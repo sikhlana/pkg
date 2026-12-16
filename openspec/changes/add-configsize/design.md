@@ -191,6 +191,17 @@ Implementation review, tier 1, round 1:
    non-goal. No `MarshalText` was added.
 4. The package doc links `[Bytes]`, and the constants' comment `[MiB]`.
 
+Implementation review, tier 2, round 1, nits only:
+
+1. cache's 0.5.0 upgrade note said an instance whose environment variable is stale takes the default budget. The
+   environment can't create a map entry and `max_size` is a memory instance's only key, so the entry exists only where
+   the file or the app's defaults declare it: the note now says the instance keeps the budget they give it.
+2. httpbroadcast's touched `bodyLimit` godoc links `[DefaultBodyLimit]`.
+
+Not acted on: the cache README's `memory.<name>.max_size` cell keeps its backticks, as rediscache's README does,
+since GitHub drops a bare `<name>`; and the grpcserver, httpbroadcast and cache tests check the plumbing without IEC
+boundary cases, which configsize's own tests pin.
+
 ## Docs rollup at archive
 
 Decisions 1 to 6 are durable rationale for a "Byte sizes" section in `docs/config.md`: a type rather than a hook, its

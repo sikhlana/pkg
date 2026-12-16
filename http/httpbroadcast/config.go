@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpclient"
@@ -17,8 +18,8 @@ const (
 	// DefaultRetryMaxDelay caps the wait between attempts on a peer when PublishConfig.RetryMaxDelay is zero.
 	DefaultRetryMaxDelay = time.Second
 
-	// DefaultBodyLimit is the largest frame the server accepts, in bytes, when SubscribeConfig.BodyLimit is zero.
-	DefaultBodyLimit = 1 << 20
+	// DefaultBodyLimit is the largest frame the server accepts when [SubscribeConfig.BodyLimit] is zero: 1 MiB.
+	DefaultBodyLimit = configsize.MiB
 )
 
 // Config is the http backend's section of the app's broadcast config, under the key http. The backend validates
@@ -130,8 +131,9 @@ type SubscribeConfig struct {
 	// one here first. Each may be given from a file, and is re-read as it rotates.
 	PreSharedKeys []configvalue.String `mapstructure:"pre_shared_keys"`
 
-	// BodyLimit is the largest frame the server accepts, in bytes. Zero means DefaultBodyLimit.
-	BodyLimit int64 `mapstructure:"body_limit"`
+	// BodyLimit is the largest frame the server accepts, a size such as 1MiB or 1048576. Zero means
+	// [DefaultBodyLimit].
+	BodyLimit configsize.Bytes `mapstructure:"body_limit"`
 
 	// PeerName is the DNS name a client certificate must carry among its subject alternative names to authenticate,
 	// usually the shared name in publish.tls.server_name, so other workloads holding certificates from the same CA
@@ -158,8 +160,8 @@ func (c PublishConfig) retryMaxDelay() time.Duration {
 	return c.RetryMaxDelay
 }
 
-// bodyLimit returns BodyLimit, or DefaultBodyLimit when it's zero.
-func (c SubscribeConfig) bodyLimit() int64 {
+// bodyLimit returns BodyLimit, or [DefaultBodyLimit] when it's zero.
+func (c SubscribeConfig) bodyLimit() configsize.Bytes {
 	if c.BodyLimit == 0 {
 		return DefaultBodyLimit
 	}

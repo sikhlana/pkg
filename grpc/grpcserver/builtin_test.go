@@ -676,7 +676,7 @@ func TestAMessageTooLargeIsStillNamed(t *testing.T) {
 
 	tm := newTelemetry(t)
 	cfg := plain()
-	cfg.MaxMessageBytes = 1024
+	cfg.MaxMessageSize = 1024
 
 	r := serveWith(t, params{server: tm.params}, cfg, []grpcserver.Service{&sites{}})
 

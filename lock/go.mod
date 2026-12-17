@@ -10,6 +10,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.uber.org/fx v1.24.0
 	go.uber.org/mock v0.6.0
 )

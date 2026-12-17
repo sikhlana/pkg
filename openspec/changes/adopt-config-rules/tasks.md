@@ -4,80 +4,127 @@ Each module's implementation task follows design.md (Decisions 2 to 8 and the ta
 
 ## 1. Tier 1: confirm the tier
 
-- [ ] 1.1 Confirm from each tier 1 module's go.mod requires that none needs another tier 1 module's new API (design.md Decision 1), and record any module moved down a tier in design.md
+- [x] 1.1 Confirm from each tier 1 module's go.mod requires that none needs another tier 1 module's new API (design.md Decision 1), and record any module moved down a tier in design.md
 
 ## 2. Tier 1: http/httpserver
 
-- [ ] 2.1 Wire ProvideServer through fxwiring.Instance with a Spec (Config, an embedded Settings holding read_timeout, read_header_timeout, write_timeout, idle_timeout and, from today's Options and Spec field, DrainDelay, TLSReloadInterval and UnencryptedHTTP2, and the Handler), make the Provider take the Spec, keep public_endpoint in Config, re-export the sentinels design.md Decision 5 lists for it, check names through fxwiring and keep ErrUnknownServer; verify with tests for the delta spec's scenarios, including a name with a capital or a dot failing with ErrInvalidName
-- [ ] 2.2 Update README.md: Configuration without the moved keys, Exported Members (Spec, Settings, sentinels), Usage, and an upgrade note listing each moved key and where it went; verify every table row has the header's column count and no backticks in cells
-- [ ] 2.3 Bump VERSION minor, 0.10.0 to 0.11.0
-- [ ] 2.4 Verify http/httpserver
+- [x] 2.1 Wire ProvideServer through fxwiring.Instance with a Spec (Config, an embedded Settings holding read_timeout, read_header_timeout, write_timeout, idle_timeout and, from today's Options and Spec field, DrainDelay, TLSReloadInterval and UnencryptedHTTP2, and the Handler), make the Provider take the Spec, keep public_endpoint in Config, re-export the sentinels design.md Decision 5 lists for it, check names through fxwiring and keep ErrUnknownServer; verify with tests for the delta spec's scenarios, including a name with a capital or a dot failing with ErrInvalidName
+- [x] 2.2 Update README.md: Configuration without the moved keys, Exported Members (Spec, Settings, sentinels), Usage, and an upgrade note listing each moved key and where it went; verify every table row has the header's column count and no backticks in cells
+- [x] 2.3 Bump VERSION minor, 0.10.0 to 0.11.0
+- [x] 2.4 Verify http/httpserver
 
 ## 3. Tier 1: http/httpclient
 
-- [ ] 3.1 Wire ProvideClient through fxwiring.Instance with a Spec (Config plus Settings holding every timeout and connection limit and, from today's WithReloadInterval, ReloadInterval), make the Provider take the Spec, keep external in Config, re-export the sentinels Decision 5 lists for it, check names through fxwiring and keep ErrUnknownClient; verify with tests for the delta spec's scenarios
-- [ ] 3.2 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 3.3 Bump VERSION minor, 0.4.0 to 0.5.0
-- [ ] 3.4 Verify http/httpclient
+- [x] 3.1 Wire ProvideClient through fxwiring.Instance with a Spec (Config plus Settings holding every timeout and connection limit and, from today's WithReloadInterval, ReloadInterval), make the Provider take the Spec, keep external in Config, re-export the sentinels Decision 5 lists for it, check names through fxwiring and keep ErrUnknownClient; verify with tests for the delta spec's scenarios
+- [x] 3.2 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 3.3 Bump VERSION minor, 0.4.0 to 0.5.0
+- [x] 3.4 Verify http/httpclient
 
 ## 4. Tier 1: data clients
 
-- [ ] 4.1 redis/redisclient: Spec with Settings holding connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval (today's WithReloadInterval); Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 4.2 postgres/postgresclient: Spec with Settings holding params, connect_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time, pool.health_check_period and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 4.3 mysql/mysqlclient: Spec with Settings holding params, connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 4.4 amqp/amqpclient: Spec with Settings holding connect_timeout, heartbeat, reconnect_interval and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 4.5 Update the four READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 4.6 Bump VERSION minor: redisclient 0.2.0 to 0.3.0, postgresclient 0.2.0 to 0.3.0, mysqlclient 0.2.0 to 0.3.0, amqpclient 0.1.1 to 0.2.0
-- [ ] 4.7 Verify redis/redisclient, postgres/postgresclient, mysql/mysqlclient and amqp/amqpclient
+- [x] 4.1 redis/redisclient: Spec with Settings holding connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval (today's WithReloadInterval); Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 4.2 postgres/postgresclient: Spec with Settings holding params, connect_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time, pool.health_check_period and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 4.3 mysql/mysqlclient: Spec with Settings holding params, connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 4.4 amqp/amqpclient: Spec with Settings holding connect_timeout, heartbeat, reconnect_interval and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 4.5 Update the four READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 4.6 Bump VERSION minor: redisclient 0.2.0 to 0.3.0, postgresclient 0.2.0 to 0.3.0, mysqlclient 0.2.0 to 0.3.0, amqpclient 0.1.1 to 0.2.0
+- [x] 4.7 Verify redis/redisclient, postgres/postgresclient, mysql/mysqlclient and amqp/amqpclient
 
 ## 5. Tier 1: lock
 
-- [ ] 5.1 Stop Module registering the local store, add ProvideLocal(), resolve mode by Choose over the stores registered in its group (design.md Decision 5), re-export Decision 5's sentinels in place of ErrUnknownMode, check store names through fxwiring; verify with tests for the delta spec's scenarios (unset mode with one store, several stores and no mode, no store at all, an undeclared mode)
-- [ ] 5.2 Run `make -C lock generate` if the mocked Store interface changed, and verify the mock compiles
-- [ ] 5.3 Update README.md (Configuration, Exported Members, Usage, upgrade note naming ProvideLocal); verify the tables as in 2.2
-- [ ] 5.4 Bump VERSION minor, 0.3.0 to 0.4.0
-- [ ] 5.5 Verify lock
+- [x] 5.1 Stop Module registering the local store, add ProvideLocal(), resolve mode by Choose over the stores registered in its group (design.md Decision 5), re-export Decision 5's sentinels in place of ErrUnknownMode, check store names through fxwiring; verify with tests for the delta spec's scenarios (unset mode with one store, several stores and no mode, no store at all, an undeclared mode)
+- [x] 5.2 Run `make -C lock generate` if the mocked Store interface changed, and verify the mock compiles
+- [x] 5.3 Update README.md (Configuration, Exported Members, Usage, upgrade note naming ProvideLocal); verify the tables as in 2.2
+- [x] 5.4 Bump VERSION minor, 0.3.0 to 0.4.0
+- [x] 5.5 Verify lock
 
 ## 6. Tier 1: broadcast
 
-- [ ] 6.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, move queue_size and the heartbeats into Settings through wiring.Singleton (design.md Decision 3), make Broadcast refuse a topic no subscriber in the app subscribes to with ErrUndeclared while topics keep their rule; verify with tests for the delta spec's scenarios
-- [ ] 6.2 Run `make -C broadcast generate` if a generated input changed, and verify the generated files are unchanged otherwise
-- [ ] 6.3 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 6.4 Bump VERSION minor, 0.4.0 to 0.5.0
-- [ ] 6.5 Verify broadcast
+- [x] 6.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, move queue_size and the heartbeats into Settings through wiring.Singleton (design.md Decision 3), make Broadcast refuse a topic no subscriber in the app subscribes to with ErrUndeclared while topics keep their rule; verify with tests for the delta spec's scenarios
+- [x] 6.2 Run `make -C broadcast generate` if a generated input changed, and verify the generated files are unchanged otherwise
+- [x] 6.3 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 6.4 Bump VERSION minor, 0.4.0 to 0.5.0
+- [x] 6.5 Verify broadcast
 
 ## 7. Tier 1: queue
 
-- [ ] 7.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, re-export Decision 5's sentinels in place of ErrUnknownMode and ErrUnknownQueue; verify with tests for the mode scenarios
-- [ ] 7.2 Move the global policy keys into Settings through wiring.Singleton, add the per-handler Policy through WithPolicy replacing WithTimeout, keep concurrency (global and per queue) as operator config under its own type, make on_exhausted a typed developer value; verify with tests that a handler's Policy overrides the globals field by field and that the defaults are unchanged
-- [ ] 7.3 Declare queues from ProvideHandler and DeclareQueue, make Send refuse an undeclared queue with ErrUndeclared, and fail building the app for a queues entry naming no handled queue; verify with tests for both, and that a handled queue needs no DeclareQueue
-- [ ] 7.4 Run `make -C queue generate` if a mocked interface changed, and verify the mock compiles
-- [ ] 7.5 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 7.6 Bump VERSION minor, 0.3.0 to 0.4.0
-- [ ] 7.7 Verify queue
+- [x] 7.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, re-export Decision 5's sentinels in place of ErrUnknownMode and ErrUnknownQueue; verify with tests for the mode scenarios
+- [x] 7.2 Move the global policy keys into Settings through wiring.Singleton, add the per-handler Policy through WithPolicy replacing WithTimeout, keep concurrency (global and per queue) as operator config under its own type, make on_exhausted a typed developer value; verify with tests that a handler's Policy overrides the globals field by field and that the defaults are unchanged
+- [x] 7.3 Declare queues from ProvideHandler and DeclareQueue, make Send refuse an undeclared queue with ErrUndeclared, and fail building the app for a queues entry naming no handled queue; verify with tests for both, and that a handled queue needs no DeclareQueue
+- [x] 7.4 Run `make -C queue generate` if a mocked interface changed, and verify the mock compiles
+- [x] 7.5 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 7.6 Bump VERSION minor, 0.3.0 to 0.4.0
+- [x] 7.7 Verify queue
 
 ## 8. Tier 1: cache
 
-- [ ] 8.1 Prove that mapstructure and configloader decode an instance config with the app's struct squashed into a generic field (design.md Decision 7) with a test loading YAML through configloader into cache.Config[S]; if they can't, switch to the embedded non-generic InstanceConfig fallback and record it in design.md
-- [ ] 8.2 Add cache.Config[S], ProvideInstance with PinStore, ProvideConfig, ProvideStore and ProvidePinnedStore as store-factory registrations, and DefaultInstance holding the default's instance name and store, which a double can replace without declaring an instance (design.md Decision 7); stop Module registering memory and discard, add ProvideMemory() and ProvideDiscard(); resolve each instance's store by Choose, check the keys under cache against declared instances by CheckNames, check the app's store-sections struct against the registered stores, and build every instance's store at startup; add ErrDuplicateInstance and ErrPinnedStore; verify with tests for the delta spec's scenarios (unknown instance key, instance with no entry, unset store with one and with several stores, pinned stores, unchosen section ignored, unknown store section failing at load, a sections field naming no store or of the wrong type, an instance declared twice, a replaced DefaultInstance with one declared instance and no default set)
-- [ ] 8.3 Rename cache's log and metric label cache.store to cache.instance; verify with the instrumentation tests
-- [ ] 8.4 Move default into Settings, resolved like a mode; re-export Decision 5's sentinels in place of ErrUnknownName; verify with tests for one instance, several instances with and without Default, and an undeclared Default
-- [ ] 8.5 Run `make -C cache generate` if the mocked Store or Layered interface changed, and verify the mock compiles
-- [ ] 8.6 Update README.md (Configuration by instance with a YAML example, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 8.7 Bump VERSION minor, 0.5.0 to 0.6.0
-- [ ] 8.8 Verify cache
+- [x] 8.1 Prove that mapstructure and configloader decode an instance config with the app's struct squashed into a generic field (design.md Decision 7) with a test loading YAML through configloader into cache.Config[S]; if they can't, switch to the embedded non-generic InstanceConfig fallback and record it in design.md
+- [x] 8.2 Add cache.Config[S], ProvideInstance with PinStore, ProvideConfig, ProvideStore and ProvidePinnedStore as store-factory registrations, and DefaultInstance holding the default's instance name and store, which a double can replace without declaring an instance (design.md Decision 7); stop Module registering memory and discard, add ProvideMemory() and ProvideDiscard(); resolve each instance's store by Choose, check the keys under cache against declared instances by CheckNames, check the app's store-sections struct against the registered stores, and build every instance's store at startup; add ErrDuplicateInstance and ErrPinnedStore; verify with tests for the delta spec's scenarios (unknown instance key, instance with no entry, unset store with one and with several stores, pinned stores, unchosen section ignored, unknown store section failing at load, a sections field naming no store or of the wrong type, an instance declared twice, a replaced DefaultInstance with one declared instance and no default set)
+- [x] 8.3 Rename cache's log and metric label cache.store to cache.instance; verify with the instrumentation tests
+- [x] 8.4 Move default into Settings, resolved like a mode; re-export Decision 5's sentinels in place of ErrUnknownName; verify with tests for one instance, several instances with and without Default, and an undeclared Default
+- [x] 8.5 Run `make -C cache generate` if the mocked Store or Layered interface changed, and verify the mock compiles
+- [x] 8.6 Update README.md (Configuration by instance with a YAML example, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 8.7 Bump VERSION minor, 0.5.0 to 0.6.0
+- [x] 8.8 Verify cache
 
 ## 9. Tier 1: password and http/httpauth
 
-- [ ] 9.1 password: move iterations and parallelism into Settings through wiring.Singleton, WithSettings and AsSettings, with New taking Settings beside Config; verify with tests that zero Settings keep the defaults and that memory and max_concurrent stay operator config
-- [ ] 9.2 http/httpauth (jwt): add DeclareIssuer with IssuerSettings (leeway), check issuers against declared names by CheckNames, make Verifier refuse an undeclared name with ErrUndeclared, match names exactly, fail startup for a declared issuer with no entry under its own sentinel, remove ErrUnknownIssuer; verify with tests for the delta spec's scenarios
-- [ ] 9.3 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 9.4 Bump VERSION minor: password 0.2.0 to 0.3.0, httpauth 0.1.0 to 0.2.0
-- [ ] 9.5 Verify password and http/httpauth
+- [x] 9.1 password: move iterations and parallelism into Settings through wiring.Singleton, WithSettings and AsSettings, with New taking Settings beside Config; verify with tests that zero Settings keep the defaults and that memory and max_concurrent stay operator config
+- [x] 9.2 http/httpauth (jwt): add DeclareIssuer with IssuerSettings (leeway), check issuers against declared names by CheckNames, make Verifier refuse an undeclared name with ErrUndeclared, match names exactly, fail startup for a declared issuer with no entry under its own sentinel, remove ErrUnknownIssuer; verify with tests for the delta spec's scenarios
+- [x] 9.3 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 9.4 Bump VERSION minor: password 0.2.0 to 0.3.0, httpauth 0.1.0 to 0.2.0
+- [x] 9.5 Verify password and http/httpauth
 
 ## 10. Tier 1: sweep
 
-- [ ] 10.1 Run `make sweep` (go test -short across every module in go.work), which is expected to fail only in the tier 2 and tier 3 modules that call a changed tier 1 API; repeat the touched modules' verification and the sweep until everything else passes
+- [x] 10.1 Run `make sweep` (go test -short across every module in go.work), which is expected to fail only in the tier 2 and tier 3 modules that call a changed tier 1 API; repeat the touched modules' verification and the sweep until everything else passes
+
+## 10b. Tier 1: review fixes, round 1
+
+- [x] 10b.1 cache: ProvideConfig refuses a constructor returning a pointer to a Config, or any non-map type, with ErrInvalidBuild naming the type, instead of panicking; verify with a test case
+- [x] 10b.2 httpserver: replace the exported Settings.Validate, which Spec and tier 2's embedding Settings would inherit, with an unexported check the Provider calls, keeping its sentinels and Settings.X keys; verify that validating a whole Spec still runs the Config's checks
+- [x] 10b.3 queue: name an empty list in the undeclared-queue and undeclared-handler errors ("none declared", "none handled"); verify with tests
+- [x] 10b.4 queue: test the delta's "Attempts beyond the broker's limit" scenario with a fake that refuses more attempts than its delivery limit
+- [x] 10b.5 queue: Local's godoc says ProvideLocal registers it
+- [x] 10b.6 queue: give the declared-queue registry a tag of its own, group:"queue:queue::sendable", apart from fxwiring's declared group
+- [x] 10b.7 cache: wrap open failures as "opening cache instance <name>", keeping "opening cache store" for a store with no instance; update the test
+- [x] 10b.8 Rewrap the comment lines this change wrote past 120 columns
+- [x] 10b.9 Verify cache, queue, http/httpserver and http/httpauth, then make sweep
+
+## 10c. Tier 1: review fixes, round 2
+
+- [x] 10c.1 cache: mark the DefaultInstance Module resolves and treat only an unmarked one as a replacement, comparing no stores; verify that a default on a store type == can't compare is the named cache, opened and closed once
+- [x] 10c.2 queue: handlers provided straight into HandlerGroup count as handled queues, for Send and for a queues entry, while ProvideHandler's handlers go in a private group only the Worker reads, so they're still built only with the Worker (Saif: two groups); verify that a HandlerGroup handler with queues.emails.concurrency 4 starts and takes sends, and that a graph that never builds the Worker never builds a ProvideHandler constructor
+- [x] 10c.3 broadcast: decide whether a Receiver needs heartbeats from its backend's type, not the mode string, and document that a hand-built Producer, Receiver or Worker labels telemetry with the mode as given; verify with a hand-built local Receiver with no mode
+- [x] 10c.4 broadcast: trace and count a broadcast refused for an unsubscribed topic under the fixed destination invalid, with error.type undeclared; verify with a test
+- [x] 10c.5 httpauth: collectDeclarations takes an fx.In Params struct with the group-tagged field
+- [x] 10c.6 Verify cache, broadcast, queue and http/httpauth, then make sweep
+
+## 10d. Tier 1: review fixes, round 3
+
+- [x] 10d.1 broadcast: Module selects the backend while the app is built, with an fx.Invoke taking the selected Backend as lock and queue do, so no backend, an undeclared mode, an unset mode among several and a name registered twice fail with nothing injected; verify with tests that inject nothing
+- [x] 10d.2 queue: the build-time check refuses a HandlerGroup handler on a malformed queue name with ErrInvalidQueue; verify with a test in a command without the Worker
+- [x] 10d.3 Verify broadcast and queue, then make sweep
+
+## 10e. Tier 1: review fixes, round 4
+
+- [x] 10e.1 cache: Module resolves DefaultInstance as the default's name with a nil store, meaning the declared instance's own; a non-nil store is a replacement on it, by literal or by changing the resolved value, and a name alone, store nil, makes that declared instance the default; verify the copy idiom, a rename to another declared instance and to an undeclared one, and round 2's one Open and Close; align the cache delta's wording
+- [x] 10e.2 cache: memory is reserved for ProvideMemory's store, so ProvideStore or ProvidePinnedStore under it fails startup with ErrInvalidBuild instead of panicking; verify both
+- [x] 10e.3 cache: a store-sections field's key matches a registered store's name ignoring case, as configloader decodes it; verify with an untagged field
+- [x] 10e.4 Verify cache, then make sweep
+
+## 10f. Tier 1: review fixes, round 5
+
+- [x] 10f.1 cache: walk into squashed structs of the app's store sections, so their sections are matched, handed to their stores and checked like direct ones; verify a squashed section reaches its store and an unregistered one fails startup naming its Go path
+- [x] 10f.2 cache: PinStore("") fails startup with ErrInvalidName instead of pinning nothing; verify with a test
+- [x] 10f.3 httpauth: the issuer names constructor and the configured-issuer check take fx.In Params structs, the declared map under its static name tag
+- [x] 10f.4 Verify cache and http/httpauth, then make sweep
+
+## 10g. Tier 1: review fixes, round 6
+
+- [x] 10g.1 broadcast: a Receiver skips heartbeats when its backend is Local or its resolved mode is local, so a Local behind a wrapper registered as local stays ready; verify with a test
+- [x] 10g.2 queue: the Producer describes its declared queues once, in NewProducer, rather than sorting them on every refused send
+- [x] 10g.3 Verify broadcast and queue, then make sweep
 
 ## 11. Tier 2: confirm the tier and take tier 1's releases
 
@@ -132,7 +179,7 @@ Each module's implementation task follows design.md (Decisions 2 to 8 and the ta
 
 - [ ] 18.1 rediscache: register the redis store as a factory building one store per instance whose store resolves to redis, from that instance's section, removing its own section and ProvideStores use; keep its key-prefix uniqueness check across instances; verify with tests for the delta spec's scenarios and cachetest's conformance suite
 - [ ] 18.2 cachetiered: register the tiered store with ProvidePinnedStore and add cachetiered.ProvideInstance(name, InstanceSettings{Under, MaxTTL}) declaring an instance pinned to it, max_size read from the instance's tiered section; label its drop counts and logs cache.instance; verify with tests for the delta spec's scenarios, including a store other than tiered given for a tiered instance (ErrPinnedStore) and a tiered instance over a tiered one (ErrLayeredUnder)
-- [ ] 18.3 httpratelimit: add DeclareLimiter, check limiters against declared names by CheckNames, make Limiter refuse an undeclared name, match names exactly, move store into Settings naming a declared cache instance; verify with tests for the delta spec's scenarios
+- [ ] 18.3 httpratelimit: add DeclareLimiter, check limiters against declared names by CheckNames, make Limiter refuse an undeclared name, match names exactly, move store into Settings naming a declared cache instance; take the default *cache.Cache beside Caches for an unset store (Module provides it under fx; a standalone app passes caches.Cache(name)), in place of today's cache.Config default (design.md, What happened); verify with tests for the delta spec's scenarios
 - [ ] 18.4 Update the three READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
 - [ ] 18.5 Bump VERSION minor: rediscache 0.3.0 to 0.4.0, cachetiered 0.4.0 to 0.5.0, httpratelimit 0.2.0 to 0.3.0
 - [ ] 18.6 Verify redis/rediscache, cache/cachetiered and http/httpratelimit

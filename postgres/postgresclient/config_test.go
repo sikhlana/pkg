@@ -2,6 +2,7 @@ package postgresclient_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -32,16 +33,17 @@ func TestConfigZeroValuesUseTheDefaults(t *testing.T) {
 func TestConfigSetValuesWin(t *testing.T) {
 	t.Parallel()
 
-	pool := build(t, postgresclient.ProviderParams{}, postgresclient.Config{
-		Host:           "db.internal",
-		Port:           6432,
-		User:           "app",
-		Database:       "orders",
+	pool := buildSpec(t, postgresclient.ProviderParams{}, postgresclient.Spec{
+		Config: postgresclient.Config{
+			Host:     "db.internal",
+			Port:     6432,
+			User:     "app",
+			Database: "orders",
+			Pool:     postgresclient.PoolConfig{MaxConns: 20, MinIdleConns: 0},
+		},
 		Params:         map[string]string{"application_name": "orders", "search_path": "app"},
 		ConnectTimeout: 3 * time.Second,
-		Pool: postgresclient.PoolConfig{
-			MaxConns:          20,
-			MinIdleConns:      0,
+		Pool: postgresclient.PoolSettings{
 			ConnMaxLifetime:   time.Hour,
 			ConnMaxIdleTime:   time.Minute,
 			HealthCheckPeriod: 30 * time.Second,
@@ -97,11 +99,6 @@ func TestConfigValidate(t *testing.T) {
 		{name: "negative port", cfg: valid(func(c *postgresclient.Config) { c.Port = -1 }), key: "port"},
 		{name: "port too high", cfg: valid(func(c *postgresclient.Config) { c.Port = 65536 }), key: "port"},
 		{
-			name: "negative connect_timeout",
-			cfg:  valid(func(c *postgresclient.Config) { c.ConnectTimeout = -time.Second }),
-			key:  "connect_timeout",
-		},
-		{
 			name: "negative max_conns",
 			cfg:  valid(func(c *postgresclient.Config) { c.Pool.MaxConns = -1 }),
 			key:  "pool.max_conns",
@@ -110,21 +107,6 @@ func TestConfigValidate(t *testing.T) {
 			name: "negative min_idle_conns",
 			cfg:  valid(func(c *postgresclient.Config) { c.Pool.MinIdleConns = -1 }),
 			key:  "pool.min_idle_conns",
-		},
-		{
-			name: "negative conn_max_lifetime",
-			cfg:  valid(func(c *postgresclient.Config) { c.Pool.ConnMaxLifetime = -time.Second }),
-			key:  "pool.conn_max_lifetime",
-		},
-		{
-			name: "negative conn_max_idle_time",
-			cfg:  valid(func(c *postgresclient.Config) { c.Pool.ConnMaxIdleTime = -time.Second }),
-			key:  "pool.conn_max_idle_time",
-		},
-		{
-			name: "negative health_check_period",
-			cfg:  valid(func(c *postgresclient.Config) { c.Pool.HealthCheckPeriod = -time.Second }),
-			key:  "pool.health_check_period",
 		},
 		{
 			name: "tls with a cert but no key",
@@ -164,19 +146,67 @@ func TestConfigValidate(t *testing.T) {
 func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
-	cfg := postgresclient.Config{
-		User:           "app",
-		ConnectTimeout: -time.Second,
-		Pool:           postgresclient.PoolConfig{MaxConns: -1},
-	}
+	cfg := postgresclient.Config{User: "app", Pool: postgresclient.PoolConfig{MaxConns: -1}}
 
 	err := configvalidator.Validate(&cfg)
 
-	assert.ElementsMatch(t, []string{"host", "connect_timeout", "pool.max_conns"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"host", "pool.max_conns"}, keys(t, err))
 
-	_, err = postgresclient.NewProvider(postgresclient.ProviderParams{})(cfg)
+	_, err = postgresclient.NewProvider(postgresclient.ProviderParams{})(postgresclient.Spec{Config: cfg})
 
-	assert.ElementsMatch(t, []string{"host", "connect_timeout", "pool.max_conns"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"host", "pool.max_conns"}, keys(t, err))
+}
+
+func TestSettingsAreChecked(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		settings postgresclient.Settings
+		key      string
+	}{
+		{postgresclient.Settings{ConnectTimeout: -time.Second}, "Settings.ConnectTimeout"},
+		{postgresclient.Settings{ReloadInterval: -time.Second}, "Settings.ReloadInterval"},
+		{
+			postgresclient.Settings{Pool: postgresclient.PoolSettings{ConnMaxLifetime: -time.Second}},
+			"Settings.Pool.ConnMaxLifetime",
+		},
+		{
+			postgresclient.Settings{Pool: postgresclient.PoolSettings{ConnMaxIdleTime: -time.Second}},
+			"Settings.Pool.ConnMaxIdleTime",
+		},
+		{
+			postgresclient.Settings{Pool: postgresclient.PoolSettings{HealthCheckPeriod: -time.Minute}},
+			"Settings.Pool.HealthCheckPeriod",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(postgresclient.Spec{
+				Config:   postgresclient.Config{Host: "db.internal", User: "app"},
+				Settings: tt.settings,
+			})
+
+			assert.Equal(t, []string{tt.key}, keys(t, err))
+			assert.ErrorContains(t, err, "validating settings: "+tt.key)
+		})
+	}
+}
+
+func TestParamsTimeoutsAndLifetimesAreNotOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[postgresclient.Config](), "")
+
+	for _, key := range []string{
+		"params", "connect_timeout", "pool.conn_max_lifetime", "pool.conn_max_idle_time", "pool.health_check_period",
+	} {
+		assert.NotContains(t, keys, key)
+	}
+
+	assert.Contains(t, keys, "pool.max_conns", "the walk reaches the pool section")
 }
 
 func TestConfigRejectsMoreIdleConnsThanMaxConns(t *testing.T) {
@@ -200,18 +230,18 @@ func TestConfigRejectsMoreIdleConnsThanMaxConns(t *testing.T) {
 			cfg := postgresclient.Config{Host: "db.internal", User: "app"}
 			cfg.Pool.MaxConns = int32(tt.max)
 			cfg.Pool.MinIdleConns = int32(tt.min)
-			cfg.ConnectTimeout = -time.Second
+			cfg.Port = -1
 
 			err := configvalidator.Validate(&cfg)
 
 			if !tt.fails {
-				assert.Equal(t, []string{"connect_timeout"}, keys(t, err))
+				assert.Equal(t, []string{"port"}, keys(t, err))
 
 				return
 			}
 
 			require.ErrorIs(t, err, postgresclient.ErrMinIdleConnsAboveMaxConns)
-			assert.ElementsMatch(t, []string{"connect_timeout", "pool.min_idle_conns"}, keys(t, err),
+			assert.ElementsMatch(t, []string{"port", "pool.min_idle_conns"}, keys(t, err),
 				"reported with the tags")
 		})
 	}

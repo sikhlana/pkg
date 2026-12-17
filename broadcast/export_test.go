@@ -46,9 +46,9 @@ func Unframe(b []byte) (FrameFields, error) {
 	}, nil
 }
 
-// Resolved returns c's queue size, heartbeat interval and heartbeat timeout with their defaults applied.
-func Resolved(c Config) (int, time.Duration, time.Duration) {
-	return c.queueSize(), c.heartbeatInterval(), c.heartbeatTimeout()
+// Resolved returns s's queue size, heartbeat interval and heartbeat timeout with their defaults applied.
+func Resolved(s Settings) (int, time.Duration, time.Duration) {
+	return s.queueSize(), s.heartbeatInterval(), s.heartbeatTimeout()
 }
 
 // SetClock replaces r's monotonic clock with elapsed and its heartbeat ticker with ticks. Call it before r serves.

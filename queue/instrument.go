@@ -242,6 +242,7 @@ func errorType(err error) attribute.KeyValue {
 		{ErrNotStarted, "not_started"},
 		{ErrNotServing, "not_serving"},
 		{ErrInvalidQueue, "invalid_queue"},
+		{ErrUndeclared, "undeclared"},
 		{ErrEncodeFailed, "encode_failed"},
 		{ErrNoRoute, "no_route"},
 		{ErrNoDecoder, "no_decoder"},

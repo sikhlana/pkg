@@ -2,7 +2,6 @@ package httpclient
 
 import (
 	"cmp"
-	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -158,17 +157,17 @@ func orderOf(m Middleware) int {
 // middleware elsewhere. Add to it with ProvideMiddleware: a constructor registered into the group directly isn't
 // checked against the provided clients, so a misspelled name is silently never used.
 func MiddlewareGroup(name string) string {
-	return fmt.Sprintf(`group:"httpclient:middleware:%s"`, name)
+	return wiring.InstanceGroupTag("middleware", name)
 }
 
 // ProvideMiddleware adds the middleware constructor builds to the client name's chain. constructor can take any
 // parameters fx can supply, and returns any type that implements Middleware, optionally followed by an error. It's
 // called only when the client is built. Naming a client no ProvideClient provides fails startup with
-// ErrUnknownClient, and an invalid name with ErrInvalidName. A constructor that returns a nil Middleware, as Chain
+// [ErrUnknownClient], and an invalid name with [ErrInvalidName]. A constructor that returns a nil Middleware, as Chain
 // describes it, leaves its middleware out. anns are applied after its own; one that tags or converts the result fails
 // startup.
 func ProvideMiddleware(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 

@@ -21,7 +21,7 @@ import (
 func TestProviderScansTimesInUTC(t *testing.T) {
 	t.Parallel()
 
-	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Config{Host: "db.internal"})
+	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Spec{Config: mysqlclient.Config{Host: "db.internal"}})
 	require.NoError(t, err)
 
 	assert.True(t, driverCfg.ParseTime)
@@ -50,7 +50,7 @@ func TestProviderFailsOnAnUnreadablePassword(t *testing.T) {
 
 	cfg := mysqlclient.Config{Host: "db.internal", Password: fileURI[string](t.TempDir() + "/missing")}
 
-	_, err := mysqlclient.NewProvider(mysqlclient.ProviderParams{})(cfg)
+	_, err := mysqlclient.NewProvider(mysqlclient.ProviderParams{})(mysqlclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -58,10 +58,10 @@ func TestProviderFailsOnAnUnreadablePassword(t *testing.T) {
 func TestProviderTLSGoesOnTheConfig(t *testing.T) {
 	t.Parallel()
 
-	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Config{
+	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Spec{Config: mysqlclient.Config{
 		Host: "db.internal",
 		TLS:  tlsconfig.ClientConfig{Enabled: true, ServerName: "mysql.internal"},
-	})
+	}})
 	require.NoError(t, err)
 
 	require.NotNil(t, driverCfg.TLS)
@@ -78,7 +78,7 @@ func TestProviderFailsOnAnUnreadableCA(t *testing.T) {
 		TLS:  tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](t.TempDir() + "/missing.pem")},
 	}
 
-	_, err := mysqlclient.NewProvider(mysqlclient.ProviderParams{})(cfg)
+	_, err := mysqlclient.NewProvider(mysqlclient.ProviderParams{})(mysqlclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -87,9 +87,12 @@ func TestProviderConnectFailureNamesTheAddress(t *testing.T) {
 	t.Parallel()
 
 	port := closedPort(t)
-	cfg := mysqlclient.Config{Host: "127.0.0.1", Port: port, ConnectTimeout: time.Second}
+	spec := mysqlclient.Spec{
+		Config:         mysqlclient.Config{Host: "127.0.0.1", Port: port},
+		ConnectTimeout: time.Second,
+	}
 
-	err := build(t, mysqlclient.ProviderParams{}, cfg).PingContext(t.Context())
+	err := buildSpec(t, mysqlclient.ProviderParams{}, spec).PingContext(t.Context())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connecting to 127.0.0.1:")
@@ -105,14 +108,17 @@ func TestProviderNeverUsesTheGlobals(t *testing.T) {
 	otel.SetTracerProvider(global.tp) //nolint:forbidigo // the test checks the globals stay unused
 	otel.SetMeterProvider(global.mp)  //nolint:forbidigo // the test checks the globals stay unused
 
-	cfg := mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t), ConnectTimeout: time.Second}
+	spec := mysqlclient.Spec{
+		Config:         mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t)},
+		ConnectTimeout: time.Second,
+	}
 
 	for name, p := range map[string]mysqlclient.ProviderParams{
 		"none":        {},
 		"tracer only": {TracerProvider: local.tp},
 		"meter only":  {MeterProvider: local.mp},
 	} {
-		db := build(t, p, cfg)
+		db := buildSpec(t, p, spec)
 
 		ctx, parent := global.tp.Tracer("test").Start(t.Context(), "parent")
 		require.Error(t, db.PingContext(ctx), name)
@@ -127,10 +133,10 @@ func TestProviderNeverUsesTheGlobals(t *testing.T) {
 func TestProviderTLSVerifiesTheHostByDefault(t *testing.T) {
 	t.Parallel()
 
-	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Config{
+	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Spec{Config: mysqlclient.Config{
 		Host: "db.internal",
 		TLS:  tlsconfig.ClientConfig{Enabled: true},
-	})
+	}})
 	require.NoError(t, err)
 
 	assert.Equal(t, "db.internal", driverCfg.TLS.ServerName)
@@ -163,8 +169,11 @@ func TestProviderRoutesTheDriversLogToTheLogger(t *testing.T) {
 	portNum, err := strconv.Atoi(port)
 	require.NoError(t, err)
 
-	db := build(t, mysqlclient.ProviderParams{Logger: slog.New(slog.NewTextHandler(&buf, nil))},
-		mysqlclient.Config{Host: host, Port: portNum, ConnectTimeout: time.Second}, mysqlclient.WithName("orders"))
+	db := buildSpec(t, mysqlclient.ProviderParams{Logger: slog.New(slog.NewTextHandler(&buf, nil))},
+		mysqlclient.Spec{
+			Config:         mysqlclient.Config{Host: host, Port: portNum},
+			ConnectTimeout: time.Second,
+		}, mysqlclient.WithName("orders"))
 
 	require.Error(t, db.PingContext(t.Context()))
 	assert.Contains(t, buf.String(), `msg="mysql driver"`)
@@ -174,8 +183,8 @@ func TestProviderRoutesTheDriversLogToTheLogger(t *testing.T) {
 func TestProviderKeepsATimeZoneInAnyCase(t *testing.T) {
 	t.Parallel()
 
-	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Config{
-		Host:   "db.internal",
+	driverCfg, err := mysqlclient.DriverConfig(mysqlclient.Spec{
+		Config: mysqlclient.Config{Host: "db.internal"},
 		Params: map[string]string{"TIME_ZONE": "'+02:00'"},
 	})
 	require.NoError(t, err)
@@ -187,9 +196,12 @@ func TestProviderRecordsTheDriversErrorType(t *testing.T) {
 	t.Parallel()
 
 	rec := newTelemetryRecorder(t)
-	cfg := mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t), ConnectTimeout: time.Second}
+	spec := mysqlclient.Spec{
+		Config:         mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t)},
+		ConnectTimeout: time.Second,
+	}
 
-	err := build(t, mysqlclient.ProviderParams{MeterProvider: rec.mp}, cfg).PingContext(t.Context())
+	err := buildSpec(t, mysqlclient.ProviderParams{MeterProvider: rec.mp}, spec).PingContext(t.Context())
 	require.ErrorContains(t, err, "connecting to 127.0.0.1:", "the caller's error still names the address")
 
 	duration, found := rec.collect(t)["db.client.operation.duration"]

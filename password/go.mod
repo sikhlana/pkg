@@ -6,6 +6,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.saifmahmud.name/pkg/config/configsize v0.1.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/crypto v0.61.0
 )

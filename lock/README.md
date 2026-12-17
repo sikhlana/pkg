@@ -8,7 +8,7 @@ lock's own key sits in the app's lock section, beside one section per store the 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the store that keeps the locks: local, or one registered with ProvideStore. Required: an unset or unknown mode fails startup, naming the registered stores. |
+| mode | string | The name of the store that keeps the locks, among those the app registers with ProvideLocal or ProvideStore. Unset, it selects the only registered store; with several registered it's required, failing startup with ErrChoiceRequired. A mode naming no registered store fails startup with ErrUndeclared, and no registered store at all with ErrNothingDeclared, each naming the registered stores. |
 
 The app's lock section embeds Config, squashed, and holds each store's section under the store's name, marked `validate:"-"`. A store validates its own section when it opens, so a section the mode doesn't select is never checked:
 
@@ -31,12 +31,15 @@ lock:
 
 redislock.Config is the section of [redis/redislock](../redis/redislock/README.md)'s store, registered as redis.
 
+Upgrading to 0.4.0: Module no longer registers the local store. List `lock.ProvideLocal()` wherever mode may be local, or startup fails with ErrNothingDeclared. mode is no longer required when the app registers one store, and resolves to it. ErrUnknownMode is gone: an unknown mode fails with ErrUndeclared, and an unset one among several stores with ErrChoiceRequired. Store names are now lowercase letters, digits, - and _, so a name with a capital or a dot fails startup with ErrInvalidName.
+
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
 | Config | lock's operator config: mode. |
-| Module | Provides one Locker over the store Config.Mode selects, and registers Local as the local store. Takes Config from the graph. Fails startup with ErrUnknownMode or ErrDuplicateStore for a mode that selects no single store, opening nothing. |
+| Module | Provides one Locker over the store Config.Mode selects among the registered ones, registering none itself. Takes Config from the graph. Fails startup with ErrNothingDeclared, ErrChoiceRequired, ErrUndeclared or ErrDuplicateStore for a mode that selects no single store, opening nothing. |
+| ProvideLocal | Registers a Local as the store named local, for mode to select. With no other store registered, an unset mode selects it. |
 | Locker | Hands out lock handles on the selected store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
 | New | Returns a Locker that opens the store when the app starts and closes it when the app stops. |
 | Params | New's input: Lifecycle, the selected Store, and optional Logger, TracerProvider and MeterProvider. |
@@ -48,7 +51,7 @@ redislock.Config is the section of [redis/redislock](../redis/redislock/README.m
 | Lock.AcquireRun | Waits for the lock as Acquire does, then calls a function under it as Run does. |
 | Lock.Refresh | Resets the lease to its full TTL while the handle holds it, reporting whether it did. Never takes back an expired lease. |
 | Lock.Release | Frees the lock while the handle holds it, reporting whether it did. The handle stops holding whatever the outcome. |
-| ProvideStore | Registers the store a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
+| ProvideStore | Registers the store a constructor builds from the graph under a name of lowercase letters, digits, - and _, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
 | StoreGroup | The fx group tag stores are registered in. |
 | Store | Keeps leases on names through three atomic, owner-checked operations. Building one opens nothing. False with a nil error means not yours or not free; an error means the outcome is unknown. |
 | Store.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
@@ -56,15 +59,17 @@ redislock.Config is the section of [redis/redislock](../redis/redislock/README.m
 | Store.Refresh | Resets a name's lease while the owner holds it. Never takes back an expired or free name. |
 | Store.Release | Frees a name while the owner holds it. |
 | Store.Close | Releases what Open acquired. |
-| Local | The store Module registers as local: leases in the process's memory, excluding owners within the process only. Ready to use as its zero value. |
+| Local | The store ProvideLocal registers as local: leases in the process's memory, excluding owners within the process only. Ready to use as its zero value. |
 | Local.Open | Does nothing. |
 | Local.Acquire | Takes a name as Store.Acquire does, first clearing expired names. |
 | Local.Refresh | Resets a name's lease as Store.Refresh does. |
 | Local.Release | Frees a name as Store.Release does. |
 | Local.Close | Does nothing: the leases stay. |
-| ErrUnknownMode | mode names no registered store, or is empty. Carries the mode and the registered names. |
+| ErrNothingDeclared | No store registered, whatever mode says. Names the module. fxwiring's sentinel, re-exported. |
+| ErrChoiceRequired | mode unset while several stores are registered. Names the registered stores. fxwiring's sentinel, re-exported. |
+| ErrUndeclared | mode names no registered store. Carries the mode and the registered stores. fxwiring's sentinel, re-exported. |
 | ErrDuplicateStore | Two stores registered under one name. Carries the name. |
-| ErrInvalidName | A store name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
+| ErrInvalidName | A store name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, re-exported. |
 | ErrInvalidLockName | A lock name that is empty, longer than 200 bytes, or holds a character other than a letter, a digit, -, _, the dot or the colon. The store isn't called. Carries the name. |
 | ErrInvalidTTL | A lock TTL under one millisecond. The store isn't called. Carries the TTL. |
 | ErrNotStarted | A lock operation while the store isn't open, before the app has started or once it has stopped. |
@@ -97,11 +102,12 @@ return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 
 ### With fx
 
-List the Module and any stores the operator may select besides local, such as redislock's, and take Config and each store's section from the app's config:
+List the Module and every store the operator may select, such as the local store and redislock's, and take Config and each store's section from the app's config:
 
 ```go
 fx.Options(
 	lock.Module,
+	lock.ProvideLocal(),
 	redislock.Module,
 	redisclient.Module,
 	fx.Provide(func(c AppConfig) lock.Config { return c.Lock.Config }),
@@ -146,7 +152,7 @@ A lease bounds overlap by its TTL, nothing more. A holder paused past its TTL (a
 
 #### Local mode
 
-The local store keeps leases in the process's memory, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, which is one reason mode has no default.
+The local store keeps leases in the process's memory, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, so the app lists it with ProvideLocal only where it fits: a service with several replicas that lists it beside redislock must set mode, since several registered stores make it required.
 
 #### Instrumentation
 

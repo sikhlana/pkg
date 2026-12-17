@@ -3,7 +3,6 @@ package httpserver
 import (
 	"fmt"
 	"log/slog"
-	"net/http"
 
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
@@ -15,13 +14,13 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a [Server] from a [Config] and the handler it serves. The Config is validated, and with TLS enabled
-// its key pair, and any client CAs, are read once to build the TLS configuration, which then re-reads them as they
-// rotate; a pair that can't be loaded fails the build. It returns [ErrNilHandler] for a nil handler, or a nil pointer
-// or func behind the interface. The Server it returns is inert until [Server.Listen] is called. opts set per-build
-// settings, such as [WithName], [WithTLSReloadInterval], [WithDrainDelay] and [WithUnencryptedHTTP2], and a nil
-// [Option] is skipped.
-type Provider func(cfg Config, handler http.Handler, opts ...Option) (*Server, error)
+// Provider builds a [Server] from a [Spec]: the operator's [Config], the developer's [Settings] and the handler it
+// serves. The Config and the Settings are validated, and with TLS enabled the Config's key pair, and any client CAs,
+// are read once to build the TLS configuration, which then re-reads them as they rotate; a pair that can't be loaded
+// fails the build. It returns [ErrNilHandler] for a nil handler, or a nil pointer or func behind the interface. The
+// Server it returns is inert until [Server.Listen] is called. opts set per-build settings, such as [WithName], and a
+// nil [Option] is skipped.
+type Provider func(spec Spec, opts ...Option) (*Server, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -49,8 +48,8 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, handler http.Handler, opts ...Option) (*Server, error) {
-		if isNil(handler) {
+	return func(spec Spec, opts ...Option) (*Server, error) {
+		if isNil(spec.Handler) {
 			return nil, ErrNilHandler
 		}
 
@@ -62,40 +61,39 @@ func NewProvider(p ProviderParams) Provider {
 			}
 		}
 
-		if o.drainDelay < 0 {
-			return nil, fmt.Errorf("%w: %s", ErrNegativeDrainDelay, o.drainDelay)
-		}
-
 		logger := base
 
 		if o.name != "" {
 			logger = logger.With(slog.String("server", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(o.tlsReloadInterval))
+		if err := spec.check(); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		tlsConfig, err := spec.Config.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(spec.TLSReloadInterval))
 		if err != nil {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}
 
-		resolver, err := clientip.New(cfg.TrustedProxies)
+		resolver, err := clientip.New(spec.Config.TrustedProxies)
 		if err != nil {
 			return nil, fmt.Errorf("building client ip resolver: %w", err)
 		}
 
 		return &Server{
-			cfg:              cfg,
-			handler:          instr.wrap(handler, o.name, cfg),
-			tlsConfig:        tlsConfig,
-			resolver:         resolver,
-			logger:           logger,
-			drainDelay:       o.drainDelay,
-			unencryptedHTTP2: o.unencryptedHTTP2,
-			done:             make(chan struct{}),
-			shuttingDown:     make(chan struct{}),
+			cfg:          spec.Config,
+			settings:     spec.Settings,
+			handler:      instr.wrap(spec.Handler, o.name, spec.Config),
+			tlsConfig:    tlsConfig,
+			resolver:     resolver,
+			logger:       logger,
+			done:         make(chan struct{}),
+			shuttingDown: make(chan struct{}),
 		}, nil
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"go.uber.org/fx"
 
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 	"go.saifmahmud.name/pkg/http/httpserver/clientip"
 )
 
@@ -31,15 +32,14 @@ const (
 // context ends, and Close releases a listener that was never served. Building one opens no socket. A Server is used
 // once; after Close, or once Serve returns, build a new one. Its methods are safe for concurrent use.
 type Server struct {
-	cfg              Config
-	handler          http.Handler
-	tlsConfig        *tls.Config
-	resolver         clientip.Resolver
-	logger           *slog.Logger
-	drainDelay       time.Duration
-	unencryptedHTTP2 bool
-	done             chan struct{}
-	shuttingDown     chan struct{}
+	cfg          Config
+	settings     Settings
+	handler      http.Handler
+	tlsConfig    *tls.Config
+	resolver     clientip.Resolver
+	logger       *slog.Logger
+	done         chan struct{}
+	shuttingDown chan struct{}
 
 	mu       sync.Mutex
 	state    state
@@ -114,7 +114,12 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.state = stateDraining
 		s.mu.Unlock()
 
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "http server draining", slog.Duration("drain_delay", s.drainDelay))
+		s.logger.LogAttrs(
+			ctx,
+			slog.LevelInfo,
+			"http server draining",
+			slog.Duration("drain_delay", s.settings.DrainDelay),
+		)
 
 		s.delay(served)
 
@@ -245,20 +250,20 @@ func (s *Server) httpServer(ctx context.Context) *http.Server {
 	return &http.Server{
 		Handler:           s.handler,
 		TLSConfig:         s.tlsConfig,
-		ReadTimeout:       s.cfg.readTimeout(),
-		ReadHeaderTimeout: s.cfg.readHeaderTimeout(),
-		WriteTimeout:      s.cfg.writeTimeout(),
-		IdleTimeout:       s.cfg.idleTimeout(),
+		ReadTimeout:       s.settings.readTimeout(),
+		ReadHeaderTimeout: s.settings.readHeaderTimeout(),
+		WriteTimeout:      s.settings.writeTimeout(),
+		IdleTimeout:       s.settings.idleTimeout(),
 		ErrorLog:          slog.NewLogLogger(s.logger.Handler(), slog.LevelDebug),
 		BaseContext:       func(net.Listener) context.Context { return base },
 		Protocols:         s.protocols(),
 	}
 }
 
-// protocols returns the protocols a server built with [WithUnencryptedHTTP2] and TLS disabled speaks, or nil, which
-// leaves net/http's default: HTTP/1.1 over plaintext, and HTTP/2 and HTTP/1.1 through ALPN over TLS.
+// protocols returns the protocols a server built with [Settings.UnencryptedHTTP2] and TLS disabled speaks, or nil,
+// which leaves net/http's default: HTTP/1.1 over plaintext, and HTTP/2 and HTTP/1.1 through ALPN over TLS.
 func (s *Server) protocols() *http.Protocols {
-	if !s.unencryptedHTTP2 || s.tlsConfig != nil {
+	if !s.settings.UnencryptedHTTP2 || s.tlsConfig != nil {
 		return nil
 	}
 
@@ -281,11 +286,11 @@ func (s *Server) serve(srv *http.Server, l net.Listener) error {
 
 // delay keeps the server accepting for its drain delay, or until served is closed because the listener failed.
 func (s *Server) delay(served <-chan struct{}) {
-	if s.drainDelay == 0 {
+	if s.settings.DrainDelay == 0 {
 		return
 	}
 
-	timer := time.NewTimer(s.drainDelay)
+	timer := time.NewTimer(s.settings.DrainDelay)
 	defer timer.Stop()
 
 	select {
@@ -320,66 +325,52 @@ func (s *Server) drain(ctx context.Context, srv *http.Server) error {
 	return nil
 }
 
-// Spec is what a ProvideServer constructor says the server serves: its Config and its handler, and whether it speaks
-// unencrypted HTTP/2.
-type Spec struct {
-	Config  Config
-	Handler http.Handler
-
-	// UnencryptedHTTP2 builds the server with [WithUnencryptedHTTP2], for that server alone, so with TLS disabled it
-	// accepts HTTP/2 with prior knowledge beside HTTP/1.1. It's the code's call, never the operator's.
-	UnencryptedHTTP2 bool
-}
-
 // NameTag returns the fx name tag ProvideServer provides the server name under, for injecting it with fx.ParamTags or
 // a name struct tag.
 func NameTag(name string) string {
-	return fmt.Sprintf(`name:"httpserver:server:%s"`, name)
+	return wiring.NameTag("server", name)
 }
 
-// builtSpec names a ProvideServer constructor's result inside the private module that builds the server from it.
-const builtSpec = `name:"httpserver:spec::built"`
-
-// ProvideServer provides the server name under [NameTag](name), built through the [Provider] with [WithName](name),
-// and [WithUnencryptedHTTP2] when the [Spec] sets UnencryptedHTTP2, from the Spec constructor returns, its handler
-// wrapped in [MiddlewareGroup](name) as [Chain] orders them. Nothing is built until something injects it; list
-// [ProvideRunner](name) to serve it. A Spec whose handler is nil, or a nil pointer or func, fails startup with
-// [ErrNilHandler], and every failure to build names the server. A name provided twice fails startup, and an invalid
-// one with [ErrInvalidName]. anns are applied after its own; one that tags or converts the result fails startup.
+// ProvideServer provides the server name under [NameTag](name), built through the [Provider] with [WithName](name)
+// from the [Spec] constructor returns, its handler wrapped in [MiddlewareGroup](name) as [Chain] orders them. The
+// Spec's [Settings] apply to that server alone. constructor can take any parameters fx can supply, and returns a
+// Spec, optionally followed by an error; one returning anything else, such as the Config or a pointer to a Spec,
+// fails startup with [ErrInvalidBuild]. Nothing is built until something injects it; list [ProvideRunner](name) to
+// serve it. A Spec whose handler is nil, or a nil pointer or func, fails startup with [ErrNilHandler], and every
+// failure to build names the server. A name provided twice fails startup, and an invalid one with [ErrInvalidName].
+// anns are applied to constructor after its own result tag; they're for its inputs and hooks, and one that tags or
+// converts its result fails startup.
 func ProvideServer(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
-		return fx.Error(err)
-	}
-
-	return fx.Module(
-		"httpserver",
-		fx.Provide(
-			fx.Private,
-			fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(builtSpec)}, anns...)...),
+	return fx.Options(
+		wiring.Instance(name, constructor, newServer,
+			fxwiring.SpecAnnotations(anns...),
+			fxwiring.ParamTags(MiddlewareGroup(name)),
+			fxwiring.ResultTags(NameTag(name)),
 		),
-		fx.Provide(fx.Annotate(
-			func(spec Spec, p Provider, mws []Middleware) (*Server, error) {
-				// Checked before Chain, which would wrap a nil handler, and before a decoration of p could hide one.
-				if isNil(spec.Handler) {
-					return nil, fmt.Errorf("building server %q: %w", name, ErrNilHandler)
-				}
-
-				opts := []Option{WithName(name)}
-
-				if spec.UnencryptedHTTP2 {
-					opts = append(opts, WithUnencryptedHTTP2())
-				}
-
-				s, err := p(spec.Config, Chain(spec.Handler, mws...), opts...)
-				if err != nil {
-					return nil, fmt.Errorf("building server %q: %w", name, err)
-				}
-
-				return s, nil
-			},
-			fx.ParamTags(builtSpec, "", MiddlewareGroup(name)),
-			fx.ResultTags(NameTag(name)),
-		)),
 		fx.Supply(fx.Annotate(name, fx.ResultTags(serverNames))),
 	)
+}
+
+// serverParams is newServer's input from the graph.
+type serverParams struct {
+	fx.In
+
+	Provider Provider
+}
+
+// newServer builds the server name from spec through the Provider, its handler wrapped in mws.
+func newServer(name string, spec Spec, mws []Middleware, p serverParams) (*Server, error) {
+	// Checked before Chain, which would wrap a nil handler, and before a decoration of the Provider could hide one.
+	if isNil(spec.Handler) {
+		return nil, fmt.Errorf("building server %q: %w", name, ErrNilHandler)
+	}
+
+	spec.Handler = Chain(spec.Handler, mws...)
+
+	s, err := p.Provider(spec, WithName(name))
+	if err != nil {
+		return nil, fmt.Errorf("building server %q: %w", name, err)
+	}
+
+	return s, nil
 }

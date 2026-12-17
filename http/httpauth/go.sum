@@ -42,6 +42,8 @@ github.com/valyala/fastjson v1.6.10 h1:/yjJg8jaVQdYR3arGxPE2X5z89xrlhS0eGXdv+ADT
 github.com/valyala/fastjson v1.6.10/go.mod h1:e6FubmQouUNP73jtMLmcbxS6ydWIpOfhz34TSfO3JaE=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
 go.saifmahmud.name/pkg/http/httpproblem v0.4.0 h1:3LJ/0xKpsHcFnH4CxbQkSZxSaRPTMQabmZ0pDVnBga0=
 go.saifmahmud.name/pkg/http/httpproblem v0.4.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=

@@ -8,12 +8,17 @@ broadcast's own keys sit in the app's broadcast section, beside one section per 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the backend that carries broadcasts: local, or one registered with ProvideBackend, such as redis or http. Required: an unset or unknown mode fails startup, naming the registered backends, rather than broadcasting to nobody. |
-| queue_size | int | How many messages each topic queues awaiting its subscribers in a replica. A message arriving at a full queue is dropped and counted, and the first drop of each run logs. Zero means 100. |
-| heartbeat_interval | duration | How often a receiving replica broadcasts its heartbeat. Zero means 10s. |
-| heartbeat_timeout | duration | How long the heartbeat check waits for a heartbeat before it fails. Must be longer than the interval, or building the Receiver fails with ErrHeartbeatTimeout. Zero means three intervals. |
+| mode | string | The name of the backend that carries broadcasts, among those the app registers with ProvideLocal or ProvideBackend, such as redis or http. Unset, it selects the only registered backend; with several registered it's required, failing startup with ErrChoiceRequired. A mode naming no registered backend fails startup with ErrUndeclared, and no registered backend at all with ErrNothingDeclared, each naming the registered backends. |
 
-A negative queue_size, heartbeat_interval or heartbeat_timeout fails validation under its key.
+The queue size and the heartbeat's pace are the developer's Settings, the same in every environment:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| QueueSize | int | How many messages each topic queues awaiting its subscribers in a replica. A message arriving at a full queue is dropped and counted, and the first drop of each run logs. Zero means 100. |
+| HeartbeatInterval | time.Duration | How often a receiving replica broadcasts its heartbeat. Zero means 10s. |
+| HeartbeatTimeout | time.Duration | How long the heartbeat check waits for a heartbeat before it fails. Must be longer than the interval, or building the Receiver fails with ErrHeartbeatTimeout. Zero means three intervals. |
+
+A negative setting fails building the Receiver, naming its field path, such as Settings.QueueSize.
 
 The app's broadcast section embeds Config, squashed, and holds each backend's section under the backend's name, marked `validate:"-"`. A backend validates its own section when one of its halves opens, so a section the mode doesn't select is never checked, and an operator can stage the next backend's settings before switching mode:
 
@@ -37,25 +42,35 @@ broadcast:
 
 Forgetting `validate:"-"` on a backend section makes configloader check it whatever the mode, so a staged, incomplete section fails startup.
 
+Upgrading to 0.5.0: Module no longer registers the local backend. List `broadcast.ProvideLocal()` wherever mode may be local, or startup fails with ErrNothingDeclared. mode is no longer required when the app registers one backend, and resolves to it. ErrUnknownMode is gone: an unknown mode fails with ErrUndeclared, and an unset one among several backends with ErrChoiceRequired. Backend names are now lowercase letters, digits, - and _, so a name with a capital or a dot fails startup with ErrInvalidName; topics keep their own rule. `queue_size`, `heartbeat_interval` and `heartbeat_timeout` are no longer operator config: set them in code, as Settings.QueueSize, Settings.HeartbeatInterval and Settings.HeartbeatTimeout through `broadcast.WithSettings`, and remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, where a stale variable is ignored without a word. NewReceiver takes the Settings before its Params. Broadcast now refuses, with ErrUndeclared, a topic no subscriber in the app subscribes to, so a command that broadcasts must list the subscribers its peers have, as one graph for every command does.
+
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Config | broadcast's operator config: mode, queue_size, heartbeat_interval and heartbeat_timeout. |
-| DefaultQueueSize | 100, the queue size when queue_size is zero. |
-| DefaultHeartbeatInterval | 10s, the heartbeat interval when heartbeat_interval is zero. |
-| DefaultHeartbeatTimeoutIntervals | 3, how many intervals make the heartbeat timeout when heartbeat_timeout is zero. |
-| Module | Provides one Broadcaster, as itself and as Sender, and one Receiver, over the backend Config.Mode selects, and registers Local as the local backend. Takes Config from the graph. |
+| Config | broadcast's operator config: mode. |
+| Settings | The developer's queue size and heartbeat pace. Each unset field means its default. |
+| Settings.QueueSize | How many messages each topic queues. Unset means DefaultQueueSize. |
+| Settings.HeartbeatInterval | How often the heartbeat is sent. Unset means DefaultHeartbeatInterval. |
+| Settings.HeartbeatTimeout | How long the heartbeat check waits for a heartbeat. Unset means DefaultHeartbeatTimeoutIntervals intervals. |
+| Settings.Validate | Returns ErrHeartbeatTimeout, under HeartbeatTimeout, when the resolved timeout isn't longer than the resolved interval. NewReceiver calls it. |
+| WithSettings | Supplies the app's Settings to Module. |
+| AsSettings | Annotates a Settings value for fx.Supply, or a constructor returning one first for fx.Provide, to provide the app's Settings. Panics on anything else, such as a constructor returning a pointer. |
+| DefaultQueueSize | 100, the queue size when Settings.QueueSize is zero. |
+| DefaultHeartbeatInterval | 10s, the heartbeat interval when Settings.HeartbeatInterval is zero. |
+| DefaultHeartbeatTimeoutIntervals | 3, how many intervals make the heartbeat timeout when Settings.HeartbeatTimeout is zero. |
+| Module | Provides one Broadcaster, as itself and as Sender, and one Receiver built with the app's Settings, over the backend Config.Mode selects among the registered ones, registering none itself. Takes Config from the graph. Fails startup with ErrNothingDeclared, ErrChoiceRequired, ErrUndeclared or ErrDuplicateBackend for a mode that selects no single backend. |
+| ProvideLocal | Registers a Local as the backend named local, for mode to select. With no other backend registered, an unset mode selects it. |
 | ProvideRunner | Opts a command in to receiving, as the kernelrun runner DefaultRunnerName: opens the backend's subscribe half while the app starts, serves it until the runner's context ends, and closes it when the app stops. |
 | DefaultRunnerName | broadcast, the runner name ProvideRunner registers. |
 | Sender | The interface consumers inject to broadcast, which Broadcaster and broadcasttest's spy implement. |
 | Sender.Broadcast | Sends a value on a topic to every replica. |
 | Broadcaster | Sends values on topics through the selected backend. Safe for concurrent use. |
 | NewBroadcaster | Returns a Broadcaster that opens the backend's publish half when the app starts and closes it when the app stops, and draws the process's origin. Fails when the codec chain can't be built. |
-| BroadcasterParams | NewBroadcaster's input: Lifecycle, Config, the selected Backend, the Receiver for local copies (nil sends none), the Codecs group, and optional TracerProvider, MeterProvider and Propagator. |
-| Broadcaster.Broadcast | Encodes a value through the codec chain and sends it on a topic. A nil error means the backend accepted it. Once it has, the process's own subscribers get it too while the receiver serves. Fails with ErrInvalidTopic, ErrReservedTopic, ErrEncodeFailed, ErrNotStarted or the backend's error, and makes no local copy when it fails. |
+| BroadcasterParams | NewBroadcaster's input: Lifecycle, Config, the selected Backend, the Receiver for local copies and the subscribed topics (nil sends no copies and refuses every topic), the Codecs group, and optional TracerProvider, MeterProvider and Propagator. |
+| Broadcaster.Broadcast | Encodes a value through the codec chain and sends it on a topic. A nil error means the backend accepted it. Once it has, the process's own subscribers get it too while the receiver serves. Fails with ErrInvalidTopic or ErrReservedTopic, then with ErrUndeclared for a topic no subscriber in the app subscribes to, sending nothing; with ErrEncodeFailed, ErrNotStarted or the backend's error, and makes no local copy when it fails. |
 | Receiver | Hands each message the backend delivers to every subscriber of its topic, one message at a time per topic. Building it opens nothing. |
-| NewReceiver | Returns a Receiver for its subscribers. Fails with ErrInvalidTopic or ErrReservedTopic for a subscriber's topic, ErrHeartbeatTimeout, or when the codec chain can't be built. |
+| NewReceiver | Returns a Receiver for its subscribers, sized and paced by the Settings it takes before its Params. Checks the Settings, failing with an error naming each problem's field path, ErrHeartbeatTimeout among them. Fails with ErrInvalidTopic or ErrReservedTopic for a subscriber's topic, or when the codec chain can't be built. |
 | ReceiverParams | NewReceiver's input: Config, the selected Backend, the Subscribers and Codecs groups, and optional Logger, TracerProvider, MeterProvider and Propagator. |
 | Receiver.Start | Opens the backend's subscribe half for the subscribed topics and the heartbeat's. ProvideRunner calls it while the app starts. |
 | Receiver.Serve | Serves the subscription Start opened until its context ends, handing messages to subscribers and sending the heartbeat through the Broadcaster built over the Receiver. Drops the messages still queued when it returns, so a later Serve starts empty. Fails with ErrNotServing before Start. ProvideRunner runs it. |
@@ -68,7 +83,7 @@ Forgetting `validate:"-"` on a backend section makes configloader check it whate
 | SkipSelf | Makes a subscriber skip messages its own process broadcast. |
 | ProvideSubscriber | Registers the handler a constructor builds from the graph as a subscriber of a topic. |
 | SubscriberGroup | The fx group tag subscribers are registered in. |
-| Local | The backend Module registers as local, for a single replica: its publish half sends nowhere and its subscribe half receives nothing, so the process's own subscribers still run through the local copy. Both halves of itself, and directly constructible. |
+| Local | The backend ProvideLocal registers as local, for a single replica: its publish half sends nowhere and its subscribe half receives nothing, so the process's own subscribers still run through the local copy. Both halves of itself, and directly constructible. |
 | Local.OpenPublisher | Returns a publish half that discards every frame. |
 | Local.OpenSubscriber | Returns a subscribe half that receives nothing. |
 | Local.Publish | Discards the frame. |
@@ -83,13 +98,15 @@ Forgetting `validate:"-"` on a backend section makes configloader check it whate
 | Subscription | A backend's open subscribe half. |
 | Subscription.Serve | Hands every frame received to deliver until its context ends. deliver returns quickly and may be called from any goroutine. |
 | Subscription.Close | Releases what OpenSubscriber acquired. |
-| ProvideBackend | Registers the backend a constructor builds from the graph under a name, for mode to select. Takes fx annotations for the constructor's inputs and hooks, such as fx.ParamTags; one that converts or tags the result fails startup. |
+| ProvideBackend | Registers the backend a constructor builds from the graph under a name of lowercase letters, digits, - and _, for mode to select. Takes fx annotations for the constructor's inputs and hooks, such as fx.ParamTags; one that converts or tags the result fails startup. |
 | BackendGroup | The fx group tag backends are registered in. |
 | ProvideCodec | Adds the codec a constructor builds from the graph to the broadcast codec chain. |
 | CodecGroup | The fx group tag codecs join the broadcast codec chain through. JSON is always in the chain. |
-| ErrUnknownMode | mode names no registered backend, or is empty. Carries the mode and the registered names. |
+| ErrNothingDeclared | No backend registered, whatever mode says. Names the module. fxwiring's sentinel, re-exported. |
+| ErrChoiceRequired | mode unset while several backends are registered. Names the registered backends. fxwiring's sentinel, re-exported. |
+| ErrUndeclared | mode naming no registered backend, carrying the mode and the registered backends, or a broadcast on a topic no subscriber in the app subscribes to, carrying the topic. fxwiring's sentinel, re-exported. |
 | ErrDuplicateBackend | Two backends registered under one name. Carries the name. |
-| ErrInvalidName | A backend name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
+| ErrInvalidName | A backend name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, re-exported. |
 | ErrInvalidTopic | A topic that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the topic. |
 | ErrReservedTopic | A topic starting broadcast., which the module keeps for its own use. Carries the topic. |
 | ErrUnreadableCodec | A codec in the chain writes a media type no codec in the chain claims. Carries the codec, named as written rather than as the Ordered wrapping it, and the media type. |
@@ -107,23 +124,29 @@ Forgetting `validate:"-"` on a backend section makes configloader check it whate
 
 ### Standalone
 
-A Config built by hand skips configloader's validation, so pass it through configvalidator.Validate first: the constructors trust their input, and a negative queue size or heartbeat interval panics when the receiver serves.
+Config's mode only labels the telemetry when the constructors are called by hand, and tells the Receiver whether the backend is local. NewReceiver checks its Settings.
 
 ```go
 cfg := broadcast.Config{Mode: "local"}
-
-if err := configvalidator.Validate(&cfg); err != nil {
-	return err
-}
 ```
 
-A process that only broadcasts builds a Broadcaster with no Receiver. A lifecycle opens the publish half. Local, the backend the local mode selects, keeps everything in the process; any other Backend, such as one a backend module's constructor returns, goes in its place.
+A Broadcaster sends only on topics its Receiver's subscribers subscribe to, so even a process that only broadcasts builds a Receiver with the subscribers its peers have, and never serves it. A lifecycle opens the publish half. Local, the backend the local mode selects, keeps everything in the process; any other Backend, such as one a backend module's constructor returns, goes in its place.
 
 ```go
+receiver, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
+	Config:      cfg,
+	Backend:     broadcast.Local{},
+	Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict", evict)},
+})
+if err != nil {
+	return err
+}
+
 b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 	Lifecycle: lc,
 	Config:    cfg,
-	Backend: broadcast.Local{},
+	Backend:   broadcast.Local{},
+	Receiver:  receiver,
 })
 if err != nil {
 	return err
@@ -140,12 +163,12 @@ err = b.Broadcast(ctx, "cache.evict", key)
 
 `lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the backend's publish half, and stopping it closes it once the publishes in flight have returned. In a test, pass `fxtest.NewLifecycle(t)`. fxtest is for tests only, so outside one pass your own: fx.Lifecycle is just `Append(fx.Hook)`, so a type that keeps the hooks it's given, runs each OnStart in order to start and each OnStop in reverse to stop, will do.
 
-To receive too, as a second bus beside the app's does, build the Receiver first and hand it to the Broadcaster, which binds the process's origin and heartbeat to it. Then do what ProvideRunner does: Start opens the subscribe half, Serve serves it until its context ends, and Stop closes it once Serve has returned.
+To receive too, as a second bus beside the app's does, the Broadcaster binds the process's origin and heartbeat to the Receiver handed to it. Then do what ProvideRunner does: Start opens the subscribe half, Serve serves it until its context ends, and Stop closes it once Serve has returned.
 
 ```go
-receiver, err := broadcast.NewReceiver(broadcast.ReceiverParams{
+receiver, err := broadcast.NewReceiver(broadcast.Settings{QueueSize: 500}, broadcast.ReceiverParams{
 	Config:      cfg,
-	Backend:   broadcast.Local{},
+	Backend:     broadcast.Local{},
 	Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict", evict)},
 })
 if err != nil {
@@ -155,7 +178,7 @@ if err != nil {
 b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 	Lifecycle: lc,
 	Config:    cfg,
-	Backend: broadcast.Local{},
+	Backend:   broadcast.Local{},
 	Receiver:  receiver,
 })
 if err != nil {
@@ -191,12 +214,13 @@ return errors.Join(serveErr, receiver.Stop(stopCtx), lc.Stop(stopCtx))
 
 ### With fx
 
-List the Module and a backend everywhere, and the runner only in the commands that receive. Take Config from the app's config:
+List the Module, the backends and the subscribers everywhere, and the runner only in the commands that receive. Take Config from the app's config, and give Settings only to change a default:
 
 ```go
 fx.Options(
 	broadcast.Module,
 	redisbroadcast.Module,
+	broadcast.WithSettings(broadcast.Settings{QueueSize: 500}),
 	fx.Provide(func(c AppConfig) broadcast.Config { return c.Broadcast.Config }),
 	fx.Provide(func(c AppConfig) redisbroadcast.Config { return c.Broadcast.Redis }),
 )
@@ -205,7 +229,7 @@ fx.Options(
 broadcast.ProvideRunner()
 ```
 
-A command without the runner still broadcasts, but opens no subscription and calls no subscriber, its own included.
+A command without the runner still broadcasts, but opens no subscription and calls no subscriber, its own included. Its subscribers still count as subscribing, so it may broadcast on their topics.
 
 #### Broadcasting
 
@@ -221,7 +245,7 @@ func (c *Cache) Evict(ctx context.Context, key string) error {
 }
 ```
 
-Topics are letters, digits, -, _ and the dot; topics starting broadcast. are reserved. A nil error means the backend accepted the message, not that every replica got it: a replica that wasn't connected, a lost message or a full queue loses it for good.
+Topics are letters, digits, -, _ and the dot; topics starting broadcast. are reserved. A topic must have a subscriber in the app, one that skips its own process's messages included, or Broadcast fails with ErrUndeclared and sends nothing, so a misspelt topic fails at its first broadcast rather than reaching nobody. A nil error means the backend accepted the message, not that every replica got it: a replica that wasn't connected, a lost message or a full queue loses it for good.
 
 #### Subscribing
 
@@ -265,7 +289,7 @@ httphealth.ProvideCheck("broadcast-heartbeat", func(r *broadcast.Receiver) httph
 
 #### Instrumentation
 
-With a trace.TracerProvider, metric.MeterProvider or propagation.TextMapPropagator in the graph, each broadcast records a producer span, publish <topic>, whose context travels in the frame's metadata, and each subscriber call a consumer span, process <topic>, parented on it. Metrics follow OpenTelemetry's messaging conventions, labelled with messaging.system broadcast.<mode> and the topic as messaging.destination.name: messaging.client.sent.messages, messaging.client.consumed.messages and messaging.process.duration, with error.type on failed sends and calls (not_started, encode_failed, no_decoder, invalid_json or subscriber_panic for broadcast's own failures, and OpenTelemetry's reading of the error's type for a backend's or handler's), plus broadcast.dropped.messages, with broadcast.drop.reason queue_full, undecodable_frame, or not_serving for a broadcast's local copy while the receiver doesn't serve, and broadcast.heartbeat.missed. Without them nothing is recorded, and OpenTelemetry's globals are never read.
+With a trace.TracerProvider, metric.MeterProvider or propagation.TextMapPropagator in the graph, each broadcast records a producer span, publish <topic>, whose context travels in the frame's metadata, and each subscriber call a consumer span, process <topic>, parented on it. Metrics follow OpenTelemetry's messaging conventions, labelled with messaging.system broadcast.<mode> and the topic as messaging.destination.name, or invalid for a broadcast on a topic no subscriber has: messaging.client.sent.messages, messaging.client.consumed.messages and messaging.process.duration, with error.type on failed sends and calls (not_started, undeclared, encode_failed, no_decoder, invalid_json or subscriber_panic for broadcast's own failures, and OpenTelemetry's reading of the error's type for a backend's or handler's), plus broadcast.dropped.messages, with broadcast.drop.reason queue_full, undecodable_frame, or not_serving for a broadcast's local copy while the receiver doesn't serve, and broadcast.heartbeat.missed. Without them nothing is recorded, and OpenTelemetry's globals are never read.
 
 #### Writing a backend
 

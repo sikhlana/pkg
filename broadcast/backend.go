@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"go.uber.org/fx"
 )
@@ -20,8 +19,11 @@ const (
 	selectedBackend = `name:"broadcast:backend::selected"`
 )
 
-// localMode is the name the local backend is registered under.
-const localMode = "local"
+// localName is the name [ProvideLocal] registers the local backend under.
+const localName = "local"
+
+// backendKind is the kind of name a backend is registered under, which [Config.Mode] chooses among.
+const backendKind = "backend"
 
 // Backend carries broadcast frames between a service's replicas. Its two halves open separately: the publish half
 // when the Broadcaster starts, the subscribe half only when the Receiver's runner starts, so a command that only
@@ -70,7 +72,7 @@ type registrationParams struct {
 	Backend Backend `name:"broadcast:backend::built"`
 }
 
-// selectParams is the input of the selection Module runs.
+// selectParams is the input of the mode's resolution and the backend's selection, which Module runs.
 type selectParams struct {
 	fx.In
 
@@ -83,15 +85,15 @@ type selectParams struct {
 // followed by an error. Every registered backend is built when broadcast is, so a constructor only keeps its inputs;
 // opening a half does the work. anns are applied to constructor after ProvideBackend's own fx.As and result tag,
 // for its inputs and hooks: fx.ParamTags to take a tagged dependency, fx.From, fx.OnStart, fx.OnStop. One that repeats
-// what ProvideBackend sets, by converting or tagging the result, fails startup with fx's error. An invalid name
-// fails startup with ErrInvalidName, and a name registered twice with ErrDuplicateBackend.
+// what ProvideBackend sets, by converting or tagging the result, fails startup with fx's error. A name that's empty
+// or holds a character other than a lowercase letter, a digit, "-" or "_" fails startup with [ErrInvalidName], and a
+// name registered twice with [ErrDuplicateBackend].
 func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"broadcast",
+	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(
 			constructor,
 			append([]fx.Annotation{fx.As(new(Backend)), fx.ResultTags(builtBackend)}, anns...)...,
@@ -102,9 +104,17 @@ func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Opti
 	)
 }
 
-// selectBackend returns the backend registered under p.Config.Mode. It fails with ErrDuplicateBackend for the
-// first name, in sorted order, registered twice, and with ErrUnknownMode when no backend has the mode's name.
-func selectBackend(p selectParams) (Backend, error) {
+// ProvideLocal registers a [Local] as the backend named local, for [Config.Mode] to select. [Module] registers no
+// backend itself, so a single-replica app lists it; with no other backend registered, an unset mode selects it.
+func ProvideLocal() fx.Option {
+	return ProvideBackend(localName, func() Backend { return Local{} })
+}
+
+// resolveMode decorates [Config] for Module's constructors with the mode resolved among the registered backends, or
+// the only one when it's unset. It fails with [ErrDuplicateBackend] for the first name, in sorted order, registered
+// twice, and otherwise as [fxwiring.Wiring.Choose] does: [ErrNothingDeclared], [ErrChoiceRequired] or
+// [ErrUndeclared], naming the registered backends.
+func resolveMode(p selectParams) (Config, error) {
 	names := make([]string, 0, len(p.Backends))
 
 	for _, r := range p.Backends {
@@ -115,46 +125,30 @@ func selectBackend(p selectParams) (Backend, error) {
 
 	for i := 1; i < len(names); i++ {
 		if names[i] == names[i-1] {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
+			return Config{}, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
 		}
 	}
 
-	for _, r := range p.Backends {
-		if r.name == p.Config.Mode {
-			return r.backend, nil
-		}
+	mode, err := wiring.Choose(backendKind, "mode", p.Config.Mode, names)
+	if err != nil {
+		return Config{}, err
 	}
 
-	return nil, fmt.Errorf("%w: %q, registered: %s", ErrUnknownMode, p.Config.Mode, strings.Join(names, ", "))
+	cfg := p.Config
+	cfg.Mode = mode
+
+	return cfg, nil
 }
 
-// checkName returns ErrInvalidName for a name that isn't plain.
-func checkName(name string) error {
-	if !plain(name) {
-		return fmt.Errorf("%w: %q", ErrInvalidName, name)
-	}
+// selectBackend returns the backend registered under p.Config.Mode, which resolveMode has resolved to a registered
+// name.
+func selectBackend(p selectParams) Backend {
+	i := slices.IndexFunc(p.Backends, func(r registration) bool { return r.name == p.Config.Mode })
 
-	return nil
+	return p.Backends[i].backend
 }
 
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			return false
-		}
-	}
-
-	return true
-}
-
-// Local is the backend Module registers as local, for a single replica: its publish half sends nowhere and its
+// Local is the backend ProvideLocal registers as local, for a single replica: its publish half sends nowhere and its
 // subscribe half receives nothing, so the process's own subscribers still run for its broadcasts through the
 // receiver's local copy, and no other process receives them. It's both halves of itself, and safe for concurrent use.
 type Local struct{}

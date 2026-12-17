@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	"go.uber.org/mock/gomock"
 
@@ -58,6 +59,36 @@ func startMock(t *testing.T) (*cache.Cache, *MockStore) {
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
 	return startOn(t, store), store
+}
+
+// noStores is the store sections of an app listing no store besides memory and discard.
+type noStores struct{}
+
+// provideConfig gives Module cfg as the app's cache config.
+func provideConfig[S any](cfg cache.Config[S]) fx.Option {
+	return cache.ProvideConfig(func() cache.Config[S] { return cfg })
+}
+
+// fixed returns a store constructor whose factory gives every instance resolving to it s, from an empty section.
+func fixed(s cache.Store) func() func(string, struct{}) cache.Store {
+	return func() func(string, struct{}) cache.Store {
+		return func(string, struct{}) cache.Store { return s }
+	}
+}
+
+// startApp starts an app of opts, stopped when the test ends.
+func startApp(t *testing.T, opts ...fx.Option) {
+	t.Helper()
+
+	app := fxtest.New(t, opts...)
+
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+}
+
+// appErr returns the error building an app of opts.
+func appErr(opts ...fx.Option) error {
+	return fx.New(append([]fx.Option{fx.NopLogger}, opts...)...).Err()
 }
 
 // requireNoErrors fails the test for each error errs holds, once every goroutine sending to it has finished.

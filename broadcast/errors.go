@@ -3,20 +3,31 @@ package broadcast
 import (
 	"errors"
 	"fmt"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 var (
-	// ErrUnknownMode fails startup when Config.Mode names no registered backend, or is empty. The error carries the
-	// mode and the registered names.
-	ErrUnknownMode = errors.New("unknown broadcast mode")
+	// ErrNothingDeclared fails startup when no backend is registered, whatever [Config.Mode] says, such as an app that
+	// doesn't list [ProvideLocal]. The error names the module.
+	ErrNothingDeclared = fxwiring.ErrNothingDeclared
+
+	// ErrChoiceRequired fails startup when [Config.Mode] is unset and several backends are registered. The error names
+	// the registered backends.
+	ErrChoiceRequired = fxwiring.ErrChoiceRequired
+
+	// ErrUndeclared fails startup when [Config.Mode] names no registered backend, carrying the mode and the registered
+	// backends, and is returned by [Broadcaster.Broadcast] for a topic no subscriber in the app subscribes to,
+	// carrying the topic.
+	ErrUndeclared = fxwiring.ErrUndeclared
 
 	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.
 	ErrDuplicateBackend = errors.New("duplicate backend name")
 
-	// ErrInvalidName fails startup for a ProvideBackend given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid backend name")
+	// ErrInvalidName fails startup for a [ProvideBackend] given an empty name, or one with a character other than a
+	// lowercase letter, a digit, "-" or "_". The error carries the name.
+	ErrInvalidName = fxwiring.ErrInvalidName
 
 	// ErrInvalidTopic is returned by Broadcaster.Broadcast, and fails startup for a subscriber, for a topic that is
 	// empty or holds a character other than a letter, a digit, "-", "_" or ".". The error carries the topic.
@@ -31,8 +42,8 @@ var (
 	// rather than as the codec.Ordered wrapping it, and the media type.
 	ErrUnreadableCodec = errors.New("codec writes a media type no codec reads")
 
-	// ErrHeartbeatTimeout fails building a Receiver whose resolved heartbeat timeout isn't longer than its resolved
-	// heartbeat interval. The error carries both.
+	// ErrHeartbeatTimeout fails building a Receiver whose [Settings] resolve to a heartbeat timeout no longer than the
+	// heartbeat interval, under Settings.HeartbeatTimeout. The error carries both.
 	ErrHeartbeatTimeout = errors.New("heartbeat timeout not longer than heartbeat interval")
 
 	// ErrNotStarted is returned by Broadcaster.Broadcast while the backend's publish half isn't open: before the

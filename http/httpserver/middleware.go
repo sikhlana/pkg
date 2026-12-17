@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"cmp"
-	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -130,7 +129,7 @@ func orderOf(m Middleware) int {
 // middleware elsewhere. Add to it with ProvideMiddleware: a constructor registered into the group directly isn't
 // checked against the provided servers, so a misspelled name is silently never served.
 func MiddlewareGroup(name string) string {
-	return fmt.Sprintf(`group:"httpserver:middleware:%s"`, name)
+	return wiring.InstanceGroupTag("middleware", name)
 }
 
 // ProvideMiddleware adds the middleware constructor builds to the server name's chain. constructor can take any
@@ -140,7 +139,7 @@ func MiddlewareGroup(name string) string {
 // describes it, leaves its middleware out, for a condition known only when the server is built. anns are applied after
 // its own; one that tags or converts the result fails startup.
 func ProvideMiddleware(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 

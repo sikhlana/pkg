@@ -108,7 +108,14 @@ func startTelemetry(t *testing.T, tel telemetry) *lock.Locker {
 
 	var l *lock.Locker
 
-	app := fxtest.New(t, lock.Module, fx.Supply(lock.Config{Mode: "local"}), tel.option(), fx.Populate(&l))
+	app := fxtest.New(
+		t,
+		lock.Module,
+		lock.ProvideLocal(),
+		fx.Supply(lock.Config{Mode: "local"}),
+		tel.option(),
+		fx.Populate(&l),
+	)
 
 	app.RequireStart()
 	t.Cleanup(app.RequireStop)

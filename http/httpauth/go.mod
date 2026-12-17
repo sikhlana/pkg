@@ -8,6 +8,7 @@ require (
 	github.com/lestrrat-go/jwx/v3 v3.5.1
 	github.com/stretchr/testify v1.12.1
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.saifmahmud.name/pkg/http/httpproblem v0.4.0
 	go.uber.org/fx v1.24.0
 )

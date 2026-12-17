@@ -1,25 +1,53 @@
 package cache
 
-import "errors"
+import (
+	"errors"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
+)
 
 var (
-	// ErrUnknownName is returned for a name, empty included, that matches no declared instance, ignoring case: from
-	// [Config.Default], which fails startup, a [Layered] instance's [Layered.Under], or [Caches.Cache]. The error carries
-	// the name, and, from [Caches] and [Module], the declared names, sorted. A standalone [Cache] from [New] given a
-	// [Layered] store and no Under returns it at start with the name beneath only.
-	ErrUnknownName = errors.New("unknown cache store")
+	// ErrInvalidName fails startup for a store or instance name, or a pinned store's, that's empty or holds a character
+	// other than a lowercase letter, a digit, "-" or "_", and is what [Caches.Cache] returns for such a name before
+	// checking its declaration. The error names cache and the name.
+	ErrInvalidName = fxwiring.ErrInvalidName
+
+	// ErrUndeclared fails startup for a key under the cache section naming no declared instance, an instance's store
+	// naming no store it may choose, a [Settings.Default] naming no declared instance, a field of the app's store
+	// sections naming no registered store, or an instance pinned to a store nobody registered, and is what
+	// [Caches.Cache] returns for a name no instance is declared under, and a [Layered] instance for an instance beneath
+	// it that isn't declared. The error names the key or name and the declared names, sorted. A standalone [Cache] from
+	// [New] given a [Layered] store and no Under returns it at start with the name beneath only.
+	ErrUndeclared = fxwiring.ErrUndeclared
+
+	// ErrChoiceRequired fails startup for an instance's unset store with several stores it may choose, and for an unset
+	// [Settings.Default] with several instances declared. The error names the key and the declared names.
+	ErrChoiceRequired = fxwiring.ErrChoiceRequired
+
+	// ErrNothingDeclared fails startup for an instance with no store it may choose, and for no instance declared at
+	// all. The error names cache and the key.
+	ErrNothingDeclared = fxwiring.ErrNothingDeclared
+
+	// ErrInvalidBuild fails startup for a store constructor that doesn't return a factory of an instance's [Store], a
+	// [ProvideConfig] constructor that doesn't return a [Config], and a field of the app's store sections of another
+	// type than its store's section. The error names the types.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
+
+	// ErrDuplicateInstance fails startup for an instance declared twice, plainly or through a store module's own
+	// declaration. The error carries the name.
+	ErrDuplicateInstance = errors.New("duplicate cache instance")
+
+	// ErrPinnedStore fails startup for an instance pinned to a store whose entry's store names another. The error
+	// carries the instance, the store given and the pinned store.
+	ErrPinnedStore = errors.New("store other than the pinned one")
 
 	// ErrStarted is returned by [Caches.Cache] for a name no cache was asked for under while the app runs: a cache built
 	// then would never open.
 	ErrStarted = errors.New("cache asked for after start")
 
-	// ErrDuplicateStore fails startup when two instances are declared under one name, ignoring case, across every
-	// driver and the built-in memory and discard. The error carries the name.
+	// ErrDuplicateStore fails startup when two stores are registered under one name, pinned or not. The error carries
+	// the name.
 	ErrDuplicateStore = errors.New("duplicate store name")
-
-	// ErrInvalidName fails startup for an instance name that is empty or holds a character other than a letter, a
-	// digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid store name")
 
 	// ErrLayeredUnder fails startup when the instance a [Layered] instance sits on is itself [Layered]. The error
 	// carries both names.

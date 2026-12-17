@@ -220,10 +220,10 @@ instance opens, reported under its section.
 
 ### Requirement: A double can replace the default cache's instance
 
-The default cache SHALL be built over the resolved default, its instance's name and store, as cache provides it to the
-app. Replacing that value, as a test double does, SHALL make the default cache use the replacement's instance and
-store without declaring that instance, so the declared instances and how the default resolves stay as they were, and
-caches asked for by name, the resolved default's included, keep their own instances. The replacement's name SHALL fail
+The default cache SHALL be built over the resolved default as cache provides it: the default's name, with no store
+of its own, meaning the declared instance's. A replacement holding a store of its own, as a test double gives, SHALL
+make the default cache use that store under the replacement's name without declaring it; the declared instances, the
+default's resolution and every cache asked for by name SHALL stay as they were, and the replacement's name SHALL fail
 like any undeclared name.
 
 #### Scenario: A replaced default keeps named caches real
@@ -232,6 +232,12 @@ like any undeclared name.
   store of its own
 - **WHEN** a value is stored through the default cache
 - **THEN** it's kept in fake's store, and the cache named sessions doesn't read it
+
+#### Scenario: A double changes the resolved value's store
+
+- **GIVEN** the default resolving to sessions, and a double that sets a store of its own on the value it's given
+- **WHEN** a value is stored through the default cache
+- **THEN** it's kept in the double's store, and the cache named sessions doesn't read it
 
 #### Scenario: A replacement leaves the default's resolution alone
 

@@ -6,9 +6,14 @@ import (
 	"go.saifmahmud.name/pkg/codec"
 )
 
-// Resolve returns the policy of the queue name, whose handler asked for timeout, with every field resolved.
-func Resolve(c Config, name string, timeout time.Duration) Policy {
-	return c.resolve(name, timeout)
+// Resolve returns the policy of a handler that asked for own under s, with every field resolved.
+func Resolve(s Settings, own Policy) Policy {
+	return s.resolve(own)
+}
+
+// Concurrency returns the queue name's concurrency under c.
+func Concurrency(c Config, name string) int {
+	return c.concurrency(name)
 }
 
 // NewChain returns the queue codec chain with codecs added.

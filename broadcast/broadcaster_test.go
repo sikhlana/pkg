@@ -18,7 +18,8 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 )
 
-// newBroadcaster returns a started Broadcaster on h, traced into spans, without a receiver.
+// newBroadcaster returns a started Broadcaster on h, traced into spans, over a receiver that subscribes to cache.evict
+// and never serves.
 func newBroadcaster(t *testing.T, h *hub, spans *tracetest.SpanRecorder) *broadcast.Broadcaster {
 	t.Helper()
 
@@ -27,6 +28,7 @@ func newBroadcaster(t *testing.T, h *hub, spans *tracetest.SpanRecorder) *broadc
 		Lifecycle:      lc,
 		Config:         broadcast.Config{Mode: fakeMode},
 		Backend:        h.backend(),
+		Receiver:       subscribing(t, h, "cache.evict"),
 		TracerProvider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
 		Propagator:     propagation.TraceContext{},
 	})
@@ -106,10 +108,12 @@ func TestBroadcastOnAReservedTopic(t *testing.T) {
 func TestBroadcastBeforeStart(t *testing.T) {
 	t.Parallel()
 
+	h := &hub{}
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: fxtest.NewLifecycle(t),
 		Config:    broadcast.Config{Mode: fakeMode},
-		Backend:   (&hub{}).backend(),
+		Backend:   h.backend(),
+		Receiver:  subscribing(t, h, "cache.evict"),
 	})
 	require.NoError(t, err)
 
@@ -125,6 +129,7 @@ func TestBroadcastAndCloseOverlap(t *testing.T) {
 		Lifecycle: lc,
 		Config:    broadcast.Config{Mode: fakeMode},
 		Backend:   h.backend(),
+		Receiver:  subscribing(t, h, "cache.evict"),
 	})
 	require.NoError(t, err)
 
@@ -165,7 +170,7 @@ func TestEncodeFailureIsAFailedSend(t *testing.T) {
 
 	h := &hub{}
 	m := newMeter(t)
-	r := start(t, on(h, broadcast.Config{}, m.option()))
+	r := start(t, on(h, broadcast.Config{}, m.option(), ignoring("cache.evict")))
 
 	err := r.Sender.Broadcast(t.Context(), "cache.evict", make(chan int))
 
@@ -183,3 +188,92 @@ var (
 	_ broadcast.Publisher    = broadcast.Local{}
 	_ broadcast.Subscription = broadcast.Local{}
 )
+
+func TestBroadcastOnATopicNobodySubscribesTo(t *testing.T) {
+	t.Parallel()
+
+	var got collector[string]
+
+	h := &hub{}
+	m := newMeter(t)
+	r := start(t, receiving(h, broadcast.Config{}, m.option(), got.subscribe("cache.evict")))
+
+	err := r.Sender.Broadcast(t.Context(), "cache.flush", "a")
+
+	require.ErrorIs(t, err, broadcast.ErrUndeclared)
+	assert.Contains(t, err.Error(), `"cache.flush"`)
+	assert.Empty(t, h.published(t), "nothing reaches the backend")
+	assert.Empty(t, got.values())
+	assert.Equal(t, int64(1), m.sum(t, "messaging.client.sent.messages",
+		attribute.String("messaging.destination.name", "invalid"),
+		attribute.String("error.type", "undeclared"),
+	), "counted under a fixed destination")
+	assert.Zero(t, m.sum(t, "messaging.client.sent.messages",
+		attribute.String("messaging.destination.name", "cache.flush"),
+	), "the refused topic never becomes a label")
+}
+
+func TestBroadcastChecksTheTopicsFormFirst(t *testing.T) {
+	t.Parallel()
+
+	r := start(t, on(&hub{}, broadcast.Config{}, ignoring("cache.evict")))
+
+	require.ErrorIs(t, r.Sender.Broadcast(t.Context(), "cache:flush", "a"), broadcast.ErrInvalidTopic)
+	require.ErrorIs(t, r.Sender.Broadcast(t.Context(), broadcast.HeartbeatTopic, "a"), broadcast.ErrReservedTopic)
+}
+
+func TestBroadcastOnATopicOnlyASkipSelfSubscriberTakes(t *testing.T) {
+	t.Parallel()
+
+	var skipping collector[string]
+
+	h := &hub{}
+	r := start(t, receiving(h, broadcast.Config{}, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
+
+	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
+	assert.Len(t, h.published(t), 1)
+}
+
+func TestBroadcastFromACommandWithoutTheRunner(t *testing.T) {
+	t.Parallel()
+
+	var got collector[string]
+
+	h := &hub{}
+	r := start(t, on(h, broadcast.Config{}, got.subscribe("cache.evict")))
+
+	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
+	assert.Len(t, h.published(t), 1)
+	assert.Zero(t, h.subOpens.Load(), "the command doesn't subscribe")
+}
+
+func TestBroadcastOnATopicWithCapitals(t *testing.T) {
+	t.Parallel()
+
+	var got collector[string]
+
+	h := &hub{}
+	r := start(t, receiving(h, broadcast.Config{}, got.subscribe("Cache.Evict")))
+
+	require.NoError(t, r.Sender.Broadcast(t.Context(), "Cache.Evict", "a"))
+	assert.Equal(t, []string{"a"}, got.waitFor(t, 1))
+}
+
+func TestHandBuiltBroadcasterWithoutAReceiverRefusesEveryTopic(t *testing.T) {
+	t.Parallel()
+
+	h := &hub{}
+	lc := fxtest.NewLifecycle(t)
+	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
+		Lifecycle: lc,
+		Config:    broadcast.Config{Mode: fakeMode},
+		Backend:   h.backend(),
+	})
+	require.NoError(t, err)
+
+	lc.RequireStart()
+	t.Cleanup(lc.RequireStop)
+
+	require.ErrorIs(t, b.Broadcast(t.Context(), "cache.evict", "a"), broadcast.ErrUndeclared)
+	assert.Empty(t, h.published(t))
+}

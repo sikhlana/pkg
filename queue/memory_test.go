@@ -17,13 +17,11 @@ import (
 // memMode is the name tests register a shared Memory under.
 const memMode = "mem"
 
-// onMemory returns the options of an app on m with the runner: the Module, cfg in the mem mode and m's backend.
-func onMemory(m *queue.Memory, cfg queue.Config, opts ...fx.Option) fx.Option {
-	cfg.Mode = memMode
-
+// onMemory returns the options of an app on m with the runner: the Module, a config in the mem mode and m's backend.
+func onMemory(m *queue.Memory, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		queue.Module,
-		fx.Supply(cfg),
+		fx.Supply(queue.Config{Mode: memMode}),
 		queue.ProvideBackend(memMode, m.Backend),
 		queue.ProvideRunner(),
 	}, opts...)...)
@@ -65,6 +63,7 @@ func TestLocalSingleProcess(t *testing.T) {
 	a := start(t,
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "local"}),
+		queue.ProvideLocal(),
 		queue.ProvideRunner(),
 		handle("orders", func(_ context.Context, o order) error {
 			got <- o
@@ -89,7 +88,9 @@ func TestLocalQueueTheProcessDoesNotHandle(t *testing.T) {
 	a := start(t,
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "local"}),
+		queue.ProvideLocal(),
 		queue.ProvideRunner(),
+		queue.DeclareQueue("invoices"),
 		handle("orders", func(context.Context, order) error { return nil }),
 	)
 
@@ -102,10 +103,21 @@ func TestLocalWithoutTheRunnerHasNoRoute(t *testing.T) {
 	a := start(t,
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "local"}),
+		queue.ProvideLocal(),
 		handle("orders", func(context.Context, order) error { return nil }),
 	)
 
 	require.ErrorIs(t, a.Sender.Send(t.Context(), "orders", order{ID: 7}), queue.ErrNoRoute)
+}
+
+func TestLocalNotListed(t *testing.T) {
+	t.Parallel()
+
+	err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: "local"}),
+		handle("orders", func(context.Context, order) error { return nil }))
+
+	require.ErrorIs(t, err, queue.ErrNothingDeclared)
+	assert.Contains(t, err.Error(), "queue")
 }
 
 func TestMemoryDeliversACopy(t *testing.T) {
@@ -290,13 +302,13 @@ func TestMemoryTwoAppsOnOneMemory(t *testing.T) {
 
 	got := make(chan order, 1)
 
-	start(t, onMemory(&m, queue.Config{}, handle("orders", func(_ context.Context, o order) error {
+	start(t, onMemory(&m, handle("orders", func(_ context.Context, o order) error {
 		got <- o
 
 		return nil
 	})))
 
-	sender := start(t, onMemory(&m, queue.Config{}))
+	sender := start(t, onMemory(&m, queue.DeclareQueue("orders")))
 
 	require.NoError(t, sender.Sender.Send(t.Context(), "orders", order{ID: 3}))
 

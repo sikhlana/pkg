@@ -19,17 +19,18 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a client from a Config: a *redis.Client for one address or a master name, a *redis.ClusterClient
-// for several addresses or the cluster flag. The Config is validated; with TLS enabled its CA and key pair are read
-// once, then re-read as they rotate, and material that can't be loaded fails the build. A set password is read too,
-// and re-read for every new connection; a set Sentinel password is read once. The client connects lazily: building
-// it pings nothing, though a non-zero min_idle_conns dials in the background. Every command is bounded by its
-// context's deadline, and by a socket timeout only when the Config sets one or the topology is a cluster or Sentinel,
-// which defaults to DefaultTopologyTimeout. go-redis reads only the deadline for its socket timeouts, so cancelling a
-// context that has none doesn't interrupt a blocking read. A connection is dialled once, so connect_timeout bounds
-// opening it. The caller closes the client. opts set per-build settings, such as WithName and WithReloadInterval, and a
-// nil Option is skipped.
-type Provider func(cfg Config, opts ...Option) (redis.UniversalClient, error)
+// Provider builds a client from a [Spec]: a *redis.Client for one address or a master name, a *redis.ClusterClient
+// for several addresses or the cluster flag. The Spec's Config is validated, then its Settings are checked, each
+// problem under its field path, such as Settings.ConnectTimeout; with TLS enabled the CA and key pair are read once,
+// then re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and
+// re-read for every new connection; a set Sentinel password is read once. The client connects lazily: building it
+// pings nothing, though a non-zero min_idle_conns dials in the background. Every command is bounded by its context's
+// deadline, and by a socket timeout only when the Settings set one or the topology is a cluster or Sentinel, which
+// defaults to DefaultTopologyTimeout. go-redis reads only the deadline for its socket timeouts, so cancelling a context
+// that has none doesn't interrupt a blocking read. A connection is dialled once, so Settings.ConnectTimeout bounds
+// opening it. The caller closes the client. opts set per-build options, such as [WithName], and a nil Option is
+// skipped.
+type Provider func(spec Spec, opts ...Option) (redis.UniversalClient, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -55,7 +56,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, opts ...Option) (redis.UniversalClient, error) {
+	return func(spec Spec, opts ...Option) (redis.UniversalClient, error) {
 		o := buildOptions(opts)
 		logger := base
 
@@ -63,11 +64,15 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		uo, err := universalOptions(cfg, logger, o.reloadInterval)
+		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		uo, err := universalOptions(spec, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -91,9 +96,11 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// universalOptions returns go-redis's options for cfg. An unset timeout is go-redis's "none", context deadlines always
+// universalOptions returns go-redis's options for spec. An unset timeout is go-redis's "none", context deadlines always
 // apply, and the wait for a free connection is left to the context, so a command is bounded by its context's deadline.
-func universalOptions(cfg Config, logger *slog.Logger, interval time.Duration) (*redis.UniversalOptions, error) {
+func universalOptions(spec Spec, logger *slog.Logger) (*redis.UniversalOptions, error) {
+	cfg, interval := spec.Config, spec.ReloadInterval
+
 	// tlsconfig's verifier takes the name when the config is built, and crypto/tls sends none for an IP address, so a
 	// single node's host goes in before the build. A cluster's or Sentinel's nodes are dialled at addresses only known
 	// later, so they're verified against the host they're dialled at, which needs server_name for an IP address.
@@ -119,16 +126,16 @@ func universalOptions(cfg Config, logger *slog.Logger, interval time.Duration) (
 		DB:                        cfg.Topology.Database,
 		TLSConfig:                 tlsConfig,
 		DialerRetries:             1,
-		DialTimeout:               cfg.connectTimeout(),
-		ReadTimeout:               cfg.readTimeout(),
-		WriteTimeout:              cfg.writeTimeout(),
+		DialTimeout:               spec.connectTimeout(),
+		ReadTimeout:               spec.readTimeout(),
+		WriteTimeout:              spec.writeTimeout(),
 		ContextTimeoutEnabled:     true,
 		PoolTimeout:               noPoolTimeout,
 		PoolSize:                  cfg.Pool.maxConns(),
 		MinIdleConns:              cfg.Pool.MinIdleConns,
 		MaxIdleConns:              cfg.Pool.maxIdleConns(),
-		ConnMaxLifetime:           cfg.Pool.connMaxLifetime(),
-		ConnMaxIdleTime:           cfg.Pool.connMaxIdleTime(),
+		ConnMaxLifetime:           spec.Pool.connMaxLifetime(),
+		ConnMaxIdleTime:           spec.Pool.connMaxIdleTime(),
 	}
 
 	uo.CredentialsProviderContext, err = credentials(cfg, logger, interval)
@@ -179,13 +186,12 @@ func readOnce(v configvalue.String, logger *slog.Logger, interval time.Duration)
 	return r.Get(context.Background()), nil
 }
 
-// Option sets a per-build setting of a Provider.
+// Option sets a per-build option of a Provider.
 type Option func(*options)
 
-// options holds the settings a Provider's Options set for one build.
+// options holds what a Provider's Options set for one build.
 type options struct {
-	name           string
-	reloadInterval time.Duration
+	name string
 }
 
 // buildOptions applies opts in order, skipping a nil Option.
@@ -206,14 +212,5 @@ func buildOptions(opts []Option) options {
 func WithName(name string) Option {
 	return func(o *options) {
 		o.name = name
-	}
-}
-
-// WithReloadInterval sets the least time between checks of the client's rotating files, its password and TLS
-// material alike. Zero means configvalue's default of 30s; a negative interval fails the build of a client with a
-// password or TLS enabled.
-func WithReloadInterval(d time.Duration) Option {
-	return func(o *options) {
-		o.reloadInterval = d
 	}
 }

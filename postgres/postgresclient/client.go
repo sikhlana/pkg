@@ -10,54 +10,53 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 // NameTag returns the fx name tag ProvideClient provides the pool name under, for injecting it with fx.ParamTags or a
 // name struct tag.
 func NameTag(name string) string {
-	return fmt.Sprintf(`name:"postgresclient:client:%s"`, name)
+	return wiring.NameTag("client", name)
 }
-
-// builtConfig names a ProvideClient constructor's result inside the private module that builds the pool from it.
-const builtConfig = `name:"postgresclient:config::built"`
 
 // meterName is the instrumentation scope of the pool metrics a named pool reports.
 const meterName = "go.saifmahmud.name/pkg/postgres/postgresclient"
 
 // ProvideClient provides the pool name under NameTag(name), built through the Provider with WithName(name) from the
-// Config constructor returns. constructor can take any parameters fx can supply, and returns a Config, optionally
-// followed by an error. Nothing is built, and no file is read, until something injects the pool. The app pings the pool
+// [Spec] constructor returns. constructor can take any parameters fx can supply, and returns a Spec, optionally
+// followed by an error; one returning anything else, the Config alone included, fails startup with ErrInvalidBuild,
+// naming the pool. Nothing is built, and no file is read, until something injects the pool. The app pings the pool
 // when it starts, so an unreachable server or rejected credentials fail startup, and closes it when it stops. With a
 // metric.MeterProvider in the graph, the pool reports its connections from start until it's closed. Every failure
-// names the pool. A name provided twice fails startup, and an invalid one with ErrInvalidName. anns are applied after
-// its own; one that tags or converts the result fails startup.
+// names the pool. A name provided twice fails startup, and an invalid one with ErrInvalidName. anns are applied to
+// constructor after its own; one that tags or converts the result fails startup.
 func ProvideClient(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
-		return fx.Error(err)
+	return wiring.Instance(name, constructor, newClient,
+		fxwiring.SpecAnnotations(anns...),
+		fxwiring.ResultTags(NameTag(name)))
+}
+
+// clientParams is newClient's input from the graph.
+type clientParams struct {
+	fx.In
+
+	Provider      Provider
+	Lifecycle     fx.Lifecycle
+	MeterProvider metric.MeterProvider `optional:"true"`
+}
+
+// newClient builds the pool name from spec through the Provider and hooks it into the lifecycle.
+func newClient(name string, spec Spec, p clientParams) (*pgxpool.Pool, error) {
+	pool, err := p.Provider(spec, WithName(name))
+	if err != nil {
+		return nil, fmt.Errorf("building client %q: %w", name, err)
 	}
 
-	return fx.Module(
-		"postgresclient",
-		fx.Provide(
-			fx.Private,
-			fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(builtConfig)}, anns...)...),
-		),
-		fx.Provide(fx.Annotate(
-			func(cfg Config, p Provider, lc fx.Lifecycle, mp metric.MeterProvider) (*pgxpool.Pool, error) {
-				pool, err := p(cfg, WithName(name))
-				if err != nil {
-					return nil, fmt.Errorf("building client %q: %w", name, err)
-				}
+	c := &client{name: name, pool: pool, mp: p.MeterProvider}
+	p.Lifecycle.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
 
-				c := &client{name: name, pool: pool, mp: mp}
-				lc.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
-
-				return pool, nil
-			},
-			fx.ParamTags(builtConfig, "", "", `optional:"true"`),
-			fx.ResultTags(NameTag(name)),
-		)),
-	)
+	return pool, nil
 }
 
 // client is a named pool's lifecycle.

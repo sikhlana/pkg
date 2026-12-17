@@ -53,14 +53,14 @@ func TestProviderChoosesTheTopology(t *testing.T) {
 func TestProviderLeavesThePoolWaitToTheContext(t *testing.T) {
 	t.Parallel()
 
-	for name, cfg := range map[string]redisclient.Config{
-		"no read timeout": {Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+	for name, spec := range map[string]redisclient.Spec{
+		"no read timeout": {Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}}},
 		"a read timeout": {
-			Topology:    redisclient.Topology{Addrs: []string{"cache.internal:6379"}},
-			ReadTimeout: time.Second,
+			Config:   redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+			Settings: redisclient.Settings{ReadTimeout: time.Second},
 		},
 	} {
-		rdb := build(t, redisclient.ProviderParams{}, cfg)
+		rdb := buildSpec(t, redisclient.ProviderParams{}, spec)
 
 		// go-redis would otherwise give up waiting for a connection after 30s, or the read timeout and a second.
 		assert.Greater(t, rdb.(*redis.Client).Options().PoolTimeout, 24*time.Hour, name)
@@ -70,14 +70,14 @@ func TestProviderLeavesThePoolWaitToTheContext(t *testing.T) {
 func TestProviderMapsTheTopology(t *testing.T) {
 	t.Parallel()
 
-	uo, err := redisclient.UniversalOptions(redisclient.Config{
+	uo, err := redisclient.UniversalOptions(redisclient.Spec{Config: redisclient.Config{
 		Topology: redisclient.Topology{
 			Addrs:            []string{"s1:26379", "s2:26379"},
 			MasterName:       "primary",
 			SentinelUser:     "sentinel",
 			SentinelPassword: configvalue.Literal("sentinel-pw"),
 		},
-	})
+	}})
 	require.NoError(t, err)
 
 	assert.Equal(t, "primary", uo.MasterName)
@@ -86,7 +86,9 @@ func TestProviderMapsTheTopology(t *testing.T) {
 	assert.Equal(t, "sentinel-pw", uo.SentinelPassword)
 
 	uo, err = redisclient.UniversalOptions(
-		redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"a:6379"}, Cluster: true}},
+		redisclient.Spec{
+			Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"a:6379"}, Cluster: true}},
+		},
 	)
 	require.NoError(t, err)
 
@@ -97,7 +99,9 @@ func TestProviderSendsNoPasswordWhenUnset(t *testing.T) {
 	t.Parallel()
 
 	uo, err := redisclient.UniversalOptions(
-		redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+		redisclient.Spec{
+			Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+		},
 	)
 	require.NoError(t, err)
 
@@ -109,10 +113,10 @@ func TestProviderSendsNoPasswordWhenUnset(t *testing.T) {
 func TestProviderAuthenticatesAUserWithoutAPassword(t *testing.T) {
 	t.Parallel()
 
-	uo, err := redisclient.UniversalOptions(redisclient.Config{
+	uo, err := redisclient.UniversalOptions(redisclient.Spec{Config: redisclient.Config{
 		Topology: redisclient.Topology{Addrs: []string{"s1:26379"}, MasterName: "primary", SentinelUser: "sentinel"},
 		User:     "app",
-	})
+	}})
 	require.NoError(t, err)
 
 	assert.Equal(t, "app", uo.Username)
@@ -127,11 +131,14 @@ func TestProviderRereadsAFilePasswordPerConnection(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, dir, "password", "first\n")
 
-	rdb := build(t, redisclient.ProviderParams{}, redisclient.Config{
-		Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}},
-		User:     "app",
-		Password: fileURI[string](path),
-	}, redisclient.WithReloadInterval(time.Millisecond))
+	rdb := buildSpec(t, redisclient.ProviderParams{}, redisclient.Spec{
+		Config: redisclient.Config{
+			Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}},
+			User:     "app",
+			Password: fileURI[string](path),
+		},
+		ReloadInterval: time.Millisecond,
+	})
 
 	credentials := rdb.(*redis.Client).Options().CredentialsProviderContext
 
@@ -182,7 +189,7 @@ func TestProviderFailsOnAnUnreadablePassword(t *testing.T) {
 			Topology: redisclient.Topology{Addrs: []string{"s1:26379"}, MasterName: "primary", SentinelPassword: fileURI[string](t.TempDir() + "/missing")},
 		},
 	} {
-		_, err := redisclient.NewProvider(redisclient.ProviderParams{})(cfg)
+		_, err := redisclient.NewProvider(redisclient.ProviderParams{})(redisclient.Spec{Config: cfg})
 
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	}
@@ -196,7 +203,7 @@ func TestProviderFailsOnAnUnreadableCA(t *testing.T) {
 		TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](t.TempDir() + "/missing.pem")},
 	}
 
-	_, err := redisclient.NewProvider(redisclient.ProviderParams{})(cfg)
+	_, err := redisclient.NewProvider(redisclient.ProviderParams{})(redisclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -211,8 +218,10 @@ func TestProviderNeverUsesTheGlobals(t *testing.T) {
 	otel.SetTracerProvider(global.tp) //nolint:forbidigo // the test checks the globals stay unused
 	otel.SetMeterProvider(global.mp)  //nolint:forbidigo // the test checks the globals stay unused
 
-	cfg := redisclient.Config{
-		Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+	spec := redisclient.Spec{
+		Config: redisclient.Config{
+			Topology: redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+		},
 		ConnectTimeout: time.Second,
 	}
 
@@ -220,7 +229,7 @@ func TestProviderNeverUsesTheGlobals(t *testing.T) {
 		"none":   {},
 		"tracer": {TracerProvider: local.tp},
 	} {
-		rdb := build(t, p, cfg)
+		rdb := buildSpec(t, p, spec)
 
 		ctx, parent := global.tp.Tracer("test").Start(t.Context(), "parent")
 		require.Error(t, rdb.Set(ctx, "k", "v", 0).Err(), name)

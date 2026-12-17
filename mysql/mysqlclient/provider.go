@@ -26,12 +26,13 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a pool from a Config. The Config is validated; with TLS enabled its CA and key pair are read once,
-// then re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and
-// re-read for every new connection. The pool connects lazily: building it pings nothing, though database/sql's
-// connection opener starts at once. DATETIME and TIMESTAMP columns scan into time.Time in UTC. The caller closes the
-// pool. opts set per-build settings, such as WithName and WithReloadInterval, and a nil Option is skipped.
-type Provider func(cfg Config, opts ...Option) (*sql.DB, error)
+// Provider builds a pool from a [Spec]. The Spec's Config is validated, then its Settings are checked, each problem
+// under its field path, such as Settings.ReadTimeout; with TLS enabled the CA and key pair are read once, then re-read
+// as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read for
+// every new connection. The pool connects lazily: building it pings nothing, though database/sql's connection opener
+// starts at once. DATETIME and TIMESTAMP columns scan into time.Time in UTC. The caller closes the pool. opts set
+// per-build options, such as [WithName], and a nil Option is skipped.
+type Provider func(spec Spec, opts ...Option) (*sql.DB, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -59,7 +60,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, opts ...Option) (*sql.DB, error) {
+	return func(spec Spec, opts ...Option) (*sql.DB, error) {
 		o := buildOptions(opts)
 		logger := base
 
@@ -67,11 +68,15 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		driverCfg, err := driverConfig(cfg, logger, o.reloadInterval)
+		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		driverCfg, err := driverConfig(spec, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -94,18 +99,20 @@ func NewProvider(p ProviderParams) Provider {
 		// records the driver's own error type.
 		db := sql.OpenDB(connector{Connector: inner, addr: driverCfg.Addr})
 
-		db.SetMaxOpenConns(cfg.Pool.maxConns())
-		db.SetMaxIdleConns(cfg.Pool.maxIdleConns())
-		db.SetConnMaxLifetime(cfg.Pool.connMaxLifetime())
-		db.SetConnMaxIdleTime(cfg.Pool.connMaxIdleTime())
+		db.SetMaxOpenConns(spec.Config.Pool.maxConns())
+		db.SetMaxIdleConns(spec.Config.Pool.maxIdleConns())
+		db.SetConnMaxLifetime(spec.Pool.connMaxLifetime())
+		db.SetConnMaxIdleTime(spec.Pool.connMaxIdleTime())
 
 		return db, nil
 	}
 }
 
-// driverConfig returns the go-sql-driver config for cfg. TLS goes on the config itself, so the driver's global
+// driverConfig returns the go-sql-driver config for spec. TLS goes on the config itself, so the driver's global
 // registry of named TLS configs is never used.
-func driverConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*mysql.Config, error) {
+func driverConfig(spec Spec, logger *slog.Logger) (*mysql.Config, error) {
+	cfg, interval := spec.Config, spec.ReloadInterval
+
 	// The driver names the server only when native verification is on, and tlsconfig turns it off to verify in its
 	// own hooks, so with no server_name the handshake would have no name to verify against. tlsconfig's verifier takes
 	// the name when the config is built, and crypto/tls sends none for an IP address, so the host goes in before the
@@ -124,11 +131,11 @@ func driverConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*mys
 	driverCfg.Addr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
 	driverCfg.User = cfg.User
 	driverCfg.DBName = cfg.Database
-	driverCfg.Params = sessionParams(cfg.Params)
+	driverCfg.Params = sessionParams(spec.Params)
 	driverCfg.TLS = tlsConfig
-	driverCfg.Timeout = cfg.connectTimeout()
-	driverCfg.ReadTimeout = cfg.ReadTimeout
-	driverCfg.WriteTimeout = cfg.WriteTimeout
+	driverCfg.Timeout = spec.connectTimeout()
+	driverCfg.ReadTimeout = spec.ReadTimeout
+	driverCfg.WriteTimeout = spec.WriteTimeout
 	driverCfg.ParseTime = true
 	driverCfg.Loc = time.UTC
 	driverCfg.Logger = driverLogger{logger: logger}
@@ -158,7 +165,7 @@ func driverConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*mys
 	return driverCfg, nil
 }
 
-// utcTimeZone is the session time zone a pool sets unless params.time_zone does.
+// utcTimeZone is the session time zone a pool sets unless Settings.Params' time_zone does.
 const utcTimeZone = "'+00:00'"
 
 // sessionParams returns params with time_zone defaulting to UTC. The driver labels the wall-clock time the server
@@ -211,13 +218,12 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
-// Option sets a per-build setting of a Provider.
+// Option sets a per-build option of a Provider.
 type Option func(*options)
 
-// options holds the settings a Provider's Options set for one build.
+// options holds what a Provider's Options set for one build.
 type options struct {
-	name           string
-	reloadInterval time.Duration
+	name string
 }
 
 // buildOptions applies opts in order, skipping a nil Option.
@@ -238,15 +244,6 @@ func buildOptions(opts []Option) options {
 func WithName(name string) Option {
 	return func(o *options) {
 		o.name = name
-	}
-}
-
-// WithReloadInterval sets the least time between checks of the pool's rotating files, its password and TLS material
-// alike. Zero means configvalue's default of 30s; a negative interval fails the build of a pool with a password or
-// TLS enabled.
-func WithReloadInterval(d time.Duration) Option {
-	return func(o *options) {
-		o.reloadInterval = d
 	}
 }
 

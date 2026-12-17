@@ -14,6 +14,7 @@ require (
 	go.saifmahmud.name/pkg/codec v0.2.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
 	go.saifmahmud.name/pkg/faults v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.saifmahmud.name/pkg/kernelrun v0.5.0
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.12

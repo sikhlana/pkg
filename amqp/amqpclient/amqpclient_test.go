@@ -103,12 +103,14 @@ func (b broker) addUser(t *testing.T, user, password string) {
 	b.rabbitmqctl(t, "set_permissions", "-p", "/", user, ".*", ".*", ".*")
 }
 
-// config returns a Config for the broker's address, as user with password, reconnecting quickly.
-func (b broker) config(user, password string) amqpclient.Config {
-	return amqpclient.Config{
-		Addrs:             []string{b.addr},
-		User:              user,
-		Password:          configvalue.Literal(password),
+// spec returns a Spec for the broker's address, as user with password, reconnecting quickly.
+func (b broker) spec(user, password string) amqpclient.Spec {
+	return amqpclient.Spec{
+		Config: amqpclient.Config{
+			Addrs:    []string{b.addr},
+			User:     user,
+			Password: configvalue.Literal(password),
+		},
 		ReconnectInterval: 200 * time.Millisecond,
 	}
 }
@@ -209,11 +211,11 @@ func TestRabbitMQ(t *testing.T) {
 
 		b.addUser(t, "defaults", "defaults-s3cret")
 
-		conn := build(t, amqpclient.ProviderParams{}, amqpclient.Config{
+		conn := build(t, amqpclient.ProviderParams{}, amqpclient.Spec{Config: amqpclient.Config{
 			Addrs:    []string{b.addr},
 			User:     "defaults",
 			Password: configvalue.Literal("defaults-s3cret"),
-		})
+		}})
 
 		c := b.connected(t, "defaults")
 
@@ -227,7 +229,7 @@ func TestRabbitMQ(t *testing.T) {
 
 		b.addUser(t, "forced", "forced-s3cret")
 
-		conn := build(t, amqpclient.ProviderParams{}, b.config("forced", "forced-s3cret"))
+		conn := build(t, amqpclient.ProviderParams{}, b.spec("forced", "forced-s3cret"))
 		first := b.connected(t, "forced")
 
 		b.forceClose(t, "forced")
@@ -243,10 +245,11 @@ func TestRabbitMQ(t *testing.T) {
 
 		dir := t.TempDir()
 		path := writeFile(t, dir, "password", "first-s3cret")
-		cfg := b.config("rotating", "")
-		cfg.Password = fileURI[string](path)
+		spec := b.spec("rotating", "")
+		spec.Config.Password = fileURI[string](path)
+		spec.ReloadInterval = 10 * time.Millisecond
 
-		conn := build(t, amqpclient.ProviderParams{}, cfg, amqpclient.WithReloadInterval(10*time.Millisecond))
+		conn := build(t, amqpclient.ProviderParams{}, spec)
 		first := b.connected(t, "rotating")
 
 		b.rabbitmqctl(t, "change_password", "rotating", "second-s3cret")
@@ -269,12 +272,12 @@ func TestRabbitMQ(t *testing.T) {
 			Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		}
 
-		_, err := amqpclient.NewProvider(p)(b.config("rejected", "wrong-s3cret"), amqpclient.WithName("rejected"))
+		_, err := amqpclient.NewProvider(p)(b.spec("rejected", "wrong-s3cret"), amqpclient.WithName("rejected"))
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "wrong-s3cret")
 		assert.Contains(t, err.Error(), "username or password not allowed")
 
-		build(t, p, b.config("rejected", "right-s3cret"), amqpclient.WithName("rejected"))
+		build(t, p, b.spec("rejected", "right-s3cret"), amqpclient.WithName("rejected"))
 		b.connected(t, "rejected")
 
 		b.rabbitmqctl(t, "change_password", "rejected", "changed-s3cret")
@@ -295,10 +298,10 @@ func TestRabbitMQ(t *testing.T) {
 		b.addUser(t, "several", "several-s3cret")
 
 		down := refusingAddr(t)
-		cfg := b.config("several", "several-s3cret")
-		cfg.Addrs = []string{down, b.addr}
+		spec := b.spec("several", "several-s3cret")
+		spec.Config.Addrs = []string{down, b.addr}
 
-		conn := build(t, amqpclient.ProviderParams{}, cfg)
+		conn := build(t, amqpclient.ProviderParams{}, spec)
 		first := b.connected(t, "several")
 
 		b.forceClose(t, "several")
@@ -316,7 +319,7 @@ func TestRabbitMQ(t *testing.T) {
 
 		app := fxtest.New(t,
 			amqpclient.Module,
-			amqpclient.ProvideClient("orders", func() amqpclient.Config { return b.config("named", "named-s3cret") }),
+			amqpclient.ProvideClient("orders", func() amqpclient.Spec { return b.spec("named", "named-s3cret") }),
 			fx.Populate(&got),
 		)
 
@@ -337,7 +340,7 @@ func TestRabbitMQBrokerRestart(t *testing.T) {
 
 	b.addUser(t, "restart", "restart-s3cret")
 
-	conn := build(t, amqpclient.ProviderParams{}, b.config("restart", "restart-s3cret"))
+	conn := build(t, amqpclient.ProviderParams{}, b.spec("restart", "restart-s3cret"))
 	first := b.connected(t, "restart")
 
 	b.rabbitmqctl(t, "stop_app")
@@ -361,7 +364,7 @@ func TestRabbitMQStopDuringOutage(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		amqpclient.Module,
-		amqpclient.ProvideClient("orders", func() amqpclient.Config { return b.config("outage", "outage-s3cret") }),
+		amqpclient.ProvideClient("orders", func() amqpclient.Spec { return b.spec("outage", "outage-s3cret") }),
 		fx.Populate(&got),
 	)
 	require.NoError(t, app.Start(t.Context()))
@@ -393,24 +396,24 @@ func TestRabbitMQTLS(t *testing.T) {
 
 	b.addUser(t, "secure", "secure-s3cret")
 
-	cfg := b.config("secure", "secure-s3cret")
-	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
+	spec := b.spec("secure", "secure-s3cret")
+	spec.Config.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
 
-	conn := build(t, amqpclient.ProviderParams{}, cfg)
+	conn := build(t, amqpclient.ProviderParams{}, spec)
 	assert.False(t, conn.IsClosed())
 	require.NoError(t, conn.Close())
 
 	_, port, err := net.SplitHostPort(b.addr)
 	require.NoError(t, err)
 
-	cfg.Addrs = []string{net.JoinHostPort("127.0.0.1", port)}
+	spec.Config.Addrs = []string{net.JoinHostPort("127.0.0.1", port)}
 
-	conn = build(t, amqpclient.ProviderParams{}, cfg)
+	conn = build(t, amqpclient.ProviderParams{}, spec)
 	assert.False(t, conn.IsClosed(), "the certificate carries the IP address, so the host verifies it")
 
-	cfg.TLS.CA = configvalue.Literal(newAuthority(t).pem)
+	spec.Config.TLS.CA = configvalue.Literal(newAuthority(t).pem)
 
-	_, err = amqpclient.NewProvider(amqpclient.ProviderParams{})(cfg)
+	_, err = amqpclient.NewProvider(amqpclient.ProviderParams{})(spec)
 	require.Error(t, err, "a certificate from another CA fails")
 }
 

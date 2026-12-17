@@ -10,6 +10,7 @@ require (
 	github.com/wagslane/go-rabbitmq v0.16.1
 	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.saifmahmud.name/pkg/url/urlmask v0.2.0
 	go.uber.org/fx v1.24.0

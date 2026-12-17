@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"time"
 
 	"go.uber.org/fx"
@@ -10,18 +11,13 @@ import (
 
 //go:generate mockgen -typed -destination=mock_store_test.go -package=cache_test . Store,Layered
 
-// StoreGroup is the fx group tag stores are registered in, as [NamedStore]s, which [CachesParams] reads.
-// [ProvideStore] and [ProvideStores] register into it.
-const StoreGroup = `group:"cache:store"`
+// storeGroup is the private group tag [ProvideStore] and [ProvidePinnedStore] register stores in.
+const storeGroup = `group:"cache:store::registered"`
 
-// storeGroupFlatten registers a constructor's []NamedStore into [StoreGroup] one member per store. fx refuses flatten
-// on a parameter, so only results carry it.
-const storeGroupFlatten = `group:"cache:store,flatten"`
+// builtFactory names a store constructor's factory inside the private module that registers it.
+const builtFactory = `name:"cache:factory::built"`
 
-// builtStore names a [ProvideStore] constructor's result inside the private module that pairs it with its name.
-const builtStore = `name:"cache:store::built"`
-
-// The names the built-in stores are registered under.
+// The names the stores cache itself offers are registered under.
 const (
 	memoryName  = "memory"
 	discardName = "discard"
@@ -29,14 +25,14 @@ const (
 
 // Store keeps bytes by key, each with a lifetime that runs on the store's own clock, opened by [Store.Open] and closed
 // by [Store.Close]. Building a [Store] opens nothing: clients are built and connections dialled in [Store.Open], so an
-// instance no cache uses costs nothing. The [Cache] checks keys, encodes values and never passes a lifetime of
-// zero or less with a value to store, so a [Store] only sees valid input. It starts no new operation before the store
-// opens, through [Store.Open] or, for a [Layered] store, [Layered.OpenOver], or once its stop begins. An operation
-// already in flight when the stop begins may still reach the store during or after [Store.Close]; such a call must
-// never panic or race, and may return an error or a harmless success. Its methods are called concurrently. A value a
-// [Store] returns must not be changed by the caller; a value passed to it may be kept, and isn't changed by the caller
-// afterwards. Lifetimes have millisecond precision: a store keeps a value for its lifetime to the millisecond and
-// reports what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract.
+// instance no cache uses costs nothing beyond its build. The [Cache] checks keys, encodes values and never passes a
+// lifetime of zero or less with a value to store, so a [Store] only sees valid input. It starts no new operation before
+// the store opens, through [Store.Open] or, for a [Layered] store, [Layered.OpenOver], or once its stop begins. An
+// operation already in flight when the stop begins may still reach the store during or after [Store.Close]; such a call
+// must never panic or race, and may return an error or a harmless success. Its methods are called concurrently. A value
+// a [Store] returns must not be changed by the caller; a value passed to it may be kept, and isn't changed by the
+// caller afterwards. Lifetimes have millisecond precision: a store keeps a value for its lifetime to the millisecond
+// and reports what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract.
 type Store interface {
 	// Open opens the store, proving it reachable within ctx, not only building a client. [Caches], or a standalone
 	// [Cache], calls it once when the app starts if a cache uses the store, except on a [Layered] store, which it opens
@@ -82,7 +78,7 @@ type Store interface {
 type Layered interface {
 	Store
 
-	// Under returns the name of the instance that sits beneath this one, matched ignoring case.
+	// Under returns the name of the instance that sits beneath this one, matched exactly.
 	Under() string
 
 	// OpenOver opens this store over under, within ctx. An error fails startup, and [Store.Close] isn't called on the
@@ -108,69 +104,124 @@ type Entry struct {
 	TTL   time.Duration
 }
 
-// NamedStore is a member of [StoreGroup]: a store instance with the name it's declared under, which [Caches] finds it
-// by, ignoring case.
-type NamedStore struct {
-	Name  string
-	Store Store
+// storeRegistration is a registered store: its name, whether it serves only instances pinned to it, the section type
+// its factory takes, and the factory, which builds one instance's [Store] from the instance's name and section.
+type storeRegistration struct {
+	name    string
+	pinned  bool
+	section reflect.Type
+	factory reflect.Value
 }
 
-// registrationParams is the input of the adapter [ProvideStore] registers to pair a built store with its name.
+// build returns the [Store] of the instance name, built by the factory from section, of the registration's section
+// type.
+func (r storeRegistration) build(name string, section reflect.Value) (Store, error) {
+	out := r.factory.Call([]reflect.Value{reflect.ValueOf(name), section})
+
+	if len(out) == 2 && !out[1].IsNil() {
+		err, _ := reflect.TypeAssert[error](out[1])
+
+		return nil, fmt.Errorf("building cache instance %s: %w", name, err)
+	}
+
+	store, _ := reflect.TypeAssert[Store](out[0]) // The factory's shape was checked when the store was registered.
+
+	return store, nil
+}
+
+// registrationParams is the input of the adapter a store registration pairs its factory with its name through.
 type registrationParams struct {
 	fx.In
 
-	Store Store `name:"cache:store::built"`
+	Factory any `name:"cache:factory::built"`
 }
 
-// ProvideStore registers the one store constructor builds from the graph under name, a fixed instance name, for
-// [Caches] to hand out. constructor can take any parameters fx can supply, and returns any type that implements
-// [Store], or [Layered], optionally followed by an error. Every registered store is built when cache is, so a
-// constructor only keeps its inputs; a store does its work in [Store.Open] and [Store.Close], never in lifecycle hooks,
-// which would run for stores no cache uses too. anns are applied to constructor after [ProvideStore]'s own [fx.As] and
-// result tag, for its inputs: [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that repeats what
-// [ProvideStore] sets, by converting or tagging the result, fails startup with fx's error. An invalid name fails
-// startup with [ErrInvalidName], and a name declared twice with [ErrDuplicateStore]. A driver with instances declared
-// in config registers them with [ProvideStores].
+// ProvideStore registers the store name, which a declared instance not pinned to another store may choose with its
+// store key. constructor can take any parameters fx can supply, and returns a factory, optionally followed by an
+// error: a func taking an instance's name and its section for this store, of the store's own section type, and
+// returning the instance's store, any type implementing [Store] or [Layered], optionally followed by an error. The
+// factory runs at startup once for every declared instance that resolves to the store, whether or not a cache uses it,
+// given the instance's section from [Config], or the zero section when it has none, so a check across the store's
+// instances fails startup; building a store opens nothing, which [Store.Open] does. anns are applied to constructor
+// after [ProvideStore]'s own, for its inputs: [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that
+// converts or tags the result fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], a
+// name registered twice with [ErrDuplicateStore], and a constructor of another shape, or the name memory, which
+// [ProvideMemory] keeps for cache's own store, with [ErrInvalidBuild].
 func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if !plain(name) {
-		return fx.Error(fmt.Errorf("%w: %q", ErrInvalidName, name))
+	if err := checkReserved(name); err != nil {
+		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"cache",
+	return provideStore(name, false, constructor, anns)
+}
+
+// ProvidePinnedStore registers the store name as [ProvideStore] does, but to serve only the instances
+// [ProvideInstance] pins to it with [PinStore], such as a layer's: it isn't among the stores an instance chooses from,
+// so registering it doesn't make every plain instance name its store.
+func ProvidePinnedStore(name string, constructor any, anns ...fx.Annotation) fx.Option {
+	if err := checkReserved(name); err != nil {
+		return fx.Error(err)
+	}
+
+	return provideStore(name, true, constructor, anns)
+}
+
+// checkReserved fails with [ErrInvalidBuild] for memory, the name of cache's own memory store, which [ProvideMemory]
+// registers and whose section every instance's entry holds, so no other store's section can sit under it.
+func checkReserved(name string) error {
+	if name == memoryName {
+		return fmt.Errorf(
+			"%w: cache: store name %q is reserved for cache's memory store, which ProvideMemory registers",
+			ErrInvalidBuild,
+			name,
+		)
+	}
+
+	return nil
+}
+
+// provideStore registers the store name, pinned or not, after checking its name and constructor.
+func provideStore(name string, pinned bool, constructor any, anns []fx.Annotation) fx.Option {
+	if err := wiring.CheckName(name); err != nil {
+		return fx.Error(err)
+	}
+
+	section, err := factorySection(name, reflect.TypeOf(constructor))
+	if err != nil {
+		return fx.Error(err)
+	}
+
+	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(
 			constructor,
-			append([]fx.Annotation{fx.As(new(Store)), fx.ResultTags(builtStore)}, anns...)...,
+			append([]fx.Annotation{fx.As(new(any)), fx.ResultTags(builtFactory)}, anns...)...,
 		)),
-		fx.Provide(fx.Annotate(func(p registrationParams) []NamedStore {
-			return []NamedStore{{Name: name, Store: p.Store}}
-		}, fx.ResultTags(storeGroupFlatten))),
+		fx.Provide(fx.Annotate(func(p registrationParams) storeRegistration {
+			return storeRegistration{name: name, pinned: pinned, section: section, factory: reflect.ValueOf(p.Factory)}
+		}, fx.ResultTags(storeGroup))),
 	)
 }
 
-// ProvideStores registers the stores constructor builds from the graph, one per instance, for [Caches] to hand out by
-// their names. constructor can take any parameters fx can supply, and returns []NamedStore, optionally followed by an
-// error; a driver builds one store per entry of its config section. Building a store opens nothing, as for
-// [ProvideStore]. anns are applied to constructor after [ProvideStores]' own result tag, for its inputs; one that tags
-// the result fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], and a name declared
-// twice, across every driver, with [ErrDuplicateStore].
-func ProvideStores(constructor any, anns ...fx.Annotation) fx.Option {
-	return fx.Provide(fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(storeGroupFlatten)}, anns...)...))
-}
+// factorySection returns the section type of the factory ct, a store constructor's type, returns, failing with
+// [ErrInvalidBuild] unless ct is a func returning one factory, optionally followed by an error, that takes a string and
+// a section and returns a [Store], optionally followed by an error.
+func factorySection(name string, ct reflect.Type) (reflect.Type, error) {
+	errorType, storeType := reflect.TypeFor[error](), reflect.TypeFor[Store]()
 
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
+	returnsOne := func(t reflect.Type, want func(reflect.Type) bool) bool {
+		return t.NumOut() == 1 && want(t.Out(0)) || t.NumOut() == 2 && want(t.Out(0)) && t.Out(1) == errorType
 	}
 
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			return false
-		}
+	isFactory := func(t reflect.Type) bool {
+		return t.Kind() == reflect.Func && !t.IsVariadic() && t.NumIn() == 2 && t.In(0) == reflect.TypeFor[string]() &&
+			returnsOne(t, func(out reflect.Type) bool { return out.Implements(storeType) })
 	}
 
-	return true
+	if ct == nil || ct.Kind() != reflect.Func || !returnsOne(ct, isFactory) {
+		return nil, fmt.Errorf("%w: cache: store %q: constructor is %v, not a func returning a factory, optionally "+
+			"followed by an error, that takes an instance's name and section and returns a cache.Store, optionally "+
+			"followed by an error", ErrInvalidBuild, name, ct)
+	}
+
+	return ct.Out(0).In(1), nil
 }

@@ -1,7 +1,7 @@
-// Package cache keeps values by key for a lifetime, encoded as JSON, in store instances the operator declares by
-// name. [Caches] hands out a [*Cache] per instance name, and [Module] provides the one [Config.Default] names. Typed
-// reads, updates and read-through are package functions over a [*Cache] ([Get], [Many], [Pull], [Update], [Remember],
-// [Flexible]); untyped calls are its methods.
+// Package cache keeps values by key for a lifetime, encoded as JSON, in instances the developer declares by name, each
+// on a store the operator chooses among those the developer lists. [Caches] hands out a [*Cache] per instance name,
+// and [Module] provides the one [Settings.Default] names. Typed reads, updates and read-through are package functions
+// over a [*Cache] ([Get], [Many], [Pull], [Update], [Remember], [Flexible]); untyped calls are its methods.
 package cache
 
 import (
@@ -139,7 +139,7 @@ func (c *Cache) openStores(ctx context.Context) error {
 	}
 
 	if c.under == nil {
-		return fmt.Errorf("%w: %q beneath the cache's store", ErrUnknownName, layered.Under())
+		return fmt.Errorf("%w: %q beneath the cache's store", ErrUndeclared, layered.Under())
 	}
 
 	if _, nested := c.under.(Layered); nested {
@@ -243,19 +243,19 @@ func (c *Cache) track() (context.Context, bool) {
 	return c.stop, true
 }
 
-// openStore opens s, the instance named name, or a store with no name when it's empty.
+// openStore opens s, the instance named name, or a store with no instance when name is empty.
 func openStore(ctx context.Context, name string, s Store) error {
 	if err := s.Open(ctx); err != nil {
-		return fmt.Errorf("opening cache store%s: %w", named(name), err)
+		return fmt.Errorf("opening %s: %w", opened(name), err)
 	}
 
 	return nil
 }
 
-// openOver opens the layer named name over under.
+// openOver opens the layer, the instance named name, over under.
 func openOver(ctx context.Context, name string, layer Layered, under Store) error {
 	if err := layer.OpenOver(ctx, under); err != nil {
-		return fmt.Errorf("opening cache store%s: %w", named(name), err)
+		return fmt.Errorf("opening %s: %w", opened(name), err)
 	}
 
 	return nil
@@ -270,13 +270,14 @@ func closeStore(ctx context.Context, s Store) error {
 	return nil
 }
 
-// named returns name with a leading space, or nothing when it's empty, for an error message.
-func named(name string) string {
+// opened names what openStore and openOver open for an error: the cache instance named name, or a cache store with
+// no instance, as [New] builds one, when name is empty.
+func opened(name string) string {
 	if name == "" {
-		return ""
+		return "cache store"
 	}
 
-	return " " + name
+	return "cache instance " + name
 }
 
 // begin returns the open store once key is valid and the cache has started.

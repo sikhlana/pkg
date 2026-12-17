@@ -254,11 +254,11 @@ func (r *recorder) find(message string) (record, bool) {
 	return record{}, false
 }
 
-// build builds a client for cfg through a Provider logging to logger, with opts.
-func build(t *testing.T, cfg httpclient.Config, logger *slog.Logger, opts ...httpclient.Option) *http.Client {
+// build builds a client for spec through a Provider logging to logger, with opts.
+func build(t *testing.T, spec httpclient.Spec, logger *slog.Logger, opts ...httpclient.Option) *http.Client {
 	t.Helper()
 
-	c, err := httpclient.NewProvider(httpclient.ProviderParams{Logger: logger})(cfg, opts...)
+	c, err := httpclient.NewProvider(httpclient.ProviderParams{Logger: logger})(spec, opts...)
 	require.NoError(t, err)
 
 	return c

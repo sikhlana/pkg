@@ -3,9 +3,7 @@ package cache
 import (
 	"bytes"
 	"context"
-	"maps"
 	"math"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,13 +15,13 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
-// Memory is a store in the process's memory, bounded by a byte budget, the one [Module] registers as memory, with the
-// default budget, and as each memory instance declared in [Config.Memory]. Each entry
-// weighs its key plus its value; the budget excludes otter's own overhead per entry, roughly 100 bytes, so many small
-// entries use well over it. When the budget is full, otter's eviction policy decides what goes. It runs nothing in the
-// background: expired entries are cleared by later writes and maintenance on the caller. It builds its entries on
-// first use, so one built but never used costs nothing, and opening it does nothing; closing it empties it, though a
-// write racing the close may survive into the next start. It's safe for concurrent use.
+// Memory is a store in the process's memory, bounded by a byte budget, which [ProvideMemory] builds for each instance
+// that resolves to the memory store, over the instance's memory section. Each entry weighs its key plus its value; the
+// budget excludes otter's own overhead per entry, roughly 100 bytes, so many small entries use well over it. When the
+// budget is full, otter's eviction policy decides what goes. It runs nothing in the background: expired entries are
+// cleared by later writes and maintenance on the caller. It builds its entries on first use, so one built but never
+// used costs nothing, and opening it does nothing; closing it empties it, though a write racing the close may survive
+// into the next start. It's safe for concurrent use.
 type Memory struct {
 	config MemoryConfig
 
@@ -80,29 +78,18 @@ func (deadlineExpiry) ExpireAfterRead(entry otter.Entry[string, memoryEntry]) ti
 	return entry.ExpiresAfter()
 }
 
-// memoryParams is the input of the memory instances [Module] registers.
-type memoryParams struct {
-	fx.In
-
-	Config Config
+// ProvideMemory registers the memory store, which builds each instance that resolves to it as a [Memory] bounded by
+// the budget its entry's memory section sets, checked when the instance opens: a negative budget then fails startup,
+// reported under the instance's memory section, while an instance no cache uses is never checked.
+func ProvideMemory() fx.Option {
+	return provideStore(memoryName, false, func() func(string, MemoryConfig) Store {
+		return func(name string, c MemoryConfig) Store {
+			return &memoryInstance{Memory: NewMemory(c), name: name, config: c}
+		}
+	}, nil)
 }
 
-// newMemoryStores returns a memory instance per entry of p's memory section, in name order.
-func newMemoryStores(p memoryParams) []NamedStore {
-	stores := make([]NamedStore, 0, len(p.Config.Memory))
-
-	for _, name := range slices.Sorted(maps.Keys(p.Config.Memory)) {
-		c := p.Config.Memory[name]
-		stores = append(
-			stores,
-			NamedStore{Name: name, Store: &memoryInstance{Memory: NewMemory(c), name: name, config: c}},
-		)
-	}
-
-	return stores
-}
-
-// memoryInstance is a declared memory instance: a [Memory] that checks its section when it opens.
+// memoryInstance is an instance on the memory store: a [Memory] that checks its section when it opens.
 type memoryInstance struct {
 	*Memory
 
@@ -110,15 +97,21 @@ type memoryInstance struct {
 	config MemoryConfig
 }
 
-// memorySection holds one memory instance's section where an operator writes it, so its problems are keyed
-// memory.<name>.<key>.
+// memorySection holds one instance's memory section where an operator writes it, so its problems are keyed
+// cache.<name>.memory.<key>.
 type memorySection struct {
-	Memory map[string]MemoryConfig `mapstructure:"memory" validate:"dive"`
+	Cache map[string]struct {
+		Memory MemoryConfig `mapstructure:"memory"`
+	} `mapstructure:"cache" validate:"dive"`
 }
 
 // Open checks the instance's section, then opens its [Memory].
 func (m *memoryInstance) Open(ctx context.Context) error {
-	if err := configvalidator.Validate(&memorySection{Memory: map[string]MemoryConfig{m.name: m.config}}); err != nil {
+	section := memorySection{Cache: map[string]struct {
+		Memory MemoryConfig `mapstructure:"memory"`
+	}{m.name: {Memory: m.config}}}
+
+	if err := configvalidator.Validate(&section); err != nil {
 		return err //nolint:wrapcheck // Wrapped by the caller, which names the instance.
 	}
 

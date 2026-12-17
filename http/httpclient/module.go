@@ -5,7 +5,12 @@ import (
 	"slices"
 
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
+
+// wiring wires httpclient's named clients.
+var wiring = fxwiring.For("httpclient")
 
 // clientNames and middlewareTargets carry the names ProvideClient and ProvideMiddleware were given, for Module's
 // check. They're strings, so collecting them builds nothing.
@@ -16,7 +21,7 @@ const (
 
 // Module provides the Provider, over the app's *slog.Logger when it has one, and checks at startup that every name
 // given to ProvideMiddleware matches a ProvideClient.
-var Module = fx.Module("httpclient",
+var Module = wiring.Module(
 	fx.Provide(NewProvider),
 	fx.Invoke(checkNames),
 )
@@ -35,26 +40,6 @@ func checkNames(p namesParams) error {
 		if !slices.Contains(p.Clients, target) {
 			return fmt.Errorf("%w: %q", ErrUnknownClient, target)
 		}
-	}
-
-	return nil
-}
-
-// checkName returns ErrInvalidName for an empty name, or one with a character other than an ASCII letter, a digit,
-// "-", "_" or ".".
-func checkName(name string) error {
-	valid := name != ""
-
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			valid = false
-		}
-	}
-
-	if !valid {
-		return fmt.Errorf("%w: %q", ErrInvalidName, name)
 	}
 
 	return nil

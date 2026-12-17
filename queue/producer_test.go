@@ -41,7 +41,7 @@ func TestSendCarriesIDContentTypeAndTraceContext(t *testing.T) {
 
 	f := newFakeBackend()
 	spans := tracetest.NewSpanRecorder()
-	a := start(t, on(f, queue.Config{}, traced(spans, newMeter(t))))
+	a := start(t, on(f, queue.Config{}, traced(spans, newMeter(t)), queue.DeclareQueue("orders")))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}))
 
@@ -70,7 +70,7 @@ func TestSendAProtoMessageAsBinary(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	a := start(t, on(f, queue.Config{}))
+	a := start(t, on(f, queue.Config{}, queue.DeclareQueue("orders")))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", &typepb.Type{Name: "orders"}))
 
@@ -89,7 +89,7 @@ func TestSendWithID(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	a := start(t, on(f, queue.Config{}))
+	a := start(t, on(f, queue.Config{}, queue.DeclareQueue("orders")))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}, queue.WithID("order-42"), nil))
 
@@ -105,7 +105,7 @@ func TestSendBackendErrorIsReturnedAndCounted(t *testing.T) {
 	f := newFakeBackend()
 	f.sendErr = errBroken
 	m := newMeter(t)
-	a := start(t, on(f, queue.Config{}, m.option()))
+	a := start(t, on(f, queue.Config{}, m.option(), queue.DeclareQueue("orders")))
 
 	err := a.Sender.Send(t.Context(), "orders", order{ID: 42})
 
@@ -144,10 +144,80 @@ func TestSendInvalidQueue(t *testing.T) {
 	}
 }
 
+func TestSendUndeclaredQueue(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeBackend()
+	m := newMeter(t)
+	a := start(t, on(f, queue.Config{}, m.option(),
+		handle("orders", func(context.Context, order) error { return nil })))
+
+	err := a.Sender.Send(t.Context(), "invoices", order{})
+
+	require.ErrorIs(t, err, queue.ErrUndeclared)
+	assert.Contains(t, err.Error(), `"invoices"`)
+	assert.Contains(t, err.Error(), "declared: orders")
+	assert.Empty(t, f.sends(), "the backend isn't called")
+	assert.Equal(t, int64(1), m.sum(t, "messaging.client.sent.messages",
+		attribute.String("messaging.destination.name", "invalid"),
+		attribute.String("error.type", "undeclared")), "counted under a fixed destination")
+	require.ErrorIs(t, a.Sender.Send(t.Context(), "Invoices", order{}), queue.ErrInvalidQueue,
+		"a malformed name is refused before an undeclared one")
+}
+
+func TestSendWithNothingDeclared(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeBackend()
+	a := start(t, on(f, queue.Config{}))
+
+	err := a.Sender.Send(t.Context(), "emails", order{})
+
+	require.ErrorIs(t, err, queue.ErrUndeclared)
+	require.ErrorContains(t, err, `queue "emails", none declared`)
+	assert.Empty(t, f.sends(), "the backend isn't called")
+}
+
+func TestSendDeclaredQueues(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeBackend()
+	a := start(t, on(f, queue.Config{},
+		queue.DeclareQueue("invoices"),
+		queue.DeclareQueue("invoices"),
+		handle("orders", func(context.Context, order) error { return nil })))
+
+	require.NoError(t, a.Sender.Send(t.Context(), "invoices", order{ID: 1}), "a queue declared for sending")
+	require.NoError(
+		t,
+		a.Sender.Send(t.Context(), "orders", order{ID: 2}),
+		"a queue with a handler needs no declaration",
+	)
+
+	sent := f.sends()
+
+	require.Len(t, sent, 2)
+	assert.Equal(t, "invoices", sent[0].name)
+	assert.Equal(t, "orders", sent[1].name)
+}
+
+func TestDeclareQueueInvalidName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"Invoices", "billing.invoices", ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, buildErr(t, on(newFakeBackend(), queue.Config{}, queue.DeclareQueue(name))),
+				queue.ErrInvalidQueue)
+		})
+	}
+}
+
 func TestSendEncodeFailure(t *testing.T) {
 	t.Parallel()
 
-	a := start(t, on(newFakeBackend(), queue.Config{}))
+	a := start(t, on(newFakeBackend(), queue.Config{}, queue.DeclareQueue("orders")))
 
 	require.ErrorIs(t, a.Sender.Send(t.Context(), "orders", make(chan int)), queue.ErrEncodeFailed)
 }
@@ -157,7 +227,12 @@ func TestSendBeforeStartAndAfterStop(t *testing.T) {
 
 	f := newFakeBackend()
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: f})
+	p, err := queue.NewProducer(queue.ProducerParams{
+		Lifecycle: lc,
+		Config:    queue.Config{Mode: fakeMode},
+		Backend:   f,
+		Queues:    []string{"orders"},
+	})
 
 	require.NoError(t, err)
 	require.ErrorIs(t, p.Send(t.Context(), "orders", order{}), queue.ErrNotStarted)
@@ -187,7 +262,12 @@ func TestCloseWaitsForSendsInFlight(t *testing.T) {
 	f := newFakeBackend()
 	f.sendGate, f.sending = make(chan struct{}), make(chan struct{})
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: f})
+	p, err := queue.NewProducer(queue.ProducerParams{
+		Lifecycle: lc,
+		Config:    queue.Config{Mode: fakeMode},
+		Backend:   f,
+		Queues:    []string{"orders"},
+	})
 
 	require.NoError(t, err)
 
@@ -264,7 +344,12 @@ func TestCloseGivesUpOnASendBlockedOnTheBroker(t *testing.T) {
 
 	b := &blockingSender{sending: make(chan struct{}), ended: make(chan error, 1)}
 	lc := fxtest.NewLifecycle(t)
-	p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: queue.Config{Mode: fakeMode}, Backend: b})
+	p, err := queue.NewProducer(queue.ProducerParams{
+		Lifecycle: lc,
+		Config:    queue.Config{Mode: fakeMode},
+		Backend:   b,
+		Queues:    []string{"orders"},
+	})
 
 	require.NoError(t, err)
 

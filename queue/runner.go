@@ -24,16 +24,19 @@ type runnerParams struct {
 }
 
 // ProvideRunner opts the command it's listed in in to receiving, as the kernelrun runner DefaultRunnerName. While the
-// app starts, it fails with ErrUnknownQueue when Config.Queues names a queue with no handler, then opens the selected
-// backend's receiving half for each queue with a handler, so a failure to open, ErrPolicyUnsupported among them,
-// fails startup; the runner serves them until its context ends; and when the app stops, the worker drains its
-// attempts in flight, hands back what's unfinished shortly before the stop deadline, and closes the halves. A command
-// without it still sends, but receives nothing.
+// app starts, it opens the selected backend's receiving half for each queue with a handler, so a failure to open,
+// ErrPolicyUnsupported among them, fails startup; the runner serves them until its context ends; and when the app
+// stops, the worker drains its attempts in flight, hands back what's unfinished shortly before the stop deadline, and
+// closes the halves. A command without it still sends, but receives nothing.
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
 		w := p.Worker
 
-		p.Lifecycle.Append(fx.Hook{OnStart: func(context.Context) error { return w.prepare() }})
+		p.Lifecycle.Append(fx.Hook{OnStart: func(context.Context) error {
+			w.prepare()
+
+			return nil
+		}})
 
 		for _, c := range w.consumers {
 			p.Lifecycle.Append(fx.Hook{

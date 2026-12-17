@@ -24,8 +24,9 @@ import (
 type ReceiverParams struct {
 	fx.In
 
-	// Config sizes the topic queues, paces the heartbeat and names the backend's mode, which labels the receiver's
-	// spans and metrics.
+	// Config names the backend's mode, which labels the receiver's spans and metrics as it's given: Module resolves an
+	// unset mode first, while a Receiver built by hand with an unset mode labels them with the empty mode. The receiver
+	// needs no heartbeat when Backend is [Local] or the mode is local, as for a Local behind a wrapper.
 	Config Config
 
 	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
@@ -119,31 +120,33 @@ type delivery struct {
 	own bool
 }
 
-// NewReceiver returns a Receiver for p.Subscribers. It fails with ErrInvalidTopic or ErrReservedTopic for a
-// subscriber's topic, with ErrHeartbeatTimeout when the resolved heartbeat timeout isn't longer than the resolved
-// interval, and when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
-func NewReceiver(p ReceiverParams) (*Receiver, error) {
-	interval, timeout := p.Config.heartbeatInterval(), p.Config.heartbeatTimeout()
-
-	if timeout <= interval {
-		return nil, fmt.Errorf("%w: timeout %s, interval %s", ErrHeartbeatTimeout, timeout, interval)
+// NewReceiver returns a Receiver for p.Subscribers, its topic queues sized and its heartbeat paced by s. It checks s,
+// failing with an error naming the field path of each problem, such as Settings.QueueSize, ErrHeartbeatTimeout among
+// them when the resolved heartbeat timeout isn't longer than the resolved interval. It fails with ErrInvalidTopic or
+// ErrReservedTopic for a subscriber's topic, and when the codec chain can't be built (ErrUnreadableCodec, or
+// codec.NewChain's errors).
+func NewReceiver(s Settings, p ReceiverParams) (*Receiver, error) {
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("validating settings: %w", err)
 	}
+
+	interval, timeout, size := s.heartbeatInterval(), s.heartbeatTimeout(), s.queueSize()
 
 	queues := map[string]*queue{}
 
-	for _, s := range p.Subscribers {
-		if err := checkTopic(s.topic); err != nil {
+	for _, sub := range p.Subscribers {
+		if err := checkTopic(sub.topic); err != nil {
 			return nil, fmt.Errorf("registering subscriber: %w", err)
 		}
 
-		q := queues[s.topic]
+		q := queues[sub.topic]
 
 		if q == nil {
-			q = &queue{topic: s.topic, deliveries: make(chan delivery, p.Config.queueSize())}
-			queues[s.topic] = q
+			q = &queue{topic: sub.topic, deliveries: make(chan delivery, size)}
+			queues[sub.topic] = q
 		}
 
-		q.subscribers = append(q.subscribers, s)
+		q.subscribers = append(q.subscribers, sub)
 		q.failing = append(q.failing, false)
 	}
 
@@ -167,7 +170,7 @@ func NewReceiver(p ReceiverParams) (*Receiver, error) {
 
 	return &Receiver{
 		backend:  p.Backend,
-		isLocal:  p.Config.Mode == localMode,
+		isLocal:  isLocal(p.Backend) || p.Config.Mode == localName,
 		chain:    chain,
 		queues:   queues,
 		topics:   append(slices.Sorted(maps.Keys(queues)), heartbeatTopic),
@@ -182,6 +185,11 @@ func NewReceiver(p ReceiverParams) (*Receiver, error) {
 			return t.C, t.Stop
 		},
 	}, nil
+}
+
+// subscribed reports whether a subscriber of r subscribes to topic. A nil Receiver has no subscribers.
+func (r *Receiver) subscribed(topic string) bool {
+	return r != nil && r.queues[topic] != nil
 }
 
 // Check returns a check that fails with ErrNotServing until the runner serves the receiver's subscription, and
@@ -416,4 +424,16 @@ func (r *Receiver) call(ctx context.Context, topic string, s Subscriber, m messa
 
 		return err
 	})
+}
+
+// isLocal reports whether b is the local backend, whose messages never leave the process, so the receiver needs no
+// heartbeat whatever mode selected it. A Receiver also skips heartbeats under the mode local, for a Local behind a
+// wrapper.
+func isLocal(b Backend) bool {
+	switch b.(type) {
+	case Local, *Local:
+		return true
+	default:
+		return false
+	}
 }

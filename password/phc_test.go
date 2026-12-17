@@ -22,7 +22,7 @@ func TestPHCRoundTripsTheReferenceHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, referenceHash, got)
 
-	res, err := newHasher(small).Verify(t.Context(), "password", referenceHash)
+	res, err := newHasher(t, small, fast).Verify(t.Context(), "password", referenceHash)
 	require.NoError(t, err)
 	assert.True(t, res.Match, "x/crypto derives the reference implementation's key")
 }
@@ -30,7 +30,7 @@ func TestPHCRoundTripsTheReferenceHash(t *testing.T) {
 func TestPHCRoundTripsAHash(t *testing.T) {
 	t.Parallel()
 
-	s := hash(t, newHasher(small), "correct horse")
+	s := hash(t, newHasher(t, small, fast), "correct horse")
 
 	got, err := password.RoundTrip(s)
 	require.NoError(t, err)

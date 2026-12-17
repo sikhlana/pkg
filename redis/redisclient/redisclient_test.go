@@ -45,6 +45,11 @@ func (s server) config() redisclient.Config {
 	}
 }
 
+// spec returns a Spec for the server's address alone, with the default settings.
+func (s server) spec() redisclient.Spec {
+	return redisclient.Spec{Config: s.config()}
+}
+
 // cli runs redis-cli with args in the container and returns its output, failing the test on a non-zero exit.
 func (s server) cli(t *testing.T, args ...string) string {
 	t.Helper()
@@ -233,7 +238,7 @@ func TestRedis(t *testing.T) {
 
 		app := fxtest.New(t,
 			redisclient.Module,
-			redisclient.ProvideClient("orders", srv.config),
+			redisclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()
@@ -268,7 +273,7 @@ func TestRedis(t *testing.T) {
 		app := fxtest.New(t,
 			redisclient.Module,
 			fx.Supply(fx.Annotate(rec.mp, fx.As(new(metric.MeterProvider)))),
-			redisclient.ProvideClient("orders", srv.config),
+			redisclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()
@@ -316,7 +321,10 @@ func TestRedisPassword(t *testing.T) {
 		cfg := srv.config()
 		cfg.Password = fileURI[string](writeFile(t, dir, "password", "first\n"))
 
-		rdb := build(t, redisclient.ProviderParams{}, cfg, redisclient.WithReloadInterval(time.Millisecond))
+		rdb := buildSpec(t, redisclient.ProviderParams{}, redisclient.Spec{
+			Config:         cfg,
+			ReloadInterval: time.Millisecond,
+		})
 
 		// Held, the connection leaves the pool empty, so each later command opens a new one.
 		held := rdb.(*redis.Client).Conn()
@@ -346,7 +354,7 @@ func TestRedisPassword(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			redisclient.Module,
-			redisclient.ProvideClient("orders", func() redisclient.Config { return cfg }),
+			redisclient.ProvideClient("orders", func() redisclient.Spec { return redisclient.Spec{Config: cfg} }),
 			fx.Populate(&got),
 		)
 
@@ -396,7 +404,7 @@ func TestRedisClusterBehindOneEndpoint(t *testing.T) {
 		app := fxtest.New(t,
 			redisclient.Module,
 			fx.Supply(fx.Annotate(rec.mp, fx.As(new(metric.MeterProvider)))),
-			redisclient.ProvideClient("orders", func() redisclient.Config { return cfg }),
+			redisclient.ProvideClient("orders", func() redisclient.Spec { return redisclient.Spec{Config: cfg} }),
 			// A constructor that uses the client runs before start, creating the cluster's nodes.
 			fx.Invoke(func(p pools) error { return p.Orders.Set(t.Context(), "early", "1", 0).Err() }),
 		)

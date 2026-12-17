@@ -384,7 +384,7 @@ func TestChainPassesCloseIdleConnectionsOn(t *testing.T) {
 	t.Parallel()
 
 	srv := server(t, ok)
-	c := build(t, httpclient.Config{}, nil)
+	c := build(t, httpclient.Spec{}, nil)
 	c.Transport = httpclient.Chain(c.Transport,
 		httpclient.MiddlewareFunc(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 			return next.RoundTrip(r)

@@ -25,20 +25,21 @@ import (
 // pinned is the connection string every pool's config is parsed from. pgxpool only accepts a config ParseConfig made,
 // and ParseConfig merges the PG* environment variables, .pgpass and pg_service.conf beneath the connection string.
 // Pinning every key the environment can set keeps it from changing a client or failing the parse; the Provider then
-// overwrites every field the Config owns. PGSERVICE can't be pinned, so the build refuses while it, or PGSERVICEFILE,
+// overwrites every field the Spec owns. PGSERVICE can't be pinned, so the build refuses while it, or PGSERVICEFILE,
 // is set.
 const pinned = "host=localhost port=5432 user=postgres dbname='' password='' passfile='' " +
 	"sslmode=disable sslrootcert='' sslcert='' sslkey='' sslcertmode=allow sslnegotiation=postgres " +
 	"connect_timeout=0 target_session_attrs=any min_protocol_version=3.0 max_protocol_version=3.0 " +
 	"channel_binding=prefer require_auth=''"
 
-// Provider builds a pool from a Config. The Config is validated; with TLS enabled its CA and key pair are read once,
-// then re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and
-// re-read for every new connection. The build fails with ErrServiceEnvironment while PGSERVICE or PGSERVICEFILE is
-// set. The pool connects lazily: building it pings nothing, though pgxpool's health check starts at once, and a
-// non-zero min_idle_conns dials in the background. The caller closes it. opts set per-build settings, such as WithName
-// and WithReloadInterval, and a nil Option is skipped.
-type Provider func(cfg Config, opts ...Option) (*pgxpool.Pool, error)
+// Provider builds a pool from a [Spec]. The Spec's Config is validated, then its Settings are checked, each problem
+// under its field path, such as Settings.ConnectTimeout; with TLS enabled the CA and key pair are read once, then
+// re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read
+// for every new connection. The build fails with ErrServiceEnvironment while PGSERVICE or PGSERVICEFILE is set. The
+// pool connects lazily: building it pings nothing, though pgxpool's health check starts at once, and a non-zero
+// min_idle_conns dials in the background. The caller closes it. opts set per-build options, such as [WithName], and a
+// nil Option is skipped.
+type Provider func(spec Spec, opts ...Option) (*pgxpool.Pool, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -65,7 +66,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, opts ...Option) (*pgxpool.Pool, error) {
+	return func(spec Spec, opts ...Option) (*pgxpool.Pool, error) {
 		o := buildOptions(opts)
 		logger := base
 
@@ -73,11 +74,15 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		poolCfg, err := poolConfig(cfg, logger, o.reloadInterval)
+		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		poolCfg, err := poolConfig(spec, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -95,8 +100,11 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// poolConfig returns the pgxpool config for cfg: the pinned connection string's, with every field cfg owns overwritten.
-func poolConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*pgxpool.Config, error) {
+// poolConfig returns the pgxpool config for spec: the pinned connection string's, with every field spec owns
+// overwritten.
+func poolConfig(spec Spec, logger *slog.Logger) (*pgxpool.Config, error) {
+	cfg, interval := spec.Config, spec.ReloadInterval
+
 	if err := checkServiceEnvironment(); err != nil {
 		return nil, err
 	}
@@ -124,8 +132,8 @@ func poolConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*pgxpo
 	cc.User = cfg.User
 	cc.Database = cfg.Database
 	cc.Password = ""
-	cc.ConnectTimeout = cfg.connectTimeout()
-	cc.RuntimeParams = maps.Clone(cfg.Params)
+	cc.ConnectTimeout = spec.connectTimeout()
+	cc.RuntimeParams = maps.Clone(spec.Params)
 	cc.TLSConfig = tlsConfig
 	cc.Fallbacks = nil
 	cc.ValidateConnect = nil
@@ -140,10 +148,10 @@ func poolConfig(cfg Config, logger *slog.Logger, interval time.Duration) (*pgxpo
 	poolCfg.MaxConns = cfg.Pool.maxConns()
 	poolCfg.MinConns = 0
 	poolCfg.MinIdleConns = cfg.Pool.MinIdleConns
-	poolCfg.MaxConnLifetime = cfg.Pool.connMaxLifetime()
+	poolCfg.MaxConnLifetime = spec.Pool.connMaxLifetime()
 	poolCfg.MaxConnLifetimeJitter = 0
-	poolCfg.MaxConnIdleTime = cfg.Pool.connMaxIdleTime()
-	poolCfg.HealthCheckPeriod = cfg.Pool.healthCheckPeriod()
+	poolCfg.MaxConnIdleTime = spec.Pool.connMaxIdleTime()
+	poolCfg.HealthCheckPeriod = spec.Pool.healthCheckPeriod()
 
 	poolCfg.BeforeConnect, err = beforeConnect(cfg.Password, logger, interval)
 	if err != nil {
@@ -188,13 +196,12 @@ func beforeConnect(
 	}, nil
 }
 
-// Option sets a per-build setting of a Provider.
+// Option sets a per-build option of a Provider.
 type Option func(*options)
 
-// options holds the settings a Provider's Options set for one build.
+// options holds what a Provider's Options set for one build.
 type options struct {
-	name           string
-	reloadInterval time.Duration
+	name string
 }
 
 // buildOptions applies opts in order, skipping a nil Option.
@@ -215,15 +222,6 @@ func buildOptions(opts []Option) options {
 func WithName(name string) Option {
 	return func(o *options) {
 		o.name = name
-	}
-}
-
-// WithReloadInterval sets the least time between checks of the pool's rotating files, its password and TLS material
-// alike. Zero means configvalue's default of 30s; a negative interval fails the build of a pool with a password or
-// TLS enabled.
-func WithReloadInterval(d time.Duration) Option {
-	return func(o *options) {
-		o.reloadInterval = d
 	}
 }
 

@@ -14,27 +14,12 @@ import (
 )
 
 const (
-	// DefaultConnectTimeout bounds opening a connection when ConnectTimeout is zero.
-	DefaultConnectTimeout = 10 * time.Second
-
-	// DefaultTopologyTimeout bounds each read from and write to a connection of a cluster or Sentinel client when
-	// ReadTimeout or WriteTimeout is zero. go-redis runs work of its own on those topologies, such as reloading the
-	// cluster's slots or asking the Sentinels for the primary, with no context deadline, so without a socket timeout a
-	// half-open connection could hang it for good. A single node has no such work, and no timeout by default.
-	DefaultTopologyTimeout = 30 * time.Second
-
 	// DefaultMaxConns is the most connections a client's pool holds, per node, when PoolConfig.MaxConns is zero.
 	DefaultMaxConns = 10
 
 	// DefaultMaxIdleConns is the most idle connections a client's pool keeps, per node, when PoolConfig.MaxIdleConns is
 	// zero.
 	DefaultMaxIdleConns = 10
-
-	// DefaultConnMaxLifetime is how long a connection is kept after it opens when PoolConfig.ConnMaxLifetime is zero.
-	DefaultConnMaxLifetime = 30 * time.Minute
-
-	// DefaultConnMaxIdleTime is how long an idle connection is kept when PoolConfig.ConnMaxIdleTime is zero.
-	DefaultConnMaxIdleTime = 5 * time.Minute
 )
 
 // minIdleConnsKey is the pool's min_idle_conns key, which several of PoolConfig.Validate's problems are reported under.
@@ -48,8 +33,9 @@ const noTimeout = -1
 const noPoolTimeout = 100 * 365 * 24 * time.Hour
 
 // Config is a client's operator settings, as separate fields rather than a URL, so a file-backed password can rotate.
-// Every problem is reported at once, each under its key: the tags check the timeouts, the TLS settings and the pool
-// check themselves, and Topology checks the addresses and how the topology fields combine.
+// Its timeouts and connection lifetimes are the developer's, in the [Settings] beside it in a [Spec]. Every problem is
+// reported at once, each under its key: the TLS settings and the pool check themselves, and Topology checks the
+// addresses and how the topology fields combine.
 type Config struct {
 	// Topology says where the client connects: its addresses, a cluster or a Sentinel-managed primary, and the database.
 	// Its keys sit at the top level of the Config.
@@ -68,18 +54,7 @@ type Config struct {
 	// each is dialled at. Its problems are reported under tls.
 	TLS tlsconfig.ClientConfig `mapstructure:"tls"`
 
-	// ConnectTimeout bounds opening a connection. Zero means DefaultConnectTimeout.
-	ConnectTimeout time.Duration `mapstructure:"connect_timeout" validate:"gte=0"`
-
-	// ReadTimeout bounds each read from a connection. Zero means none for a single node, so a command is bounded by its
-	// context's deadline alone, and DefaultTopologyTimeout for a cluster or a Sentinel-managed primary.
-	ReadTimeout time.Duration `mapstructure:"read_timeout" validate:"gte=0"`
-
-	// WriteTimeout bounds each write to a connection. Zero means none for a single node, so a command is bounded by its
-	// context's deadline alone, and DefaultTopologyTimeout for a cluster or a Sentinel-managed primary.
-	WriteTimeout time.Duration `mapstructure:"write_timeout" validate:"gte=0"`
-
-	// Pool sets the client's pool limits, per node.
+	// Pool sets the client's pool size limits, per node.
 	Pool PoolConfig `mapstructure:"pool"`
 }
 
@@ -111,8 +86,9 @@ type Topology struct {
 	Database int `mapstructure:"database"`
 }
 
-// PoolConfig is a client's pool limits, per node. Its fields carry no validate tags, so its Validate always runs,
-// reporting its problems alongside the rest of the Config's.
+// PoolConfig is a client's pool size limits, per node. Its fields carry no validate tags, so its Validate always runs,
+// reporting its problems alongside the rest of the Config's. The connections' lifetimes are the developer's, in
+// [PoolSettings].
 type PoolConfig struct {
 	// MaxConns is the most connections the pool holds for commands; a command over the limit waits. Zero means
 	// DefaultMaxConns.
@@ -124,16 +100,10 @@ type PoolConfig struct {
 
 	// MaxIdleConns is the most idle connections the pool keeps. Zero means DefaultMaxIdleConns.
 	MaxIdleConns int `mapstructure:"max_idle_conns"`
-
-	// ConnMaxLifetime is how long a connection is kept after it opens. Zero means DefaultConnMaxLifetime.
-	ConnMaxLifetime time.Duration `mapstructure:"conn_max_lifetime"`
-
-	// ConnMaxIdleTime is how long an idle connection is kept. Zero means DefaultConnMaxIdleTime.
-	ConnMaxIdleTime time.Duration `mapstructure:"conn_max_idle_time"`
 }
 
-// Validate returns every problem with the limits, joined, each under its key: a negative limit or duration, as the
-// gte tag reports it, ErrMinIdleConnsAboveMaxConns and ErrMinIdleConnsAboveMaxIdleConns.
+// Validate returns every problem with the limits, joined, each under its key: a negative limit, as the gte tag
+// reports it, ErrMinIdleConnsAboveMaxConns and ErrMinIdleConnsAboveMaxIdleConns.
 func (c PoolConfig) Validate() error {
 	var errs []error
 
@@ -149,14 +119,6 @@ func (c PoolConfig) Validate() error {
 
 	if c.MaxIdleConns < 0 {
 		errs = append(errs, &configvalidator.Error{Key: "max_idle_conns", Err: negative})
-	}
-
-	if c.ConnMaxLifetime < 0 {
-		errs = append(errs, &configvalidator.Error{Key: "conn_max_lifetime", Err: negative})
-	}
-
-	if c.ConnMaxIdleTime < 0 {
-		errs = append(errs, &configvalidator.Error{Key: "conn_max_idle_time", Err: negative})
 	}
 
 	if c.MaxConns >= 0 && c.MinIdleConns > c.maxConns() {
@@ -227,8 +189,8 @@ func validAddress(addr string) bool {
 	return err == nil && n > 0
 }
 
-// defaultTimeout returns the read and write timeout when the Config sets none: DefaultTopologyTimeout for a cluster or
-// a Sentinel-managed primary, and none for a single node.
+// defaultTimeout returns the read and write timeout when the Settings set none: DefaultTopologyTimeout for a cluster
+// or a Sentinel-managed primary, and none for a single node.
 func (t Topology) defaultTimeout() time.Duration {
 	if t.MasterName != "" || t.cluster() {
 		return DefaultTopologyTimeout
@@ -242,30 +204,10 @@ func (t Topology) cluster() bool {
 	return t.Cluster || len(t.Addrs) > 1
 }
 
-func (c Config) connectTimeout() time.Duration {
-	return cmp.Or(c.ConnectTimeout, DefaultConnectTimeout)
-}
-
-func (c Config) readTimeout() time.Duration {
-	return cmp.Or(c.ReadTimeout, c.Topology.defaultTimeout())
-}
-
-func (c Config) writeTimeout() time.Duration {
-	return cmp.Or(c.WriteTimeout, c.Topology.defaultTimeout())
-}
-
 func (c PoolConfig) maxConns() int {
 	return cmp.Or(c.MaxConns, DefaultMaxConns)
 }
 
 func (c PoolConfig) maxIdleConns() int {
 	return cmp.Or(c.MaxIdleConns, DefaultMaxIdleConns)
-}
-
-func (c PoolConfig) connMaxLifetime() time.Duration {
-	return cmp.Or(c.ConnMaxLifetime, DefaultConnMaxLifetime)
-}
-
-func (c PoolConfig) connMaxIdleTime() time.Duration {
-	return cmp.Or(c.ConnMaxIdleTime, DefaultConnMaxIdleTime)
 }

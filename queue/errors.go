@@ -3,33 +3,40 @@ package queue
 import (
 	"errors"
 	"fmt"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 var (
-	// ErrUnknownMode fails startup when Config.Mode names no registered backend, or is empty. The error carries the
-	// mode and the registered names.
-	ErrUnknownMode = errors.New("unknown queue mode")
+	// ErrInvalidName fails startup for a [ProvideBackend] given an empty name, or one with a character other than a
+	// lowercase letter, a digit, "-" or "_". The error carries the name.
+	ErrInvalidName = fxwiring.ErrInvalidName
+
+	// ErrUndeclared fails startup when [Config.Mode] names no registered backend, and building the app when a key
+	// under [Config.Queues] names no queue with a handler, naming the key and the declared names. [Producer.Send]
+	// returns it for a queue the app declares neither by a handler nor by [DeclareQueue], naming the queue.
+	ErrUndeclared = fxwiring.ErrUndeclared
+
+	// ErrChoiceRequired fails startup when [Config.Mode] is unset and several backends are registered, naming them.
+	ErrChoiceRequired = fxwiring.ErrChoiceRequired
+
+	// ErrNothingDeclared fails startup when no backend is registered, whatever [Config.Mode] says: the app lists
+	// [ProvideLocal] or a backend module.
+	ErrNothingDeclared = fxwiring.ErrNothingDeclared
 
 	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.
 	ErrDuplicateBackend = errors.New("duplicate backend name")
 
-	// ErrInvalidName fails startup for a ProvideBackend given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid backend name")
-
-	// ErrInvalidQueue is returned by Producer.Send, and fails startup for a handler, for a queue name that is empty or
-	// holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry in Config.Queues can
-	// reach. A backend returns it from OpenReceiver for a name its broker can't take. The error carries the name.
+	// ErrInvalidQueue is returned by Producer.Send, and fails startup for a handler or a [DeclareQueue], for a queue
+	// name that is empty or holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry
+	// in Config.Queues can reach. A backend returns it from OpenReceiver for a name its broker can't take. The error
+	// carries the name.
 	ErrInvalidQueue = errors.New("invalid queue name")
 
 	// ErrDuplicateHandler fails startup when two handlers are registered on one queue, since they would compete for
 	// its messages rather than each getting every one. The error carries the queue.
 	ErrDuplicateHandler = errors.New("duplicate handler")
-
-	// ErrUnknownQueue fails starting the worker's runner when Config.Queues has an entry for a queue no handler is
-	// registered on, which is usually a typo. The error carries the names.
-	ErrUnknownQueue = errors.New("policy for a queue with no handler")
 
 	// ErrNoRoute is what a backend's send fails with, wrapped, when its broker has no destination for the queue, so
 	// the message would be discarded, and the backend can tell; one that can't says so. The local backend returns

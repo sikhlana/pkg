@@ -5,16 +5,29 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 var (
-	// ErrInvalidName is returned by [Verifiers.Verifier] for a name that is empty or holds a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid issuer name")
+	// ErrInvalidName fails startup for an issuer [DeclareIssuer] is given, and is what [Verifiers.Verifier] returns for
+	// a name asked for, that's empty or holds a character other than a lowercase letter, a digit, "-" or "_". The
+	// error carries the name. It's fxwiring's, so it also matches another module's invalid name.
+	ErrInvalidName = fxwiring.ErrInvalidName
 
-	// ErrUnknownIssuer is returned by [Verifiers.Verifier] for a name [Config.Issuers] has no entry for. The error
-	// carries the name.
-	ErrUnknownIssuer = errors.New("unknown jwt issuer")
+	// ErrUndeclared fails startup for an entry in [Config.Issuers] naming no issuer [DeclareIssuer] declared, naming
+	// its key and the declared issuers, and is what [Verifiers.Verifier] returns for a name no issuer was declared
+	// under. It's fxwiring's, so it also matches another module's undeclared name.
+	ErrUndeclared = fxwiring.ErrUndeclared
+
+	// ErrUnconfiguredIssuer fails startup for an issuer [DeclareIssuer] declared that [Config.Issuers] has no entry
+	// for, since its JWKS URL, iss and audiences have no defaults, and is what [Verifiers.Verifier] returns for one
+	// built by hand. The error carries the name.
+	ErrUnconfiguredIssuer = errors.New("unconfigured jwt issuer")
+
+	// ErrDuplicateIssuer fails startup for an issuer [DeclareIssuer] declared twice, whatever the settings, so an
+	// issuer never has two leeways to pick from. The error carries the name.
+	ErrDuplicateIssuer = errors.New("duplicate jwt issuer")
 
 	// ErrStarted is returned by [Verifiers.Verifier] once the app has started: ask for verifiers in a handler's
 	// constructor, while the graph is built.
@@ -30,7 +43,7 @@ var (
 // [ErrUnavailable] and renders through httpproblem as a 503 problem with a detail naming nothing internal and the
 // Retry-After header from [UnavailableError.Header]. It's never a refusal: a client keeps its token.
 type UnavailableError struct {
-	// Issuer is the name of the issuer's config entry, lowercased. Only [UnavailableError.Error] names it, for logs.
+	// Issuer is the issuer's declared name. Only [UnavailableError.Error] names it, for logs.
 	Issuer string
 
 	// RetryAfter is how long until the issuer's keys are fetched again.

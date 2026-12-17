@@ -1,10 +1,12 @@
 # mysql/mysqlclient
 
-MySQL connection pools for an fx app, as database/sql's `*sql.DB` over go-sql-driver/mysql, which sqlc's database/sql mode takes. An app declares its pools once, by name, and each is built only where it's injected, pinged when the app starts and closed when it stops; a pool built by hand through the Provider, such as one per tenant, belongs to its caller. Settings come from separate config fields rather than a DSN, the password is re-read for every new connection, TLS rotates through [tls/tlsconfig](../../tls/tlsconfig/README.md), times scan in UTC, and pools are instrumented when the app has telemetry.
+MySQL connection pools for an fx app, as database/sql's `*sql.DB` over go-sql-driver/mysql, which sqlc's database/sql mode takes. An app declares its pools once, by name, and each is built only where it's injected, pinged when the app starts and closed when it stops; a pool built by hand through the Provider, such as one per tenant, belongs to its caller. Each pool is built from a Spec: the operator's Config, as separate fields rather than a DSN, and the developer's Settings. The password is re-read for every new connection, TLS rotates through [tls/tlsconfig](../../tls/tlsconfig/README.md), times scan in UTC, and pools are instrumented when the app has telemetry.
 
 ## Configuration
 
-One Config per pool, as separate fields: there's no DSN. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+One Config per pool, as separate fields: there's no DSN. configloader validates it when it loads it; the Provider validates the Config it's handed too. The session variables, timeouts and connection lifetimes aren't operator config: they're the developer's Settings, beside the Config in the pool's Spec (see Usage).
+
+Upgrading to 0.3.0: `params`, `connect_timeout`, `read_timeout`, `write_timeout`, `pool.conn_max_lifetime` and `pool.conn_max_idle_time` are no longer config keys. Set them in code, as `Settings.Params`, `Settings.ConnectTimeout`, `Settings.ReadTimeout`, `Settings.WriteTimeout`, `Settings.Pool.ConnMaxLifetime` and `Settings.Pool.ConnMaxIdleTime` in the Spec the pool's constructor returns, or leave them unset for the same defaults as before. Remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_ORDERS_DB_READ_TIMEOUT`: a stale variable is ignored without a word. ProvideClient's constructor now returns a `mysqlclient.Spec` rather than a Config, and one still returning the Config fails startup with ErrInvalidBuild; the Provider takes a Spec too, and `WithReloadInterval` is `Settings.ReloadInterval`, set per pool. Pool names are now lowercase letters, digits, `-` and `_`: a name with a capital or a full stop fails startup with ErrInvalidName.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -13,20 +15,16 @@ One Config per pool, as separate fields: there's no DSN. configloader validates 
 | user | string | The account the pool connects as. |
 | password | configvalue.String | The user's password, or a file: URI. Re-read for every new connection, so a rotated file is picked up without a restart. Unset sends none. |
 | database | string | The default database of every connection. Empty selects none. |
-| params | map of strings | Session variables set as each connection opens, such as time_zone or sql_mode, with values as MySQL's SET takes them: a string quoted, such as "'+00:00'". time_zone, matched in any case, defaults to '+00:00'; see Times scan in UTC. |
 | tls | tlsconfig.ClientConfig | Sets the pool's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
-| connect_timeout | duration | Bounds dialling a connection. Zero means 10s. |
-| read_timeout | duration | Bounds each read from a connection. Zero means none. |
-| write_timeout | duration | Bounds each write to a connection. Zero means none. |
-| pool | PoolConfig | The pool's limits. See below. |
+| pool | PoolConfig | The pool's size limits. See below. |
 
-A missing host, a port out of range, and a negative timeout or limit each fail validation under their own key. Every problem is reported at once: a failing key never hides the tls section's.
+A missing host, a port out of range, and a negative limit each fail validation under their own key. Every problem is reported at once: a failing key never hides the tls section's.
 
-**No read or write timeout by default.** A query is bounded by its own context, which the driver honours. Pass one with a deadline.
+**No read or write timeout by default.** Unless the Settings set one, a query is bounded by its own context, which the driver honours. Pass one with a deadline.
 
 **TLS.** With tls enabled, a handshake that fails fails the connection; there's no fallback to plaintext. The server is verified against host unless server_name is set, so a host given as an IP address needs a certificate carrying that address, or a server_name the certificate carries. The TLS settings go on the pool's own driver config: the driver's global registry of named TLS configs is never used.
 
-**Times scan in UTC.** DATETIME and TIMESTAMP columns scan into `time.Time` in UTC, as sqlc's generated code expects. That's how the code scans rather than operator config, so it can't be changed. The server hands a TIMESTAMP over in the session's time zone, so each connection sets time_zone to '+00:00' and TIMESTAMPs scan as the instants they hold whatever the server's own zone. An operator can set params.time_zone to override it, but TIMESTAMPs then scan shifted by that zone's offset, labelled UTC. DATETIME columns hold no zone and scan as written.
+**Times scan in UTC.** DATETIME and TIMESTAMP columns scan into `time.Time` in UTC, as sqlc's generated code expects. That's how the code scans, so it can't be changed. The server hands a TIMESTAMP over in the session's time zone, so each connection sets time_zone to '+00:00' and TIMESTAMPs scan as the instants they hold whatever the server's own zone. Settings.Params can set time_zone, matched in any case, to override it, but TIMESTAMPs then scan shifted by that zone's offset, labelled UTC. DATETIME columns hold no zone and scan as written.
 
 ### pool
 
@@ -34,38 +32,46 @@ A missing host, a port out of range, and a negative timeout or limit each fail v
 |-------|------|-------------|
 | max_conns | int | The most open connections the pool holds, in use and idle; a query over the limit waits. Zero means 10. |
 | max_idle_conns | int | The most idle connections the pool keeps, never more than max_conns. Zero means 10. |
-| conn_max_lifetime | duration | How long a connection is kept after it opens. Zero means 30m. |
-| conn_max_idle_time | duration | How long an idle connection is kept. Zero means 5m. |
 
 **The defaults are flat.** database/sql opens connections without limit by default; this pool holds 10 on every machine. Raise it for a busy service.
 
-**Zero always means the default.** database/sql reads zero as no idle connections, or no limit on a lifetime, but here zero means the default, so every setting reads the same way. There's no way to keep no idle connections: max_idle_conns 1 is the fewest. Nor to turn conn_max_lifetime or conn_max_idle_time off: set a long duration, such as 8760h, instead. [docs/data-clients.md](../../docs/data-clients.md#one-shape-one-set-of-keys) says why.
+**Zero always means the default.** database/sql reads zero as no idle connections, or no limit on a lifetime, but here zero means the default, so every setting reads the same way. There's no way to keep no idle connections: max_idle_conns 1 is the fewest. Nor to turn Settings.Pool.ConnMaxLifetime or ConnMaxIdleTime off: set a long duration, such as 8760h, instead. [docs/data-clients.md](../../docs/data-clients.md#one-shape-one-set-of-keys) says why.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
 | Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, trace.TracerProvider and metric.MeterProvider when it has them. |
-| ProvideClient | Provides a pool under a name, built through the app's Provider with WithName from the Config a constructor returns, optionally with an error. Nothing is built, and no file read, unless something injects the pool. Pings it when the app starts, so an unreachable server or rejected credentials fail startup, closing it again when the start fails, and closes it when the app stops. With a metric.MeterProvider in the graph, the pool reports its connections from start to stop. Every failure names the pool. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
+| ProvideClient | Provides a pool under a name, built through the app's Provider with WithName from the Spec a constructor returns, optionally with an error; a constructor returning anything else, the Config alone included, fails startup with ErrInvalidBuild, naming the pool. Nothing is built, and no file read, unless something injects the pool. Pings it when the app starts, so an unreachable server or rejected credentials fail startup, closing it again when the start fails, and closes it when the app stops. With a metric.MeterProvider in the graph, the pool reports its connections from start to stop. Every failure names the pool. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a pool is provided under: name:"mysqlclient:client:NAME". |
-| Provider | Builds a *sql.DB from a Config and any Options. Validates the Config, reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded. Pings nothing and registers nothing: the caller closes the pool. A failure to connect names the server's address. Skips a nil Option. |
-| Option | A per-build setting of a Provider. |
+| Provider | Builds a *sql.DB from a Spec and any Options. Validates the Spec's Config, then checks its Settings, naming each problem's field path, such as Settings.ReadTimeout; reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded. Pings nothing and registers nothing: the caller closes the pool. A failure to connect names the server's address. Skips a nil Option. |
+| Option | A per-build option of a Provider. |
 | WithName | Names the pool: every record it logs, the password's and tlsconfig's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every pool. |
-| WithReloadInterval | Sets the least time between checks of the pool's password and TLS files for changes. Zero means 30s. A negative interval fails the build of a pool with a password or TLS enabled. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the pools. |
 | ProviderParams.Logger | Receives the pools' records: the password's and tlsconfig's, as they load and rotate, and the driver's own log output. Nil discards them. |
 | ProviderParams.TracerProvider | Starts a client span for every query, statement, transaction and connection when set. Under fx, the app's trace.TracerProvider, when there is one. |
 | ProviderParams.MeterProvider | Records the database client operation duration for every call when set. Under fx, the app's metric.MeterProvider, when there is one. With either set the pools are instrumented, the absent one a no-op, never OpenTelemetry's global; with neither set they aren't. |
 | NewProvider | Returns a Provider whose pools log through ProviderParams.Logger and are instrumented through its providers. |
+| Spec | What a pool is built from: the operator's Config and the developer's Settings, embedded. ProvideClient's constructor returns it, and the Provider takes it. |
+| Spec.Config | The pool's operator settings. |
+| Settings | A pool's developer settings, the same in every environment. Each zero field means its default. Checked by the Provider, which names each problem's field path. |
+| Settings.Params | Session variables set as each connection opens, such as time_zone or sql_mode, with values as MySQL's SET takes them: a string quoted, such as "'+00:00'". time_zone, matched in any case, defaults to '+00:00'; see Times scan in UTC. |
+| Settings.ConnectTimeout | Bounds dialling a connection. Zero means DefaultConnectTimeout. |
+| Settings.ReadTimeout | Bounds each read from a connection. Zero means none. |
+| Settings.WriteTimeout | Bounds each write to a connection. Zero means none. |
+| Settings.Pool | How long the pool keeps its connections. |
+| Settings.ReloadInterval | The least time between checks of the pool's password and TLS files for changes. Zero means 30s. A negative interval fails the build, naming Settings.ReloadInterval. |
+| PoolSettings | How long a pool keeps its connections: ConnMaxLifetime, how long a connection is kept after it opens, zero meaning DefaultConnMaxLifetime, and ConnMaxIdleTime, how long an idle one is kept, zero meaning DefaultConnMaxIdleTime. |
 | Config | A pool's operator settings. Its fields are checked by validate tags and its tls section by its own Validate, so every problem is reported together. |
-| PoolConfig | The pool section: the max_conns, max_idle_conns, conn_max_lifetime and conn_max_idle_time keys above. |
+| PoolConfig | The pool section: the max_conns and max_idle_conns keys above. |
 | DefaultPort | 3306, used when port is zero. |
-| DefaultConnectTimeout | 10s, used when connect_timeout is zero. |
+| DefaultConnectTimeout | 10s, used when Settings.ConnectTimeout is zero. |
 | DefaultMaxConns | 10, used when max_conns is zero. |
 | DefaultMaxIdleConns | 10, used when max_idle_conns is zero. |
-| DefaultConnMaxLifetime | 30m, used when conn_max_lifetime is zero. |
-| DefaultConnMaxIdleTime | 5m, used when conn_max_idle_time is zero. |
-| ErrInvalidName | A ProvideClient name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+| DefaultConnMaxLifetime | 30m, used when PoolSettings.ConnMaxLifetime is zero. |
+| DefaultConnMaxIdleTime | 5m, used when PoolSettings.ConnMaxIdleTime is zero. |
+| ErrInvalidName | A ProvideClient name that's empty or holds a character other than a lowercase letter, a digit, a hyphen or an underscore. Names the module and the name. fxwiring's ErrInvalidName. |
+| ErrInvalidBuild | A ProvideClient constructor that doesn't return a Spec, optionally followed by an error, such as one returning the Config alone. Names the pool and the types. fxwiring's ErrInvalidBuild. |
 
 ## Usage
 
@@ -76,11 +82,14 @@ Build a pool through a Provider and close it when you're done with it. Nothing c
 ```go
 p := mysqlclient.NewProvider(mysqlclient.ProviderParams{Logger: logger})
 
-db, err := p(mysqlclient.Config{
-	Host:     "orders-db.internal",
-	User:     "orders",
-	Password: configvalue.Literal(password),
-	Database: "orders",
+db, err := p(mysqlclient.Spec{
+	Config: mysqlclient.Config{
+		Host:     "orders-db.internal",
+		User:     "orders",
+		Password: configvalue.Literal(password),
+		Database: "orders",
+	},
+	Settings: mysqlclient.Settings{Params: map[string]string{"sql_mode": "'TRADITIONAL'"}},
 }, mysqlclient.WithName("orders"))
 if err != nil {
 	return err
@@ -96,7 +105,7 @@ The pool returns the driver's errors as they are. To match a failure by name, su
 
 ### With fx
 
-A module that owns a database owns its pool. Its `Module` provides the pool with `ProvideClient` and a constructor that returns the pool's Config, usually embedded in the module's own:
+A module that owns a database owns its pool. Its `Module` provides the pool with `ProvideClient` and a constructor that returns the pool's Spec: the Config, usually embedded in the module's own, and the module's settings for the pool, such as the session variables its queries rely on:
 
 ```go
 package orders
@@ -107,8 +116,11 @@ type Config struct {
 }
 
 var Module = fx.Module("orders",
-	mysqlclient.ProvideClient("orders", func(c Config) mysqlclient.Config {
-		return c.DB
+	mysqlclient.ProvideClient("orders", func(c Config) mysqlclient.Spec {
+		return mysqlclient.Spec{
+			Config:   c.DB,
+			Settings: mysqlclient.Settings{Params: map[string]string{"sql_mode": "'TRADITIONAL'"}},
+		}
 	}),
 	fx.Provide(fx.Annotate(NewRepository, fx.ParamTags(mysqlclient.NameTag("orders")))),
 )
@@ -126,9 +138,6 @@ host = "orders-db.internal"
 user = "orders"
 password = "file:///var/run/secrets/orders-db/password"
 database = "orders"
-
-[orders.db.params]
-time_zone = "'+00:00'"
 
 [orders.db.tls]
 enabled = true
@@ -181,17 +190,17 @@ Spans carry the SQL text, never the query's arguments, which carry the data. A f
 
 A named pool also reports its connections while the app runs, through the app's `metric.MeterProvider`, with `db.client.connection.pool.name` set to its name: otelsql's `db.sql.connection.open` by status (inuse and idle), `db.sql.connection.max_open`, the cumulative waits, `db.sql.connection.wait` and `db.sql.connection.wait_duration`, and the connections closed by each limit. They're unregistered when the pool closes. [docs/data-clients.md](../../docs/data-clients.md#pool-metrics-are-for-named-clients-only) says why a pool built by hand has none.
 
-#### Decorating the Provider
+#### Settings per pool
 
-Every pool `ProvideClient` provides is built through the Provider, so an `fx.Decorate` of the Provider at the app's root applies to every pool. It's how fx-built pools get per-build options, such as a shorter reload interval:
+Each pool's developer settings, such as a shorter reload interval, go in the Settings of the Spec its constructor returns, so two pools can differ:
 
 ```go
-fx.Decorate(func(p mysqlclient.Provider) mysqlclient.Provider {
-	return func(cfg mysqlclient.Config, opts ...mysqlclient.Option) (*sql.DB, error) {
-		return p(cfg, append(opts, mysqlclient.WithReloadInterval(10*time.Second))...)
-	}
+mysqlclient.ProvideClient("orders", func(c Config) mysqlclient.Spec {
+	return mysqlclient.Spec{Config: c.DB, Settings: mysqlclient.Settings{ReloadInterval: 10 * time.Second}}
 })
 ```
+
+A Settings problem, such as a negative timeout, fails the build with an error naming the pool and the field path, such as Settings.ReadTimeout. It's checked where the pool is built, so a command that never injects the pool doesn't report it; the app's own tests that build the pool catch it.
 
 #### Logging
 

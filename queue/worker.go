@@ -43,14 +43,16 @@ const stopReserve = time.Second
 type WorkerParams struct {
 	fx.In
 
-	// Config holds the policy each queue resolves, and names the backend's mode, which labels the worker's spans and
-	// metrics.
+	// Config holds each queue's concurrency, and names the backend's mode, which labels the worker's spans and metrics
+	// as it's given: Module resolves an unset mode first, while a Worker built by hand with an unset mode labels them
+	// with the empty mode.
 	Config Config
 
 	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
 	Backend Backend `name:"queue:backend::selected"`
 
-	// Handlers are the queues' handlers, one per queue.
+	// Handlers are the queues' handlers, one per queue. Under fx they're HandlerGroup's; Module's Worker runs the
+	// handlers ProvideHandler builds beside them.
 	Handlers []Handler `group:"queue:handler"`
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that decodes messages.
@@ -76,7 +78,6 @@ type Worker struct {
 	backend   Backend
 	chain     codec.Chain
 	consumers []*consumer
-	unknown   []string
 	logger    *slog.Logger
 	instr     *instruments
 	clock     clock
@@ -105,11 +106,12 @@ type runningAttempt struct {
 	id    string
 }
 
-// consumer is one queue's handler, policy and receiving half.
+// consumer is one queue's handler, policy, concurrency and receiving half.
 type consumer struct {
-	name    string
-	handler Handler
-	policy  Policy
+	name        string
+	handler     Handler
+	policy      Policy
+	concurrency int
 
 	mu       sync.Mutex
 	receiver Receiver
@@ -131,10 +133,33 @@ func (c clock) after(d time.Duration) <-chan time.Time {
 	return c.until(c.now().Add(d))
 }
 
-// NewWorker returns a Worker for p.Handlers, each queue's policy resolved from p.Config. It fails with
-// ErrInvalidQueue for a handler's queue name, ErrDuplicateHandler for two handlers on one queue, and when the codec
-// chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
-func NewWorker(p WorkerParams) (*Worker, error) {
+// moduleWorkerParams is the input of Module's Worker: NewWorker's, and the handlers ProvideHandler builds, which only
+// the Worker reads.
+type moduleWorkerParams struct {
+	fx.In
+
+	Params   WorkerParams
+	Provided []Handler `group:"queue:handler::provided"`
+}
+
+// newModuleWorker returns NewWorker's Worker over the handlers in HandlerGroup and those ProvideHandler builds.
+func newModuleWorker(s Settings, p moduleWorkerParams) (*Worker, error) {
+	params := p.Params
+	params.Handlers = append(slices.Clone(params.Handlers), p.Provided...)
+
+	return NewWorker(s, params)
+}
+
+// NewWorker returns a Worker for p.Handlers, each queue's policy resolved from its handler's own, then s, then the
+// defaults, and its concurrency from p.Config. It checks s and each handler's policy, failing with an error naming the
+// field path of each problem, such as Settings.Policy.MaxAttempts. It fails with ErrInvalidQueue for a handler's
+// queue name, ErrDuplicateHandler for two handlers on one queue, ErrUndeclared for a key under p.Config.Queues naming
+// no queue with a handler, and when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
+func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("validating settings: %w", err)
+	}
+
 	names := make([]string, 0, len(p.Handlers))
 
 	for _, h := range p.Handlers {
@@ -142,10 +167,18 @@ func NewWorker(p WorkerParams) (*Worker, error) {
 			return nil, fmt.Errorf("registering handler: %w", err)
 		}
 
+		if err := h.policy.check(); err != nil {
+			return nil, fmt.Errorf("validating policy of queue %q: %w", h.queue, err)
+		}
+
 		names = append(names, h.queue)
 	}
 
 	if err := checkHandlerQueues(names); err != nil {
+		return nil, err
+	}
+
+	if err := checkEntries(p.Config, names); err != nil {
 		return nil, err
 	}
 
@@ -168,21 +201,15 @@ func NewWorker(p WorkerParams) (*Worker, error) {
 	consumers := make([]*consumer, 0, len(p.Handlers))
 
 	for _, h := range p.Handlers {
-		consumers = append(
-			consumers,
-			&consumer{name: h.queue, handler: h, policy: p.Config.resolve(h.queue, h.timeout)},
-		)
+		consumers = append(consumers, &consumer{
+			name:        h.queue,
+			handler:     h,
+			policy:      s.resolve(h.policy),
+			concurrency: p.Config.concurrency(h.queue),
+		})
 	}
 
 	slices.SortFunc(consumers, func(a, b *consumer) int { return strings.Compare(a.name, b.name) })
-
-	var unknown []string
-
-	for _, name := range slices.Sorted(maps.Keys(p.Config.Queues)) {
-		if !slices.Contains(names, name) {
-			unknown = append(unknown, name)
-		}
-	}
 
 	attempts, cancel := context.WithCancel(context.Background())
 	settling, stopSettling := context.WithCancel(context.Background())
@@ -191,7 +218,6 @@ func NewWorker(p WorkerParams) (*Worker, error) {
 		backend:   p.Backend,
 		chain:     chain,
 		consumers: consumers,
-		unknown:   unknown,
 		logger:    logger,
 		instr:     instr,
 		clock: clock{
@@ -221,13 +247,10 @@ func (w *Worker) Check() func(ctx context.Context) error {
 }
 
 // Start opens the backend's receiving half for every queue with a handler, returning once each can receive. It
-// fails with ErrUnknownQueue when Config.Queues has an entry for a queue with no handler, and with the backend's
-// error, which wraps ErrPolicyUnsupported when its broker can't carry out a queue's policy, naming the queue; the
-// halves it opened are closed again. A Worker built by hand calls it before Serve.
+// fails with the backend's error, which wraps ErrPolicyUnsupported when its broker can't carry out a queue's policy,
+// naming the queue; the halves it opened are closed again. A Worker built by hand calls it before Serve.
 func (w *Worker) Start(ctx context.Context) error {
-	if err := w.prepare(); err != nil {
-		return err
-	}
+	w.prepare()
 
 	for i, c := range w.consumers {
 		if err := w.open(ctx, c); err != nil {
@@ -261,7 +284,7 @@ func (w *Worker) Serve(ctx context.Context) error {
 	}
 
 	for i, c := range w.consumers {
-		for range c.policy.Concurrency {
+		for range c.concurrency {
 			w.active.Go(func() { w.consume(ctx, c, receivers[i]) })
 		}
 	}
@@ -303,13 +326,8 @@ func (w *Worker) Stop(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// prepare fails with ErrUnknownQueue when Config.Queues names a queue with no handler, and readies the worker to run
-// attempts again after a Stop.
-func (w *Worker) prepare() error {
-	if len(w.unknown) > 0 {
-		return fmt.Errorf("%w: %s", ErrUnknownQueue, strings.Join(w.unknown, ", "))
-	}
-
+// prepare readies the worker to run attempts again after a Stop.
+func (w *Worker) prepare() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -320,15 +338,28 @@ func (w *Worker) prepare() error {
 	if w.settling.Err() != nil {
 		w.settling, w.stopSettling = context.WithCancel(context.Background())
 	}
+}
 
-	return nil
+// checkEntries returns ErrUndeclared, joined, for each key under cfg.Queues, in sorted order, that names none of the
+// queues with a handler.
+func checkEntries(cfg Config, handled []string) error {
+	var errs []error
+
+	for _, name := range slices.Sorted(maps.Keys(cfg.Queues)) {
+		if !slices.Contains(handled, name) {
+			errs = append(errs, fmt.Errorf("%w: queues.%s names no queue with a handler; %s", ErrUndeclared, name,
+				nameList("handled", slices.Sorted(slices.Values(handled)))))
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // open opens c's receiving half.
 func (w *Worker) open(ctx context.Context, c *consumer) error {
 	r, err := w.backend.OpenReceiver(ctx, c.name, ReceiveOptions{
 		HandlerTimeout: c.policy.HandlerTimeout + SettleTimeout,
-		Concurrency:    c.policy.Concurrency,
+		Concurrency:    c.concurrency,
 		MaxAttempts:    c.policy.MaxAttempts,
 	})
 	if err != nil {

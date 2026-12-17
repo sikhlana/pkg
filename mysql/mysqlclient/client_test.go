@@ -22,20 +22,23 @@ type pools struct {
 	Orders *sql.DB `name:"mysqlclient:client:orders" optional:"true"`
 }
 
-// provide provides the pool orders from cfg, counting its constructor's calls in calls.
-func provide(cfg mysqlclient.Config, calls *atomic.Int32) fx.Option {
-	return mysqlclient.ProvideClient("orders", func() mysqlclient.Config {
+// provide provides the pool orders from spec, counting its constructor's calls in calls.
+func provide(spec mysqlclient.Spec, calls *atomic.Int32) fx.Option {
+	return mysqlclient.ProvideClient("orders", func() mysqlclient.Spec {
 		calls.Add(1)
 
-		return cfg
+		return spec
 	})
 }
 
-// unreachable returns a Config for a server that isn't listening.
-func unreachable(t *testing.T) mysqlclient.Config {
+// unreachable returns a Spec for a server that isn't listening.
+func unreachable(t *testing.T) mysqlclient.Spec {
 	t.Helper()
 
-	return mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t), ConnectTimeout: time.Second}
+	return mysqlclient.Spec{
+		Config:         mysqlclient.Config{Host: "127.0.0.1", Port: closedPort(t)},
+		ConnectTimeout: time.Second,
+	}
 }
 
 func TestProvideClientBuildsNothingNotInjected(t *testing.T) {
@@ -73,11 +76,17 @@ func TestProvideClientBuildFailureNamesTheClient(t *testing.T) {
 
 	var calls atomic.Int32
 
-	cfg := mysqlclient.Config{Host: "db.internal", User: "app", Password: fileURI[string](t.TempDir() + "/missing")}
+	spec := mysqlclient.Spec{
+		Config: mysqlclient.Config{
+			Host:     "db.internal",
+			User:     "app",
+			Password: fileURI[string](t.TempDir() + "/missing"),
+		},
+	}
 	app := fx.New(
 		fx.NopLogger,
 		mysqlclient.Module,
-		provide(cfg, &calls),
+		provide(spec, &calls),
 		fx.Invoke(func(pools) {}),
 	)
 
@@ -104,16 +113,66 @@ func TestProvideClientTwiceFailsStartup(t *testing.T) {
 func TestProvideClientRejectsAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "orders db", "orders:db", "ordérs"} {
+	for _, name := range []string{"", "orders db", "orders:db", "ordérs", "Main", "main.replica"} {
 		app := fx.New(
 			fx.NopLogger,
 			mysqlclient.Module,
-			mysqlclient.ProvideClient(name, func() mysqlclient.Config { return mysqlclient.Config{} }),
+			mysqlclient.ProvideClient(name, func() mysqlclient.Spec { return mysqlclient.Spec{} }),
 		)
 
 		require.ErrorIs(t, app.Err(), mysqlclient.ErrInvalidName, name)
 		assert.Contains(t, app.Err().Error(), name)
 	}
+}
+
+func TestProvideClientAcceptsAValidName(t *testing.T) {
+	t.Parallel()
+
+	var got struct {
+		fx.In
+
+		DB *sql.DB `name:"mysqlclient:client:main-replica_2"`
+	}
+
+	app := fx.New(
+		fx.NopLogger,
+		mysqlclient.Module,
+		mysqlclient.ProvideClient("main-replica_2", func() mysqlclient.Spec {
+			return mysqlclient.Spec{Config: mysqlclient.Config{Host: "db.internal"}}
+		}),
+		fx.Populate(&got),
+	)
+
+	require.NoError(t, app.Err())
+	t.Cleanup(func() { _ = got.DB.Close() })
+}
+
+func TestProvideClientChecksTheSettings(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	spec := unreachable(t)
+	spec.ConnectTimeout = -time.Second
+
+	app := fx.New(fx.NopLogger, mysqlclient.Module, provide(spec, &calls), fx.Invoke(func(pools) {}))
+
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), `building client "orders"`)
+	assert.Contains(t, app.Err().Error(), "Settings.ConnectTimeout")
+}
+
+func TestProvideClientRejectsAConstructorReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	app := fx.New(
+		fx.NopLogger,
+		mysqlclient.Module,
+		mysqlclient.ProvideClient("orders", func() mysqlclient.Config { return mysqlclient.Config{} }),
+	)
+
+	require.ErrorIs(t, app.Err(), mysqlclient.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"orders"`)
 }
 
 func TestProvideClientAcceptsAConstructorError(t *testing.T) {
@@ -122,8 +181,8 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		mysqlclient.Module,
-		mysqlclient.ProvideClient("orders", func() (mysqlclient.Config, error) {
-			return mysqlclient.Config{}, fs.ErrPermission
+		mysqlclient.ProvideClient("orders", func() (mysqlclient.Spec, error) {
+			return mysqlclient.Spec{}, fs.ErrPermission
 		}),
 		fx.Invoke(func(pools) {}),
 	)
@@ -142,8 +201,8 @@ func TestProvideClientForwardsAnnotations(t *testing.T) {
 		fx.NopLogger,
 		mysqlclient.Module,
 		fx.Supply(fx.Annotate(cfg, fx.ResultTags(`name:"orders"`))),
-		mysqlclient.ProvideClient("orders", func(c mysqlclient.Config) mysqlclient.Config {
-			return c
+		mysqlclient.ProvideClient("orders", func(c mysqlclient.Config) mysqlclient.Spec {
+			return mysqlclient.Spec{Config: c}
 		}, fx.ParamTags(`name:"orders"`)),
 		fx.Populate(&got),
 	)
@@ -159,11 +218,11 @@ func TestProvideClientClosesThePoolWhenStartFails(t *testing.T) {
 
 	var calls atomic.Int32
 
-	cfg := unreachable(t)
+	spec := unreachable(t)
 
 	var got pools
 
-	app := fx.New(fx.NopLogger, mysqlclient.Module, provide(cfg, &calls), fx.Populate(&got))
+	app := fx.New(fx.NopLogger, mysqlclient.Module, provide(spec, &calls), fx.Populate(&got))
 
 	require.Error(t, app.Start(t.Context()))
 	require.ErrorContains(

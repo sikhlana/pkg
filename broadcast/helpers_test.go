@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,6 +23,7 @@ import (
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/broadcast/framepb"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/kernelrun"
 )
 
@@ -347,7 +350,8 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, and h's backend.
+// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, h's backend and the
+// local backend.
 func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 	if cfg.Mode == "" {
 		cfg.Mode = fakeMode
@@ -357,7 +361,72 @@ func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 		broadcast.Module,
 		fx.Supply(cfg),
 		broadcast.ProvideBackend(fakeMode, h.backend),
+		broadcast.ProvideLocal(),
 	}, opts...)...)
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
+}
+
+// ignoring registers a subscriber on each of topics that does nothing, as a sending replica of the same service has
+// the subscribers its peers do, so its app may broadcast on them.
+func ignoring(topics ...string) fx.Option {
+	opts := make([]fx.Option, 0, len(topics))
+
+	for _, topic := range topics {
+		opts = append(opts, broadcast.ProvideSubscriber[string](topic, func() func(context.Context, string) error {
+			return func(context.Context, string) error { return nil }
+		}))
+	}
+
+	return fx.Options(opts...)
+}
+
+// subscribing returns a hand-built Receiver on h with one subscriber, doing nothing, on each of topics, so a
+// Broadcaster built over it may send on them.
+func subscribing(t *testing.T, h *hub, topics ...string) *broadcast.Receiver {
+	t.Helper()
+
+	subs := make([]broadcast.Subscriber, 0, len(topics))
+
+	for _, topic := range topics {
+		subs = append(subs, broadcast.NewSubscriber(topic, func(context.Context, string) error { return nil }))
+	}
+
+	r, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
+		Config:      broadcast.Config{Mode: fakeMode},
+		Backend:     h.backend(),
+		Subscribers: subs,
+	})
+	require.NoError(t, err)
+
+	return r
 }
 
 // receiving is on with the runner.

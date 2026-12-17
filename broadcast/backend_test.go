@@ -15,17 +15,85 @@ func TestUnknownModeFailsStartup(t *testing.T) {
 
 	err := buildErr(t, on(&hub{}, broadcast.Config{Mode: "kafka"}))
 
-	require.ErrorIs(t, err, broadcast.ErrUnknownMode)
+	require.ErrorIs(t, err, broadcast.ErrUndeclared)
 	assert.Contains(t, err.Error(), `"kafka"`)
-	assert.Contains(t, err.Error(), "fake, local")
+	assert.Contains(t, err.Error(), "declared: fake, local")
 }
 
-func TestEmptyModeFailsStartup(t *testing.T) {
+func TestEmptyModeWithOnlyLocalUsesLocal(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, broadcast.Module, fx.Supply(broadcast.Config{}))
+	var got collector[string]
 
-	require.ErrorIs(t, err, broadcast.ErrUnknownMode)
+	r := start(t,
+		broadcast.Module,
+		broadcast.ProvideLocal(),
+		broadcast.ProvideRunner(),
+		fx.Supply(broadcast.Config{}),
+		got.subscribe("cache.evict"),
+	)
+
+	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
+	assert.Equal(t, []string{"a"}, got.waitFor(t, 1))
+	require.NoError(t, r.Receiver.HeartbeatCheck()(t.Context()), "the resolved mode is local")
+}
+
+func TestEmptyModeWithSeveralBackendsFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	h := &hub{}
+	err := buildErr(t,
+		broadcast.Module,
+		fx.Supply(broadcast.Config{}),
+		broadcast.ProvideBackend("redis", h.backend),
+		broadcast.ProvideBackend("http", h.backend),
+	)
+
+	require.ErrorIs(t, err, broadcast.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "declared: http, redis")
+}
+
+func TestNoBackendFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range map[string]broadcast.Config{"mode local": {Mode: "local"}, "no mode": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := buildErr(t, broadcast.Module, fx.Supply(cfg))
+
+			require.ErrorIs(t, err, broadcast.ErrNothingDeclared)
+			assert.Contains(t, err.Error(), "broadcast")
+		})
+	}
+}
+
+func TestModeIsResolvedWithNothingInjected(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		opts []fx.Option
+		want error
+	}{
+		"no backend":      {[]fx.Option{fx.Supply(broadcast.Config{})}, broadcast.ErrNothingDeclared},
+		"undeclared mode": {[]fx.Option{fx.Supply(broadcast.Config{Mode: "kafka"}), broadcast.ProvideLocal()}, broadcast.ErrUndeclared},
+		"unset among two": {[]fx.Option{
+			fx.Supply(broadcast.Config{}), broadcast.ProvideLocal(),
+			broadcast.ProvideBackend(fakeMode, (&hub{}).backend),
+		}, broadcast.ErrChoiceRequired},
+		"a name twice": {[]fx.Option{
+			fx.Supply(broadcast.Config{Mode: "local"}), broadcast.ProvideLocal(),
+			broadcast.ProvideLocal(),
+		}, broadcast.ErrDuplicateBackend},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := fx.New(append([]fx.Option{fx.NopLogger, broadcast.Module}, tc.opts...)...)
+
+			require.ErrorIs(t, app.Err(), tc.want, "the app fails while it's built, with nothing injected")
+		})
+	}
 }
 
 func TestDuplicateBackendFailsStartup(t *testing.T) {
@@ -41,7 +109,7 @@ func TestDuplicateBackendFailsStartup(t *testing.T) {
 func TestInvalidBackendNameFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "my:backend", "two words"} {
+	for _, name := range []string{"", "my:backend", "two words", "Redis", "redis.eu"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -106,6 +174,7 @@ func TestProvideBackendTakesAnnotations(t *testing.T) {
 
 	r := start(t,
 		broadcast.Module,
+		ignoring("cache.evict"),
 		fx.Supply(broadcast.Config{Mode: "tagged"}),
 		fx.Supply(fx.Annotate("from the tag", fx.ResultTags(`name:"backend:label"`))),
 		broadcast.ProvideBackend("tagged", func(label string) broadcast.Backend {

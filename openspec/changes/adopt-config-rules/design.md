@@ -239,3 +239,55 @@ The tier 1 and tier 2 pull requests leave the transitional sentences in place, s
 3. Rollback is pinning the previous minor of every touched module; no data or wire format changes.
 
 Durable rationale to roll into docs at archive, each into its topic's doc: why cache config is keyed by instance and resolves `store` per instance, with pinned stores (docs/cache.md); why sent-to queues are declared and policy is the handler's (docs/queue.md); why broadcast topics come from subscribers and keep their own rule (docs/broadcast.md); why a Spec embeds Settings and how a composite re-exposes its checked Spec (docs/wiring.md).
+
+## What happened
+
+### Tier 1
+
+- No tier 1 module needed another's new API, so none moved tier (task 1.1); queue keeps requiring broadcast v0.1.1 for its frame test. configloader decodes `cache.Config[S]` with the app's struct squashed into the instance config, so the non-generic fallback wasn't needed (task 8.1).
+- Deviation from Decision 3: broadcast's and queue's Modules are `wiring.Singleton` over `NewReceiver` and `NewWorker` directly, with no private resolved-settings value, since only one constructor in each uses the settings (the Broadcaster and the Producer read none). So a command that only sends never builds the Worker and doesn't report bad queue Settings; that's Decision 2's rule for settings checked where the instance is built, not a new gap.
+- httpauth: an issuer declared twice fails startup with its own `ErrDuplicateIssuer`, whatever the settings, by Decision 5's rule that duplicate registrations keep module sentinels; fxwiring's `Declare` alone would collapse the repeat and leave two leeways to pick from.
+- cache keeps `NewCaches`, `CachesParams` and `NamedStore`, so Caches is built without fx over instances given by name, as httpratelimit's README and tests do; its names follow the same rule (`ErrInvalidName`, `ErrDuplicateInstance`). `StoreGroup` and `ProvideStores` are gone: they were fx internals used only by rediscache and cachetiered, which tier 3 moves to store factories. NewCaches takes only the instances' stores by name, not the default instance: Caches doesn't hold the default, which fx resolves after Caches and a double may replace. The plan for task 18.3 is that httpratelimit takes the default `*cache.Cache` beside Caches, for an unset store setting: Module provides it under fx, and a standalone app passes `caches.Cache(name)`, so a double replacing the default is honoured, as httpratelimit's delta spec's "default cache" requires.
+- queue: one queue's operator entry under `queues` is `queue.Limits` (its concurrency), since `Policy` is the developer's; an undeclared send is traced and counted with `error.type` `undeclared`.
+- Spec modules report problems in two shapes, each its family's. httpclient joins its Config's and Settings' problems into one error ("validating spec"), as its delta spec requires, and httprestclient and llmclient follow it in tier 2. httpserver and the four data clients check the Config, then the Settings ("validating config", then "validating settings"), and httprouter, grpcserver and httpopenapi follow httpserver.
+- Every Settings reload interval refuses a negative value under `Settings.ReloadInterval` (data clients included, matching httpclient's and httpserver's), since a negative setting fails the build whether or not TLS or a password is set.
+
+### Tier 1 review, round 1
+
+- cache: `ProvideConfig` panicked on a constructor returning `*cache.Config[S]`, since the pointer's method set holds the value methods; it now requires a map type and fails with `ErrInvalidBuild`, naming the type.
+- httpserver: `Settings` no longer exports `Validate`. Promoted onto `Spec`, it made `configvalidator.Validate(&spec)` skip the Config's own checks, and tier 2's Settings embedding it would have had theirs skipped too. An unexported check the Provider calls keeps `ErrNegativeTimeout`, `ErrNegativeDrainDelay` and `tlsconfig.ErrNegativeReloadInterval` under their `Settings.X` keys. broadcast's singleton `Settings.Validate` stays: nothing embeds it.
+- queue: the undeclared-queue and undeclared-handler errors say "none declared" and "none handled" for an empty list; the declared-queue registry uses its own tag, `group:"queue:queue::sendable"`, apart from fxwiring's declared group; the "Attempts beyond the broker's limit" scenario has its test; Local's godoc names ProvideLocal.
+- cache's open failures name the instance, "opening cache instance <name>", matching the `cache.instance` label; a store with no instance still reads "opening cache store".
+- Comment lines written past 120 columns are rewrapped.
+
+### Tier 1 review, round 2
+
+- cache: the default cache no longer compares stores to tell the resolved default from a double's replacement, which opened and closed a store of a type == can't compare twice, and could panic on one holding an uncomparable value. The DefaultInstance Module resolves carries an unexported mark a replacement's literal leaves unset, and only an unmarked one is a replacement.
+- broadcast: whether a Receiver needs heartbeats comes from its backend being Local, not from the mode string, so a Receiver built by hand over Local with no mode stays ready. A Producer, Broadcaster, Receiver or Worker built by hand labels its telemetry with the mode as given; Module resolves an unset one first.
+- broadcast: a broadcast refused because no subscriber has its topic is traced and counted under the fixed destination invalid with error.type undeclared, as queue records an undeclared send.
+- httpauth: collectDeclarations takes an fx.In Params struct, as the constitution's Params rule asks of every provided constructor.
+- queue (Saif's call, two groups): a handler provided straight into HandlerGroup was never declared, so a send to its queue and a `queues` entry for it failed. ProvideHandler now puts its built handlers in a private group only the Worker reads, so they're still built only with the Worker; HandlerGroup holds handlers provided directly, which count as handled queues and are therefore built in every command that lists Module. The handled set is ProvideHandler's registered names plus HandlerGroup members' names: it feeds the Producer's sendable queues, and an Invoke checks the `queues` entries against it while the app is built, failing with ErrUndeclared naming `queues.<name>`, in place of fxwiring's `Declare` and `CheckNames`, which could disagree with what the Worker runs. Reading HandlerGroup in every command was the alternative, at the cost of building every ProvideHandler constructor, and its dependencies, in send-only commands.
+
+### Tier 1 review, round 3
+
+- broadcast: Module resolved its mode only when something needed its Config, so an app with no backend, an undeclared mode, an unset mode among several or a backend name registered twice started cleanly until something injected the Broadcaster or Receiver. Module now selects the backend while the app is built, with an fx.Invoke taking the selected Backend, as lock and queue do.
+- queue: the build-time check over the handled queues also checks the form of each HandlerGroup handler's queue name, failing the build with ErrInvalidQueue in every command, since ProvideHandler checks its own names and HandlerGroup's otherwise reached only Send and the Worker.
+
+### Tier 1 review, round 4
+
+- cache: DefaultInstance no longer holds the default's store, which Decision 7 said it did. Module resolves it as the default's name with a nil store, meaning the declared instance's own; a non-nil store is a replacement on that store, whether a double builds a new value or changes the one it's given (round 2's unexported mark ignored the second); a name alone, store nil, makes that declared instance the default, and one naming nothing declared fails startup with ErrUndeclared. Round 2's guarantee holds: an unreplaced default is the named cache, opened and closed once, whatever the store's type. The cache delta's requirement says so.
+- cache: memory is reserved for cache's own store, since every instance's entry holds the memory section; ProvideStore or ProvidePinnedStore under it fails startup with ErrInvalidBuild, where a foreign memory store got the wrong section type and panicked in reflect.
+- cache: a field of the app's store sections matches a registered store ignoring case, as mapstructure decodes it and configloader lowercases keys, so an untagged Redis field is the redis store's section rather than an ErrUndeclared.
+
+### Tier 1 review, round 5
+
+- cache: sections reached through a struct squashed into the app's store sections were dropped without a word. Of the two fixes offered, walking into squashed structs and failing startup on one, the walk is the simpler for apps and barely more code: such sections are matched, handed to their stores and checked like direct ones, and errors name them by Go path (Shared.Redis).
+- cache: PinStore("") pinned nothing, since only a non-empty pin was checked; PinStore now records that it was given, and an empty pin fails startup with ErrInvalidName as its godoc says.
+- httpauth: the names constructor CheckNames provides and the configured-issuer check take fx.In Params structs, the declared settings under their static name tag, as the constitution's Params rule asks.
+
+### Tier 1 review, round 6
+
+- broadcast: round 2 decided locality from the backend's type alone, so a Local behind a wrapper, registered as local, waited for heartbeats it never gets. A Receiver now skips heartbeats when its backend is Local or its resolved mode is local, keeping round 2's hand-built case.
+- queue: the Producer describes its declared queues once, in NewProducer, instead of sorting them on every refused send, a path input may drive.
+- Noted, not acted on: a pointer embedded and squashed in the app's store-sections struct, which the walk into squashed structs leaves out, since section structs are values; broadcast reporting its Settings' tag problems and its cross-field check in two passes, so a tag failure hides the cross-field one; jwt's leeway checked only when its issuer's verifier is built, which Decision 2 accepts for settings; and NewCaches given a nil store, which no caller passes.
+

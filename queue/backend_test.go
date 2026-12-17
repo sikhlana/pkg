@@ -18,22 +18,58 @@ var (
 	_ queue.Sender  = (*queue.Producer)(nil)
 )
 
-func TestBackendUnknownMode(t *testing.T) {
+func TestBackendUndeclaredMode(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(newFakeBackend(), queue.Config{Mode: "kafka"}))
+	err := buildErr(t, on(newFakeBackend(), queue.Config{Mode: "kafka"}, queue.ProvideLocal()))
 
-	require.ErrorIs(t, err, queue.ErrUnknownMode)
-	assert.Contains(t, err.Error(), `"kafka"`)
+	require.ErrorIs(t, err, queue.ErrUndeclared)
+	assert.Contains(t, err.Error(), `mode "kafka"`)
 	assert.Contains(t, err.Error(), "fake, local")
 }
 
-func TestBackendEmptyMode(t *testing.T) {
+func TestBackendModeUnsetWithOneBackend(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, queue.Module, fx.Supply(queue.Config{}))
+	got := make(chan order, 1)
+	a := start(t,
+		queue.Module,
+		fx.Supply(queue.Config{}),
+		queue.ProvideLocal(),
+		queue.ProvideRunner(),
+		handle("orders", func(_ context.Context, o order) error {
+			got <- o
 
-	require.ErrorIs(t, err, queue.ErrUnknownMode)
+			return nil
+		}),
+	)
+
+	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 1}))
+	assert.Equal(t, order{ID: 1}, <-got, "messages go through the local backend")
+}
+
+func TestBackendModeUnsetWithSeveralBackends(t *testing.T) {
+	t.Parallel()
+
+	err := buildErr(t, on(newFakeBackend(), queue.Config{Mode: ""}, queue.ProvideLocal()))
+
+	require.ErrorIs(t, err, queue.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "fake, local")
+}
+
+func TestBackendNone(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"", "local"} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			t.Parallel()
+
+			err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: mode}))
+
+			require.ErrorIs(t, err, queue.ErrNothingDeclared)
+			assert.Contains(t, err.Error(), "queue")
+		})
+	}
 }
 
 func TestBackendDuplicateName(t *testing.T) {
@@ -49,11 +85,11 @@ func TestBackendDuplicateName(t *testing.T) {
 func TestBackendInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "a:b", "a b", "ä"} {
+	for _, name := range []string{"", "Memory", "a.b", "a:b", "a b", "ä"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: "local"}),
+			err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: "local"}), queue.ProvideLocal(),
 				queue.ProvideBackend(name, newFakeBackend().backend))
 
 			require.ErrorIs(t, err, queue.ErrInvalidName)
@@ -65,7 +101,7 @@ func TestBackendUnselectedIsBuiltButNeverOpened(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	a := start(t, receiving(f, queue.Config{Mode: "local"},
+	a := start(t, receiving(f, queue.Config{Mode: "local"}, queue.ProvideLocal(),
 		handle("orders", func(_ context.Context, _ order) error { return nil })))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 1}))
@@ -80,8 +116,11 @@ func TestBackendBadModeFailsWithoutInjection(t *testing.T) {
 
 	f := newFakeBackend()
 
-	require.ErrorIs(t, fx.New(fx.NopLogger, queue.Module, fx.Supply(queue.Config{Mode: "kafka"})).Err(),
-		queue.ErrUnknownMode)
+	require.ErrorIs(
+		t,
+		fx.New(fx.NopLogger, queue.Module, fx.Supply(queue.Config{Mode: "kafka"}), queue.ProvideLocal()).Err(),
+		queue.ErrUndeclared,
+	)
 	require.ErrorIs(t, fx.New(fx.NopLogger, on(f, queue.Config{}, queue.ProvideBackend(fakeMode, f.backend))).Err(),
 		queue.ErrDuplicateBackend)
 

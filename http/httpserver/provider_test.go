@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"errors"
 	"io/fs"
 	"net/http"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
@@ -21,11 +23,12 @@ func TestProviderFails(t *testing.T) {
 	pair := newAuthority(t).issue(t, dir)
 
 	tests := []struct {
-		name    string
-		cfg     httpserver.Config
-		handler http.Handler
-		opts    []httpserver.Option
-		want    error
+		name     string
+		cfg      httpserver.Config
+		settings httpserver.Settings
+		handler  http.Handler
+		want     error
+		key      string
 	}{
 		{
 			name:    "nil handler",
@@ -65,11 +68,28 @@ func TestProviderFails(t *testing.T) {
 			want:    fs.ErrNotExist,
 		},
 		{
-			name:    "negative drain delay",
-			cfg:     httpserver.Config{Host: "127.0.0.1"},
-			handler: ok,
-			opts:    []httpserver.Option{httpserver.WithDrainDelay(-time.Second)},
-			want:    httpserver.ErrNegativeDrainDelay,
+			name:     "negative drain delay",
+			cfg:      httpserver.Config{Host: "127.0.0.1"},
+			settings: httpserver.Settings{DrainDelay: -time.Second},
+			handler:  ok,
+			want:     httpserver.ErrNegativeDrainDelay,
+			key:      "Settings.DrainDelay",
+		},
+		{
+			name:     "negative read timeout",
+			cfg:      httpserver.Config{Host: "127.0.0.1"},
+			settings: httpserver.Settings{ReadTimeout: -time.Second},
+			handler:  ok,
+			want:     httpserver.ErrNegativeTimeout,
+			key:      "Settings.ReadTimeout",
+		},
+		{
+			name:     "negative tls reload interval",
+			cfg:      httpserver.Config{Host: "127.0.0.1"},
+			settings: httpserver.Settings{TLSReloadInterval: -time.Second},
+			handler:  ok,
+			want:     tlsconfig.ErrNegativeReloadInterval,
+			key:      "Settings.TLSReloadInterval",
 		},
 	}
 
@@ -77,10 +97,20 @@ func TestProviderFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			s, err := httpserver.NewProvider(httpserver.ProviderParams{})(tt.cfg, tt.handler, tt.opts...)
+			s, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Spec{
+				Config:   tt.cfg,
+				Settings: tt.settings,
+				Handler:  tt.handler,
+			})
 
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, s)
+
+			if tt.key != "" {
+				violation, found := errors.AsType[*configvalidator.Error](err)
+				require.True(t, found)
+				assert.Equal(t, tt.key, violation.Key)
+			}
 		})
 	}
 }

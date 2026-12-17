@@ -19,15 +19,16 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a connection from a Config, connecting before it returns: it tries the addresses in turn, each
-// attempt bounded by connect_timeout, and fails when none accepts. Building can therefore block for up to the number
-// of addresses times connect_timeout. The Config is validated; with TLS enabled its CA and key pair are read once,
-// then re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and
-// re-read on every connect. Once built, the connection reconnects on its own when it drops, waiting reconnect_interval
+// Provider builds a connection from a [Spec], connecting before it returns: it tries the addresses in turn, each
+// attempt bounded by Settings.ConnectTimeout, and fails when none accepts. Building can therefore block for up to the
+// number of addresses times the connect timeout. The Spec's Config is validated, then its Settings are checked, each
+// problem under its field path, such as Settings.Heartbeat; with TLS enabled the CA and key pair are read once, then
+// re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read
+// on every connect. Once built, the connection reconnects on its own when it drops, waiting Settings.ReconnectInterval
 // and backing off on repeated failures. Errors name addresses, never a URL or the password. The caller closes the
-// connection, once: a second Close blocks forever. opts set per-build settings, such as WithName and
-// WithReloadInterval, and a nil Option is skipped.
-type Provider func(cfg Config, opts ...Option) (*rabbitmq.Conn, error)
+// connection, once: a second Close blocks forever. opts set per-build options, such as [WithName], and a nil Option is
+// skipped.
+type Provider func(spec Spec, opts ...Option) (*rabbitmq.Conn, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -46,7 +47,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, opts ...Option) (*rabbitmq.Conn, error) {
+	return func(spec Spec, opts ...Option) (*rabbitmq.Conn, error) {
 		o := buildOptions(opts)
 		logger := base
 
@@ -54,11 +55,15 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		r, amqpCfg, err := connectionSettings(cfg, o, logger)
+		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		r, amqpCfg, err := connectionSettings(spec, o, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +71,7 @@ func NewProvider(p ProviderParams) Provider {
 		conn, err := rabbitmq.NewClusterConn(r,
 			rabbitmq.WithConnectionOptionsConfig(rabbitmq.Config(amqpCfg)),
 			rabbitmq.WithConnectionOptionsLogger(libraryLogger{logger: logger}),
-			rabbitmq.WithConnectionOptionsBaseReconnectInterval(cfg.reconnectInterval()),
+			rabbitmq.WithConnectionOptionsBaseReconnectInterval(spec.reconnectInterval()),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("connecting: %w", err)
@@ -76,15 +81,17 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// connectionSettings returns the resolver and the amqp091 config a connection for cfg dials with.
-func connectionSettings(cfg Config, o options, logger *slog.Logger) (*resolver, amqp.Config, error) {
+// connectionSettings returns the resolver and the amqp091 config a connection for spec dials with.
+func connectionSettings(spec Spec, o options, logger *slog.Logger) (*resolver, amqp.Config, error) {
+	cfg := spec.Config
+
 	// tlsconfig's verifier takes server_name when the config is built, and crypto/tls sends no name for an IP address,
 	// so a single address's host goes in before the build.
 	if cfg.TLS.ServerName == "" && len(cfg.Addrs) == 1 {
 		cfg.TLS.ServerName, _, _ = net.SplitHostPort(cfg.Addrs[0])
 	}
 
-	tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(o.reloadInterval))
+	tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(spec.ReloadInterval))
 	if err != nil {
 		return nil, amqp.Config{}, fmt.Errorf("building tls config: %w", err)
 	}
@@ -95,7 +102,7 @@ func connectionSettings(cfg Config, o options, logger *slog.Logger) (*resolver, 
 		r.password, err = cfg.Password.Open(configvalue.Options[string]{
 			Name:     "amqp password",
 			Logger:   logger,
-			Interval: o.reloadInterval,
+			Interval: spec.ReloadInterval,
 		})
 		if err != nil {
 			return nil, amqp.Config{}, fmt.Errorf("opening password: %w", err)
@@ -109,7 +116,7 @@ func connectionSettings(cfg Config, o options, logger *slog.Logger) (*resolver, 
 	}
 
 	d := &dialer{
-		timeout:    cfg.connectTimeout(),
+		timeout:    spec.connectTimeout(),
 		tls:        tlsConfig,
 		serverName: cfg.TLS.ServerName,
 		dial:       (&net.Dialer{}).DialContext,
@@ -117,7 +124,7 @@ func connectionSettings(cfg Config, o options, logger *slog.Logger) (*resolver, 
 
 	return r, amqp.Config{
 		Vhost:      cfg.vhost(),
-		Heartbeat:  cfg.heartbeat(),
+		Heartbeat:  spec.heartbeat(),
 		Properties: props,
 		Dial:       d.Dial,
 	}, nil
@@ -207,13 +214,12 @@ func (d *dialer) Dial(network, addr string) (net.Conn, error) {
 	return tlsConn, nil
 }
 
-// Option sets a per-build setting of a Provider.
+// Option sets a per-build option of a Provider.
 type Option func(*options)
 
-// options holds the settings a Provider's Options set for one build.
+// options holds what a Provider's Options set for one build.
 type options struct {
-	name           string
-	reloadInterval time.Duration
+	name string
 }
 
 // buildOptions applies opts in order, skipping a nil Option.
@@ -234,14 +240,5 @@ func buildOptions(opts []Option) options {
 func WithName(name string) Option {
 	return func(o *options) {
 		o.name = name
-	}
-}
-
-// WithReloadInterval sets the least time between checks of the connection's rotating files, its password and TLS
-// material alike. Zero means configvalue's default of 30s; a negative interval fails the build of a connection with a
-// password or TLS enabled.
-func WithReloadInterval(d time.Duration) Option {
-	return func(o *options) {
-		o.reloadInterval = d
 	}
 }

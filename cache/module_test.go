@@ -2,6 +2,9 @@ package cache_test
 
 import (
 	"context"
+	"errors"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,34 +17,520 @@ import (
 	"go.saifmahmud.name/pkg/cache"
 )
 
-func TestModuleUnknownDefaultFailsWithoutTheCacheInjected(t *testing.T) {
-	t.Parallel()
-
-	err := fx.New(fx.NopLogger,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "etcd", Memory: map[string]cache.MemoryConfig{"limiter": {}}}),
-	).Err()
-
-	require.ErrorIs(t, err, cache.ErrUnknownName)
-	assert.Contains(t, err.Error(), "declared: discard, limiter, memory")
+// storeStores is the store sections of an app listing a redis-like store and a tiered-like one besides memory.
+type storeStores struct {
+	Redis  redisSection  `mapstructure:"redis"  validate:"-"`
+	Tiered tieredSection `mapstructure:"tiered" validate:"-"`
 }
 
-func TestModuleUnusedDefaultNeverOpened(t *testing.T) {
+// recordingStore returns a store constructor whose factory builds a fresh Memory per instance, recording each instance
+// and section it's given into built, and the stores it built into stores, by instance.
+func recordingStore[T any](built map[string]T, stores map[string]*cache.Memory) func() func(string, T) cache.Store {
+	return func() func(string, T) cache.Store {
+		return func(name string, section T) cache.Store {
+			built[name] = section
+			stores[name] = cache.NewMemory(cache.MemoryConfig{})
+
+			return stores[name]
+		}
+	}
+}
+
+func TestModuleWithoutAStoreFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideInstance("sessions"))
+
+	require.ErrorIs(t, err, cache.ErrNothingDeclared)
+	assert.Contains(t, err.Error(), "cache")
+	assert.Contains(t, err.Error(), "cache.sessions.store")
+}
+
+func TestModuleDiscardOnlyWhenListed(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[noStores]{"sessions": {Store: "discard"}}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "cache.sessions.store")
+	assert.Contains(t, err.Error(), "declared: memory")
+}
+
+func TestModuleStoreRegisteredTwice(t *testing.T) {
 	t.Parallel()
 
 	store := NewMockStore(gomock.NewController(t))
 
-	app := fxtest.New(t,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "mock"}),
-		cache.ProvideStore("mock", func() cache.Store { return store }),
-	)
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		cache.ProvideStore("redis", fixed(store)), cache.ProvidePinnedStore("redis", fixed(store)))
 
-	app.RequireStart()
-	app.RequireStop()
+	require.ErrorIs(t, err, cache.ErrDuplicateStore)
+	assert.Contains(t, err.Error(), `"redis"`)
 }
 
-func TestModuleDefaultMatchesWhateverItsCase(t *testing.T) {
+func TestModuleTwoInstancesOverOneStoreKeepApart(t *testing.T) {
+	t.Parallel()
+
+	var c, limiter *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		fx.Populate(&c), populateNamed("limiter", &limiter))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	_, found, err := cache.Get[string](t.Context(), limiter, "k")
+	require.NoError(t, err)
+	assert.False(t, found, "the cache over limiter doesn't read sessions' values")
+}
+
+func TestModuleInstanceNameWithACapital(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("Sessions"))
+
+	require.ErrorIs(t, err, cache.ErrInvalidName)
+	assert.Contains(t, err.Error(), "cache")
+	assert.Contains(t, err.Error(), `"Sessions"`)
+}
+
+func TestModuleStoreAndPinNamesFollowTheRule(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	require.ErrorIs(t, appErr(cache.Module, cache.ProvideStore("Redis", fixed(store))), cache.ErrInvalidName)
+	require.ErrorIs(t, appErr(cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("hot", cache.PinStore("tiered.l1"))), cache.ErrInvalidName)
+}
+
+func TestModuleInstanceDeclaredTwice(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvidePinnedStore("tiered", fixed(store)),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("sessions", cache.PinStore("tiered")))
+
+	require.ErrorIs(t, err, cache.ErrDuplicateInstance)
+	assert.Contains(t, err.Error(), `"sessions"`)
+}
+
+func TestModuleUnknownInstanceKeyFailsBeforeAnythingOpens(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t)) // Any call fails the test: nothing opens.
+
+	err := appErr(cache.Module, cache.ProvideStore("mock", fixed(store)),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		provideConfig(cache.Config[noStores]{"sesions": {}}),
+		fx.Invoke(func(*cache.Cache) {}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "cache.sesions")
+	assert.Contains(t, err.Error(), "declared: limiter, sessions")
+}
+
+func TestModuleInstanceWithNoEntryUsesItsStoresDefaults(t *testing.T) {
+	t.Parallel()
+
+	var c *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"), fx.Populate(&c))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	v, found, err := cache.Get[string](t.Context(), c, "k")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "v", v)
+}
+
+func TestModuleOneStoreNeedsNoChoice(t *testing.T) {
+	t.Parallel()
+
+	var (
+		d      cache.DefaultInstance
+		caches *cache.Caches
+	)
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[noStores]{"sessions": {}}), fx.Populate(&d, &caches))
+
+	assert.Equal(t, cache.DefaultInstance{Name: "sessions"}, d, "the declared instance, on its own store")
+	assert.True(t, cache.OnMemory(cache.StoreOf(caches, "sessions")), "kept in the process's memory")
+}
+
+func TestModuleSeveralStoresNeedAChoice(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideStore("redis", fixed(store)),
+		cache.ProvideInstance("sessions"))
+
+	require.ErrorIs(t, err, cache.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "cache.sessions.store")
+	assert.Contains(t, err.Error(), "declared: memory, redis")
+}
+
+func TestModuleStoreNotListedFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[noStores]{"sessions": {Store: "redis"}}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "cache.sessions.store")
+	assert.Contains(t, err.Error(), "declared: memory")
+}
+
+func TestModuleUnusedInstanceStillResolves(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t)) // Any call fails the test: nothing opens.
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideStore("redis", fixed(store)),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("unused"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		provideConfig(cache.Config[noStores]{"sessions": {Store: "memory"}}))
+
+	require.ErrorIs(t, err, cache.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "cache.unused.store")
+}
+
+func TestModulePinnedOnlyStoreIsNotAChoice(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	var caches *cache.Caches
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvidePinnedStore("tiered", fixed(store)),
+		cache.ProvideInstance("limiter"), fx.Populate(&caches))
+
+	assert.True(t, cache.OnMemory(cache.StoreOf(caches, "limiter")), "limiter resolves to memory")
+}
+
+func TestModulePinnedInstanceNeedsNoStoreKey(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	tiered, redis := NewMockStore(ctrl), NewMockStore(ctrl)
+
+	tiered.EXPECT().Open(gomock.Any()).Return(nil)
+	tiered.EXPECT().Close(gomock.Any()).Return(nil)
+
+	for _, given := range []string{"", "tiered"} {
+		var c *cache.Cache
+
+		app := fxtest.New(t, cache.Module, cache.ProvideMemory(), cache.ProvideStore("redis", fixed(redis)),
+			cache.ProvidePinnedStore("tiered", fixed(tiered)),
+			cache.ProvideInstance("hot", cache.PinStore("tiered")),
+			provideConfig(cache.Config[noStores]{"hot": {Store: given}}),
+			fx.Populate(&c))
+
+		if given == "" {
+			app.RequireStart()
+			app.RequireStop()
+		}
+
+		require.NoError(t, app.Err(), given)
+	}
+}
+
+func TestModulePinnedInstanceGivenAnotherStore(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+
+	err := appErr(cache.Module, cache.ProvideStore("redis", fixed(NewMockStore(ctrl))),
+		cache.ProvidePinnedStore("tiered", fixed(NewMockStore(ctrl))),
+		cache.ProvideInstance("hot", cache.PinStore("tiered")),
+		provideConfig(cache.Config[noStores]{"hot": {Store: "redis"}}))
+
+	require.ErrorIs(t, err, cache.ErrPinnedStore)
+	assert.Contains(t, err.Error(), `"hot"`)
+	assert.Contains(t, err.Error(), `"redis"`)
+	assert.Contains(t, err.Error(), `"tiered"`)
+}
+
+func TestModulePinnedToAnUnregisteredStore(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("hot", cache.PinStore("tiered")))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), `"tiered"`)
+	assert.Contains(t, err.Error(), "registered: memory")
+}
+
+func TestModuleEveryInstanceIsBuiltAtStartup(t *testing.T) {
+	t.Parallel()
+
+	built := map[string]struct{}{}
+	stores := map[string]*cache.Memory{}
+
+	startApp(t, cache.Module, cache.ProvideStore("plain", recordingStore(built, stores)),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("dormant"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}))
+
+	assert.Equal(t, map[string]struct{}{"sessions": {}, "dormant": {}}, built, "unused instances are built too")
+}
+
+func TestModuleFailureBuildingAnUnusedInstanceFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	errBuild := errors.New("no such cluster")
+	store := NewMockStore(gomock.NewController(t)) // Any call fails the test: nothing opens.
+
+	err := appErr(cache.Module,
+		cache.ProvideStore("flaky", func() func(string, struct{}) (cache.Store, error) {
+			return func(name string, _ struct{}) (cache.Store, error) {
+				if name == "unused" {
+					return nil, errBuild
+				}
+
+				return store, nil
+			}
+		}),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("unused"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		fx.Invoke(func(*cache.Cache) {}))
+
+	require.ErrorIs(t, err, errBuild)
+	assert.Contains(t, err.Error(), "unused")
+}
+
+func TestModuleStoreConstructorOfAnotherShape(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	for name, constructor := range map[string]any{
+		"a store, not a factory":      func() cache.Store { return store },
+		"a factory taking no section": func() func(string) cache.Store { return nil },
+		"not a func":                  store,
+	} {
+		err := appErr(cache.Module, cache.ProvideStore("odd", constructor))
+
+		require.ErrorIs(t, err, cache.ErrInvalidBuild, name)
+	}
+}
+
+func TestModuleUnchosenIncompleteSectionFailsNothing(t *testing.T) {
+	t.Parallel()
+
+	redisBuilt := map[string]redisSection{}
+
+	var c *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideStore("redis", recordingStore(redisBuilt, map[string]*cache.Memory{})),
+		cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[struct {
+			Redis redisSection `mapstructure:"redis" validate:"-"`
+		}]{"sessions": {Store: "memory"}}),
+		fx.Populate(&c))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+	assert.Empty(t, redisBuilt, "no redis store is built for sessions")
+}
+
+func TestModuleEnvironmentsDifferByStoreAlone(t *testing.T) {
+	t.Parallel()
+
+	type stores struct {
+		Redis redisSection `mapstructure:"redis" validate:"-"`
+	}
+
+	for _, store := range []string{"memory", "redis"} {
+		t.Run(store, func(t *testing.T) {
+			t.Parallel()
+
+			redisBuilt, redisStores := map[string]redisSection{}, map[string]*cache.Memory{}
+
+			var c *cache.Cache
+
+			startApp(t, cache.Module, cache.ProvideMemory(),
+				cache.ProvideStore("redis", recordingStore(redisBuilt, redisStores)),
+				cache.ProvideInstance("sessions"),
+				provideConfig(cache.Config[stores]{"sessions": {
+					Store:  store,
+					Stores: stores{Redis: redisSection{KeyPrefix: "app"}},
+				}}),
+				fx.Populate(&c))
+
+			require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+			if store == "memory" {
+				assert.Empty(t, redisStores, "the value stays in the process")
+
+				return
+			}
+
+			assert.Equal(t, map[string]redisSection{"sessions": {KeyPrefix: "app"}}, redisBuilt)
+
+			value, _, err := redisStores["sessions"].Get(t.Context(), "k")
+			require.NoError(t, err)
+			assert.Equal(t, `"v"`, string(value), "the value is in the redis store")
+		})
+	}
+}
+
+func TestModuleSectionForNoRegisteredStore(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[storeStores]{}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "store section redis, field Redis")
+	assert.Contains(t, err.Error(), "registered: memory")
+}
+
+func TestModuleSectionOfTheWrongType(t *testing.T) {
+	t.Parallel()
+
+	type wrong struct {
+		Redis tieredSection `mapstructure:"redis" validate:"-"`
+	}
+
+	err := appErr(cache.Module,
+		cache.ProvideStore("redis", recordingStore(map[string]redisSection{}, map[string]*cache.Memory{})),
+		cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[wrong]{}))
+
+	require.ErrorIs(t, err, cache.ErrInvalidBuild)
+	assert.Contains(t, err.Error(), "cache_test.tieredSection")
+	assert.Contains(t, err.Error(), "cache_test.redisSection")
+}
+
+func TestModuleUntaggedSectionFieldMatchesItsStoreIgnoringCase(t *testing.T) {
+	t.Parallel()
+
+	type untagged struct {
+		Redis redisSection `validate:"-"`
+	}
+
+	built := map[string]redisSection{}
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideStore("redis", recordingStore(built, map[string]*cache.Memory{})),
+		cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[untagged]{
+			"sessions": {Store: "redis", Stores: untagged{Redis: redisSection{KeyPrefix: "app"}}},
+		}))
+
+	assert.Equal(t, map[string]redisSection{"sessions": {KeyPrefix: "app"}}, built,
+		"the field Redis is the redis store's section, as mapstructure decodes it")
+}
+
+// sharedSections is a struct of store sections an app squashes into its own.
+type sharedSections struct {
+	Redis redisSection `mapstructure:"redis" validate:"-"`
+}
+
+func TestModuleEmptyPinFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions", cache.PinStore("")))
+
+	require.ErrorIs(t, err, cache.ErrInvalidName)
+	assert.Contains(t, err.Error(), `instance "sessions"`)
+}
+
+func TestModuleSquashedSectionReachesItsStore(t *testing.T) {
+	t.Parallel()
+
+	type squashed struct {
+		sharedSections `mapstructure:",squash"`
+	}
+
+	built := map[string]redisSection{}
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideStore("redis", recordingStore(built, map[string]*cache.Memory{})),
+		cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[squashed]{
+			"sessions": {Store: "redis", Stores: squashed{sharedSections{Redis: redisSection{KeyPrefix: "app"}}}},
+		}))
+
+	assert.Equal(t, map[string]redisSection{"sessions": {KeyPrefix: "app"}}, built,
+		"a section reached through a squashed struct is handed to its store")
+}
+
+func TestModuleSquashedSectionIsChecked(t *testing.T) {
+	t.Parallel()
+
+	type squashed struct {
+		sharedSections `mapstructure:",squash"`
+	}
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[squashed]{}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared, "redis isn't registered")
+	assert.Contains(t, err.Error(), "sharedSections.Redis")
+}
+
+func TestModuleStoreWithNoSectionBuildsFromAZeroSection(t *testing.T) {
+	t.Parallel()
+
+	built := map[string]redisSection{}
+
+	startApp(t, cache.Module,
+		cache.ProvideStore("redis", recordingStore(built, map[string]*cache.Memory{})),
+		cache.ProvideInstance("sessions"),
+		provideConfig(cache.Config[noStores]{"sessions": {}}))
+
+	assert.Equal(t, map[string]redisSection{"sessions": {}}, built)
+}
+
+func TestModuleMemoryIsReservedForCachesOwnStore(t *testing.T) {
+	t.Parallel()
+
+	type ownSection struct{ Size int }
+
+	own := func() func(string, ownSection) cache.Store {
+		return func(string, ownSection) cache.Store { return cache.NewMemory(cache.MemoryConfig{}) }
+	}
+
+	for name, register := range map[string]fx.Option{
+		"ProvideStore":       cache.ProvideStore("memory", own),
+		"ProvidePinnedStore": cache.ProvidePinnedStore("memory", own),
+	} {
+		var err error
+
+		require.NotPanics(t, func() {
+			err = appErr(cache.Module, register, cache.ProvideInstance("sessions"),
+				provideConfig(cache.Config[noStores]{"sessions": {}}))
+		}, name)
+		require.ErrorIs(t, err, cache.ErrInvalidBuild, name)
+		assert.Contains(t, err.Error(), `"memory"`, name)
+	}
+}
+
+func TestModuleConfigConstructorOfAnotherShape(t *testing.T) {
+	t.Parallel()
+
+	for name, constructor := range map[string]any{
+		"a map, not a Config":         func() map[string]cache.InstanceConfig[noStores] { return nil },
+		"store sections not a struct": func() cache.Config[int] { return nil },
+		"a pointer to a Config":       func() *cache.Config[noStores] { return &cache.Config[noStores]{} },
+	} {
+		err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+			cache.ProvideConfig(constructor))
+
+		require.ErrorIs(t, err, cache.ErrInvalidBuild, name)
+		assert.Contains(t, err.Error(), reflect.TypeOf(constructor).Out(0).String(), name)
+	}
+}
+
+func TestModuleOnlyInstanceIsTheDefault(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -49,16 +538,50 @@ func TestModuleDefaultMatchesWhateverItsCase(t *testing.T) {
 		caches *cache.Caches
 	)
 
-	app := fxtest.New(t,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "Limiter", Memory: map[string]cache.MemoryConfig{"limiter": {}}}),
-		fx.Populate(&c, &caches),
-	)
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"), fx.Populate(&c, &caches))
 
-	app.RequireStart()
-	defer app.RequireStop()
+	assert.Same(t, mustCache(t, caches, "sessions"), c)
+}
 
-	assert.Same(t, c, mustCache(t, caches, "limiter"))
+func TestModuleSeveralInstancesNeedADefault(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"))
+
+	require.ErrorIs(t, err, cache.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "Settings.Default")
+	assert.Contains(t, err.Error(), "declared: limiter, sessions")
+}
+
+func TestModuleNoInstanceDeclared(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory())
+
+	require.ErrorIs(t, err, cache.ErrNothingDeclared)
+	assert.Contains(t, err.Error(), "cache")
+}
+
+func TestModuleUnknownDefault(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "etcd"}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), `"etcd"`)
+	assert.Contains(t, err.Error(), "declared: limiter, sessions")
+}
+
+func TestModuleUnusedDefaultNeverOpened(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	startApp(t, cache.Module, cache.ProvideStore("mock", fixed(store)), cache.ProvideInstance("sessions"),
+		fx.Provide(cache.AsSettings(func() cache.Settings { return cache.Settings{Default: "sessions"} })))
 }
 
 func TestModuleDefaultNameReturnsTheDefaultCache(t *testing.T) {
@@ -69,12 +592,12 @@ func TestModuleDefaultNameReturnsTheDefaultCache(t *testing.T) {
 		caches *cache.Caches
 	)
 
-	app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Default: "memory"}), fx.Populate(&c, &caches))
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "limiter"}),
+		fx.Populate(&c, &caches))
 
-	app.RequireStart()
-	defer app.RequireStop()
-
-	assert.Same(t, c, mustCache(t, caches, "memory"))
+	assert.Same(t, c, mustCache(t, caches, "limiter"))
 }
 
 func TestModuleNamedCacheKeepsItsOwnValues(t *testing.T) {
@@ -86,9 +609,9 @@ func TestModuleNamedCacheKeepsItsOwnValues(t *testing.T) {
 
 	var got consumer
 
-	app := fxtest.New(t,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"limiter": {}}}),
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
 		fx.Provide(func(caches *cache.Caches) (consumer, error) {
 			limiter, err := caches.Cache("limiter")
 
@@ -96,9 +619,6 @@ func TestModuleNamedCacheKeepsItsOwnValues(t *testing.T) {
 		}),
 		fx.Populate(&c, &got),
 	)
-
-	app.RequireStart()
-	defer app.RequireStop()
 
 	require.NoError(t, got.limiter.Put(t.Context(), "k", "v", time.Minute))
 
@@ -112,9 +632,9 @@ func TestModuleConsumerCacheOpensBeforeItsHooks(t *testing.T) {
 
 	var hookErr error
 
-	app := fxtest.New(t,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"limiter": {}}}),
+	app := fxtest.New(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
 		fx.Invoke(func(lc fx.Lifecycle, caches *cache.Caches) error {
 			limiter, err := caches.Cache("limiter")
 			if err != nil {
@@ -133,4 +653,178 @@ func TestModuleConsumerCacheOpensBeforeItsHooks(t *testing.T) {
 	app.RequireStop()
 
 	require.NoError(t, hookErr)
+}
+
+// populateNamed asks Caches for the cache named name while the app is built, so it opens with the app, and fills c
+// with it.
+func populateNamed(name string, c **cache.Cache) fx.Option {
+	return fx.Invoke(func(caches *cache.Caches) error {
+		named, err := caches.Cache(name)
+		*c = named
+
+		return err
+	})
+}
+
+// uncomparableStore is a store held by value whose type == can't compare, since it holds a map, counting its opens and
+// closes.
+type uncomparableStore struct {
+	*cache.Memory
+
+	opts          map[string]string
+	opens, closes *atomic.Int32
+}
+
+func (s uncomparableStore) Open(ctx context.Context) error {
+	s.opens.Add(1)
+
+	return s.Memory.Open(ctx)
+}
+
+func (s uncomparableStore) Close(ctx context.Context) error {
+	s.closes.Add(1)
+
+	return s.Memory.Close(ctx)
+}
+
+func TestModuleDefaultOnAnUncomparableStoreIsTheNamedCache(t *testing.T) {
+	t.Parallel()
+
+	var opens, closes atomic.Int32
+
+	store := uncomparableStore{
+		Memory: cache.NewMemory(cache.MemoryConfig{}),
+		opts:   map[string]string{"mode": "value"},
+		opens:  &opens,
+		closes: &closes,
+	}
+
+	var c, main *cache.Cache
+
+	app := fxtest.New(t, cache.Module, cache.ProvideStore("odd", fixed(store)), cache.ProvideInstance("main"),
+		fx.Populate(&c), populateNamed("main", &main))
+
+	app.RequireStart()
+	app.RequireStop()
+
+	assert.Same(t, main, c, "the default cache is the one handed out by name")
+	assert.Equal(t, int32(1), opens.Load(), "the store opens once")
+	assert.Equal(t, int32(1), closes.Load(), "the store closes once")
+}
+
+// replaceDefault decorates the resolved default to the undeclared instance fake on store.
+func replaceDefault(store cache.Store) fx.Option {
+	return fx.Decorate(func(cache.DefaultInstance) cache.DefaultInstance {
+		return cache.DefaultInstance{Name: "fake", Store: store}
+	})
+}
+
+func TestModuleDefaultReplacedByCopyingTheResolvedValue(t *testing.T) {
+	t.Parallel()
+
+	fake := cache.NewMemory(cache.MemoryConfig{})
+
+	var c, sessions *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		fx.Decorate(func(d cache.DefaultInstance) cache.DefaultInstance {
+			d.Store = fake
+
+			return d
+		}),
+		fx.Populate(&c), populateNamed("sessions", &sessions))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	value, _, err := fake.Get(t.Context(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, `"v"`, string(value), "the default cache keeps the value in the replacement's store")
+	assert.NotSame(t, sessions, c, "the cache named sessions stays on its own instance")
+}
+
+func TestModuleDefaultRenamedToAnotherDeclaredInstance(t *testing.T) {
+	t.Parallel()
+
+	var c, limiter *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		fx.Decorate(func(d cache.DefaultInstance) cache.DefaultInstance {
+			d.Name = "limiter"
+
+			return d
+		}),
+		fx.Populate(&c), populateNamed("limiter", &limiter))
+
+	assert.Same(t, limiter, c, "a name alone makes that declared instance the default")
+}
+
+func TestModuleDefaultRenamedToAnUndeclaredInstanceWithNoStore(t *testing.T) {
+	t.Parallel()
+
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		fx.Decorate(func(d cache.DefaultInstance) cache.DefaultInstance {
+			d.Name = "fake"
+
+			return d
+		}))
+
+	require.ErrorIs(t, err, cache.ErrUndeclared, "with nothing injected")
+	assert.Contains(t, err.Error(), `"fake"`)
+}
+
+func TestModuleReplacedDefaultKeepsNamedCachesReal(t *testing.T) {
+	t.Parallel()
+
+	fake := cache.NewMemory(cache.MemoryConfig{})
+
+	var c, sessions *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(),
+		cache.ProvideInstance("sessions"), cache.ProvideInstance("limiter"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		replaceDefault(fake),
+		fx.Populate(&c), populateNamed("sessions", &sessions))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	value, _, err := fake.Get(t.Context(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, `"v"`, string(value), "the default cache keeps the value in fake's store")
+
+	_, found, err := cache.Get[string](t.Context(), sessions, "k")
+	require.NoError(t, err)
+	assert.False(t, found, "the cache named sessions doesn't read it")
+}
+
+func TestModuleReplacementLeavesTheDefaultsResolutionAlone(t *testing.T) {
+	t.Parallel()
+
+	fake := cache.NewMemory(cache.MemoryConfig{})
+
+	var c *cache.Cache
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"), replaceDefault(fake),
+		fx.Populate(&c))
+
+	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
+
+	value, _, err := fake.Get(t.Context(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, `"v"`, string(value))
+}
+
+func TestModuleReplacementsNameIsNotDeclared(t *testing.T) {
+	t.Parallel()
+
+	var caches *cache.Caches
+
+	startApp(t, cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		replaceDefault(cache.NewMemory(cache.MemoryConfig{})), fx.Populate(&caches))
+
+	_, err := caches.Cache("fake")
+
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "declared: sessions")
 }

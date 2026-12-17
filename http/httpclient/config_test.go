@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,17 +19,17 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-func TestConfigZeroValuesUseTheDefaults(t *testing.T) {
+func TestSpecZeroValuesUseTheDefaults(t *testing.T) {
 	t.Parallel()
 
-	c := build(t, httpclient.Config{}, nil)
+	c := build(t, httpclient.Spec{}, nil)
 
 	transport, isTransport := c.Transport.(*http.Transport)
 	require.True(t, isTransport)
 
 	assert.Equal(t, 30*time.Second, c.Timeout)
-	assert.Equal(t, 30*time.Second, httpclient.DialTimeout(httpclient.Config{}))
-	assert.Equal(t, 30*time.Second, httpclient.KeepAlive(httpclient.Config{}))
+	assert.Equal(t, 30*time.Second, httpclient.DialTimeout(httpclient.Settings{}))
+	assert.Equal(t, 30*time.Second, httpclient.KeepAlive(httpclient.Settings{}))
 	assert.Equal(t, 10*time.Second, transport.TLSHandshakeTimeout)
 	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)
 	assert.Zero(t, transport.ResponseHeaderTimeout)
@@ -37,10 +38,10 @@ func TestConfigZeroValuesUseTheDefaults(t *testing.T) {
 	assert.Zero(t, transport.MaxConnsPerHost)
 }
 
-func TestConfigSetValuesWin(t *testing.T) {
+func TestSettingsSetValuesWin(t *testing.T) {
 	t.Parallel()
 
-	cfg := httpclient.Config{
+	s := httpclient.Settings{
 		Timeout:               time.Minute,
 		DialTimeout:           2 * time.Second,
 		KeepAlive:             3 * time.Second,
@@ -52,14 +53,14 @@ func TestConfigSetValuesWin(t *testing.T) {
 		MaxConnsPerHost:       9,
 	}
 
-	c := build(t, cfg, nil)
+	c := build(t, httpclient.Spec{Settings: s}, nil)
 
 	transport, isTransport := c.Transport.(*http.Transport)
 	require.True(t, isTransport)
 
 	assert.Equal(t, time.Minute, c.Timeout)
-	assert.Equal(t, 2*time.Second, httpclient.DialTimeout(cfg))
-	assert.Equal(t, 3*time.Second, httpclient.KeepAlive(cfg))
+	assert.Equal(t, 2*time.Second, httpclient.DialTimeout(s))
+	assert.Equal(t, 3*time.Second, httpclient.KeepAlive(s))
 	assert.Equal(t, 4*time.Second, transport.TLSHandshakeTimeout)
 	assert.Equal(t, 5*time.Second, transport.ResponseHeaderTimeout)
 	assert.Equal(t, 6*time.Second, transport.IdleConnTimeout)
@@ -78,43 +79,6 @@ func TestConfigValidate(t *testing.T) {
 		key  string
 	}{
 		{name: "zero value", cfg: httpclient.Config{}},
-		{
-			name: "negative timeout",
-			cfg:  httpclient.Config{Timeout: -time.Second},
-			key:  "timeout",
-		},
-		{
-			name: "negative dial_timeout",
-			cfg:  httpclient.Config{DialTimeout: -time.Second},
-			key:  "dial_timeout",
-		},
-		{
-			name: "negative keep_alive",
-			cfg:  httpclient.Config{KeepAlive: -time.Second},
-			key:  "keep_alive",
-		},
-		{
-			name: "negative tls_handshake_timeout",
-			cfg:  httpclient.Config{TLSHandshakeTimeout: -time.Second},
-			key:  "tls_handshake_timeout",
-		},
-		{
-			name: "negative response_header_timeout",
-			cfg:  httpclient.Config{ResponseHeaderTimeout: -time.Second},
-			key:  "response_header_timeout",
-		},
-		{
-			name: "negative idle_conn_timeout",
-			cfg:  httpclient.Config{IdleConnTimeout: -time.Second},
-			key:  "idle_conn_timeout",
-		},
-		{name: "negative max_idle_conns", cfg: httpclient.Config{MaxIdleConns: -1}, key: "max_idle_conns"},
-		{
-			name: "negative max_idle_conns_per_host",
-			cfg:  httpclient.Config{MaxIdleConnsPerHost: -1},
-			key:  "max_idle_conns_per_host",
-		},
-		{name: "negative max_conns_per_host", cfg: httpclient.Config{MaxConnsPerHost: -1}, key: "max_conns_per_host"},
 		{
 			name: "tls with a cert but no key",
 			cfg: httpclient.Config{
@@ -150,7 +114,75 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-// keys returns the config key of every *configvalidator.Error joined in err.
+func TestSettingsNegativeFailTheBuild(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		settings httpclient.Settings
+		key      string
+	}{
+		{name: "negative timeout", settings: httpclient.Settings{Timeout: -time.Second}, key: "Settings.Timeout"},
+		{
+			name:     "negative dial timeout",
+			settings: httpclient.Settings{DialTimeout: -time.Second},
+			key:      "Settings.DialTimeout",
+		},
+		{
+			name:     "negative keep-alive",
+			settings: httpclient.Settings{KeepAlive: -time.Second},
+			key:      "Settings.KeepAlive",
+		},
+		{
+			name:     "negative tls handshake timeout",
+			settings: httpclient.Settings{TLSHandshakeTimeout: -time.Second},
+			key:      "Settings.TLSHandshakeTimeout",
+		},
+		{
+			name:     "negative response header timeout",
+			settings: httpclient.Settings{ResponseHeaderTimeout: -time.Second},
+			key:      "Settings.ResponseHeaderTimeout",
+		},
+		{
+			name:     "negative idle connection timeout",
+			settings: httpclient.Settings{IdleConnTimeout: -time.Second},
+			key:      "Settings.IdleConnTimeout",
+		},
+		{
+			name:     "negative idle connections",
+			settings: httpclient.Settings{MaxIdleConns: -1},
+			key:      "Settings.MaxIdleConns",
+		},
+		{
+			name:     "negative idle connections per host",
+			settings: httpclient.Settings{MaxIdleConnsPerHost: -1},
+			key:      "Settings.MaxIdleConnsPerHost",
+		},
+		{
+			name:     "negative connections per host",
+			settings: httpclient.Settings{MaxConnsPerHost: -1},
+			key:      "Settings.MaxConnsPerHost",
+		},
+		{
+			name:     "negative reload interval",
+			settings: httpclient.Settings{ReloadInterval: -time.Second},
+			key:      "Settings.ReloadInterval",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Spec{Settings: tt.settings})
+
+			require.Error(t, err)
+			assert.Equal(t, []string{tt.key}, keys(t, err))
+		})
+	}
+}
+
+// keys returns the key of every *configvalidator.Error joined in err.
 func keys(t *testing.T, err error) []string {
 	t.Helper()
 
@@ -169,34 +201,23 @@ func keys(t *testing.T, err error) []string {
 	return got
 }
 
-func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
+func TestSpecReportsEveryProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
-	cfg := httpclient.Config{
-		Timeout:         -time.Second,
-		IdleConnTimeout: -time.Second,
-		MaxIdleConns:    -1,
-		TLS:             tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")},
+	spec := httpclient.Spec{
+		Config: httpclient.Config{
+			TLS: tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")},
+		},
+		Timeout: -time.Second, IdleConnTimeout: -time.Second, MaxIdleConns: -1,
 	}
 
-	err := configvalidator.Validate(&cfg)
+	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(spec)
 
 	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
-	assert.ElementsMatch(t, []string{"timeout", "idle_conn_timeout", "max_idle_conns", "tls"}, keys(t, err))
-
-	_, err = httpclient.NewProvider(httpclient.ProviderParams{})(cfg)
-
-	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
-	assert.ElementsMatch(t, []string{"timeout", "idle_conn_timeout", "max_idle_conns", "tls"}, keys(t, err))
-}
-
-func TestConfigInvalidFailsTheBuild(t *testing.T) {
-	t.Parallel()
-
-	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Config{MaxConnsPerHost: -1})
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max_conns_per_host")
+	assert.ElementsMatch(t,
+		[]string{"tls", "Settings.Timeout", "Settings.IdleConnTimeout", "Settings.MaxIdleConns"},
+		keys(t, err),
+	)
 }
 
 // app is an application config holding one client's section, as configloader loads it.
@@ -221,58 +242,56 @@ func load(t *testing.T, contents string) (app, error) {
 func TestConfigLoadsThroughConfigloader(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := load(t, "client:\n  timeout: 5s\n  max_idle_conns_per_host: 16\n"+
+	cfg, err := load(t, "client:\n  external: true\n"+
 		"  proxy:\n    url: http://proxy.internal:3128\n    no_proxy: [\"10.0.0.0/8\", \".internal\"]\n")
 	require.NoError(t, err)
 
-	assert.Equal(t, 5*time.Second, cfg.Client.Timeout)
-	assert.Equal(t, 16, cfg.Client.MaxIdleConnsPerHost)
+	assert.True(t, cfg.Client.External)
 	assert.Equal(t, []string{"10.0.0.0/8", ".internal"}, cfg.Client.Proxy.NoProxy)
 
-	c := build(t, cfg.Client, nil)
+	c := build(t, httpclient.Spec{Config: cfg.Client}, nil)
 
 	assert.Equal(t, "http://proxy.internal:3128", chooseProxy(t, c, "http://example.test/").String())
 	assert.Nil(t, chooseProxy(t, c, "http://10.1.2.3/"))
 	assert.Nil(t, chooseProxy(t, c, "http://api.internal/"))
 }
 
-func TestConfigLoadFails(t *testing.T) {
+func TestConfigLoadFailsOnATLSProblem(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name     string
-		contents string
-		key      string
-		want     error
-	}{
-		{
-			name:     "negative timeout",
-			contents: "client:\n  timeout: -5s\n",
-			key:      "client.timeout",
-		},
-		{name: "negative max_idle_conns", contents: "client:\n  max_idle_conns: -1\n", key: "client.max_idle_conns"},
-		{
-			name:     "tls with a cert but no key",
-			contents: "client:\n  tls:\n    enabled: true\n    cert: file:///etc/tls/client.crt\n",
-			key:      "client.tls",
-			want:     tlsconfig.ErrIncompleteKeyPair,
-		},
+	_, err := load(t, "client:\n  tls:\n    enabled: true\n    cert: file:///etc/tls/client.crt\n")
+	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
+
+	violation, found := errors.AsType[*configvalidator.Error](err)
+	require.True(t, found)
+	assert.Equal(t, "client.tls", violation.Key)
+}
+
+func TestSettingsAreNotConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	moved := []string{
+		"timeout: 5s",
+		"dial_timeout: 5s",
+		"keep_alive: 5s",
+		"tls_handshake_timeout: 5s",
+		"response_header_timeout: 5s",
+		"idle_conn_timeout: 5s",
+		"max_idle_conns: 16",
+		"max_idle_conns_per_host: 16",
+		"max_conns_per_host: 16",
+		"reload_interval: 1m",
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, line := range moved {
+		key, _, _ := strings.Cut(line, ":")
+
+		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := load(t, tt.contents)
-			require.Error(t, err)
-
-			if tt.want != nil {
-				require.ErrorIs(t, err, tt.want)
-			}
-
-			violation, found := errors.AsType[*configvalidator.Error](err)
-			require.True(t, found)
-			assert.Equal(t, tt.key, violation.Key)
+			_, err := load(t, "client:\n  "+line+"\n")
+			require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+			assert.Contains(t, err.Error(), "client."+key)
 		})
 	}
 }

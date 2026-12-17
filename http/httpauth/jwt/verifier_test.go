@@ -24,14 +24,14 @@ import (
 	"go.saifmahmud.name/pkg/http/httpauth/jwt"
 )
 
-// started returns the verifier of the issuer auth at p, with leeway, in an app that has started and is ready.
+// started returns the verifier of the issuer auth at p, declared with leeway, in an app that has started and is ready.
 func started(t *testing.T, p *provider, leeway time.Duration) *jwt.Verifier {
 	t.Helper()
 
-	cfg := issuer(p, iss)
-	cfg.Leeway = leeway
-
-	a := newApp(t, map[string]jwt.IssuerConfig{"auth": cfg}, fast(), nil)
+	a := newDeclaredApp(t,
+		map[string]jwt.IssuerConfig{"auth": issuer(p, iss)},
+		map[string]jwt.IssuerSettings{"auth": {Leeway: leeway}},
+		fast(), nil)
 	v := a.verifier(t, "auth")
 
 	a.start(t)
@@ -299,10 +299,10 @@ func TestGuardDescribesItsJWTSecurityScheme(t *testing.T) {
 		return principal{}, httpauth.ErrInvalidToken
 	})
 
-	upper, lower := a.verifier(t, "Auth"), a.verifier(t, "auth")
-	assert.Same(t, upper, lower, "names match ignoring case")
+	first, second := a.verifier(t, "auth"), a.verifier(t, "auth")
+	assert.Same(t, first, second, "one verifier per issuer")
 
-	g := httpauth.Required(keys, jwt.Claims[principal](upper))
+	g := httpauth.Required(keys, jwt.Claims[principal](first))
 	schemes := g.SecuritySchemes()
 
 	require.Len(t, schemes, 2)
@@ -310,9 +310,9 @@ func TestGuardDescribesItsJWTSecurityScheme(t *testing.T) {
 	assert.JSONEq(t, `{"type":"http","scheme":"bearer","bearerFormat":"JWT"}`, string(schemes["jwt.auth"]))
 	assert.False(t, g.Optional())
 
-	both := httpauth.Optional(jwt.Claims[principal](upper), jwt.Claims[principal](lower)).SecuritySchemes()
+	both := httpauth.Optional(jwt.Claims[principal](first), jwt.Claims[principal](second)).SecuritySchemes()
 
-	assert.Len(t, both, 1, "Auth and auth share one scheme")
+	assert.Len(t, both, 1, "two handlers asking for auth share one scheme")
 	assert.Contains(t, both, "jwt.auth")
 }
 
@@ -320,12 +320,12 @@ func TestUnusedEntryIsLoggedAtWarn(t *testing.T) {
 	t.Parallel()
 
 	p := newProvider(t)
-	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss), "auht": issuer(p, iss)}, fast(), nil)
+	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss), "partner": issuer(p, iss)}, fast(), nil)
 	a.verifier(t, "auth")
 
 	a.start(t)
 
-	assert.Equal(t, 1, a.logs.count("level=WARN", "asked for by no handler", "issuer=auht"))
+	assert.Equal(t, 1, a.logs.count("level=WARN", "asked for by no handler", "issuer=partner"))
 	assert.Zero(t, a.logs.count("level=WARN", "asked for by no handler", "issuer=auth"))
 }
 
@@ -349,12 +349,15 @@ func TestVerifierNameFailures(t *testing.T) {
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
 
 	_, err := a.verifiers.Verifier("partner")
-	require.ErrorIs(t, err, jwt.ErrUnknownIssuer)
+	require.ErrorIs(t, err, jwt.ErrUndeclared)
 	require.ErrorContains(t, err, `"partner"`)
+	require.ErrorContains(t, err, "declared: auth")
 
-	for _, name := range []string{"", "bad name", "auth:primary"} {
+	for _, name := range []string{"", "bad name", "auth:primary", "Auth", "auth.v2", "partner.v2"} {
 		_, err = a.verifiers.Verifier(name)
 		require.ErrorIs(t, err, jwt.ErrInvalidName, "name %q", name)
+		require.NotErrorIs(t, err, jwt.ErrUndeclared, "the form is checked before the declaration: %q", name)
+		require.ErrorContains(t, err, fmt.Sprintf("%q", name))
 	}
 
 	a.verifier(t, "auth")
@@ -362,6 +365,33 @@ func TestVerifierNameFailures(t *testing.T) {
 
 	_, err = a.verifiers.Verifier("auth")
 	require.ErrorIs(t, err, jwt.ErrStarted)
+}
+
+func TestVerifierOfAnUnconfiguredIssuer(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+	a := newDeclaredApp(t,
+		map[string]jwt.IssuerConfig{"auth": issuer(p, iss)},
+		map[string]jwt.IssuerSettings{"auth": {}, "partner": {}},
+		fast(), nil)
+
+	_, err := a.verifiers.Verifier("partner")
+	require.ErrorIs(t, err, jwt.ErrUnconfiguredIssuer)
+	require.ErrorContains(t, err, `"partner"`)
+}
+
+func TestConfiguredButUndeclaredIssuerIsRefused(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+	a := newDeclaredApp(t,
+		map[string]jwt.IssuerConfig{"auth": issuer(p, iss), "partner": issuer(p, iss)},
+		map[string]jwt.IssuerSettings{"auth": {}},
+		fast(), nil)
+
+	_, err := a.verifiers.Verifier("partner")
+	require.ErrorIs(t, err, jwt.ErrUndeclared)
 }
 
 func TestUndecodableClaimsAreRefused(t *testing.T) {

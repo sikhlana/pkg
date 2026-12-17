@@ -49,6 +49,29 @@ func mustCache(t *testing.T, caches *cache.Caches, name string) *cache.Cache {
 	return c
 }
 
+func TestNewCachesRefusesAnInvalidName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"", "Sessions", "sessions.eu"} {
+		_, err := cache.NewCaches(cache.CachesParams{
+			Lifecycle: fxtest.NewLifecycle(t),
+			Stores:    memoryStores(name),
+		})
+		require.ErrorIs(t, err, cache.ErrInvalidName, name)
+	}
+}
+
+func TestNewCachesRefusesAnInstanceGivenTwice(t *testing.T) {
+	t.Parallel()
+
+	_, err := cache.NewCaches(cache.CachesParams{
+		Lifecycle: fxtest.NewLifecycle(t),
+		Stores:    memoryStores("sessions", "limiter", "sessions"),
+	})
+	require.ErrorIs(t, err, cache.ErrDuplicateInstance)
+	assert.Contains(t, err.Error(), `"sessions"`)
+}
+
 func TestCachesTwoInstancesKeepApart(t *testing.T) {
 	t.Parallel()
 
@@ -70,34 +93,27 @@ func TestCachesTwoInstancesKeepApart(t *testing.T) {
 	assert.Equal(t, "v", v)
 }
 
-func TestCachesDuplicateNameIgnoringCase(t *testing.T) {
-	t.Parallel()
-
-	_, err := cache.NewCaches(cache.CachesParams{
-		Lifecycle: fxtest.NewLifecycle(t),
-		Stores:    memoryStores("limiter", "Limiter"),
-	})
-
-	require.ErrorIs(t, err, cache.ErrDuplicateStore)
-}
-
-func TestCachesInvalidName(t *testing.T) {
-	t.Parallel()
-
-	_, err := cache.NewCaches(cache.CachesParams{Lifecycle: fxtest.NewLifecycle(t), Stores: memoryStores("a:b")})
-
-	require.ErrorIs(t, err, cache.ErrInvalidName)
-}
-
-func TestCachesSameCacheForEveryCallWhateverTheCase(t *testing.T) {
+func TestCachesSameCacheForEveryCall(t *testing.T) {
 	t.Parallel()
 
 	caches, _ := newCaches(t, memoryStores("limiter")...)
 
-	c := mustCache(t, caches, "limiter")
+	first := mustCache(t, caches, "limiter")
 
-	assert.Same(t, c, mustCache(t, caches, "limiter"))
-	assert.Same(t, c, mustCache(t, caches, "Limiter"))
+	assert.Same(t, first, mustCache(t, caches, "limiter"))
+}
+
+func TestCachesMalformedNameFailsOnItsForm(t *testing.T) {
+	t.Parallel()
+
+	caches, _ := newCaches(t, memoryStores("limiter")...)
+
+	for _, name := range []string{"Limiter", "limiter.v2", ""} {
+		_, err := caches.Cache(name)
+
+		require.ErrorIs(t, err, cache.ErrInvalidName, name)
+		assert.NotErrorIs(t, err, cache.ErrUndeclared, name)
+	}
 }
 
 func TestCachesUnknownName(t *testing.T) {
@@ -107,7 +123,7 @@ func TestCachesUnknownName(t *testing.T) {
 
 	_, err := caches.Cache("etcd")
 
-	require.ErrorIs(t, err, cache.ErrUnknownName)
+	require.ErrorIs(t, err, cache.ErrUndeclared)
 	assert.Contains(t, err.Error(), `"etcd"`)
 	assert.Contains(t, err.Error(), "declared: app, limiter")
 }
@@ -183,7 +199,7 @@ func TestCachesSharedInstanceOpensAndClosesOnce(t *testing.T) {
 	layer := NewMockLayered(ctrl)
 	shared := NewMockStore(ctrl)
 
-	layer.EXPECT().Under().Return("Shared").AnyTimes()
+	layer.EXPECT().Under().Return("shared").AnyTimes()
 	gomock.InOrder(
 		shared.EXPECT().Open(gomock.Any()).Return(nil),
 		layer.EXPECT().OpenOver(gomock.Any(), shared).Return(nil),
@@ -314,7 +330,7 @@ func TestCachesLayerOverUnknown(t *testing.T) {
 
 	_, err := caches.Cache("layer")
 
-	require.ErrorIs(t, err, cache.ErrUnknownName)
+	require.ErrorIs(t, err, cache.ErrUndeclared)
 	assert.Contains(t, err.Error(), `"redis"`)
 	assert.Contains(t, err.Error(), "declared: layer, memory")
 }
@@ -401,7 +417,7 @@ func TestCachesUnknownNameWhileRunning(t *testing.T) {
 
 	_, err := caches.Cache("etcd")
 
-	require.ErrorIs(t, err, cache.ErrUnknownName)
+	require.ErrorIs(t, err, cache.ErrUndeclared)
 	require.NotErrorIs(t, err, cache.ErrStarted)
 	assert.Contains(t, err.Error(), "declared: app")
 }

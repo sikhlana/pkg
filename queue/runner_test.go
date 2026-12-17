@@ -69,6 +69,7 @@ func TestRunnerUnderKernelrun(t *testing.T) {
 		fx.NopLogger,
 		queue.Module,
 		fx.Supply(queue.Config{Mode: "local"}),
+		queue.ProvideLocal(),
 		queue.ProvideRunner(),
 		handle("orders", func(_ context.Context, o order) error {
 			got <- o

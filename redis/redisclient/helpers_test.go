@@ -13,7 +13,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,7 +35,8 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// build builds a client for cfg through p, with opts, and closes it at the end of the test.
+// build builds a client for cfg, with the default settings, through p, with opts, and closes it at the end of the
+// test.
 func build(
 	t *testing.T,
 	p redisclient.ProviderParams,
@@ -42,11 +45,52 @@ func build(
 ) redis.UniversalClient {
 	t.Helper()
 
-	rdb, err := redisclient.NewProvider(p)(cfg, opts...)
+	return buildSpec(t, p, redisclient.Spec{Config: cfg}, opts...)
+}
+
+// buildSpec builds a client for spec through p, with opts, and closes it at the end of the test.
+func buildSpec(
+	t *testing.T,
+	p redisclient.ProviderParams,
+	spec redisclient.Spec,
+	opts ...redisclient.Option,
+) redis.UniversalClient {
+	t.Helper()
+
+	rdb, err := redisclient.NewProvider(p)(spec, opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rdb.Close() })
 
 	return rdb
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }
 
 // fileURI returns a value backed by path as a file: URI, as an operator would give it. path must be absolute.

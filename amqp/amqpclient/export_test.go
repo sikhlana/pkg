@@ -11,10 +11,10 @@ import (
 	"github.com/wagslane/go-rabbitmq"
 )
 
-// Settings exposes the resolver and the amqp091 config a connection for cfg dials with, which the built connection
-// hides.
-func Settings(cfg Config, opts ...Option) (rabbitmq.Resolver, amqp.Config, error) {
-	return connectionSettings(cfg, buildOptions(opts), slog.New(slog.DiscardHandler))
+// ConnectionSettings exposes the resolver and the amqp091 config a connection for spec dials with, which the built
+// connection hides.
+func ConnectionSettings(spec Spec, opts ...Option) (rabbitmq.Resolver, amqp.Config, error) {
+	return connectionSettings(spec, buildOptions(opts), slog.New(slog.DiscardHandler))
 }
 
 // NewDialer returns the dial function a connection uses, with dial in place of the TCP dial, so a test can route
@@ -33,9 +33,9 @@ func NewLibraryLogger(logger *slog.Logger) rabbitmq.Logger {
 	return libraryLogger{logger: logger}
 }
 
-// ConnectTimeout, ReconnectInterval and Heartbeat expose the Config's resolved durations.
+// ConnectTimeout, ReconnectInterval and Heartbeat expose the Settings' resolved durations.
 var (
-	ConnectTimeout    = Config.connectTimeout
-	ReconnectInterval = Config.reconnectInterval
-	Heartbeat         = Config.heartbeat
+	ConnectTimeout    = Settings.connectTimeout
+	ReconnectInterval = Settings.reconnectInterval
+	Heartbeat         = Settings.heartbeat
 )

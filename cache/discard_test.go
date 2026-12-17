@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/cache"
 )
@@ -17,10 +16,7 @@ func TestDiscardKeepsNothing(t *testing.T) {
 
 	var c *cache.Cache
 
-	app := fxtest.New(t, cache.Module, fx.Supply(cache.Config{Default: "discard"}), fx.Populate(&c))
-
-	app.RequireStart()
-	defer app.RequireStop()
+	startApp(t, cache.Module, cache.ProvideDiscard(), cache.ProvideInstance("sessions"), fx.Populate(&c))
 
 	ctx := t.Context()
 

@@ -14,7 +14,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,15 +35,51 @@ import (
 	"go.saifmahmud.name/pkg/mysql/mysqlclient"
 )
 
-// build builds a pool for cfg through p, with opts, and closes it at the end of the test.
+// build builds a pool for cfg, with the default settings, through p, with opts, and closes it at the end of the test.
 func build(t *testing.T, p mysqlclient.ProviderParams, cfg mysqlclient.Config, opts ...mysqlclient.Option) *sql.DB {
 	t.Helper()
 
-	db, err := mysqlclient.NewProvider(p)(cfg, opts...)
+	return buildSpec(t, p, mysqlclient.Spec{Config: cfg}, opts...)
+}
+
+// buildSpec builds a pool for spec through p, with opts, and closes it at the end of the test.
+func buildSpec(t *testing.T, p mysqlclient.ProviderParams, spec mysqlclient.Spec, opts ...mysqlclient.Option) *sql.DB {
+	t.Helper()
+
+	db, err := mysqlclient.NewProvider(p)(spec, opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	return db
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }
 
 // fileURI returns a value backed by path as a file: URI, as an operator would give it. path must be absolute.

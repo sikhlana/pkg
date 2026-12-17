@@ -7,18 +7,22 @@ import (
 
 	"go.uber.org/fx"
 
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
+
+// wiring wires httphealth's check names.
+var wiring = fxwiring.For("httphealth")
 
 // builtServer names the health server inside the graph, for ProvideRunner.
 const builtServer = `name:"httphealth:server::built"`
 
 // Module provides the Checker and the Handler, built only in a command that serves the probes, and the health server,
 // built only in a command that lists ProvideRunner. The Checker follows every server in httpserver.RunningGroup from
-// its first measurement. The health server is built from Config through an httpserver Provider of its own, not the
-// app's, so a decoration of the app's Provider doesn't reach it, and it logs through the app's *slog.Logger when there
-// is one.
-var Module = fx.Module("httphealth",
+// its first measurement. The health server is built from Config, at httpserver's default settings, through an
+// httpserver Provider of its own, not the app's, so a decoration of the app's Provider doesn't reach it, and it logs
+// through the app's *slog.Logger when there is one.
+var Module = wiring.Module(
 	fx.Provide(newChecker, NewHandler),
 	fx.Provide(fx.Private, func() *followed { return &followed{} }),
 	fx.Provide(fx.Annotate(newServer, fx.ResultTags(builtServer))),
@@ -74,10 +78,10 @@ type serverParams struct {
 	Logger  *slog.Logger `optional:"true"`
 }
 
-// newServer builds the health server.
+// newServer builds the health server from p.Config at httpserver's default settings.
 func newServer(p serverParams) (*httpserver.Server, error) {
 	s, err := httpserver.NewProvider(httpserver.ProviderParams{Logger: p.Logger})(
-		p.Config.Config, p.Handler, httpserver.WithName(DefaultRunnerName),
+		httpserver.Spec{Config: p.Config.Config, Handler: p.Handler}, httpserver.WithName(DefaultRunnerName),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("building health server: %w", err)
@@ -118,24 +122,4 @@ func AsTracing(v any) any {
 // says. With tracing on and no tracer provider in the graph, startup fails with ErrNoTracerProvider.
 func WithTracing(enabled ...bool) fx.Option {
 	return fx.Supply(AsTracing(!slices.Contains(enabled, false)))
-}
-
-// checkName returns ErrInvalidName for an empty name, or one with a character other than an ASCII letter, a digit,
-// "-", "_" or ".".
-func checkName(name string) error {
-	valid := name != ""
-
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			valid = false
-		}
-	}
-
-	if !valid {
-		return fmt.Errorf("%w: %q", ErrInvalidName, name)
-	}
-
-	return nil
 }

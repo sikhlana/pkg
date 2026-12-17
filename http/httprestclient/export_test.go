@@ -2,12 +2,12 @@ package httprestclient
 
 import "time"
 
-// RetryWaitTime exposes the wait c resolves to.
-func RetryWaitTime(c Config) time.Duration {
-	return c.retryWaitTime()
+// RetryWaitTime exposes the wait s resolves to.
+func RetryWaitTime(s Settings) time.Duration {
+	return s.retryWaitTime()
 }
 
-// RetryMaxWaitTime exposes the maximum wait c resolves to.
-func RetryMaxWaitTime(c Config) time.Duration {
-	return c.retryMaxWaitTime()
+// RetryMaxWaitTime exposes the maximum wait s resolves to.
+func RetryMaxWaitTime(s Settings) time.Duration {
+	return s.retryMaxWaitTime()
 }

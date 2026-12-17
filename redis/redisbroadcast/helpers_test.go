@@ -181,10 +181,10 @@ func (s server) raw(t *testing.T) *goredis.Client {
 func counting(builds *atomic.Int32) redisclient.Provider {
 	next := redisclient.NewProvider(redisclient.ProviderParams{})
 
-	return func(cfg redisclient.Config, opts ...redisclient.Option) (goredis.UniversalClient, error) {
+	return func(spec redisclient.Spec, opts ...redisclient.Option) (goredis.UniversalClient, error) {
 		builds.Add(1)
 
-		return next(cfg, opts...)
+		return next(spec, opts...)
 	}
 }
 

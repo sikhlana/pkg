@@ -13,8 +13,10 @@ type Call struct {
 }
 
 // Spy is a broadcast.Sender that records every broadcast's topic and value, in order, and fails each with the error
-// set by SetError until it's cleared. The zero Spy records and succeeds. It's safe for concurrent use. Swap it in for
-// the app's broadcaster with fx.Decorate(func(broadcast.Sender) broadcast.Sender { return spy }).
+// set by SetError until it's cleared. The zero Spy records and succeeds. It takes any topic, subscribed or not: only
+// the real Broadcaster refuses a topic no subscriber in the app subscribes to, with broadcast.ErrUndeclared. It's safe
+// for concurrent use. Swap it in for the app's broadcaster with
+// fx.Decorate(func(broadcast.Sender) broadcast.Sender { return spy }).
 type Spy struct {
 	mu    sync.Mutex
 	calls []Call

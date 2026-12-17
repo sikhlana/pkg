@@ -9,13 +9,15 @@ import (
 	"go.uber.org/fx"
 	"resty.dev/v3"
 
-	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
-// Provider builds a REST client from a Config around hc, the *http.Client that sends its requests. The Config is
-// validated, and an invalid one fails the build, as does a nil hc with ErrNilClient. hc is kept as it is: its
-// transport, timeout, redirect policy and cookie jar are the client's own.
+// Provider builds a REST client from a [Spec] around hc, the *http.Client that sends its requests. The Spec is
+// checked, every problem with its Config and its Settings reported together as one configvalidator.Errors, the
+// Config's under their config keys and the Settings' under their field paths, such as Settings.RetryCount, the
+// embedded httpclient config's and settings' included; an invalid Spec fails the build, as does a nil hc with
+// [ErrNilClient]. hc is kept as it is: its transport, timeout, redirect policy and cookie jar are the client's own, so
+// the embedded httpclient settings reach the client only through hc, built from them.
 //
 // Relative request URLs join under the base URL. With a retry count above zero, an idempotent request, or any request
 // when non-idempotent retry is allowed, retries on a temporary network error such as a timeout before the response
@@ -28,7 +30,7 @@ import (
 // application/json included, and each request's Accept and Content-Type follow its result and body, as NewProvider
 // describes. Codecs of equal order with overlapping claims fail the build with an error matching
 // httpnegotiation.ErrDuplicateMediaType.
-type Provider func(cfg Config, hc *http.Client) (*resty.Client, error)
+type Provider func(spec Spec, hc *http.Client) (*resty.Client, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -52,9 +54,9 @@ type ProviderParams struct {
 //   - Content-Type: the written media type of the first codec that can encode its body. A string, []byte or
 //     io.Reader body, or one no codec can encode, gets the type resty detects, as without codecs.
 func NewProvider(p ProviderParams) Provider {
-	return func(cfg Config, hc *http.Client) (*resty.Client, error) {
-		if err := configvalidator.Validate(&cfg); err != nil {
-			return nil, fmt.Errorf("validating config: %w", err)
+	return func(spec Spec, hc *http.Client) (*resty.Client, error) {
+		if err := spec.validate(); err != nil {
+			return nil, fmt.Errorf("validating spec: %w", err)
 		}
 
 		if hc == nil {
@@ -67,7 +69,7 @@ func NewProvider(p ProviderParams) Provider {
 		}
 
 		c := resty.NewWithClient(hc).
-			SetBaseURL(cfg.BaseURL).
+			SetBaseURL(spec.Config.BaseURL).
 			SetLogger(discard{})
 
 		codecs := negotiator.Codecs()
@@ -75,11 +77,11 @@ func NewProvider(p ProviderParams) Provider {
 		register(c, codecs)
 		c.AddRequestMiddleware(negotiate(codecs))
 
-		if cfg.RetryCount > 0 {
-			c.SetRetryCount(cfg.RetryCount).
-				SetRetryWaitTime(cfg.retryWaitTime()).
-				SetRetryMaxWaitTime(cfg.retryMaxWaitTime()).
-				SetRetryAllowNonIdempotent(cfg.RetryAllowNonIdempotent).
+		if s := spec.Settings; s.RetryCount > 0 {
+			c.SetRetryCount(s.RetryCount).
+				SetRetryWaitTime(s.retryWaitTime()).
+				SetRetryMaxWaitTime(s.retryMaxWaitTime()).
+				SetRetryAllowNonIdempotent(s.RetryAllowNonIdempotent).
 				AddRetryConditions(
 					resty.RetryConditionStatusTooManyRequests,
 					resty.RetryConditionStatus5XX,

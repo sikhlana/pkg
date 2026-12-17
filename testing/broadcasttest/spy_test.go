@@ -67,7 +67,8 @@ func TestSpyReplacesTheBroadcaster(t *testing.T) {
 	app := fxtest.New(t,
 		fx.NopLogger,
 		broadcast.Module,
-		fx.Supply(broadcast.Config{Mode: "local"}),
+		broadcast.ProvideLocal(),
+		fx.Supply(broadcast.Config{}),
 		fx.Provide(func(s broadcast.Sender) evictor { return evictor{sender: s} }),
 		fx.Decorate(func(broadcast.Sender) broadcast.Sender { return spy }),
 		fx.Populate(&e),
@@ -77,7 +78,8 @@ func TestSpyReplacesTheBroadcaster(t *testing.T) {
 	t.Cleanup(app.RequireStop)
 
 	require.NoError(t, e.evict(t.Context(), "a"))
-	assert.Equal(t, []broadcasttest.Call{{Topic: "cache.evict", Value: "a"}}, spy.Calls())
+	assert.Equal(t, []broadcasttest.Call{{Topic: "cache.evict", Value: "a"}}, spy.Calls(),
+		"no subscriber in the app has cache.evict: the spy takes it, where the real broadcaster would refuse it")
 }
 
 var _ broadcast.Sender = (*broadcasttest.Spy)(nil)

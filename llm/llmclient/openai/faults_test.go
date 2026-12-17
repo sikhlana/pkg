@@ -67,8 +67,11 @@ func TestStreamAndEmbedAPIErrorsAreProviderErrors(t *testing.T) {
 	assertCategory(t, err, llmclient.ErrRateLimited, faults.Capacity, "429")
 
 	e, err := llmclient.NewEmbedder(llmclient.Params{
-		Name:       "vectors",
-		Config:     llmclient.Config{Provider: "openai", Model: "e-1", BaseURL: h.URL + "/v1", MaxRetries: new(0)},
+		Name: "vectors",
+		Spec: llmclient.Spec{
+			Config:   llmclient.Config{Provider: "openai", Model: "e-1", BaseURL: h.URL + "/v1"},
+			Settings: llmclient.Settings{MaxRetries: new(0)},
+		},
 		Provider:   openai.New,
 		HTTPClient: h.Client(),
 	})

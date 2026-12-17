@@ -13,8 +13,8 @@ import (
 	"go.uber.org/fx"
 	"golang.org/x/time/rate"
 
-	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 	"go.saifmahmud.name/pkg/http/httpclient"
 )
 
@@ -27,27 +27,26 @@ const (
 // NameTag returns the fx name tag [ProvideClient], [ProvideStreamClient] and [ProvideEmbedder] provide the client or
 // embedder name under, for injecting it with fx.ParamTags or a name struct tag.
 func NameTag(name string) string {
-	return fmt.Sprintf(`name:"llmclient:client:%s"`, name)
+	return wiring.NameTag("client", name)
 }
-
-// builtConfig names a constructor's [Config] inside the private module that builds a client or an embedder from it.
-const builtConfig = `name:"llmclient:config::built"`
 
 // Params is what [New] and [NewEmbedder] build from: every field a plain value a caller can fill in without fx.
 type Params struct {
-	// Name names the client in errors, records and telemetry. It's non-empty, with only letters, digits, "-", "_" and
-	// ".".
+	// Name names the client in errors, records and telemetry. It's non-empty, with only lowercase letters, digits, "-"
+	// and "_".
 	Name string
 
-	// Config is the client's operator settings, validated by [New].
-	Config Config
+	// Spec is the client's operator config and developer settings, checked by [New].
+	Spec Spec
 
-	// Provider builds the client's [Model] from [Config].
+	// Provider builds the client's [Model] from the Spec. Spec.Config.Provider names it in telemetry and errors, as
+	// given: unlike a client under fx, whose unset provider resolves to the only registered one, a client built here
+	// with no provider in its config is labelled with none. Nil fails with [ErrNothingDeclared].
 	Provider Provider
 
-	// HTTPClient sends the provider's requests. The provider gets a copy with Timeout zero, since Config.Timeout bounds
-	// calls and an HTTP timeout would cut every stream. Nil builds one from Config's HTTP section through httpclient,
-	// named for the client and instrumented through TracerProvider and MeterProvider.
+	// HTTPClient sends the provider's requests. The provider gets a copy with Timeout zero, since Settings.Timeout
+	// bounds calls and an HTTP timeout would cut every stream. Nil builds one from the Spec's HTTP config and settings
+	// through httpclient, named for the client and instrumented through TracerProvider and MeterProvider.
 	HTTPClient *http.Client
 
 	// TracerProvider and MeterProvider record a span and the gen_ai client metrics for every call. Each one absent is a
@@ -82,46 +81,47 @@ type buildMode struct {
 	// embedding builds an embedder.
 	embedding bool
 
-	// registry, set on the fx path, supplies the provider the Config names, looked up once the Config is validated.
+	// registry, set on the fx path, supplies the provider the Config names, or the only one registered when it names
+	// none, chosen once the Spec is checked.
 	registry registry
 }
 
-// build validates p and builds its [Model], returning it beside the core that wraps it. The Config is validated here
-// on both paths, standalone and fx, so a missing provider reports the same configvalidator error either way.
+// build checks p and builds its [Model], returning it beside the core that wraps it. The Spec is checked here on both
+// paths, standalone and fx, so a problem with it reports the same configvalidator errors either way.
 func build(p Params, mode buildMode) (*core, Model, error) {
-	if err := checkName(p.Name); err != nil {
+	if err := wiring.CheckName(p.Name); err != nil {
 		return nil, nil, err
 	}
 
-	cfg := p.Config
+	spec := p.Spec
 
-	if err := configvalidator.Validate(&cfg); err != nil {
-		return nil, nil, fmt.Errorf("validating config of client %q: %w", p.Name, err)
+	if err := spec.validate(); err != nil {
+		return nil, nil, fmt.Errorf("validating spec of client %q: %w", p.Name, err)
 	}
 
 	if mode.registry != nil {
-		provider, err := mode.registry.lookup(cfg.Provider)
+		name, provider, err := mode.registry.choose(spec.Config.Provider)
 		if err != nil {
 			return nil, nil, fmt.Errorf("building client %q: %w", p.Name, err)
 		}
 
-		p.Provider = provider
+		spec.Config.Provider, p.Provider = name, provider
 	}
 
 	if p.Provider == nil {
-		return nil, nil, fmt.Errorf("building client %q: %w: no provider given", p.Name, ErrUnknownProvider)
+		return nil, nil, fmt.Errorf("building client %q: %w: no provider given", p.Name, ErrNothingDeclared)
 	}
 
-	if cfg.HTTP.Timeout != 0 {
+	if spec.HTTP.Timeout != 0 {
 		return nil, nil, fmt.Errorf(
-			"%w: http.timeout on client %q, whose timeout bounds calls",
+			"%w: Settings.HTTP.Timeout on client %q, whose timeout bounds calls",
 			ErrUnsupportedSetting,
 			p.Name,
 		)
 	}
 
-	if mode.embedding && cfg.MaxOutputTokens != 0 {
-		return nil, nil, fmt.Errorf("%w: max_output_tokens on embedder %q", ErrUnsupportedSetting, p.Name)
+	if mode.embedding && spec.MaxOutputTokens != 0 {
+		return nil, nil, fmt.Errorf("%w: Settings.MaxOutputTokens on embedder %q", ErrUnsupportedSetting, p.Name)
 	}
 
 	logger := p.Logger
@@ -130,22 +130,22 @@ func build(p Params, mode buildMode) (*core, Model, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	apiKey, err := openKey(cfg.APIKey, p.Name, logger)
+	apiKey, err := openKey(spec.Config.APIKey, p.Name, logger)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening api key of client %q: %w", p.Name, err)
 	}
 
-	hc, err := httpClient(p, cfg)
+	hc, err := httpClient(p, spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("building the http client of client %q: %w", p.Name, err)
 	}
 
-	model, err := p.Provider(cfg, ProviderParams{
+	model, err := p.Provider(spec, ProviderParams{
 		HTTPClient: hc,
 		APIKey:     apiKey,
 		StreamOnly: p.StreamOnly,
 		Embedding:  mode.embedding,
-		Timeout:    cfg.timeout(),
+		Timeout:    spec.timeout(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("building client %q: %w", p.Name, err)
@@ -158,10 +158,10 @@ func build(p Params, mode buildMode) (*core, Model, error) {
 
 	c := &core{
 		name:      p.Name,
-		provider:  cfg.Provider,
-		modelID:   cfg.Model,
-		timeout:   cfg.timeout(),
-		limiter:   newLimiter(cfg.RequestsPerMinute),
+		provider:  spec.Config.Provider,
+		modelID:   spec.Config.Model,
+		timeout:   spec.timeout(),
+		limiter:   newLimiter(spec.Config.RequestsPerMinute),
 		recorder:  p.Recorder,
 		telemetry: tel,
 	}
@@ -169,10 +169,11 @@ func build(p Params, mode buildMode) (*core, Model, error) {
 	return c, model, nil
 }
 
-// httpClient returns a copy of p.HTTPClient with Timeout zero, or with none given, one built from cfg's HTTP section
-// through httpclient's Provider under the client's name, instrumented through p's providers, so a client built without
-// fx still takes its TLS, proxy and pool settings from config and never from the environment.
-func httpClient(p Params, cfg Config) (*http.Client, error) {
+// httpClient returns a copy of p.HTTPClient with Timeout zero, or with none given, one built from spec's HTTP config
+// and settings through httpclient's Provider under the client's name, instrumented through p's providers, so a client
+// built without fx still takes its TLS and proxy from config, its pool settings from its Settings, and nothing from
+// the environment.
+func httpClient(p Params, spec Spec) (*http.Client, error) {
 	given := p.HTTPClient
 
 	if given == nil {
@@ -180,7 +181,7 @@ func httpClient(p Params, cfg Config) (*http.Client, error) {
 			Logger:         p.Logger,
 			TracerProvider: p.TracerProvider,
 			MeterProvider:  p.MeterProvider,
-		})(cfg.HTTP, httpclient.WithName(p.Name))
+		})(httpSpec(spec), httpclient.WithName(p.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -283,8 +284,9 @@ type Client struct {
 	streamOnly bool
 }
 
-// New builds a client from p without fx, making no network call. It fails, naming the client, with [ErrInvalidName], a
-// configvalidator error for a missing provider or model, [ErrUnsupportedSetting] for a nonzero http.timeout or a
+// New builds a client from p without fx, making no network call. It fails, naming the client, with [ErrInvalidName],
+// configvalidator errors for a missing model or a negative setting, every problem with the Spec reported together,
+// [ErrNothingDeclared] for no [Params.Provider], [ErrUnsupportedSetting] for a nonzero Settings.HTTP.Timeout or a
 // setting the provider can't honour, or the API key's opening error.
 func New(p Params) (*Client, error) {
 	return newClient(p, buildMode{})
@@ -300,14 +302,18 @@ func newClient(p Params, mode buildMode) (*Client, error) {
 	return &Client{core: c, model: model, streamOnly: p.StreamOnly}, nil
 }
 
-// ProvideClient provides the client name under [NameTag](name), built with [New] from the [Config] constructor returns,
-// through the provider its [Provider] field names. It composes [httpclient.ProvideClient](name, ...) from the
-// [Config]'s HTTP section, so an app's [httpclient.ProvideMiddleware](name, ...) sees every request, and takes the
-// graph's [*slog.Logger], [trace.TracerProvider], [metric.MeterProvider] and [Recorder] when it has them. constructor
-// can take any parameters fx can supply, and returns a [Config], optionally followed by an error. A provider nobody
-// registered fails startup with [ErrUnknownProvider], an invalid name with [ErrInvalidName], and a name provided twice
-// through httpclient's own check; every failure names the client. anns are applied after its own; one that tags or
-// converts the result fails startup.
+// ProvideClient provides the client name under [NameTag](name), built with [New] from the [Spec] constructor returns,
+// through the provider its [Config.Provider] names, or the only registered one when it names none. It composes
+// [httpclient.ProvideClient](name, ...) from the Spec's HTTP config and settings, so an app's
+// [httpclient.ProvideMiddleware](name, ...) sees every request, and takes the graph's [*slog.Logger],
+// [trace.TracerProvider], [metric.MeterProvider] and [Recorder] when it has them. The whole Spec is checked before
+// either client is built. constructor can take any parameters fx can supply, and returns a Spec, optionally followed
+// by an error; one returning anything else, a bare [Config] included, fails startup in every command with
+// [ErrInvalidBuild]. A provider nobody registered fails startup with [ErrUndeclared], an unset one among several with
+// [ErrChoiceRequired], and any client with no provider registered with [ErrNothingDeclared]; an invalid name fails with
+// [ErrInvalidName], and a name provided twice, a client's or an embedder's, fails startup; every failure names the
+// client. Nothing is built until something injects it. anns are applied after its own; one that tags or converts the
+// result fails startup.
 func ProvideClient(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	return provideNamed(name, constructor, anns, func(p Params, reg registry) (*Client, error) {
 		return newClient(p, buildMode{registry: reg})
@@ -324,41 +330,31 @@ func ProvideStreamClient(name string, constructor any, anns ...fx.Annotation) fx
 	})
 }
 
-// builtParams is httpConfig's input: the Config a client's or an embedder's constructor returned.
-type builtParams struct {
-	fx.In
-
-	Config Config `name:"llmclient:config::built"`
-}
-
-// httpConfig returns the HTTP section of the Config p carries, for the composed httpclient client.
-func httpConfig(p builtParams) httpclient.Config {
-	return p.Config.HTTP
-}
-
-// provideNamed provides what newFn builds under [NameTag](name), from the [Config] constructor returns, the provider
-// registry and an http/httpclient client of the same name. It validates nothing itself: build does, then looks the
-// provider up.
+// provideNamed provides what newFn builds under [NameTag](name), from the [Spec] constructor returns, checked whole,
+// the provider registry and an http/httpclient client of the same name built from the Spec's HTTP config and
+// settings. build chooses the provider.
 func provideNamed[T any](
 	name string,
 	constructor any,
 	anns []fx.Annotation,
 	newFn func(Params, registry) (T, error),
 ) fx.Option {
-	if err := checkName(name); err != nil {
+	// Checked here as well as by Instance, so an invalid name fails once, before httpclient checks it too.
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"llmclient",
-		fx.Provide(
-			fx.Private,
-			fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(builtConfig)}, anns...)...),
+	built := wiring.NameTag("spec::built", name)
+
+	return fx.Options(
+		wiring.Instance(name, constructor, checkSpec,
+			fxwiring.SpecAnnotations(anns...),
+			fxwiring.ResultTags(built),
 		),
-		httpclient.ProvideClient(name, httpConfig),
-		fx.Provide(fx.Annotate(
+		httpclient.ProvideClient(name, httpSpec, fx.ParamTags(built)),
+		wiring.Module(fx.Provide(fx.Annotate(
 			func(
-				cfg Config,
+				spec Spec,
 				reg registry,
 				hc *http.Client,
 				tp trace.TracerProvider,
@@ -368,7 +364,7 @@ func provideNamed[T any](
 			) (T, error) {
 				return newFn(Params{
 					Name:           name,
-					Config:         cfg,
+					Spec:           spec,
 					HTTPClient:     hc,
 					TracerProvider: tp,
 					MeterProvider:  mp,
@@ -377,7 +373,7 @@ func provideNamed[T any](
 				}, reg)
 			},
 			fx.ParamTags(
-				builtConfig,
+				built,
 				"",
 				httpclient.NameTag(name),
 				`optional:"true"`,
@@ -386,8 +382,18 @@ func provideNamed[T any](
 				`optional:"true"`,
 			),
 			fx.ResultTags(NameTag(name)),
-		)),
+		))),
 	)
+}
+
+// checkSpec returns spec once it's checked whole, since the httpclient client is built from it first and checks only
+// its own part.
+func checkSpec(name string, spec Spec) (Spec, error) {
+	if err := spec.validate(); err != nil {
+		return Spec{}, fmt.Errorf("validating spec of client %q: %w", name, err)
+	}
+
+	return spec, nil
 }
 
 // SupportsLogprobs reports whether the client's model returns token log probabilities.

@@ -2,8 +2,10 @@ package httpbroadcast_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
+	"go.saifmahmud.name/pkg/http/httpclient"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/kernelrun"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
@@ -34,20 +37,17 @@ type app struct {
 	runners  []kernelrun.Runner
 }
 
-// replicaConfig is broadcast's config and the http section for a replica, with a short heartbeat.
+// replicaConfig is broadcast's config and the http section for a replica.
 func replicaConfig(mode string) (broadcast.Config, httpbroadcast.Config) {
-	return broadcast.Config{
-		Mode:              mode,
-		HeartbeatInterval: 20 * time.Millisecond,
-		HeartbeatTimeout:  300 * time.Millisecond,
-	}, httpbroadcast.Config{
+	return broadcast.Config{Mode: mode}, httpbroadcast.Config{
 		Publish:   publishTo("key"),
 		Subscribe: subscribeOn("key"),
 	}
 }
 
 // buildApp builds and starts an app listing httpserver.Module, whose servers built records, httpbroadcast.Module
-// with the network's clients and res, and broadcast with its runner, and stops it when the test ends.
+// with the network's clients and res and fastRetries, and broadcast with its runner and a short heartbeat, and stops
+// it when the test ends.
 func buildApp(t *testing.T, mode string, built *capture, n *network, res *resolver, opts ...fx.Option) *app {
 	t.Helper()
 
@@ -60,7 +60,12 @@ func buildApp(t *testing.T, mode string, built *capture, n *network, res *resolv
 		fx.Supply(n.clients()),
 		httpbroadcast.Module,
 		httpbroadcast.WithResolver(res),
+		httpbroadcast.WithSettings(fastRetries()),
 		broadcast.Module,
+		broadcast.WithSettings(broadcast.Settings{
+			HeartbeatInterval: 20 * time.Millisecond,
+			HeartbeatTimeout:  300 * time.Millisecond,
+		}),
 		broadcast.ProvideRunner(),
 		fx.Supply(bc, hc),
 		fx.Options(opts...),
@@ -210,11 +215,89 @@ func TestTwoAppsBroadcastOverTLS(t *testing.T) {
 func TestUnselectedBackendBindsNothing(t *testing.T) {
 	t.Parallel()
 
+	var (
+		got     collected
+		clients atomic.Int32
+	)
+
 	built := &capture{}
-	a := buildApp(t, "local", built, newNetwork(), &resolver{})
+	a := buildApp(t, "local", built, newNetwork(), &resolver{}, broadcast.ProvideLocal(), got.subscribe(),
+		fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
+			return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+				clients.Add(1)
+
+				return p(spec, opts...)
+			}
+		}),
+	)
 
 	a.run(t)
 
 	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "k"))
 	assert.Empty(t, built.addrs(), "no server was built")
+	assert.Zero(t, clients.Load(), "no client was built")
+}
+
+func TestOnlyBackendCarriesBroadcastsWithoutAMode(t *testing.T) {
+	t.Parallel()
+
+	var gotA, gotB collected
+
+	n, res := newNetwork(), &resolver{}
+	builtA, builtB := &capture{}, &capture{}
+	a := buildApp(t, "", builtA, n, res, gotA.subscribe())
+	b := buildApp(t, "", builtB, n, res, gotB.subscribe())
+
+	n.route("10.0.0.1", builtA.addrs()[0])
+	n.route("10.0.0.2", builtB.addrs()[0])
+	res.set("10.0.0.1", "10.0.0.2")
+	a.run(t)
+	b.run(t)
+
+	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "over http"))
+	require.Eventually(t, func() bool { return slices.Equal(gotB.values(), []string{"over http"}) }, 5*time.Second,
+		time.Millisecond)
+}
+
+func TestClientAndServerRunAtTheirModulesDefaults(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		clients []httpclient.Spec
+	)
+
+	n, res := newNetwork(), &resolver{}
+	built := &capture{}
+	a := buildApp(t, "http", built, n, res, (&collected{}).subscribe(),
+		fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
+			return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+				mu.Lock()
+
+				clients = append(clients, spec)
+				mu.Unlock()
+
+				return p(spec, opts...)
+			}
+		}),
+	)
+
+	n.route("10.0.0.1", built.addrs()[0])
+	res.set("10.0.0.1")
+	a.run(t)
+
+	require.NoError(t, a.sender.Broadcast(t.Context(), "cache.evict", "k"))
+
+	built.mu.Lock()
+	specs := slices.Clone(built.specs)
+	built.mu.Unlock()
+
+	require.Len(t, specs, 1)
+	assert.Equal(t, httpserver.Settings{}, specs[0].Settings, "the server runs at httpserver's defaults")
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	require.Len(t, clients, 1)
+	assert.Equal(t, httpclient.Settings{}, clients[0].Settings, "the client runs at httpclient's defaults")
 }

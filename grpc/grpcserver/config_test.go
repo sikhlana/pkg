@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,45 +18,27 @@ import (
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
-func TestConfigRejectsNegativeLimits(t *testing.T) {
-	t.Parallel()
-
-	cfg := plain()
-	cfg.MaxMessageSize = -1
-	cfg.MaxCallDuration = -time.Second
-
-	err := configvalidator.Validate(&cfg)
-
-	assert.Equal(t, map[string]error{
-		"max_message_size":  &configvalidator.RuleError{Tag: "gte", Param: "0"},
-		"max_call_duration": &configvalidator.RuleError{Tag: "gte", Param: "0"},
-	}, byKey(t, err))
-}
-
 func TestConfigReportsServerProblemsAsHTTPServerDoes(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.ReadTimeout = -1
+	cfg := plain().Config
+	cfg.Port = 70000
 	cfg.ShutdownTimeout = -1
 
 	err := configvalidator.Validate(&cfg)
-	require.ErrorIs(t, err, httpserver.ErrNegativeTimeout)
+	require.Error(t, err)
 
 	server := cfg.Config
 	alone := byKey(t, configvalidator.Validate(&server))
 
-	assert.Equal(t, map[string]error{
-		"read_timeout":     httpserver.ErrNegativeTimeout,
-		"shutdown_timeout": httpserver.ErrNegativeTimeout,
-	}, alone)
+	assert.Contains(t, alone, "port")
 	assert.Equal(t, alone, byKey(t, err), "reported as httpserver reports them")
 }
 
-func TestConfigZeroLimitsAreValid(t *testing.T) {
+func TestConfigZeroValuesAreValid(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
+	cfg := plain().Config
 
 	require.NoError(t, configvalidator.Validate(&cfg))
 }
@@ -87,28 +70,47 @@ grpc:
   host: 127.0.0.1
   port: 8081
   shutdown_timeout: 30s
-  max_message_size: 1024
-  max_call_duration: 1m
   reflection: true
 `)
 	require.NoError(t, err)
 
 	assert.Equal(t, grpcserver.Config{
 		Host: "127.0.0.1", Port: 8081, ShutdownTimeout: 30 * time.Second,
-		MaxMessageSize:  1024,
-		MaxCallDuration: time.Minute,
-		Reflection:      true,
+		Reflection: true,
 	}, cfg.GRPC)
 }
 
 func TestConfigLoadFailsUnderTheKey(t *testing.T) {
 	t.Parallel()
 
-	_, err := load(t, "grpc:\n  max_message_size: -1\n")
+	_, err := load(t, "grpc:\n  shutdown_timeout: -1s\n")
 
-	assert.Equal(t, map[string]error{
-		"grpc.max_message_size": &configvalidator.RuleError{Tag: "gte", Param: "0"},
-	}, byKey(t, err))
+	assert.Equal(t, map[string]error{"grpc.shutdown_timeout": httpserver.ErrNegativeTimeout}, byKey(t, err))
+}
+
+func TestSettingsAreNotConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	moved := []string{
+		"max_message_size: 1KiB",
+		"max_call_duration: 1m",
+		"read_timeout: 5s",
+		"read_header_timeout: 5s",
+		"write_timeout: 5s",
+		"idle_timeout: 5s",
+	}
+
+	for _, line := range moved {
+		key, _, _ := strings.Cut(line, ":")
+
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := load(t, "grpc:\n  "+line+"\n")
+			require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+			assert.Contains(t, err.Error(), "grpc."+key)
+		})
+	}
 }
 
 // byKey returns each violation in err under its key: the sentinel it matches, or its own error when it matches none.

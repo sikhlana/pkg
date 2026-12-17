@@ -33,12 +33,13 @@ const firstRetryDelay = 50 * time.Millisecond
 
 // publisher is the http backend's publish half.
 type publisher struct {
-	backend *Backend
-	cfg     PublishConfig
-	client  *http.Client
-	scheme  string
-	key     *configvalue.Reloader[string]
-	self    map[netip.Addr]bool
+	backend  *Backend
+	cfg      PublishConfig
+	settings PublishSettings
+	client   *http.Client
+	scheme   string
+	key      *configvalue.Reloader[string]
+	self     map[netip.Addr]bool
 
 	// failing holds each peer whose last post failed, so only the first failure of an episode logs.
 	mu      sync.Mutex
@@ -52,7 +53,8 @@ type result struct {
 	err  error
 }
 
-// OpenPublisher validates the Config, builds the HTTP client and opens the first pre-shared key.
+// OpenPublisher validates the Config, builds the HTTP client at httpclient's default settings and opens the first
+// pre-shared key.
 func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
 	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -68,18 +70,19 @@ func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
 		return nil, err
 	}
 
-	client, err := b.clients(b.cfg.Publish.Config, httpclient.WithName("broadcast"))
+	client, err := b.clients(httpclient.Spec{Config: b.cfg.Publish.Config}, httpclient.WithName("broadcast"))
 	if err != nil {
 		return nil, fmt.Errorf("building client: %w", err)
 	}
 
 	p := &publisher{
-		backend: b,
-		cfg:     b.cfg.Publish,
-		client:  client,
-		scheme:  "http",
-		self:    self,
-		failing: map[string]bool{},
+		backend:  b,
+		cfg:      b.cfg.Publish,
+		settings: b.settings.Publish,
+		client:   client,
+		scheme:   "http",
+		self:     self,
+		failing:  map[string]bool{},
 	}
 
 	if b.cfg.Publish.TLS.Enabled {
@@ -230,14 +233,14 @@ func (p *publisher) send(ctx context.Context, addr string, frame []byte) error {
 		InitialInterval:     firstRetryDelay,
 		RandomizationFactor: backoff.DefaultRandomizationFactor,
 		Multiplier:          2,
-		MaxInterval:         p.cfg.retryMaxDelay(),
+		MaxInterval:         p.settings.retryMaxDelay(),
 	}
 
 	_, err := backoff.Retry(ctx, func() (struct{}, error) {
 		return struct{}{}, p.post(ctx, url, frame)
 	},
 		backoff.WithBackOff(b),
-		backoff.WithMaxTries(uint(p.cfg.retryAttempts())),
+		backoff.WithMaxTries(uint(p.settings.retryAttempts())),
 		backoff.WithMaxElapsedTime(0),
 	)
 

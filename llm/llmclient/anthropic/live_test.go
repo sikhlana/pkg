@@ -30,10 +30,10 @@ func TestLive(t *testing.T) {
 			"LLMCLIENT_ANTHROPIC_LIVE_MODEL to run it")
 	}
 
-	cfg := llmclient.Config{Provider: "anthropic", Model: model, BaseURL: base}
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte(key)))
+	cfg := llmclient.Spec{Config: llmclient.Config{Provider: "anthropic", Model: model, BaseURL: base}}
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte(key)))
 
-	c, err := llmclient.New(llmclient.Params{Name: "live", Config: cfg, Provider: anthropic.New})
+	c, err := llmclient.New(llmclient.Params{Name: "live", Spec: cfg, Provider: anthropic.New})
 	require.NoError(t, err)
 
 	resp, err := c.Complete(t.Context(), ask("Reply with the single word ok."))

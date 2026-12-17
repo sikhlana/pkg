@@ -1,9 +1,7 @@
 package redislock_test
 
 import (
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,23 +88,4 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "redis.key_prefix")
 	assert.Contains(t, err.Error(), "redis.client.addrs")
-}
-
-func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
-	t.Parallel()
-
-	err := redislock.New(redislock.Params{
-		Config: redislock.Config{
-			KeyPrefix: "billing:prod",
-			Client: redisclient.Config{
-				Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:6379"}},
-				ConnectTimeout: -time.Second,
-			},
-		},
-		Provider: newRecorder().provider(),
-	}).Open(t.Context())
-
-	require.ErrorIs(t, err, redislock.ErrInvalidKeyPrefix)
-	assert.Contains(t, err.Error(), "redis.client.connect_timeout")
-	assert.Equal(t, 1, strings.Count(err.Error(), "redis.key_prefix"), "reported once")
 }

@@ -128,48 +128,59 @@ Each module's implementation task follows design.md (Decisions 2 to 8 and the ta
 
 ## 11. Tier 2: confirm the tier and take tier 1's releases
 
-- [ ] 11.1 Waits for tier 1's releases. Confirm each tier 2 module's tier from its go.mod requires (design.md Decision 1), record any module moved, and require the tier 1 releases each one uses
-- [ ] 11.2 Prove the composite pattern (design.md Decision 2) on httprestclient over httpclient before the other composites: a wrong consumer constructor fails with ErrInvalidBuild, an invalid name with ErrInvalidName, and the client is injectable under both modules' tags with httpclient's middleware applied; verify with those tests, and record any deviation in design.md
+- [x] 11.1 Waits for tier 1's releases. Confirm each tier 2 module's tier from its go.mod requires (design.md Decision 1), record any module moved, and require the tier 1 releases each one uses
+- [x] 11.2 Prove the composite pattern (design.md Decision 2) on httprestclient over httpclient before the other composites: a wrong consumer constructor fails with ErrInvalidBuild, an invalid name with ErrInvalidName, and the client is injectable under both modules' tags with httpclient's middleware applied; verify with those tests, and record any deviation in design.md
 
 ## 12. Tier 2: http/httprouter and grpc/grpcserver
 
-- [ ] 12.1 httprouter: Spec whose Settings embeds httpserver.Settings and holds body_limit, context_timeout and the CORS and CSRF contract keys the design moves; operator Config keeps cors.enabled, cors.allow_origins, csrf.cookie_domain, csrf.cookie_secure and csrf.trusted_origins; ProvideServer composing httpserver's by 11.2's pattern, its handler group as today; Provider takes the Spec; Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 12.2 grpcserver: Spec whose Settings embeds httpserver.Settings and holds max_message_size and max_call_duration, reflection staying operator config; ProvideServer composing httpserver's by 11.2's pattern, its service group as today; Decision 5's sentinels, ErrUnknownServer kept; verify with tests for the delta spec's scenarios
-- [ ] 12.3 Run `make -C grpc/grpcserver generate` if a mocked interface changed, and verify the mock compiles
-- [ ] 12.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 12.5 Bump VERSION minor: httprouter 0.14.0 to 0.15.0, grpcserver 0.2.0 to 0.3.0
-- [ ] 12.6 Verify http/httprouter and grpc/grpcserver
+- [x] 12.1 httprouter: Spec whose Settings embeds httpserver.Settings and holds body_limit, context_timeout and the CORS and CSRF contract keys the design moves; operator Config keeps cors.enabled, cors.allow_origins, csrf.cookie_domain, csrf.cookie_secure and csrf.trusted_origins; ProvideServer composing httpserver's by 11.2's pattern, its handler group as today; Provider takes the Spec; Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 12.2 grpcserver: Spec whose Settings embeds httpserver.Settings and holds max_message_size and max_call_duration, reflection staying operator config; ProvideServer composing httpserver's by 11.2's pattern, its service group as today; Decision 5's sentinels, ErrUnknownServer kept; verify with tests for the delta spec's scenarios
+- [x] 12.3 Run `make -C grpc/grpcserver generate` if a mocked interface changed, and verify the mock compiles
+- [x] 12.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 12.5 Bump VERSION minor: httprouter 0.14.0 to 0.15.0, grpcserver 0.2.0 to 0.3.0
+- [x] 12.6 Verify http/httprouter and grpc/grpcserver
 
 ## 13. Tier 2: http/httprestclient and llm/llmclient
 
-- [ ] 13.1 httprestclient: Spec whose Settings embeds httpclient.Settings and holds the retry keys, base_url staying operator config; composes httpclient's Spec by 11.2's pattern; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 13.2 llmclient: Spec with Settings holding timeout, max_retries, max_output_tokens and an HTTP httpclient.Settings; the vendor Provider takes the Spec; providers declared by ProvideProvider and each client's provider resolved by Choose, removing ErrUnknownProvider; composes httpclient's Spec by 11.2's pattern; Decision 5's sentinels; verify with tests for the delta spec's scenarios, including an unset provider with one and with several providers wired
-- [ ] 13.3 Run `make -C llm/llmclient generate` if a mocked interface changed, and verify the mock compiles
-- [ ] 13.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 13.5 Bump VERSION minor: httprestclient 0.5.0 to 0.6.0, llmclient 0.2.0 to 0.3.0
-- [ ] 13.6 Verify http/httprestclient and llm/llmclient
+- [x] 13.1 httprestclient: Spec whose Settings embeds httpclient.Settings and holds the retry keys, base_url staying operator config; composes httpclient's Spec by 11.2's pattern; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [x] 13.2 llmclient: Spec with Settings holding timeout, max_retries, max_output_tokens and an HTTP httpclient.Settings; the vendor Provider takes the Spec; providers declared by ProvideProvider and each client's provider resolved by Choose, removing ErrUnknownProvider; composes httpclient's Spec by 11.2's pattern; Decision 5's sentinels; verify with tests for the delta spec's scenarios, including an unset provider with one and with several providers wired
+- [x] 13.3 Run `make -C llm/llmclient generate` if a mocked interface changed, and verify the mock compiles
+- [x] 13.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 13.5 Bump VERSION minor: httprestclient 0.5.0 to 0.6.0, llmclient 0.2.0 to 0.3.0
+- [x] 13.6 Verify http/httprestclient and llm/llmclient
 
 ## 14. Tier 2: httphealth, the backends and stores
 
-- [ ] 14.1 httphealth: build the health server from an httpserver Spec with default Settings, its Config keeping httpserver's operator keys; names through fxwiring; verify with tests that httpserver's developer keys are no longer accepted and its checks keep working
-- [ ] 14.2 httpbroadcast: Settings holding publish.retry_attempts, publish.retry_max_delay and subscribe.body_limit, its client and server built at their modules' default developer settings; verify with tests for the delta spec's scenarios
-- [ ] 14.3 amqpqueue: Settings holding retry_tiers, its client built from an amqpclient Spec with default Settings; verify with tests for the delta spec's scenarios
-- [ ] 14.4 redislock and redisbroadcast: build their clients from a redisclient Spec with default Settings and register under the declared-backend rules; verify with tests for their delta specs' scenarios and their conformance suites
-- [ ] 14.5 Update the five READMEs (Configuration, Exported Members, Usage, upgrade note), including httphealth's example that decorates httpserver's Provider with WithDrainDelay, which becomes the server's Settings; verify the tables as in 2.2
-- [ ] 14.6 Bump VERSION minor: httphealth 0.3.0 to 0.4.0, httpbroadcast 0.3.0 to 0.4.0, amqpqueue 0.2.0 to 0.3.0, redislock 0.2.0 to 0.3.0, redisbroadcast 0.2.0 to 0.3.0
-- [ ] 14.7 Verify http/httphealth, http/httpbroadcast, amqp/amqpqueue, redis/redislock and redis/redisbroadcast
+- [x] 14.1 httphealth: build the health server from an httpserver Spec with default Settings, its Config keeping httpserver's operator keys; names through fxwiring; verify with tests that httpserver's developer keys are no longer accepted and its checks keep working
+- [x] 14.2 httpbroadcast: Settings holding publish.retry_attempts, publish.retry_max_delay and subscribe.body_limit, its client and server built at their modules' default developer settings; verify with tests for the delta spec's scenarios
+- [x] 14.3 amqpqueue: Settings holding retry_tiers, its client built from an amqpclient Spec with default Settings; verify with tests for the delta spec's scenarios
+- [x] 14.4 redislock and redisbroadcast: build their clients from a redisclient Spec with default Settings and register under the declared-backend rules; verify with tests for their delta specs' scenarios and their conformance suites
+- [x] 14.5 Update the five READMEs (Configuration, Exported Members, Usage, upgrade note), including httphealth's example that decorates httpserver's Provider with WithDrainDelay, which becomes the server's Settings; verify the tables as in 2.2
+- [x] 14.6 Bump VERSION minor: httphealth 0.3.0 to 0.4.0, httpbroadcast 0.3.0 to 0.4.0, amqpqueue 0.2.0 to 0.3.0, redislock 0.2.0 to 0.3.0, redisbroadcast 0.2.0 to 0.3.0
+- [x] 14.7 Verify http/httphealth, http/httpbroadcast, amqp/amqpqueue, redis/redislock and redis/redisbroadcast
 
 ## 15. Tier 2: testing doubles
 
-- [ ] 15.1 testing/cachetest, broadcasttest, queuetest and httpclienttest: move each to its core's new API (local backends listed, Specs, Settings, declared names, cachetest's fake on a pinned store and DefaultInstance) and to its delta spec; verify with each double's own tests and the conformance suites it runs
-- [ ] 15.2 testing/locktest: run its tests against lock's tier 1 release in workspace mode; it uses only lock.Store, lock.ProvideStore and lock.Config.Mode, so change it, and bump its VERSION minor (0.2.0 to 0.3.0), only if that release requires it, and record the outcome in design.md
-- [ ] 15.3 Update the doubles' READMEs where their exports or usage changed, say in queuetest's and broadcasttest's that their spies accept undeclared queues and unsubscribed topics, which only the real cores refuse, and say in cachetest's that the fake covers only the default cache, so with several stores listed a test's config still sets each declared instance's store, and every section in the app's store-sections struct still needs its store's module listed; verify the tables as in 2.2
-- [ ] 15.4 Bump VERSION minor: cachetest 0.3.0 to 0.4.0, broadcasttest 0.2.0 to 0.3.0, queuetest 0.2.0 to 0.3.0, httpclienttest 0.2.0 to 0.3.0
-- [ ] 15.5 Verify the four doubles, and locktest if it changed
+- [x] 15.1 testing/cachetest, broadcasttest, queuetest and httpclienttest: move each to its core's new API (local backends listed, Specs, Settings, declared names, cachetest's fake on a pinned store and DefaultInstance) and to its delta spec; verify with each double's own tests and the conformance suites it runs
+- [x] 15.2 testing/locktest: run its tests against lock's tier 1 release in workspace mode; it uses only lock.Store, lock.ProvideStore and lock.Config.Mode, so change it, and bump its VERSION minor (0.2.0 to 0.3.0), only if that release requires it, and record the outcome in design.md
+- [x] 15.3 Update the doubles' READMEs where their exports or usage changed, say in queuetest's and broadcasttest's that their spies accept undeclared queues and unsubscribed topics, which only the real cores refuse, and say in cachetest's that the fake covers only the default cache, so with several stores listed a test's config still sets each declared instance's store, and every section in the app's store-sections struct still needs its store's module listed; verify the tables as in 2.2
+- [x] 15.4 Bump VERSION minor: cachetest 0.3.0 to 0.4.0, broadcasttest 0.2.0 to 0.3.0, queuetest 0.2.0 to 0.3.0, httpclienttest 0.2.0 to 0.3.0
+- [x] 15.5 Verify the four doubles, and locktest if it changed
 
 ## 16. Tier 2: sweep
 
-- [ ] 16.1 Run `make sweep`, which is expected to fail only in the tier 3 modules that call a changed tier 1 or tier 2 API; repeat the touched modules' verification and the sweep until everything else passes
+- [x] 16.1 Run `make sweep`, which is expected to fail only in the tier 3 modules that call a changed tier 1 or tier 2 API; repeat the touched modules' verification and the sweep until everything else passes
+
+## 16b. Tier 2: review fixes, round 1
+
+- [x] 16b.1 amqpqueue and httpbroadcast: New takes (s Settings, p Params), as broadcast.NewReceiver and queue.NewWorker do, with Config staying in Params; the private settings carriers share one pair of names in both modules; add an AsSettings case to amqpqueue's settings test; update both READMEs' Usage and Exported Members
+- [x] 16b.2 httpbroadcast: Module's godoc and README row say broadcast builds every registered backend, so invalid Settings fail startup whichever backend the mode selects; the README describes PublishConfig, SubscribeConfig and Config.Validate as operator config
+- [x] 16b.3 httpbroadcast: TestUnselectedBackendBindsNothing counts httpclient.Provider calls and asserts none, as the "Not selected" scenario says no client is built
+- [x] 16b.4 llmclient and httprestclient READMEs say New and the Provider check the whole Spec, Settings included; llmclient's openai and anthropic Module godoc says the provider is chosen when a client's config names none and it's the only one registered
+- [x] 16b.5 Reword the httprouter delta's "Routers without fx" so the embedded httpserver Settings are checked by httpserver's Provider when it builds the server; verify with `openspec validate adopt-config-rules --strict`
+- [x] 16b.6 httprestclient's TestProvideClientTwiceFailsStartup asserts the error names the client; llmclient's constructor-returns-a-spec test gains a ProvideEmbedder case
+- [x] 16b.7 design.md's tier 2 record: httphealth's "No developer keys in the config" scenario tested over the Config's keys, and, as not acted on, httprouter and grpcserver reporting config then settings, and httprouter's Config.Validate skipped when a squashed tag fails
+- [x] 16b.8 Verify amqp/amqpqueue, http/httpbroadcast, llm/llmclient and http/httprestclient, then make sweep
 
 ## 17. Tier 3: confirm the tier and take tier 2's releases
 

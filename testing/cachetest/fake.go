@@ -11,7 +11,8 @@ import (
 	"go.saifmahmud.name/pkg/cache"
 )
 
-// name is the instance name [Fake.Option] registers the fake under, and names as the default.
+// name is the instance name the default cache takes on the fake, labelling its telemetry. Nothing declares it, so
+// asking [cache.Caches.Cache] for it fails like any undeclared name.
 const name = "cachetest"
 
 // Fake is a [cache.Store] for app tests. It keeps values within the process, and across the app's stops, unlike
@@ -31,24 +32,20 @@ func New(t testing.TB) *Fake {
 	return &Fake{memory: cache.NewMemory(cache.MemoryConfig{})}
 }
 
-// Option returns an fx option that registers the fake with [cache.ProvideStore] and decorates [cache.Config.Default] to
-// name it, so the default [cache.Cache] keeps its values in the fake without the app's config changing. The instance
-// Default named stays reachable by its own name, as do layers over it, and caches asked for by name keep their real
-// instances; to fake one, leave its name out of the config and register another [Fake] under it with
-// [cache.ProvideStore].
+// Option returns an fx option that decorates [cache.DefaultInstance] to an instance of the fake's own, on the fake, so
+// the default [cache.Cache] keeps its values in the fake without the app's config or settings changing. The fake's
+// instance is declared nowhere and the fake is registered as no store, so the declared instances, how the default
+// resolves, each instance's store and the caches asked for by name, the resolved default's included, stay as they
+// were; only the default cache moves. With several stores listed, the app's config still sets each declared
+// instance's store, and every section in its store sections still needs its store's module listed.
 //
-// fx allows one decoration of a type per scope: an app decorating [cache.Config] itself puts either decoration in an
-// [fx.Module]. A decoration applies to its scope and beneath, so list Option at or above the scope listing
+// fx allows one decoration of a type per scope: an app decorating [cache.DefaultInstance] itself puts either decoration
+// in an [fx.Module]. A decoration applies to its scope and beneath, so list Option at or above the scope listing
 // [cache.Module].
 func (f *Fake) Option() fx.Option {
-	return fx.Options(
-		cache.ProvideStore(name, func() cache.Store { return f }),
-		fx.Decorate(func(c cache.Config) cache.Config {
-			c.Default = name
-
-			return c
-		}),
-	)
+	return fx.Decorate(func(cache.DefaultInstance) cache.DefaultInstance {
+		return cache.DefaultInstance{Name: name, Store: f}
+	})
 }
 
 // Fail makes every [Fake.Get], [Fake.Put], [Fake.CompareAndSwap], [Fake.Increment], [Fake.Forget] and [Fake.Flush]

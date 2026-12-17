@@ -9,7 +9,7 @@ The backend's section sits under redis in the app's broadcast section, beside br
 | Field | Type | Description |
 |-------|------|-------------|
 | channel_prefix | string | Namespaces the service's channels: a topic travels on the channel prefix:topic. Required, and limited to letters, digits, -, _ and the dot, so no service's prefix and topic can make another's channel; anything else fails with ErrInvalidChannelPrefix. Give every service sharing a Redis its own. |
-| client | redisclient.Config | The Redis client both halves connect with, so publishing and subscribing always reach the same Redis. See [redis/redisclient](../redisclient/README.md) for its fields; its problems are reported under redis.client. |
+| client | redisclient.Config | The Redis client both halves connect with, so publishing and subscribing always reach the same Redis, at redisclient's default developer settings, so its timeouts and connection lifetimes are redisclient's defaults. See [redis/redisclient](../redisclient/README.md) for its fields; its problems are reported under redis.client. |
 
 ```yaml
 broadcast:
@@ -21,16 +21,18 @@ broadcast:
       password: file:///var/run/secrets/redis/password
 ```
 
+Upgrading to 0.3.0: the client section's connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime and pool.conn_max_idle_time, which redisclient 0.3.0 moved to its Settings, have no home here: both halves' clients run at redisclient's defaults. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_BROADCAST_REDIS_CLIENT_READ_TIMEOUT`: a stale variable is ignored without a word. broadcast 0.5.0 registers no local backend, so with redisbroadcast the only backend listed an unset mode selects redis, and an app that also broadcasts within the process lists `broadcast.ProvideLocal()` and sets mode.
+
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
 | Config | The backend's section: ChannelPrefix and Client. |
-| Config.Validate | Returns every problem, each under its key: a missing channel_prefix, an invalid one with ErrInvalidChannelPrefix, and the client's own problems. When a half opens, a failed validate tag in the client's settings never hides the prefix's problem: one report lists every problem. |
-| Module | Registers the backend, built by New, as redis for broadcast's mode to select. Takes Config and a redisclient.Provider from the graph. |
-| Backend | The redis backend. Building it connects to nothing; each half validates the whole Config and builds its own client when it opens. |
+| Config.Validate | Returns every problem, each under its key: a missing channel_prefix, an invalid one with ErrInvalidChannelPrefix, and the client's own problems, so one report lists every problem. |
+| Module | Registers the backend, built by New, as redis for broadcast's mode to select, or for an unset mode to resolve to when it's the only backend registered. Takes Config and a redisclient.Provider from the graph. |
+| Backend | The redis backend. Building it connects to nothing; each half validates the whole Config and builds its own client, at redisclient's default developer settings, when it opens. |
 | New | Returns a Backend over its Params. |
-| Params | New's input: Config and the redisclient.Provider each half builds its client through. |
+| Params | New's input: Config and the redisclient.Provider each half builds its client through, at redisclient's default developer settings. |
 | Backend.OpenPublisher | Validates the Config and builds the publishing client, named broadcast-publish. |
 | Backend.OpenSubscriber | Validates the Config, builds the subscribing client, named broadcast-subscribe, and subscribes to one channel per topic, returning once Redis has confirmed every subscription. |
 | ErrInvalidChannelPrefix | A channel_prefix holding a character other than a letter, a digit, -, _ or the dot. Reported under redis.channel_prefix. |

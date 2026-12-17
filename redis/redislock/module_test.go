@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.saifmahmud.name/pkg/lock"
 	"go.saifmahmud.name/pkg/redis/redisclient"
 	"go.saifmahmud.name/pkg/redis/redislock"
 )
@@ -46,10 +47,41 @@ func TestUnselectedStoreBuildsNoClient(t *testing.T) {
 			Password: missingFile(t),
 		},
 	}
-	l := started(t, "local", cfg, rec)
+	l := started(t, "local", cfg, rec, lock.ProvideLocal())
 
 	ok, err := l.Lock("nightly", time.Minute).TryAcquire(t.Context())
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Zero(t, rec.builds.Load(), "an unselected store builds no client and checks no section")
+}
+
+func TestTheOnlyStoreIsSelectedWithModeUnset(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t)
+	l := started(t, "", srv.config("billing"), newRecorder())
+
+	k := l.Lock("nightly", time.Minute)
+
+	ok, err := k.TryAcquire(t.Context())
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	assert.NotEmpty(t, srv.raw(t).Get(t.Context(), "billing:nightly").Val(), "the lease is in Redis")
+}
+
+func TestClientRunsAtRedisclientDefaults(t *testing.T) {
+	t.Parallel()
+
+	srv := startServer(t)
+	rec := newRecorder()
+
+	started(t, "redis", srv.config("billing"), rec)
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+
+	require.Len(t, rec.specs, 1)
+	assert.Equal(t, []string{srv.addr()}, rec.specs[0].Config.Topology.Addrs)
+	assert.Zero(t, rec.specs[0].Settings, "the client runs at redisclient's default timeouts and connection lifetimes")
 }

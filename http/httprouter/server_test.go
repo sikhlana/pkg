@@ -56,11 +56,11 @@ func TestProvideServerServesThroughHTTPServer(t *testing.T) {
 func TestProvideServerRealIPFollowsTrustedProxies(t *testing.T) {
 	t.Parallel()
 
-	trusting := func() httprouter.Config {
-		cfg := plain()
-		cfg.TrustedProxies = clientip.TrustedProxies{Loopback: true}
+	trusting := func() httprouter.Spec {
+		spec := plain()
+		spec.Config.TrustedProxies = clientip.TrustedProxies{Loopback: true}
 
-		return cfg
+		return spec
 	}
 
 	resp := call(t, http.MethodGet, "/ip", "", http.Header{echo.HeaderXForwardedFor: {"203.0.113.7"}},
@@ -74,13 +74,13 @@ func TestProvideServerRealIPFollowsTrustedProxies(t *testing.T) {
 func TestProvideServerBuildsNothingWhenUnused(t *testing.T) {
 	t.Parallel()
 
-	var configCalls, handlerCalls atomic.Int32
+	var specCalls, handlerCalls atomic.Int32
 
 	app := fxtest.New(t,
 		modules(),
 		httprouter.ProvideServer("api",
-			func() httprouter.Config {
-				configCalls.Add(1)
+			func() httprouter.Spec {
+				specCalls.Add(1)
 
 				return plain()
 			},
@@ -94,7 +94,7 @@ func TestProvideServerBuildsNothingWhenUnused(t *testing.T) {
 	app.RequireStart()
 	app.RequireStop()
 
-	assert.Zero(t, configCalls.Load())
+	assert.Zero(t, specCalls.Load())
 	assert.Zero(t, handlerCalls.Load())
 }
 
@@ -122,21 +122,152 @@ func TestProvideServerFailsForANameDeclaredTwice(t *testing.T) {
 		modules(),
 		httprouter.ProvideServer("api", plain),
 		httpserver.ProvideServer("api", func() httpserver.Spec {
-			return httpserver.Spec{Config: plain().Config, Handler: http.NotFoundHandler()}
+			return httpserver.Spec{Config: plain().Config.Config, Handler: http.NotFoundHandler()}
 		}),
 	)
 
 	require.Error(t, app.Err())
-	assert.Contains(t, app.Err().Error(), "httpserver:server:api")
+	assert.Contains(t, app.Err().Error(), "httpserver:instance::wired:api")
 }
 
 func TestProvideServerRejectsAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	app := fx.New(fx.NopLogger, modules(), httprouter.ProvideServer("api:v1", plain))
+	for _, name := range []string{"api:v1", "API", "api.v1", ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	require.ErrorIs(t, app.Err(), httprouter.ErrInvalidName)
-	assert.Contains(t, app.Err().Error(), `"api:v1"`)
+			app := fx.New(fx.NopLogger, modules(), httprouter.ProvideServer(name, plain))
+
+			require.ErrorIs(t, app.Err(), httprouter.ErrInvalidName)
+			assert.Contains(t, app.Err().Error(), fmt.Sprintf("%q", name))
+		})
+	}
+}
+
+func TestProvideServerRejectsAConstructorReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	app := fx.New(fx.NopLogger,
+		modules(),
+		httprouter.ProvideServer("api", func() httprouter.Config {
+			calls.Add(1)
+
+			return plain().Config
+		}),
+	)
+
+	require.ErrorIs(t, app.Err(), httprouter.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"api"`)
+	assert.Zero(t, calls.Load())
+}
+
+func TestProvideServerFailsOnABadSetting(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		modify func(s *httprouter.Spec)
+		want   string
+		is     error
+	}{
+		{
+			name:   "negative context timeout",
+			modify: func(s *httprouter.Spec) { s.ContextTimeout = -time.Second },
+			want:   "Settings.ContextTimeout",
+		},
+		{
+			name: "wildcard with credentials",
+			modify: func(s *httprouter.Spec) {
+				s.Config.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"*"}}
+				s.CORS.AllowCredentials = true
+			},
+			want: "Settings.CORS.AllowCredentials",
+			is:   httprouter.ErrCORSWildcardCredentials,
+		},
+		{
+			name:   "samesite none without secure",
+			modify: func(s *httprouter.Spec) { s.CSRF = httprouter.CSRFSettings{Enabled: true, CookieSameSite: "none"} },
+			want:   "Settings.CSRF.CookieSameSite",
+			is:     httprouter.ErrCSRFSameSiteNoneRequiresSecure,
+		},
+		{
+			name:   "cookie token lookup",
+			modify: func(s *httprouter.Spec) { s.CSRF = httprouter.CSRFSettings{Enabled: true, TokenLookup: "cookie:_csrf"} },
+			want:   "Settings.CSRF.TokenLookup",
+			is:     httprouter.ErrCSRFInvalidTokenLookup,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			app := fx.New(fx.NopLogger,
+				modules(),
+				httprouter.ProvideServer("api", func() httprouter.Spec {
+					s := plain()
+					tt.modify(&s)
+
+					return s
+				}),
+				fx.Invoke(func(servers) {}),
+			)
+
+			require.Error(t, app.Err())
+
+			if tt.is != nil {
+				require.ErrorIs(t, app.Err(), tt.is)
+			}
+
+			assert.Contains(t, app.Err().Error(), `building router "api"`)
+			assert.Contains(t, app.Err().Error(), tt.want)
+		})
+	}
+}
+
+func TestProvideServerServesWithTheServersSettings(t *testing.T) {
+	t.Parallel()
+
+	slow := route{method: http.MethodGet, path: "/slow", h: func(c *echo.Context) error {
+		time.Sleep(600 * time.Millisecond)
+
+		return c.String(http.StatusOK, "late")
+	}}
+
+	var got servers
+
+	app := fxtest.New(t,
+		modules(),
+		httprouter.ProvideServer("api", func() httprouter.Spec {
+			s := plain()
+			s.WriteTimeout = 200 * time.Millisecond
+
+			return s
+		}, func() route { return get("/ping", "pong") }, func() route { return slow }),
+		fx.Invoke(func(s servers) { got = s }),
+	)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	require.NoError(t, got.API.Listen(t.Context()))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+
+	go func() { served <- got.API.Serve(ctx) }()
+
+	ping, err := fetch(t.Context(), got.API, http.MethodGet, "/ping", "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "pong", ping.Body)
+
+	_, err = fetch(t.Context(), got.API, http.MethodGet, "/slow", "", nil)
+	require.Error(t, err, "the write timeout cut the response")
+
+	cancel()
+	require.NoError(t, <-served)
 }
 
 func TestProvideServerBuildsAHandlerForEachServer(t *testing.T) {
@@ -217,16 +348,16 @@ func TestDecoratedProviderRunsInsideTheStandardStack(t *testing.T) {
 		}
 	}
 
-	cfg := func() httprouter.Config {
-		c := plain()
-		c.BodyLimit = 4
-		c.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"https://app.example.com"}}
-		c.CSRF = httprouter.CSRFConfig{Enabled: true}
+	spec := func() httprouter.Spec {
+		s := plain()
+		s.BodyLimit = 4
+		s.Config.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"https://app.example.com"}}
+		s.CSRF = httprouter.CSRFSettings{Enabled: true}
 
-		return c
+		return s
 	}
 
-	server := httprouter.ProvideServer("api", cfg, func() route { return get("/ping", "pong") }, func() route {
+	server := httprouter.ProvideServer("api", spec, func() route { return get("/ping", "pong") }, func() route {
 		return route{method: http.MethodPost, path: "/echo", h: text("echo")}
 	})
 
@@ -275,8 +406,8 @@ func modules() fx.Option {
 // decorate returns a decoration of the Provider that adds m to every router it builds.
 func decorate(m echo.MiddlewareFunc) fx.Option {
 	return fx.Decorate(func(p httprouter.Provider) httprouter.Provider {
-		return func(cfg httprouter.Config, handlers []httprouter.Handler, opts ...httprouter.Option) (*echo.Echo, error) {
-			e, err := p(cfg, handlers, opts...)
+		return func(spec httprouter.Spec, handlers []httprouter.Handler, opts ...httprouter.Option) (*echo.Echo, error) {
+			e, err := p(spec, handlers, opts...)
 			if err != nil {
 				return nil, err
 			}

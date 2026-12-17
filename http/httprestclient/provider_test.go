@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
@@ -38,7 +37,7 @@ func TestProviderRetryIsOffByDefault(t *testing.T) {
 	t.Parallel()
 
 	b := newBackend(t, http.StatusServiceUnavailable, http.StatusOK)
-	c := build(t, httprestclient.Config{BaseURL: b.srv.URL})
+	c := build(t, base(b.srv.URL))
 
 	res, err := c.R().SetContext(t.Context()).Get("/")
 	require.NoError(t, err)
@@ -50,11 +49,11 @@ func TestProviderRetryIsOffByDefault(t *testing.T) {
 func TestProviderWaitAboveTheDefaultMaximum(t *testing.T) {
 	t.Parallel()
 
-	cfg := httprestclient.Config{BaseURL: "https://api.test", RetryCount: 2, RetryWaitTime: 3 * time.Second}
+	spec := base("https://api.test")
+	spec.RetryCount = 2
+	spec.RetryWaitTime = 3 * time.Second
 
-	require.NoError(t, configvalidator.Validate(&cfg))
-
-	c := build(t, cfg)
+	c := build(t, spec)
 
 	assert.Equal(t, 3*time.Second, c.RetryWaitTime())
 	assert.Equal(t, 3*time.Second, c.RetryMaxWaitTime())
@@ -63,11 +62,11 @@ func TestProviderWaitAboveTheDefaultMaximum(t *testing.T) {
 func TestProviderMaximumBelowTheDefaultWait(t *testing.T) {
 	t.Parallel()
 
-	cfg := httprestclient.Config{BaseURL: "https://a.test", RetryCount: 3, RetryMaxWaitTime: 50 * time.Millisecond}
+	spec := base("https://a.test")
+	spec.RetryCount = 3
+	spec.RetryMaxWaitTime = 50 * time.Millisecond
 
-	require.NoError(t, configvalidator.Validate(&cfg))
-
-	c := build(t, cfg)
+	c := build(t, spec)
 
 	assert.Equal(t, 50*time.Millisecond, c.RetryWaitTime())
 	assert.Equal(t, 50*time.Millisecond, c.RetryMaxWaitTime())
@@ -110,10 +109,10 @@ func TestProviderHonoursRetryAfterBeyondTheMaximum(t *testing.T) {
 
 	b := newScripted(t, reply{status: http.StatusTooManyRequests, retryAfter: "1"}, reply{status: http.StatusOK})
 
-	cfg := fast(b.srv.URL, 1)
-	cfg.RetryMaxWaitTime = 100 * time.Millisecond
+	spec := fast(b.srv.URL, 1)
+	spec.RetryMaxWaitTime = 100 * time.Millisecond
 
-	res, err := build(t, cfg).R().SetContext(t.Context()).Get("/")
+	res, err := build(t, spec).R().SetContext(t.Context()).Get("/")
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusOK, res.StatusCode())
@@ -159,10 +158,10 @@ func TestProviderRetriesNonIdempotentMethodsOnlyWhenAllowed(t *testing.T) {
 
 			b := newBackend(t, http.StatusServiceUnavailable, http.StatusOK)
 
-			cfg := fast(b.srv.URL, 2)
-			cfg.RetryAllowNonIdempotent = tt.allow
+			spec := fast(b.srv.URL, 2)
+			spec.RetryAllowNonIdempotent = tt.allow
 
-			res, err := build(t, cfg).R().SetContext(t.Context()).SetBody(map[string]int{"amount": 7}).Post("/")
+			res, err := build(t, spec).R().SetContext(t.Context()).SetBody(map[string]int{"amount": 7}).Post("/")
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.want, res.StatusCode())
@@ -176,10 +175,10 @@ func TestProviderTimeoutBoundsEachAttempt(t *testing.T) {
 
 	b := newScripted(t, reply{status: http.StatusOK, delay: time.Second}, reply{status: http.StatusAccepted})
 
-	cfg := fast(b.srv.URL, 1)
-	cfg.Timeout = 100 * time.Millisecond
+	spec := fast(b.srv.URL, 1)
+	spec.Timeout = 100 * time.Millisecond
 
-	res, err := build(t, cfg).R().SetContext(t.Context()).Get("/")
+	res, err := build(t, spec).R().SetContext(t.Context()).Get("/")
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusAccepted, res.StatusCode())
@@ -195,7 +194,10 @@ func TestProviderContextDeadlineBoundsTheWholeRequest(t *testing.T) {
 	t.Parallel()
 
 	b := newBackend(t, http.StatusServiceUnavailable)
-	c := build(t, httprestclient.Config{BaseURL: b.srv.URL, RetryCount: 5})
+	spec := base(b.srv.URL)
+	spec.RetryCount = 5
+
+	c := build(t, spec)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
@@ -245,15 +247,14 @@ func setStderr(f *os.File) {
 func TestProviderKeepsTheWrappedClient(t *testing.T) {
 	t.Parallel()
 
-	cfg := httprestclient.Config{
-		Timeout:    3 * time.Second,
-		BaseURL:    "https://api.test",
-		RetryCount: 2,
-	}
-	hc := wrapped(t, cfg)
+	spec := base("https://api.test")
+	spec.Timeout = 3 * time.Second
+	spec.RetryCount = 2
+
+	hc := wrapped(t, spec)
 	transport := hc.Transport
 
-	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, hc)
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(spec, hc)
 	require.NoError(t, err)
 
 	assert.Same(t, hc, c.Client())
@@ -269,7 +270,7 @@ func TestProviderFailsForANilClient(t *testing.T) {
 	_, err := httprestclient.NewProvider(
 		httprestclient.ProviderParams{},
 	)(
-		httprestclient.Config{BaseURL: "https://api.test"},
+		base("https://api.test"),
 		nil,
 	)
 

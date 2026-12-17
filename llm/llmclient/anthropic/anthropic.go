@@ -37,25 +37,27 @@ const apiKeyHeader = "X-Api-Key" //nolint:gosec // a header name, not a credenti
 // idempotencyHeader carries [llmclient.Request.IdempotencyKey].
 const idempotencyHeader = "Idempotency-Key"
 
-// New is the anthropic [llmclient.Provider]: it builds a [llmclient.Model] over cfg, failing with
+// New is the anthropic [llmclient.Provider]: it builds a [llmclient.Model] over spec, failing with
 // [llmclient.ErrUnsupportedSetting] for an option it doesn't take or a value no model takes.
 //
-// An unset max_output_tokens is 16000, lowered on a client that completes to the model's non-streaming limit where the
-// SDK knows one. On a client that completes, a configured max_output_tokens above that limit, or one the SDK expects to
-// take longer than the client's timeout, fails here rather than on every call; a stream-only client skips the check,
-// and an unset one is never refused.
+// An unset Settings.MaxOutputTokens is 16000, lowered on a client that completes to the model's non-streaming limit
+// where the SDK knows one. On a client that completes, a MaxOutputTokens set above that limit, or one the SDK expects
+// to take longer than the client's timeout, fails here rather than on every call; a stream-only client skips the
+// check, and an unset one is never refused.
 //
-// The SDK client is built without its environment defaults or its own OpenTelemetry spans, against cfg.BaseURL or
-// Anthropic's production endpoint, so no ANTHROPIC_* variable reaches a request. The API key is sent as the x-api-key
-// header on every call.
-func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, error) {
+// The SDK client is built without its environment defaults or its own OpenTelemetry spans, against the Config's
+// BaseURL or Anthropic's production endpoint, so no ANTHROPIC_* variable reaches a request. The API key is sent as the
+// x-api-key header on every call.
+func New(spec llmclient.Spec, p llmclient.ProviderParams) (llmclient.Model, error) {
+	cfg := spec.Config
+
 	o, err := decodeOptions(cfg.Options)
 	if err != nil {
 		return nil, err
 	}
 
 	timeout := p.Timeout
-	maxTokens := int64(cfg.MaxOutputTokens)
+	maxTokens := int64(spec.MaxOutputTokens)
 	limit, limited := constant.ModelNonStreamingTokens[cfg.Model]
 
 	if maxTokens == 0 {
@@ -66,11 +68,11 @@ func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, err
 		}
 	}
 
-	// Only a cap the operator set is refused: the default already fits the model's limit, and a short timeout bounds a
+	// Only a cap the developer set is refused: the default already fits the model's limit, and a short timeout bounds a
 	// call that runs long.
-	if cfg.MaxOutputTokens != 0 && !p.StreamOnly {
+	if spec.MaxOutputTokens != 0 && !p.StreamOnly {
 		if err = checkNonStreaming(maxTokens, limit, limited, timeout); err != nil {
-			return nil, fmt.Errorf("%w: max_output_tokens %d on provider %s on a client that completes: %w",
+			return nil, fmt.Errorf("%w: Settings.MaxOutputTokens %d on provider %s on a client that completes: %w",
 				llmclient.ErrUnsupportedSetting, maxTokens, name, err)
 		}
 	}
@@ -88,8 +90,8 @@ func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, err
 		option.WithBaseURL(base),
 	}
 
-	if cfg.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(*cfg.MaxRetries))
+	if spec.MaxRetries != nil {
+		opts = append(opts, option.WithMaxRetries(*spec.MaxRetries))
 	}
 
 	return &model{

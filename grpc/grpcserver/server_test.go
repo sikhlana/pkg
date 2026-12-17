@@ -67,13 +67,13 @@ func TestAServiceListedForTwoServersIsBuiltForEach(t *testing.T) {
 func TestProvideServerBuildsNothingWhenUnused(t *testing.T) {
 	t.Parallel()
 
-	var configCalls, serviceCalls atomic.Int32
+	var specCalls, serviceCalls atomic.Int32
 
 	app := fxtest.New(t,
 		modules(),
 		grpcserver.ProvideServer("grpc",
-			func() grpcserver.Config {
-				configCalls.Add(1)
+			func() grpcserver.Spec {
+				specCalls.Add(1)
 
 				return plain()
 			},
@@ -87,7 +87,7 @@ func TestProvideServerBuildsNothingWhenUnused(t *testing.T) {
 	app.RequireStart()
 	app.RequireStop()
 
-	assert.Zero(t, configCalls.Load())
+	assert.Zero(t, specCalls.Load())
 	assert.Zero(t, serviceCalls.Load())
 }
 
@@ -226,4 +226,65 @@ func TestTheServersNameIsOnItsRecords(t *testing.T) {
 	logged := rec.atError()
 	require.Len(t, logged, 1)
 	assert.Equal(t, "grpc", logged[0].Attrs["server"])
+}
+
+func TestProvideServerRejectsAConstructorReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	app := fx.New(fx.NopLogger,
+		modules(),
+		grpcserver.ProvideServer("grpc", func() grpcserver.Config {
+			calls.Add(1)
+
+			return plain().Config
+		}),
+	)
+
+	require.ErrorIs(t, app.Err(), grpcserver.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"grpc"`)
+	assert.Zero(t, calls.Load())
+}
+
+func TestProvideServerFailsOnANegativeSetting(t *testing.T) {
+	t.Parallel()
+
+	app := fx.New(fx.NopLogger,
+		modules(),
+		grpcserver.ProvideServer("grpc", func() grpcserver.Spec {
+			spec := plain()
+			spec.MaxMessageSize = -1
+
+			return spec
+		}, func() *sites { return &sites{} }),
+		fx.Invoke(func(servers) {}),
+	)
+
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), `building grpc server "grpc"`)
+	assert.Contains(t, app.Err().Error(), "Settings.MaxMessageSize")
+}
+
+func TestHTTPServersSettingsReachTheServer(t *testing.T) {
+	t.Parallel()
+
+	s := started(t, grpcserver.ProvideServer("grpc", func() grpcserver.Spec {
+		spec := plain()
+		spec.DrainDelay = time.Second
+
+		return spec
+	}, func() *sites { return &sites{} }))
+
+	r := serving(t, s.GRPC)
+	conn := h2c(t, r)
+
+	r.stop()
+
+	time.Sleep(300 * time.Millisecond)
+
+	site, err := get(t.Context(), conn, "acme")
+	require.NoError(t, err, "answered within the drain delay")
+	assert.Equal(t, "acme", site.GetName())
+	require.NoError(t, r.wait(t))
 }

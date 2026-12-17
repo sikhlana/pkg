@@ -69,8 +69,10 @@ go.saifmahmud.name/pkg/config/configvalidator v0.3.0 h1:o6YzJY61FmDb15J/8bT1HWgm
 go.saifmahmud.name/pkg/config/configvalidator v0.3.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
-go.saifmahmud.name/pkg/http/httpclient v0.3.0 h1:WhDVrLr0ja2fcO54RXlXb+nipJqJIPFWNG/Ojppsfpg=
-go.saifmahmud.name/pkg/http/httpclient v0.3.0/go.mod h1:UZEf1aMoxFrS68880GdgWRhuZeRvYx0ts4l3Cuhnp8A=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/http/httpclient v0.5.0 h1:YYqqu4cM9VG14IdwJ7wyXznmhtWwOTZJLBGSyVEFdYw=
+go.saifmahmud.name/pkg/http/httpclient v0.5.0/go.mod h1:M1j7aHzjlzGqsSPlB6ZYFDyVEzMokheR6VosAtsc+Ps=
 go.saifmahmud.name/pkg/http/httpnegotiation v0.5.0 h1:gtp+bWX/Dltd/pj/2auMTjvCuny/DSMZI0/5FFYVj0A=
 go.saifmahmud.name/pkg/http/httpnegotiation v0.5.0/go.mod h1:KB+yz2RqbTcMhHWH+cgVX7N5jo13VddB/kfQSxAgfSY=
 go.saifmahmud.name/pkg/http/httpproblem v0.2.0 h1:5ROF73uYbrXiQig03hqCTXbm12g7yyGShvl2FRwIS3s=

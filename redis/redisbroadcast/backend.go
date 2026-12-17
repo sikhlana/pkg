@@ -22,13 +22,14 @@ type Params struct {
 	// Config is the backend's section. It's validated when a half opens, never when the backend is built.
 	Config Config
 
-	// Provider builds each half's client from Config.Client when the half opens.
+	// Provider builds each half's client from Config.Client, at redisclient's default developer settings, when the half
+	// opens.
 	Provider redisclient.Provider
 }
 
 // Backend is the redis broadcast backend. Building it connects to nothing and reads no file: each half validates
-// the whole Config and builds its own client from Config.Client when it opens, and closes it when it closes, so the
-// halves open and close independently and always reach the same Redis.
+// the whole Config and builds its own client from Config.Client, at redisclient's default developer settings, when it
+// opens, and closes it when it closes, so the halves open and close independently and always reach the same Redis.
 type Backend struct {
 	cfg      Config
 	provider redisclient.Provider
@@ -96,13 +97,13 @@ func (b *Backend) OpenSubscriber(ctx context.Context, topics []string) (broadcas
 	return &subscription{client: client, pubsub: pubsub}, nil
 }
 
-// client validates the Config and builds a client named name.
+// client validates the Config and builds a client named name, at redisclient's default developer settings.
 func (b *Backend) client(name string) (redis.UniversalClient, error) {
 	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := b.provider(b.cfg.Client, redisclient.WithName(name))
+	client, err := b.provider(redisclient.Spec{Config: b.cfg.Client}, redisclient.WithName(name))
 	if err != nil {
 		return nil, fmt.Errorf("building client: %w", err)
 	}

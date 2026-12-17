@@ -157,12 +157,12 @@ func TestProviderDoesNotRetryATimeoutReadingTheBody(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	cfg := fast(srv.URL, 1)
-	cfg.Timeout = 100 * time.Millisecond
+	spec := fast(srv.URL, 1)
+	spec.Timeout = 100 * time.Millisecond
 
 	var out map[string]any
 
-	_, err := build(t, cfg).R().SetContext(t.Context()).SetResult(&out).Get("/")
+	_, err := build(t, spec).R().SetContext(t.Context()).SetResult(&out).Get("/")
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, int32(1), requests.Load(), "the headers arrived, so the attempt isn't retried")

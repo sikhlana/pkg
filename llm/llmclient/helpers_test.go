@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpclient"
 	"go.saifmahmud.name/pkg/llm/llmclient"
 	"go.saifmahmud.name/pkg/llm/llmschema"
@@ -27,7 +29,7 @@ type fakeModel struct {
 	requests []llmclient.Request
 	keys     []string
 
-	cfg    llmclient.Config
+	spec   llmclient.Spec
 	params llmclient.ProviderParams
 
 	caps     llmclient.Capabilities
@@ -39,11 +41,11 @@ type fakeModel struct {
 
 // provider returns a Provider that builds m, recording what it was built with.
 func (m *fakeModel) provider() llmclient.Provider {
-	return func(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, error) {
+	return func(spec llmclient.Spec, p llmclient.ProviderParams) (llmclient.Model, error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 
-		m.cfg, m.params = cfg, p
+		m.spec, m.params = spec, p
 
 		if m.embed != nil {
 			return embeddingModel{m}, nil
@@ -172,16 +174,16 @@ func (r *spyRecorder) Contexts() []context.Context {
 	return slices.Clone(r.ctxs)
 }
 
-// config returns a Config for the provider named.
-func config(provider string) llmclient.Config {
-	return llmclient.Config{Provider: provider, Model: "m-1"}
+// config returns a Spec for the provider named, with nothing else set.
+func config(provider string) llmclient.Spec {
+	return llmclient.Spec{Config: llmclient.Config{Provider: provider, Model: "m-1"}}
 }
 
 // newClient builds a client over m without fx.
-func newClient(t *testing.T, m *fakeModel, cfg llmclient.Config, rec llmclient.Recorder) *llmclient.Client {
+func newClient(t *testing.T, m *fakeModel, spec llmclient.Spec, rec llmclient.Recorder) *llmclient.Client {
 	t.Helper()
 
-	c, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: m.provider(), Recorder: rec})
+	c, err := llmclient.New(llmclient.Params{Name: "chat", Spec: spec, Provider: m.provider(), Recorder: rec})
 	require.NoError(t, err)
 
 	return c
@@ -196,6 +198,48 @@ func app(m *fakeModel, opts ...fx.Option) fx.Option {
 		llmclient.ProvideProvider("local", func() llmclient.Provider { return m.provider() }),
 		fx.Options(opts...),
 	)
+}
+
+// vendors returns the options of an app with the core and httpclient Modules and two fake providers registered, as
+// openai and anthropic.
+func vendors(opts ...fx.Option) fx.Option {
+	return fx.Options(
+		fx.NopLogger,
+		httpclient.Module,
+		llmclient.Module,
+		llmclient.ProvideProvider("openai", func() llmclient.Provider { return (&fakeModel{}).provider() }),
+		llmclient.ProvideProvider("anthropic", func() llmclient.Provider { return (&fakeModel{}).provider() }),
+		fx.Options(opts...),
+	)
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }
 
 // injected holds the client named chat.

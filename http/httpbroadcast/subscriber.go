@@ -48,12 +48,12 @@ type handler struct {
 	peerName string
 }
 
-// OpenSubscriber validates the Config, checks that peers must authenticate, opens the accepted keys, and builds, binds
-// and starts the server, which answers 503 until Serve hands it deliver, so a peer posting while this replica starts
-// is refused at once and retries. It fails with ErrNoAuthentication when the server neither requires and verifies
-// client certificates nor accepts a key, and with ErrNoPeerName when it relies on client certificates alone and
-// subscribe.peer_name is empty. Every frame arrives whatever its topic; the core discards those nothing subscribes
-// to.
+// OpenSubscriber validates the Config, checks that peers must authenticate, opens the accepted keys, and builds, at
+// httpserver's default settings, binds and starts the server, which answers 503 until Serve hands it deliver, so a peer
+// posting while this replica starts is refused at once and retries. It fails with ErrNoAuthentication when the server
+// neither requires and verifies client certificates nor accepts a key, and with ErrNoPeerName when it relies on client
+// certificates alone and subscribe.peer_name is empty. Every frame arrives whatever its topic; the core discards those
+// nothing subscribes to.
 func (b *Backend) OpenSubscriber(ctx context.Context, _ []string) (broadcast.Subscription, error) {
 	if err := validate(b.cfg); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -74,9 +74,9 @@ func (b *Backend) OpenSubscriber(ctx context.Context, _ []string) (broadcast.Sub
 		return nil, err
 	}
 
-	h := &handler{keys: keys, bodyLimit: cfg.bodyLimit(), verified: verified, peerName: cfg.PeerName}
+	h := &handler{keys: keys, bodyLimit: b.settings.Subscribe.bodyLimit(), verified: verified, peerName: cfg.PeerName}
 
-	server, err := b.servers(cfg.Config, h, httpserver.WithName("broadcast"))
+	server, err := b.servers(httpserver.Spec{Config: cfg.Config, Handler: h}, httpserver.WithName("broadcast"))
 	if err != nil {
 		return nil, fmt.Errorf("building server: %w", err)
 	}

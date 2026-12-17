@@ -13,7 +13,9 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"go.saifmahmud.name/pkg/broadcast/framepb"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
 	"go.saifmahmud.name/pkg/http/httpclient"
@@ -59,8 +62,11 @@ func (r *resolver) set(addrs ...string) {
 }
 
 // network maps the addresses a resolver answers with to local listeners, whatever port is dialled, standing in for a
-// cluster whose replicas share one port on different addresses. It counts dials per address.
+// cluster whose replicas share one port on different addresses. It counts dials per address. timeout bounds each
+// exchange of the clients it builds; zero leaves them unbounded.
 type network struct {
+	timeout time.Duration
+
 	mu    sync.Mutex
 	hosts map[string]string
 	dials map[string]int
@@ -108,11 +114,11 @@ func (n *network) dial(ctx context.Context, network, addr string) (net.Conn, err
 	return d.DialContext(ctx, network, target)
 }
 
-// clients returns an httpclient.Provider whose clients dial through n, with the Config's timeout.
+// clients returns an httpclient.Provider whose clients dial through n, with n's timeout.
 func (n *network) clients() httpclient.Provider {
-	return func(cfg httpclient.Config, _ ...httpclient.Option) (*http.Client, error) {
+	return func(httpclient.Spec, ...httpclient.Option) (*http.Client, error) {
 		return &http.Client{
-			Timeout:   cfg.Timeout,
+			Timeout:   n.timeout,
 			Transport: &http.Transport{DialContext: n.dial},
 		}, nil
 	}
@@ -123,8 +129,8 @@ func (n *network) clients() httpclient.Provider {
 func (n *network) realClients() httpclient.Provider {
 	next := httpclient.NewProvider(httpclient.ProviderParams{})
 
-	return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
-		c, err := next(cfg, opts...)
+	return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+		c, err := next(spec, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -150,28 +156,30 @@ func servers() httpserver.Provider {
 
 // onAnyPort returns next, building every server on port 0.
 func onAnyPort(next httpserver.Provider) httpserver.Provider {
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		cfg.Port = 0
+	return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+		spec.Config.Port = 0
 
-		return next(cfg, h, opts...)
+		return next(spec, opts...)
 	}
 }
 
-// capture records every server a Provider builds.
+// capture records every server a Provider builds, and the Spec it was built from.
 type capture struct {
 	mu    sync.Mutex
 	built []*httpserver.Server
+	specs []httpserver.Spec
 }
 
 // provider returns next, building every server on port 0 as servers does, and recording what it builds.
 func (c *capture) provider(next httpserver.Provider) httpserver.Provider {
 	next = onAnyPort(next)
 
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		s, err := next(cfg, h, opts...)
+	return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+		s, err := next(spec, opts...)
 		if err == nil {
 			c.mu.Lock()
 			c.built = append(c.built, s)
+			c.specs = append(c.specs, spec)
 			c.mu.Unlock()
 		}
 
@@ -217,13 +225,18 @@ func subscribeOn(accepted ...string) httpbroadcast.SubscribeConfig {
 
 // publishTo returns a publish Config for the service peers on port 8080, sending key when it's set.
 func publishTo(key string) httpbroadcast.PublishConfig {
-	cfg := httpbroadcast.PublishConfig{Service: "peers", Port: 8080, RetryMaxDelay: 10 * time.Millisecond}
+	cfg := httpbroadcast.PublishConfig{Service: "peers", Port: 8080}
 
 	if key != "" {
 		cfg.PreSharedKeys = keys(key)
 	}
 
 	return cfg
+}
+
+// fastRetries returns Settings whose retries wait at most 10ms, so tests that retry a peer stay quick.
+func fastRetries() httpbroadcast.Settings {
+	return httpbroadcast.Settings{Publish: httpbroadcast.PublishSettings{RetryMaxDelay: 10 * time.Millisecond}}
 }
 
 // frame returns an encoded frame on topic.
@@ -346,4 +359,33 @@ func serial(t *testing.T) *big.Int {
 // encode returns der as a PEM block of blockType.
 func encode(blockType string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }

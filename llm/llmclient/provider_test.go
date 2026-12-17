@@ -19,7 +19,7 @@ func TestCustomProviderIsUsedAndRecorded(t *testing.T) {
 
 	c := inject(t, app(m,
 		llmclient.WithRecorder(rec),
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("local") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("local") }),
 	))
 
 	resp, err := c.Complete(
@@ -30,7 +30,7 @@ func TestCustomProviderIsUsedAndRecorded(t *testing.T) {
 
 	assert.Equal(t, "hi", resp.Text)
 	require.Len(t, m.Requests(), 1)
-	assert.Equal(t, "m-1", m.cfg.Model)
+	assert.Equal(t, "m-1", m.spec.Config.Model)
 
 	calls := rec.Calls()
 	require.Len(t, calls, 1)
@@ -72,6 +72,22 @@ func TestProvideProviderRefusesAnInvalidName(t *testing.T) {
 	assert.Contains(t, a.Err().Error(), `"lo:cal"`)
 }
 
+func TestProvideProviderRefusesADot(t *testing.T) {
+	t.Parallel()
+
+	m := &fakeModel{}
+
+	a := fx.New(
+		fx.NopLogger,
+		httpclient.Module,
+		llmclient.Module,
+		llmclient.ProvideProvider("local.v2", func() llmclient.Provider { return m.provider() }),
+	)
+
+	require.ErrorIs(t, a.Err(), llmclient.ErrInvalidName)
+	assert.Contains(t, a.Err().Error(), `"local.v2"`)
+}
+
 func TestProvideProviderTakesAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -84,17 +100,17 @@ func TestProvideProviderTakesAnnotations(t *testing.T) {
 		fx.Supply(fx.Annotate("m-2", fx.ResultTags(`name:"model"`))),
 		llmclient.ProvideProvider("tagged",
 			func(model string) llmclient.Provider {
-				return func(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, error) {
-					cfg.Model = model
+				return func(spec llmclient.Spec, p llmclient.ProviderParams) (llmclient.Model, error) {
+					spec.Config.Model = model
 
-					return m.provider()(cfg, p)
+					return m.provider()(spec, p)
 				}
 			},
 			fx.ParamTags(`name:"model"`),
 		),
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("tagged") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("tagged") }),
 	)
 
 	require.NotNil(t, c)
-	assert.Equal(t, "m-2", m.cfg.Model)
+	assert.Equal(t, "m-2", m.spec.Config.Model)
 }

@@ -3,10 +3,11 @@ package httprestclient_test
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,35 +49,14 @@ func TestConfigValidate(t *testing.T) {
 		},
 		{name: "http base_url with a path", cfg: httprestclient.Config{BaseURL: "http://localhost:8080/v1/"}},
 		{
-			name: "negative retry_count",
-			cfg:  httprestclient.Config{BaseURL: "https://api.test", RetryCount: -1},
-			key:  "retry_count",
-		},
-		{
-			name: "negative retry_wait_time",
-			cfg:  httprestclient.Config{BaseURL: "https://api.test", RetryWaitTime: -time.Second},
-			key:  "retry_wait_time",
-		},
-		{
-			name: "maximum below the wait",
+			name: "tls cert without a key",
 			cfg: httprestclient.Config{
-				BaseURL:          "https://api.test",
-				RetryWaitTime:    time.Second,
-				RetryMaxWaitTime: 500 * time.Millisecond,
-			},
-			key: "retry_max_wait_time",
-		},
-		{
-			name: "zero maximum beside a 3s wait",
-			cfg:  httprestclient.Config{BaseURL: "https://api.test", RetryCount: 2, RetryWaitTime: 3 * time.Second},
-		},
-		{
-			name: "negative embedded timeout",
-			cfg: httprestclient.Config{
-				Config:  httpclient.Config{Timeout: -time.Second},
+				Config: httpclient.Config{
+					TLS: tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")},
+				},
 				BaseURL: "https://api.test",
 			},
-			key: "timeout",
+			key: "tls",
 		},
 	}
 
@@ -97,96 +77,6 @@ func TestConfigValidate(t *testing.T) {
 			assert.Equal(t, tt.key, violation.Key)
 		})
 	}
-}
-
-func TestConfigResolvesTheWaits(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		wait     time.Duration
-		max      time.Duration
-		wantWait time.Duration
-		wantMax  time.Duration
-	}{
-		{name: "both zero", wantWait: 100 * time.Millisecond, wantMax: 2 * time.Second},
-		{
-			name:     "default wait",
-			wait:     100 * time.Millisecond,
-			wantWait: 100 * time.Millisecond,
-			wantMax:  2 * time.Second,
-		},
-		{
-			name:     "wait above the default maximum",
-			wait:     3 * time.Second,
-			wantWait: 3 * time.Second,
-			wantMax:  3 * time.Second,
-		},
-		{name: "maximum set", max: time.Second, wantWait: 100 * time.Millisecond, wantMax: time.Second},
-		{
-			name:     "maximum below the default wait",
-			max:      50 * time.Millisecond,
-			wantWait: 50 * time.Millisecond,
-			wantMax:  50 * time.Millisecond,
-		},
-		{
-			name:     "both set",
-			wait:     10 * time.Millisecond,
-			max:      50 * time.Millisecond,
-			wantWait: 10 * time.Millisecond,
-			wantMax:  50 * time.Millisecond,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			cfg := httprestclient.Config{RetryWaitTime: tt.wait, RetryMaxWaitTime: tt.max}
-
-			assert.Equal(t, tt.wantWait, httprestclient.RetryWaitTime(cfg))
-			assert.Equal(t, tt.wantMax, httprestclient.RetryMaxWaitTime(cfg))
-		})
-	}
-}
-
-// keys returns the config key of every *configvalidator.Error joined in err, in order.
-func keys(t *testing.T, err error) []string {
-	t.Helper()
-
-	errs, found := errors.AsType[configvalidator.Errors](err)
-	require.True(t, found)
-
-	var got []string
-
-	for _, e := range errs {
-		violation, isViolation := errors.AsType[*configvalidator.Error](e)
-		require.True(t, isViolation)
-
-		got = append(got, violation.Key)
-	}
-
-	return got
-}
-
-func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
-	t.Parallel()
-
-	cfg := httprestclient.Config{
-		Timeout:    -time.Second,
-		TLS:        tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")},
-		RetryCount: -1,
-	}
-
-	err := configvalidator.Validate(&cfg)
-
-	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
-	assert.Equal(t, []string{"timeout", "base_url", "retry_count", "tls"}, keys(t, err))
-
-	_, err = httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, nil)
-
-	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
-	assert.Equal(t, []string{"timeout", "base_url", "retry_count", "tls"}, keys(t, err))
 }
 
 // app is an application config holding one REST client's section, as configloader loads it.
@@ -211,21 +101,55 @@ func load(t *testing.T, contents string) (app, error) {
 func TestConfigOneBlockForBothLayers(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := load(t, "client:\n  base_url: https://api.test/v1\n  retry_count: 2\n  timeout: 5s\n")
+	cfg, err := load(t, "client:\n  base_url: https://api.test/v1\n  proxy:\n    url: http://proxy.internal:3128\n")
 	require.NoError(t, err)
 
-	c := build(t, cfg.Client)
+	c := build(t, httprestclient.Spec{Config: cfg.Client})
 
 	assert.Equal(t, "https://api.test/v1", c.BaseURL())
-	assert.Equal(t, 2, c.RetryCount())
-	assert.Equal(t, 5*time.Second, c.Client().Timeout)
+
+	transport, ok := c.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.test/v1/users", http.NoBody)
+	require.NoError(t, err)
+
+	proxy, err := transport.Proxy(req)
+	require.NoError(t, err)
+	require.NotNil(t, proxy)
+	assert.Equal(t, "http://proxy.internal:3128", proxy.String())
 }
 
 func TestConfigLoadFailsWithoutABaseURL(t *testing.T) {
 	t.Parallel()
 
-	_, err := load(t, "client:\n  timeout: 5s\n")
+	_, err := load(t, "client:\n  external: true\n")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "base_url")
+}
+
+func TestSettingsAreNotConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	moved := []string{
+		"retry_count: 2",
+		"retry_wait_time: 1s",
+		"retry_max_wait_time: 2s",
+		"retry_allow_non_idempotent: true",
+		"timeout: 5s",
+		"max_idle_conns_per_host: 32",
+	}
+
+	for _, line := range moved {
+		key, _, _ := strings.Cut(line, ":")
+
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := load(t, "client:\n  base_url: https://api.test\n  "+line+"\n")
+			require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+			assert.Contains(t, err.Error(), "client."+key)
+		})
+	}
 }

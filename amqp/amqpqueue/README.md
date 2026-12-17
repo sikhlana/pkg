@@ -8,10 +8,19 @@ amqpqueue's section sits under the app's queue section, at amqp, marked `validat
 
 | Field | Type | Description |
 |-------|------|-------------|
-| client | amqpclient.Config | The RabbitMQ connection, as amqpclient configures one: addresses, user, password, TLS. Each half builds its own connection from it, named queue-send and queue-receive. |
-| retry_tiers | list of durations | The delays a retry can wait, each a positive whole number of seconds and each a retry queue the operator provisions. A retry waits on the shortest tier at or above its delay, and on the longest when its delay is longer. Empty means the powers of two from 1s to 512s. |
+| client | amqpclient.Config | The RabbitMQ connection, as amqpclient configures one: addresses, user, password, TLS. Each half builds its own connection from it, named queue-send and queue-receive, at amqpclient's default developer settings, so its connect timeout, heartbeat and reconnect interval are amqpclient's defaults. |
 
-Problems are reported under amqp. when a half opens, every one at once: amqp.client.addrs for a missing address, amqp.retry_tiers[1] for a tier that isn't a positive whole number of seconds (ErrInvalidRetryTier).
+Problems are reported under amqp. when a half opens, every one at once, such as amqp.client.addrs for a missing address.
+
+The retry tiers follow the queue policy's retry delays, which are code, so they're the developer's Settings, given through WithSettings or AsSettings, with no mapstructure keys:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| RetryTiers | []time.Duration | The delays a retry can wait, each a positive whole number of seconds and each a retry queue the operator provisions. A retry waits on the shortest tier at or above its delay, and on the longest when its delay is longer. Empty means the powers of two from 1s to 512s. |
+
+New checks the Settings, failing with ErrInvalidRetryTier under Settings.RetryTiers[1] for a tier that isn't a positive whole number of seconds. queue builds every registered backend, so under fx invalid Settings fail startup whichever backend the mode selects.
+
+Upgrading to 0.3.0: `retry_tiers` is no longer operator config: it's `Settings.RetryTiers`, set in code through `amqpqueue.WithSettings` or `amqpqueue.AsSettings`. Remove it from config files, where it now fails startup as an unknown key unless the app allows unknown keys, and from the environment, such as `MY_SVC_QUEUE_AMQP_RETRY_TIERS`: a stale variable is ignored without a word, and the backend falls back to the default tiers, which must then match the retry queues provisioned. The client section's connect_timeout, heartbeat and reconnect_interval, which amqpclient 0.2.0 moved to its Settings, have no home here: both halves run at amqpclient's defaults. `New` takes the Settings before its Params, `New(s, p)`, and returns an error; `Config.Validate` is gone. queue 0.4.0 registers no local backend, so an app that also runs queues in memory lists `queue.ProvideLocal()`.
 
 ```go
 type QueueConfig struct {
@@ -24,7 +33,6 @@ type QueueConfig struct {
 ```yaml
 queue:
   mode: amqp
-  retry_max_delay: 5m
   amqp:
     client:
       addrs: [rabbitmq:5672]
@@ -32,22 +40,24 @@ queue:
       password: file:///run/secrets/rabbitmq-password
 ```
 
-The longest tier should reach the queue's retry_max_delay (5m by default, which the default 512s tier covers). A longer delay, from the backoff or a handler's queue.Retry(d), waits on the longest tier instead, and the queue logs "queue retry delay capped at the longest retry tier" once: amqpqueue's one exception to a retry waiting no less than it asked.
+The longest tier should reach the queue policy's RetryMaxDelay (5m by default, which the default 512s tier covers). A longer delay, from the backoff or a handler's queue.Retry(d), waits on the longest tier instead, and the queue logs "queue retry delay capped at the longest retry tier" once: amqpqueue's one exception to a retry waiting no less than it asked.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Module | Registers the backend, built by New, as amqp for queue's mode. Takes Config and an amqpclient.Provider from the graph, so the app lists amqpclient.Module too. Built but not selected, it connects to nothing. |
-| Config | The backend's section: Client and RetryTiers. |
-| Config.Validate | Returns every problem, each under its key: the client's, and each invalid tier's. |
-| DefaultRetryTiers | Returns the powers of two from 1s to 512s, the tiers an empty RetryTiers stands for. |
-| Backend | The amqp backend. Building it connects to nothing; each half validates the Config and builds its own connection when it opens. |
-| New | Returns a Backend over its Params. |
-| Params | New's input: Config, the amqpclient Provider, and an optional Logger for go-rabbitmq's lines and capped retry delays. |
+| Module | Registers the backend, built by New with the Settings WithSettings or AsSettings give, or the defaults without them, as amqp for queue's mode. Takes Config and an amqpclient.Provider from the graph, so the app lists amqpclient.Module too. Built but not selected, it connects to nothing. |
+| Config | The backend's section: Client. |
+| Settings | The backend's developer settings: RetryTiers, described under Configuration. The zero Settings mean the defaults. |
+| WithSettings | Supplies the app's Settings, which Module's backend is built with. |
+| AsSettings | Annotates a Settings value for fx.Supply, or a constructor returning one first for fx.Provide, to provide the app's Settings. Panics on anything else. |
+| DefaultRetryTiers | Returns the powers of two from 1s to 512s, the tiers an empty Settings.RetryTiers stands for. |
+| Backend | The amqp backend. Building it connects to nothing; each half validates the Config and builds its own connection, at amqpclient's default developer settings, when it opens. |
+| New | Returns a Backend over the Settings and Params, as New(s, p). Checks the Settings, failing with ErrInvalidRetryTier for an invalid tier; the Config is validated when a half opens. |
+| Params | New's input from the graph: the Config, the amqpclient Provider, and an optional Logger for go-rabbitmq's lines and capped retry delays. |
 | Backend.OpenSender | Validates the Config and opens the send half: the queue-send connection and a confirming publisher. |
 | Backend.OpenReceiver | Validates the Config and starts a consumer on the queue that declares nothing, on the queue-receive connection, returning once it consumes. Fails with ErrSendNotOpen before the send half opens, and naming the queue when it doesn't exist. |
-| ErrInvalidRetryTier | A tier that isn't a positive whole number of seconds, under amqp.retry_tiers[i]. |
+| ErrInvalidRetryTier | A tier that isn't a positive whole number of seconds, under Settings.RetryTiers[i]. |
 | ErrSendNotOpen | A receiving half opened while the send half isn't, since its settlements republish through it, or a send or republish after the send half has closed. |
 | ErrUnconfirmed | A publish that got no confirmation, on a channel whose confirm mode isn't back on after a reconnect; retried until its context ends. |
 | ErrNacked | A send or a republish that kept getting a negative confirmation until its context ended. |
@@ -58,11 +68,11 @@ The longest tier should reach the queue's retry_max_delay (5m by default, which 
 
 amqpqueue declares no queue, so the operator creates every queue it uses before any service sends to or consumes from it. For each handler's queue q:
 
-- q: durable, quorum, with x-dead-letter-exchange set to the empty string, x-dead-letter-routing-key q.dlq, x-dead-letter-strategy at-least-once, x-overflow reject-publish, and x-delivery-limit at or above the queue's max_attempts (20 in the example), so a message the broker's own delivery limit gives up on lands in the dead-letter queue and that hop can't lose it.
+- q: durable, quorum, with x-dead-letter-exchange set to the empty string, x-dead-letter-routing-key q.dlq, x-dead-letter-strategy at-least-once, x-overflow reject-publish, and x-delivery-limit at or above the queue policy's MaxAttempts (20 in the example), so a message the broker's own delivery limit gives up on lands in the dead-letter queue and that hop can't lose it.
 - q.dlq: durable, quorum.
 - q.retry.seconds, one per tier (q.retry.1, q.retry.2, ... q.retry.512 with the default tiers): durable, quorum, with x-message-ttl at the tier in milliseconds, x-dead-letter-exchange the empty string, x-dead-letter-routing-key q, x-dead-letter-strategy at-least-once and x-overflow reject-publish, so a retried message returns to q once its tier has passed, without being lost on the way.
 
-The quorum queue's delivery limit is an exception to the core's policy. RabbitMQ counts a redelivery after a consumer crashed or lost its channel, and dead-letters the message natively once the count passes x-delivery-limit (20 when unset), without an x-dead-letter-reason header and without the worker deciding; a message whose handler keeps crashing its process can reach it before max_attempts. Keep x-delivery-limit at or above max_attempts. Retries, releases and requeues on stop aren't counted against it; a settlement whose copy can't be published is.
+The quorum queue's delivery limit is an exception to the core's policy. RabbitMQ counts a redelivery after a consumer crashed or lost its channel, and dead-letters the message natively once the count passes x-delivery-limit (20 when unset), without an x-dead-letter-reason header and without the worker deciding; a message whose handler keeps crashing its process can reach it before MaxAttempts. Keep x-delivery-limit at or above MaxAttempts. Retries, releases and requeues on stop aren't counted against it; a settlement whose copy can't be published is.
 
 Provisioning every tier and the dead-letter queue is mandatory: a retry or dead letter republished to one that doesn't exist is confirmed by the broker and lost. A missing q itself fails opening the receiver, naming it.
 
@@ -94,13 +104,16 @@ The connection's user needs write permission on the default exchange, amq.defaul
 Build the backend over an amqpclient Provider and hand it to queue's Producer and Worker as their Backend:
 
 ```go
-backend := amqpqueue.New(amqpqueue.Params{
+backend, err := amqpqueue.New(amqpqueue.Settings{}, amqpqueue.Params{
 	Config:   amqpqueue.Config{Client: clientConfig},
 	Provider: amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger}),
 	Logger:   logger,
 })
+if err != nil {
+	return err
+}
 
-p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: cfg, Backend: backend})
+p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: cfg, Backend: backend, Queues: []string{"orders"}})
 ```
 
 The Worker's receiving halves open only once the Producer's send half has: every settlement but an acknowledgement republishes through it.
@@ -120,6 +133,14 @@ fx.Options(
 
 // In the worker command only:
 queue.ProvideRunner()
+```
+
+The default tiers cover queue's default policy. A policy with a longer RetryMaxDelay gives tiers reaching it, and the operator provisions a retry queue for each:
+
+```go
+amqpqueue.WithSettings(amqpqueue.Settings{RetryTiers: []time.Duration{
+	time.Second, 10 * time.Second, time.Minute, 10 * time.Minute, time.Hour,
+}})
 ```
 
 ### Sending

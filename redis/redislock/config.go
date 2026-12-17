@@ -15,7 +15,8 @@ type Config struct {
 	// key.
 	KeyPrefix string `mapstructure:"key_prefix"`
 
-	// Client is the Redis client the store keeps its leases through.
+	// Client is the Redis client the store keeps its leases through, built at redisclient's default developer
+	// settings.
 	Client redisclient.Config `mapstructure:"client"`
 }
 
@@ -61,45 +62,7 @@ type section struct {
 	Redis Config `mapstructure:"redis"`
 }
 
-// validate returns every problem with cfg, each under redis. A failed validate tag in the client's settings, such as a
-// negative timeout, stops the walk reaching [Config.Validate], so the prefix's problem is added here too, once, and one
-// report lists them all.
+// validate returns every problem with cfg, each under redis.
 func validate(cfg Config) error {
-	err := configvalidator.Validate(&section{Redis: cfg})
-
-	p, ok := prefixProblem(cfg.KeyPrefix).(*configvalidator.Error) //nolint:errorlint // prefixProblem returns one.
-
-	if !ok {
-		return err
-	}
-
-	keyed := &configvalidator.Error{Key: "redis." + p.Key, Err: p.Err}
-
-	for _, e := range leaves(err) {
-		if e.Error() == keyed.Error() {
-			return err
-		}
-	}
-
-	return errors.Join(err, keyed)
-}
-
-// leaves returns every *configvalidator.Error in err's tree.
-func leaves(err error) []*configvalidator.Error {
-	if e, ok := err.(*configvalidator.Error); ok { //nolint:errorlint // Leaves match exactly; the walk unwraps.
-		return []*configvalidator.Error{e}
-	}
-
-	var out []*configvalidator.Error
-
-	switch u := err.(type) { //nolint:errorlint // Unwrapping one level at a time is the walk.
-	case interface{ Unwrap() []error }:
-		for _, child := range u.Unwrap() {
-			out = append(out, leaves(child)...)
-		}
-	case interface{ Unwrap() error }:
-		out = append(out, leaves(u.Unwrap())...)
-	}
-
-	return out
+	return configvalidator.Validate(&section{Redis: cfg})
 }

@@ -10,16 +10,20 @@ The health server's Config is an httpserver Config, squashed so its keys sit dir
 |-------|------|-------------|
 | host | string | The address to listen on. See [http/httpserver](../httpserver/README.md#configuration). |
 | port | int | The TCP port. Set it explicitly: 0 picks a free port. |
-| read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout | duration | As for any httpserver server. |
+| shutdown_timeout | duration | As for any httpserver server. |
 | tls | tlsconfig.ServerConfig | As for any httpserver server; usually off on an internal health port. |
 | trusted_proxies | clientip.TrustedProxies | As for any httpserver server. |
 | public_endpoint | bool | Inherited from httpserver's Config, and has no effect: the health server isn't instrumented. |
+
+The health server serves with httpserver's default developer settings: its read, read header, write and idle timeouts are httpserver's defaults, and it has no drain delay, since it drains last. Nothing in the module changes them, and they aren't config keys.
+
+Upgrading to 0.4.0: `read_timeout`, `read_header_timeout`, `write_timeout` and `idle_timeout` are no longer keys of the module's section, since httpserver 0.11.0 made them developer settings, and the health server keeps httpserver's defaults for them. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_HEALTH_READ_TIMEOUT`: a stale variable is ignored without a word. Check names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName. An app that gave its servers a drain delay by decorating the httpserver Provider with `WithDrainDelay` sets `Settings.DrainDelay` in each server's Spec instead, as below.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Checker, the Handler and the health server. The Checker and Handler, and so every check's constructor and what it takes, are built only in a command that serves the probes, running the health server or mounting them on a server of its own. The health server is built only in a command that lists ProvideRunner, so a command that doesn't run it needs no Config. The Checker follows every server in httpserver.RunningGroup from its first measurement. The health server is built through an httpserver Provider of its own, so a decoration of the app's Provider doesn't reach it, and httpserver.ProvideMiddleware can't target it. Logs through the app's *slog.Logger when there is one. |
+| Module | Provides the Checker, the Handler and the health server. The Checker and Handler, and so every check's constructor and what it takes, are built only in a command that serves the probes, running the health server or mounting them on a server of its own. The health server is built only in a command that lists ProvideRunner, so a command that doesn't run it needs no Config. The Checker follows every server in httpserver.RunningGroup from its first measurement. The health server is built from Config at httpserver's default settings, through an httpserver Provider of its own, so a decoration of the app's Provider doesn't reach it, and httpserver.ProvideMiddleware can't target it. Logs through the app's *slog.Logger when there is one. |
 | ProvideRunner | Opts a command in to running the health server as the kernelrun runner DefaultRunnerName: binds in OnStart, so a bind failure fails startup naming the address, and serves in the runner. Once the runner's context ends, it keeps answering until every server in httpserver.RunningGroup is done, then drains and returns, so probes see readiness fail rather than a refused connection. Releases an unserved listener in OnStop. |
 | DefaultRunnerName | httphealth: the runner's name, and the server name on the health server's records. |
 | Config | The health server's operator settings: an embedded, squashed httpserver.Config. |
@@ -56,7 +60,7 @@ The health server's Config is an httpserver Config, squashed so its keys sit dir
 | WithComponentVersion | Supplies the component version. |
 | AsTracing | Annotates a bool, or a constructor returning one, as the tracing switch. Wrap it in fx.Supply or fx.Provide. |
 | WithTracing | Traces the checks through the graph's trace.TracerProvider: on with no argument, or as given. On with no tracer provider in the graph fails startup with ErrNoTracerProvider. |
-| ErrInvalidName | A ProvideCheck name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+| ErrInvalidName | A ProvideCheck name that's empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, so it also matches another module's invalid name. |
 | ErrNoTracerProvider | Tracing turned on with no tracer provider. |
 
 ## Usage
@@ -128,15 +132,19 @@ port = 9090
 
 **Keep check timeouts short.** Checks run one at a time and every request runs them all, so a probe takes as long as the checks added together, and the kubelet's `timeoutSeconds` bounds them all. A probe that times out counts as not ready, the same as a 503.
 
-**Give the app's servers a drain delay.** The health server answers through the other servers' drain, so readiness fails while they still accept connections. Set the delay through a decoration of the httpserver Provider; it doesn't reach the health server, which drains last and needs none:
+**Give the app's servers a drain delay.** The health server answers through the other servers' drain, so readiness fails while they still accept connections. Set the delay in each of the app's servers' Settings, in the Spec its constructor returns; the health server, which drains last, needs none and keeps httpserver's default of none:
 
 ```go
-fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		return p(cfg, h, append(opts, httpserver.WithDrainDelay(5*time.Second))...)
+httpserver.ProvideServer("api", func(c Config, h http.Handler) httpserver.Spec {
+	return httpserver.Spec{
+		Config:   c.API,
+		Settings: httpserver.Settings{DrainDelay: 5 * time.Second},
+		Handler:  h,
 	}
 })
 ```
+
+A router's Settings embed httpserver's, so an httprouter server takes the same field in its own Spec.
 
 Keep the drain delay plus shutdown_timeout under the orchestrator's grace period. [docs/http.md](../../docs/http.md#health-probes-and-drain) says why the delay matters even where readiness fails.
 
@@ -150,7 +158,7 @@ An app can serve the probes from one of its own routers, as well as or instead o
 
 ```go
 httprouter.ProvideServer("internal",
-	func(c Config) httprouter.Config { return c.Config },
+	func(c Config) httprouter.Spec { return httprouter.Spec{Config: c.Config} },
 	func(h *httphealth.Handler) httprouter.Handler { return httprouter.Mount("/health", h) },
 )
 ```

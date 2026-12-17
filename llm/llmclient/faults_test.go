@@ -189,7 +189,7 @@ func TestAStreamOnlyClientsCompleteIsAnInvalidRequest(t *testing.T) {
 
 	c, err := llmclient.New(llmclient.Params{
 		Name:       "chat",
-		Config:     config("local"),
+		Spec:       config("local"),
 		Provider:   m.provider(),
 		StreamOnly: true,
 	})
@@ -300,9 +300,9 @@ func TestStartupAndUnclassifiedFailuresStayUncategorised(t *testing.T) {
 		t.Parallel()
 
 		cfg := config("local")
-		cfg.HTTP = httpclient.Config{Timeout: time.Second}
+		cfg.HTTP = httpclient.Settings{Timeout: time.Second}
 
-		_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: (&fakeModel{}).provider()})
+		_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: (&fakeModel{}).provider()})
 
 		assertUncategorised(t, err, llmclient.ErrUnsupportedSetting)
 	})
@@ -325,7 +325,7 @@ func TestStartupAndUnclassifiedFailuresStayUncategorised(t *testing.T) {
 		}}
 
 		e, err := llmclient.NewEmbedder(
-			llmclient.Params{Name: "vectors", Config: config("local"), Provider: m.provider()},
+			llmclient.Params{Name: "vectors", Spec: config("local"), Provider: m.provider()},
 		)
 		require.NoError(t, err)
 
@@ -702,7 +702,7 @@ func TestEmbedFailuresAreClassified(t *testing.T) {
 		return nil, llmclient.Usage{}, &llmclient.ProviderError{Provider: "local", StatusCode: 429}
 	}}
 
-	e, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: config("local"), Provider: m.provider()})
+	e, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: config("local"), Provider: m.provider()})
 	require.NoError(t, err)
 
 	_, _, err = e.Embed(t.Context(), []string{"a"})
@@ -720,7 +720,7 @@ func TestARateLimitIsRecordedClassified(t *testing.T) {
 
 	c, err := llmclient.New(llmclient.Params{
 		Name:           "chat",
-		Config:         config("local"),
+		Spec:           config("local"),
 		Provider:       m.provider(),
 		TracerProvider: tel.tp,
 		MeterProvider:  tel.mp,
@@ -765,7 +765,7 @@ func TestTheNewFailuresHaveTheirOwnErrorType(t *testing.T) {
 
 			c, err := llmclient.New(llmclient.Params{
 				Name:           "chat",
-				Config:         config("local"),
+				Spec:           config("local"),
 				Provider:       m.provider(),
 				TracerProvider: tel.tp,
 			})

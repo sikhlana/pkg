@@ -15,9 +15,9 @@ type Embedder struct {
 }
 
 // NewEmbedder builds an embedder from p without fx, as [New] builds a client, telling the provider through
-// [ProviderParams.Embedding]. A max_output_tokens, which an embedding call can't take, fails with
-// [ErrUnsupportedSetting]. A provider whose [Model] doesn't
-// implement [EmbeddingModel] fails with [ErrUnsupportedSetting] naming the provider.
+// [ProviderParams.Embedding]. A Settings.MaxOutputTokens, which an embedding call can't take, fails with
+// [ErrUnsupportedSetting]. A provider whose [Model] doesn't implement [EmbeddingModel] fails with
+// [ErrUnsupportedSetting] naming the provider.
 func NewEmbedder(p Params) (*Embedder, error) {
 	return newEmbedder(p, buildMode{embedding: true})
 }
@@ -38,11 +38,11 @@ func newEmbedder(p Params, mode buildMode) (*Embedder, error) {
 	return &Embedder{core: c, model: em}, nil
 }
 
-// ProvideEmbedder provides the embedder name under [NameTag](name), built with [NewEmbedder] from the [Config]
-// constructor returns, as [ProvideClient] builds a client: through the provider the [Config] names and an
-// http/httpclient client of the same name. [Embedder] and client names share one namespace. A provider whose [Model]
-// can't embed fails startup with [ErrUnsupportedSetting]. anns are applied after its own; one that tags or converts the
-// result fails startup.
+// ProvideEmbedder provides the embedder name under [NameTag](name), built with [NewEmbedder] from the [Spec]
+// constructor returns, as [ProvideClient] builds a client: through the provider its [Config] names, or the only
+// registered one, and an http/httpclient client of the same name. [Embedder] and client names share one namespace. A
+// provider whose [Model] can't embed fails startup with [ErrUnsupportedSetting]. anns are applied after its own; one
+// that tags or converts the result fails startup.
 func ProvideEmbedder(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	return provideNamed(name, constructor, anns, func(p Params, reg registry) (*Embedder, error) {
 		return newEmbedder(p, buildMode{embedding: true, registry: reg})

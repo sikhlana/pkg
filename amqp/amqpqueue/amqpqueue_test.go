@@ -69,7 +69,7 @@ func TestTwoServicesOnOneBroker(t *testing.T) {
 		}
 	}))
 
-	sender := service(t, b.config())
+	sender := service(t, b.config(), queue.DeclareQueue("orders"))
 
 	require.NoError(t, sender.Send(t.Context(), "orders", order{ID: 1, Kind: "flaky"}))
 	require.NoError(t, sender.Send(t.Context(), "orders", order{ID: 2, Kind: "permanent"}))
@@ -124,7 +124,7 @@ func TestClusterLosingTheConnectedNode(t *testing.T) {
 		return nil
 	}))
 
-	sender := service(t, cfg)
+	sender := service(t, cfg, queue.DeclareQueue("orders"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 

@@ -53,7 +53,8 @@ type Params struct {
 	// Config is the store's section. It's validated when the store opens, never when it's built.
 	Config Config
 
-	// Provider builds the store's client from [Config].Client when the store opens.
+	// Provider builds the store's client from [Config].Client, at redisclient's default developer settings, when the
+	// store opens.
 	Provider redisclient.Provider
 }
 
@@ -83,24 +84,25 @@ func New(p Params) *Store {
 	}
 }
 
-// Open validates the [Config], builds the client, named lock, and pings Redis within ctx, closing the client and
-// failing when Redis doesn't answer or ctx ends first, by deadline or cancellation, with an error matching ctx's, since
-// the client connects lazily. Opening again after [Store.Close] builds a fresh client. The store's calls run on their
-// own contexts, never on ctx. Each returns once its context ends, even while Redis doesn't answer, as on a single
-// node, where by default the client has no socket timeout: when the context is cancelled, with an error matching the
-// context's; when it reaches its deadline without an answer or with a timeout, with [ErrNoAnswer], beside go-redis's
-// own error where there is one; an error reply Redis sent comes back as it is, and so does go-redis's own timeout error
-// when a read_timeout shorter than the context ends the call first. A refresh's or release's [ErrNoAnswer] matches
-// [context.DeadlineExceeded] too, as other stores' calls do; an acquire's never does, so lock reports a Redis that
-// didn't answer within a wait apart from a busy name. A call abandoned that way may still reach Redis afterwards: an
-// acquire abandoned when its context is cancelled before any deadline can land after lock's own release, leaving the
+// Open validates the [Config], builds the client, named lock, at redisclient's default developer settings, and pings
+// Redis within ctx, closing the client and failing when Redis doesn't answer or ctx ends first, by deadline or
+// cancellation, with an error matching ctx's, since the client connects lazily. Opening again after [Store.Close]
+// builds a fresh client. The store's calls run on their own contexts, never on ctx. Each returns once its context ends,
+// even while Redis doesn't answer, as on a single node, where by default the client has no socket timeout: when the
+// context is cancelled, with an error matching the context's; when it reaches its deadline without an answer or with a
+// timeout, with [ErrNoAnswer], beside go-redis's own error where there is one; an error reply Redis sent comes back as
+// it is, and so does go-redis's own timeout error when the client's read timeout, redisclient's default of 30s on a
+// cluster or a Sentinel-managed primary, ends the call before the context does. A refresh's or release's [ErrNoAnswer]
+// matches [context.DeadlineExceeded] too, as other stores' calls do; an acquire's never does, so lock reports a Redis
+// that didn't answer within a wait apart from a busy name. A call abandoned that way may still reach Redis afterwards:
+// an acquire abandoned when its context is cancelled before any deadline can land after lock's own release, leaving the
 // name held until its TTL ends, with no handle believing it holds it, but never lets two owners hold it.
 func (s *Store) Open(ctx context.Context) error {
 	if err := validate(s.cfg); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientName))
+	client, err := s.provider(redisclient.Spec{Config: s.cfg.Client}, redisclient.WithName(clientName))
 	if err != nil {
 		return fmt.Errorf("building client: %w", err)
 	}
@@ -197,8 +199,8 @@ func (s *Store) run(
 // deadline and by its socket timeouts, and by default redisclient sets none on a single node, so a cancelled ctx
 // doesn't end a command Redis doesn't answer: call runs on its own goroutine while await waits for it or for ctx, and a
 // call that completed as ctx ended reports its own result. A ctx that can't end runs call on the caller's goroutine. A
-// read_timeout shorter than ctx's deadline ends the command first, with go-redis's own timeout error, which comes back
-// unchanged.
+// read timeout shorter than ctx's deadline, such as redisclient's default 30s on a cluster, ends the command first,
+// with go-redis's own timeout error, which comes back unchanged.
 func await[T any](ctx context.Context, call func() T) (T, bool) {
 	if ctx.Done() == nil {
 		return call(), true

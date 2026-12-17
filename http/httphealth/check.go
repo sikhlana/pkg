@@ -2,7 +2,6 @@ package httphealth
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"go.uber.org/fx"
@@ -46,16 +45,16 @@ func WithCheckTimeout(d time.Duration) CheckOption {
 
 // CheckNameTag returns the fx name tag ProvideCheck provides the CheckFunc of check name under.
 func CheckNameTag(name string) string {
-	return fmt.Sprintf(`name:"httphealth:check:%s"`, name)
+	return wiring.NameTag("check", name)
 }
 
 // ProvideCheck adds the check name to CheckGroup, running the CheckFunc constructor returns, optionally with an error.
 // The constructor can take any dependency from the graph, and it runs, building them, only in a command that serves
 // the probes: one that runs the health server or builds the Handler for a server of its own. A constructor
 // returning a nil CheckFunc leaves the check out. A name added twice fails startup with fx's error naming the tag, and
-// an invalid name with ErrInvalidName.
+// an invalid name with [ErrInvalidName].
 func ProvideCheck(name string, constructor any, opts ...CheckOption) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 
@@ -67,8 +66,7 @@ func ProvideCheck(name string, constructor any, opts ...CheckOption) fx.Option {
 		}
 	}
 
-	return fx.Module(
-		"httphealth",
+	return wiring.Module(
 		fx.Provide(fx.Annotate(constructor, fx.ResultTags(CheckNameTag(name)))),
 		fx.Provide(fx.Annotate(
 			func(f CheckFunc) Check {

@@ -129,9 +129,9 @@ func marshal(t *testing.T, m proto.Message) []byte {
 func standalone(t *testing.T, baseURL string, codecs ...httpnegotiation.Codec) *resty.Client {
 	t.Helper()
 
-	cfg := httprestclient.Config{BaseURL: baseURL}
+	spec := base(baseURL)
 
-	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{Codecs: codecs})(cfg, wrapped(t, cfg))
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{Codecs: codecs})(spec, wrapped(t, spec))
 	require.NoError(t, err)
 
 	return c
@@ -147,8 +147,8 @@ func wired(t *testing.T, baseURL string, opts ...fx.Option) *resty.Client {
 	app := fxtest.New(t, append(opts,
 		httpclient.Module,
 		httprestclient.Module,
-		httprestclient.ProvideClient("billing", func() httprestclient.Config {
-			return httprestclient.Config{BaseURL: baseURL}
+		httprestclient.ProvideClient("billing", func() httprestclient.Spec {
+			return base(baseURL)
 		}),
 		fx.Invoke(func(c clients) { got = c }),
 	)...)
@@ -422,9 +422,9 @@ func TestNegotiationDuplicateCodec(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg := httprestclient.Config{BaseURL: "https://api.test"}
+			spec := base("https://api.test")
 
-			_, err := httprestclient.NewProvider(httprestclient.ProviderParams{Codecs: codecs})(cfg, wrapped(t, cfg))
+			_, err := httprestclient.NewProvider(httprestclient.ProviderParams{Codecs: codecs})(spec, wrapped(t, spec))
 
 			require.ErrorIs(t, err, httpnegotiation.ErrDuplicateMediaType)
 		})

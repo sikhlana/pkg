@@ -4,7 +4,7 @@ Fakes the outgoing side of an app's [http/httpclient](../../http/httpclient/READ
 
 ## Configuration
 
-None. The fake takes no settings of its own: under fx each client is still built from whatever Config the test supplies, as the app's config loader would.
+None. The fake takes no settings of its own: under fx each client is still built from whatever Spec its constructor returns, Config and Settings alike, as in production.
 
 ## Exported Members
 
@@ -17,7 +17,7 @@ None. The fake takes no settings of its own: under fx each client is still built
 | Fake.Handle | Answers requests matching a net/http ServeMux pattern, such as GET api.test/users/{id}: an optional method, an optional host and a path with wildcards. The host is the one the request goes on the wire with, its Host or else its URL's host, without the port, and an empty path matches as /. The most specific pattern wins, a GET pattern answers HEAD without a body, and the query takes no part. A pattern ServeMux rejects, one conflicting with another, one whose host has a port, which could never match, and a nil answer each fail the test, naming the pattern. A matched request whose context has already ended is recorded and gets the context's error, as from a real transport. |
 | Fake.AllowStray | Lets requests matching any of the given patterns, and no answer's pattern, through to the wrapped round tripper unchanged, and records them. With nothing wrapped they're strays. Patterns match hosts without their port, so use 127.0.0.1/ for an httptest server, not its URL's host and port. |
 | Fake.Transport | Returns a round tripper that answers through the fake and sends allowed strays through the one given, which may be nil. Its CloseIdleConnections reaches the wrapped one. |
-| Fake.Option | Returns an fx option decorating httpclient.Provider: the real Provider builds each client, then the fake wraps its transport, beneath the client's middleware. The fake answers through the app's codec group, decorations included. |
+| Fake.Option | Returns an fx option decorating httpclient.Provider: the real Provider builds each client from its Spec, so an invalid Config or invalid Settings fail as in production, then the fake wraps its transport, beneath the client's middleware. The fake answers through the app's codec group, decorations included. |
 | Fake.Requests | Returns every request the fake handled, answered or stray, in the order sent. |
 | Fake.Matched | Returns the requests matched by one pattern, exactly as registered, in the order sent. |
 | Record | One request as the client sent it. |
@@ -143,4 +143,4 @@ Limits under fx:
 - **Every Provider build is faked**, not only httpclient.ProvideClient's: httpbroadcast's publisher builds its client through the Provider too, so a test listing httpbroadcast sees its publishes as strays unless it stubs them or allows them with AllowStray.
 - **A client's transport becomes the fake's own type.** An app decoration nested beneath the fake's that type-asserts the transport to *http.Transport no longer finds one.
 - **Records carry no headers the instrumentation injects**, such as traceparent: the fake sits above the client's instrumentation, and faked requests get no client spans.
-- **Waits are real.** Retry backoff and Delay take wall time; httprestclient's README says how to keep them to milliseconds.
+- **Waits are real.** Retry backoff and Delay take wall time; httprestclient's README says how to keep them short.

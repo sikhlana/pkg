@@ -55,9 +55,10 @@ type publishing struct {
 	priority        uint8
 }
 
-// newSender builds the queue-send connection for cfg through provider and a confirming publisher on it.
+// newSender builds the queue-send connection for cfg through provider, at amqpclient's default developer settings, and
+// a confirming publisher on it.
 func newSender(provider amqpclient.Provider, cfg amqpclient.Config, logger *slog.Logger) (*sender, error) {
-	conn, err := provider(cfg, amqpclient.WithName("queue-send"))
+	conn, err := provider(amqpclient.Spec{Config: cfg}, amqpclient.WithName("queue-send"))
 	if err != nil {
 		return nil, fmt.Errorf("building connection: %w", err)
 	}

@@ -7,9 +7,9 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-// Tier returns the tier a retry after delay waits on under cfg's tiers, without logging.
-func Tier(cfg Config, delay time.Duration) time.Duration {
-	r := &receiver{tiers: cfg.tiers()}
+// Tier returns the tier a retry after delay waits on under s's tiers, without logging.
+func Tier(s Settings, delay time.Duration) time.Duration {
+	r := &receiver{tiers: s.tiers()}
 
 	r.capped.Store(true)
 

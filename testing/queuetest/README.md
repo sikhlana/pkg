@@ -10,7 +10,7 @@ None. The doubles take no settings: an app on a hub selects its backend with que
 
 | Name | Description |
 |------|-------------|
-| Spy | A queue.Sender that records every send's queue and value, in order, and fails each with the error SetError set until it's cleared. The zero Spy records and succeeds. Safe for concurrent use. |
+| Spy | A queue.Sender that records every send's queue and value, in order, and fails each with the error SetError set until it's cleared. The zero Spy records and succeeds. Takes any queue name, declared or not. Safe for concurrent use. |
 | Spy.Send | Records the queue and value, and returns the error SetError set, if any. A failed send is recorded too. Send options are ignored. |
 | Spy.Calls | Every send recorded so far, in order. |
 | Spy.SetError | Makes every later send fail with an error; nil clears it. |
@@ -39,20 +39,23 @@ spy.SetError(queue.ErrNoRoute)
 
 ### With fx
 
-Swap the Spy in for the app's producer with fx.Decorate, keeping the rest of the app's wiring. The decorator takes no Sender, so the real Producer is never built and the configured backend never opens, whatever the mode:
+Swap the Spy in for the app's producer with fx.Decorate, keeping the rest of the app's wiring. The decorator takes no Sender, so the real Producer is never built and the configured backend never opens, whatever the mode. queue.Module still selects a backend while the app is built, so the app lists one, such as queue.ProvideLocal():
 
 ```go
 spy := &queuetest.Spy{}
 
 app := fxtest.New(t,
 	queue.Module,
-	fx.Supply(queue.Config{Mode: "local"}),
+	queue.ProvideLocal(),
+	fx.Supply(queue.Config{}),
 	checkoutModule,
 	fx.Decorate(func() queue.Sender { return spy }),
 )
 ```
 
-To run several apps as services, give each the same Hub's backend under a name and select it with mode. The consuming app lists queue's runner and its handlers, so the apps exchange messages through the real core: codecs, retries with their backoff, timeouts, dead letters and the attempt count.
+**The Spy takes undeclared queues.** It records a send to any queue name, so it doesn't catch a queue the app sends to but never declares with queue.DeclareQueue or a handler: only the real Producer refuses that, with queue.ErrUndeclared. A test that should catch it runs the real Producer, on a Hub.
+
+To run several apps as services, give each the same Hub's backend under a name and select it with mode. The consuming app lists queue's runner and its handlers, and an app that only sends declares the queues it sends to with queue.DeclareQueue, as in production, so the apps exchange messages through the real core: declared queues, codecs, retries with their backoff, timeouts, dead letters and the attempt count. The policy comes from each app's queue.Settings and its handlers' queue.WithPolicy, as in production; a test shortens the waits through them.
 
 ```go
 hub := &queuetest.Hub{}
@@ -66,8 +69,11 @@ service := func(opts ...fx.Option) fx.Option {
 	)
 }
 
-// The consuming service:
+// The consuming service, whose handlers declare the queues they handle:
 service(queue.ProvideRunner(), fulfilmentModule)
+
+// The sending service:
+service(queue.DeclareQueue("orders"), checkoutModule)
 ```
 
 Start the consuming app first, run its runners (kernelrun.Run does, or a test can call the runner's Func), and wait for Worker.Check to pass before sending: a send succeeds only while some app's worker receives the queue, and fails with queue.ErrNoRoute otherwise, as on a broker with no such queue. Then assert on what the handler did, or on what it gave up on:

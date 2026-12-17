@@ -2,6 +2,7 @@ package amqpqueue_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -24,10 +25,7 @@ func TestConfirmedSendCarriesEveryProperty(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   b.config(),
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
 
 	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
@@ -58,10 +56,7 @@ func TestSendToAMissingQueueIsDropped(t *testing.T) {
 
 	b := startBroker(t)
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   b.config(),
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
 
 	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
@@ -94,10 +89,7 @@ func TestSendAfterCloseFailsAtOnce(t *testing.T) {
 
 	b := startBroker(t)
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   b.config(),
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
 
 	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
@@ -129,10 +121,7 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 	cfg.Client.User = "reader"
 	cfg.Client.Password = configvalue.Literal("reader-s3cret")
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   cfg,
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, cfg, amqpqueue.Settings{}, nil)
 
 	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
@@ -147,4 +136,31 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 
 	require.ErrorIs(t, err, faults.ErrAccessDenied, "the user may not write to the default exchange")
 	assert.Less(t, time.Since(began), 10*time.Second, "failed at once rather than retrying until the context ended")
+}
+
+// errNoBroker is the failure a test's Provider returns in place of a connection.
+var errNoBroker = errors.New("no broker")
+
+func TestSendHalfConnectsAtAmqpclientDefaults(t *testing.T) {
+	t.Parallel()
+
+	var got []amqpclient.Spec
+
+	backend, err := amqpqueue.New(amqpqueue.Settings{}, amqpqueue.Params{
+		Config: amqpqueue.Config{Client: amqpclient.Config{Addrs: []string{"127.0.0.1:1"}, User: "queue"}},
+		Provider: func(spec amqpclient.Spec, _ ...amqpclient.Option) (*rabbitmq.Conn, error) {
+			got = append(got, spec)
+
+			return nil, errNoBroker
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = backend.OpenSender(t.Context())
+
+	require.ErrorIs(t, err, errNoBroker)
+	require.Len(t, got, 1)
+	assert.Equal(t, []string{"127.0.0.1:1"}, got[0].Config.Addrs)
+	assert.Zero(t, got[0].Settings, "the connection runs at amqpclient's default connect timeout, heartbeat and "+
+		"reconnect interval")
 }

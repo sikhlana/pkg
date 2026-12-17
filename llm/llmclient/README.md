@@ -4,24 +4,34 @@ Named clients for one model on one host, over providers registered by name: comp
 
 ## Configuration
 
-One Config per client or embedder. configloader validates it when it loads it; New validates the Config it's handed too.
+One Config per client or embedder. configloader validates it when it loads it; New checks the whole Spec it's handed too, the Config and the Settings, reporting every problem together.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| provider | string | The registered provider the calls go through, such as openai or anthropic. Required. A name nobody registered fails startup with ErrUnknownProvider. |
+| provider | string | The registered provider the calls go through, such as openai or anthropic. Unset, the only registered provider; with several registered it's required, and an unset one fails startup with ErrChoiceRequired. A name nobody registered fails startup with ErrUndeclared, naming the registered providers, and a client with no provider registered fails startup with ErrNothingDeclared, whatever this says. |
 | model | string | The model every call sends. Required. |
 | base_url | string | The provider's endpoint. Empty means the provider's production endpoint; a provider SDK's environment variables, such as OPENAI_BASE_URL, are never read. |
 | api_key | configvalue.String | Sent on every call. Takes the key or a file: URI; a file is re-read as it rotates, within configvalue's reload interval, without a restart. A file that's empty when the client is built fails startup with ErrEmptyAPIKey. A rotated file that's empty, such as one read mid-write, is rejected with ErrEmptyAPIKey and logged through the client's logger, and the last good key stays in use. Unset sends none. |
-| timeout | duration | Bounds each non-streaming call, Complete and Embed, across the SDK's retries. Zero means 10 minutes. It never applies to Stream. |
-| max_retries | int | The SDK's retry count for rate limits and server errors. Unset leaves the SDK's default; 0 turns its retries off. |
 | requests_per_minute | int | Paces the client's calls in this process, waiting rather than failing. A wait that would outlast the call's deadline fails at once with an error matching context.DeadlineExceeded. Zero doesn't pace. |
-| max_output_tokens | int | Caps each answer. Zero leaves the provider's default: none on openai; on anthropic 16000, lowered to the model's non-streaming limit where the SDK knows one. Set it for any anthropic model whose output cap is below 16000, such as claude-3-5-haiku at 8192, or every call fails with a 400. |
-| http | httpclient.Config | The http/httpclient client the calls go through, under the client's name. Its timeout must be zero: a nonzero one fails startup with ErrUnsupportedSetting. See [http/httpclient](../../http/httpclient/README.md) for its fields. |
+| http | httpclient.Config | The http/httpclient client the calls go through, under the client's name: its tls, proxy and external keys. See [http/httpclient](../../http/httpclient/README.md) for its fields. |
 | options | map | The provider's own settings, below. An unknown key, a value of the wrong type, or a value the provider doesn't take fails startup with ErrUnsupportedSetting naming the setting and the provider. |
 
-**Settings come only from config.** Neither built-in provider reads its SDK's environment variables: no OPENAI_API_KEY, OPENAI_CUSTOM_HEADERS, ANTHROPIC_BASE_URL or ANTHROPIC_AUTH_TOKEN reaches a request.
+The call bound, the SDK's retries, the output cap and the HTTP client's timeouts and pool limits are the developer's, the same in every environment, so they're Settings in the client's Spec, beside its Config, with no mapstructure keys:
 
-**No HTTP timeout.** httpclient's own timeout can't be turned off, and would cut every stream and every slow reasoning call at 30s, so the provider gets a copy of the client with it cleared. Complete and Embed are bounded by timeout instead, and Stream by the caller's context. httpclient's response_header_timeout still stops a host that accepts a request and never answers.
+| Field | Type | Description |
+|-------|------|-------------|
+| Timeout | time.Duration | Bounds each non-streaming call, Complete and Embed, across the SDK's retries. Zero means 10 minutes. It never applies to Stream. |
+| MaxRetries | *int | The SDK's retry count for rate limits and server errors. Nil leaves the SDK's default; 0 turns its retries off. |
+| MaxOutputTokens | int | Caps each answer. Zero leaves the provider's default: none on openai; on anthropic 16000, lowered to the model's non-streaming limit where the SDK knows one. Set it for any anthropic model whose output cap is below 16000, such as claude-3-5-haiku at 8192, or every call fails with a 400. An embedder fails with ErrUnsupportedSetting when it's set. |
+| HTTP | httpclient.Settings | The settings of the http/httpclient client the calls go through: its pool limits, dial and handshake timeouts. Its Timeout must be zero: a nonzero one fails startup with ErrUnsupportedSetting. See [http/httpclient](../../http/httpclient/README.md#configuration) for its fields. |
+
+A negative setting fails the client's build, named by its field path, such as Settings.Timeout or Settings.HTTP.DialTimeout. Every problem with a spec is reported at once, as one configvalidator.Errors: the Config's under their keys, the http section's included, and the Settings' under their field paths.
+
+Upgrading to 0.3.0: `timeout`, `max_retries` and `max_output_tokens` are no longer operator config: each is the Settings field of the same name in Go (`Settings.Timeout`, `Settings.MaxRetries`, `Settings.MaxOutputTokens`), set in code in the client's Spec, and the http section's keys that httpclient 0.5.0 moved, such as `http.max_idle_conns_per_host`, are fields of `Settings.HTTP`. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_CHAT_MAX_OUTPUT_TOKENS`: a stale variable is ignored without a word, and the client falls back to its Settings or the defaults. A `ProvideClient`, `ProvideStreamClient` or `ProvideEmbedder` constructor returns an `llmclient.Spec` instead of an `llmclient.Config`, and one still returning a Config fails startup with ErrInvalidBuild; `Params.Config` is `Params.Spec`, and a Provider takes the Spec. An unset `provider` now resolves to the only registered provider instead of failing validation. ErrUnknownProvider is gone: a provider nobody registered fails with ErrUndeclared. Client, embedder and provider names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName.
+
+**Settings never come from the environment.** Neither built-in provider reads its SDK's environment variables: no OPENAI_API_KEY, OPENAI_CUSTOM_HEADERS, ANTHROPIC_BASE_URL or ANTHROPIC_AUTH_TOKEN reaches a request.
+
+**No HTTP timeout.** httpclient's own timeout can't be turned off, and would cut every stream and every slow reasoning call at 30s, so the provider gets a copy of the client with it cleared. Complete and Embed are bounded by Settings.Timeout instead, and Stream by the caller's context. Settings.HTTP.ResponseHeaderTimeout still stops a host that accepts a request and never answers.
 
 ### openai options
 
@@ -44,13 +54,12 @@ llm:
   provider: anthropic
   model: claude-opus-4-5
   api_key: file:///run/secrets/anthropic
-  max_output_tokens: 16000
   options:
     thinking: adaptive      # adaptive, disabled or between_tools
     reasoning_effort: high  # low, medium, high, xhigh or max
 ```
 
-A thinking or reasoning_effort no model takes fails startup, and so does thinking disabled or between_tools with reasoning_effort xhigh or max. **Set max_output_tokens for any model whose output cap is below 16000**, such as `max_output_tokens: 8192` for claude-3-5-haiku: the default of 16000 suits current models, and a model or compatible host with a smaller cap refuses every call with a 400. Unset, max_output_tokens is 16000, lowered on a client that completes to the model's non-streaming limit where the SDK knows one, such as 8192 for claude-opus-4-0. On a client that completes, a max_output_tokens you set fails startup, rather than every call, when it's above that limit or the SDK expects it to take longer than timeout, at an hour per 128000 tokens: 16000 fits the default 10 minutes, and a larger cap needs a larger timeout. A stream-only client skips that check. A Complete's timeout is also the SDK's request timeout, so a timeout above 10 minutes isn't cut at the SDK's own 10. The anthropic provider can't embed, and supports neither logprobs nor temperature.
+A thinking or reasoning_effort no model takes fails startup, and so does thinking disabled or between_tools with reasoning_effort xhigh or max. **Set Settings.MaxOutputTokens for any model whose output cap is below 16000**, such as 8192 for claude-3-5-haiku: the default of 16000 suits current models, and a model or compatible host with a smaller cap refuses every call with a 400. Unset, MaxOutputTokens is 16000, lowered on a client that completes to the model's non-streaming limit where the SDK knows one, such as 8192 for claude-opus-4-0. On a client that completes, a MaxOutputTokens you set fails startup, rather than every call, when it's above that limit or the SDK expects it to take longer than Settings.Timeout, at an hour per 128000 tokens: 16000 fits the default 10 minutes, and a larger cap needs a larger Timeout. A stream-only client skips that check. A Complete's timeout is also the SDK's request timeout, so a Timeout above 10 minutes isn't cut at the SDK's own 10. The anthropic provider can't embed, and supports neither logprobs nor temperature.
 
 ### Telemetry
 
@@ -63,15 +72,15 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | Name | Description |
 |------|-------------|
 | Module | Collects the registered providers and fails startup with ErrDuplicateProvider for a name registered twice, whether or not any client uses it. Doesn't include httpclient.Module, which the app lists itself. |
-| ProvideProvider | Registers the Provider a constructor returns under a name. The built-in providers' Modules register through it. Fails startup with ErrInvalidName for an invalid name. Further fx annotations apply to the constructor after its own. |
+| ProvideProvider | Registers the Provider a constructor returns under a name, for a client's provider to choose. The built-in providers' Modules register through it. A client may share its provider's name. Fails startup with ErrInvalidName for an invalid name. Further fx annotations apply to the constructor after its own. |
 | ProvidersGroup | The group tag ProvideProvider registers into, group:"llmclient:providers". |
-| ProvideClient | Provides a client under a name, built with New from the Config a constructor returns, through the provider its provider field names. Composes httpclient.ProvideClient under the same name, so httpclient's middleware, TLS, proxy and instrumentation apply. Takes the graph's *slog.Logger, trace.TracerProvider, metric.MeterProvider and Recorder when it has them. Fails startup with ErrUnknownProvider, ErrInvalidName, or when a name is provided twice; every failure names the client. Further fx annotations apply to the constructor after its own. |
+| ProvideClient | Provides a client under a name, built with New from the Spec a constructor returns, through the provider its Config's provider names, or the only registered one when it names none. Checks the whole Spec first. Composes httpclient.ProvideClient under the same name from the Spec's http config and HTTP settings, so httpclient's middleware, TLS, proxy and instrumentation apply. Takes the graph's *slog.Logger, trace.TracerProvider, metric.MeterProvider and Recorder when it has them. Fails startup with ErrUndeclared, ErrChoiceRequired or ErrNothingDeclared for its provider, ErrInvalidName, when a name is provided twice, and in every command with ErrInvalidBuild for a constructor that doesn't return a Spec; every failure names the client. Further fx annotations apply to the constructor after its own. |
 | ProvideStreamClient | Provides a stream-only client as ProvideClient does: Complete fails with ErrStreamOnly, and the provider skips the checks that guard non-streaming calls. |
-| ProvideEmbedder | Provides an embedder under a name as ProvideClient provides a client. Embedder and client names share one namespace. A provider that can't embed, a max_output_tokens, or a provider's chat-only option fails startup with ErrUnsupportedSetting. |
+| ProvideEmbedder | Provides an embedder under a name as ProvideClient provides a client. Embedder and client names share one namespace. A provider that can't embed, a Settings.MaxOutputTokens, or a provider's chat-only option fails startup with ErrUnsupportedSetting. |
 | NameTag | Returns the name tag a client or embedder is provided under: name:"llmclient:client:NAME". |
-| New | Builds a client from Params without fx, making no network call. Fails, naming the client, with ErrInvalidName, a configvalidator error for a missing provider or model, ErrUnsupportedSetting, or the API key's opening error. |
-| NewEmbedder | Builds an embedder from Params without fx, as New builds a client. Fails with ErrUnsupportedSetting when the provider's model can't embed, or for a max_output_tokens or a provider's chat-only option, such as openai's reasoning_effort. |
-| Params | What New and NewEmbedder build from: Name, Config, Provider, HTTPClient, the optional TracerProvider, MeterProvider, Recorder and Logger, and StreamOnly. A nil HTTPClient is built from Config's http section through httpclient, named for the client and instrumented through the providers given, so TLS, proxy and pool settings come from config, never the environment. |
+| New | Builds a client from Params without fx, making no network call. Fails, naming the client, with ErrInvalidName, configvalidator errors for a missing model or a negative setting, every problem with the Spec together, ErrNothingDeclared for no Provider, ErrUnsupportedSetting, or the API key's opening error. |
+| NewEmbedder | Builds an embedder from Params without fx, as New builds a client. Fails with ErrUnsupportedSetting when the provider's model can't embed, or for a Settings.MaxOutputTokens or a provider's chat-only option, such as openai's reasoning_effort. |
+| Params | What New and NewEmbedder build from: Name, Spec, Provider, HTTPClient, the optional TracerProvider, MeterProvider, Recorder and Logger, and StreamOnly. The Spec's provider names the Provider in telemetry and errors as given, with no resolution, so set it. A nil HTTPClient is built from the Spec's http config and HTTP settings through httpclient, named for the client and instrumented through the providers given, so TLS and proxy come from config, pool settings from the Settings, and nothing from the environment. |
 | Client | A named client. Safe for concurrent use. |
 | Client.Complete | Sends one call, bounded by the client's timeout, and returns its answer. Fails before sending with ErrStreamOnly, ErrEmptyFinalMessage, ErrUnsupportedSetting for a field the model's capabilities lack, images on an assistant turn, tool parameters that aren't a JSON object or a schema name outside a-z, A-Z, 0-9, _ and - up to 64 characters, or the schema's shaping error. A refusal returns ErrContentFiltered with the usage still set. |
 | Client.Stream | Sends one streamed call, hands each piece of answer text to a callback in order, and returns how it ended with the usage. The timeout doesn't apply. Fails before sending as Complete does, and with ErrUnsupportedSetting for tools or logprobs, which a stream can't return. A callback error stops reading and is returned; a refusal returns ErrContentFiltered with the usage that arrived. |
@@ -80,9 +89,12 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | Structured | Asks a client for an answer of a type, validated against its full schema and decoded into it. Uses the request's schema when set, otherwise the type's own, from protobuf.FromProto for a proto message and llmschema.Reflect for anything else, and derives the schema name from the type when none is given. A schema that doesn't compile fails with llmschema.ErrInvalidSchema before anything is sent. A proto message pointer decodes with protojson. Retries once on violations or a decode error, with the failed answer and the violations; fails with ErrInvalidAnswer, ErrTruncated, or at once on a provider error. Returns the usage of every attempt. |
 | Embedder | A named embedding client. Safe for concurrent use. |
 | Embedder.Embed | Returns one vector per input, in order, and the call's usage, bounded by the timeout. No inputs returns no vectors and zero usage without a call. Fails with ErrEmbeddingMismatch unless the model returned exactly one vector per input. |
-| Config | One client's operator settings, above. |
-| DefaultTimeout | The bound on each non-streaming call when timeout is zero: 10 minutes. |
-| Provider | Builds a Model from a Config and ProviderParams, validating the settings it can't honour and its own options, without a network call. |
+| Spec | What a client or embedder is built from: the operator's Config beside the developer's Settings. A ProvideClient, ProvideStreamClient or ProvideEmbedder constructor returns one, Params carries one, and a Provider builds its Model from one. |
+| Spec.Config | The client's operator config, as configloader loads it. |
+| Settings | A client's developer settings, embedded in its Spec: Timeout, MaxRetries, MaxOutputTokens and HTTP, described under Configuration. Each zero means its default; a negative one fails the build, named by its field path. |
+| Config | One client's operator config, above. |
+| DefaultTimeout | The bound on each non-streaming call when Settings.Timeout is zero: 10 minutes. |
+| Provider | Builds a Model from a Spec and ProviderParams, validating the settings it can't honour and its own options, without a network call. Under fx, the Spec's provider is the resolved name. |
 | ProviderParams | What a client hands its Provider: the HTTPClient, with Timeout zero, the APIKey func giving the key's current value, StreamOnly, Timeout, the client's resolved bound on a non-streaming call, and Embedding, set for an embedder so the provider refuses its chat-only settings. |
 | Model | What a Provider builds: Complete, Stream, Wire and Capabilities. Complete and Stream receive the request's schema in the wire form Wire returned. |
 | Capabilities | The optional request fields a Model takes: Logprobs and Temperature. |
@@ -112,10 +124,13 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | Call | One call as a Recorder receives it: Client, Provider, Model, Operation (chat or embeddings), Usage, Duration (the provider's time, without pacing or Structured's validation), Attempt (1, or 2 for Structured's retry) and Err. |
 | AsRecorder | Annotates a constructor or value so it's provided as the app's Recorder. |
 | WithRecorder | Supplies a Recorder value. |
-| ErrUnknownProvider | A client whose config names a provider nobody registered. Names the client and the provider. |
+| ErrUndeclared | A client or embedder whose config's provider names none registered. Names the client, the provider and the registered providers. fxwiring's sentinel. |
+| ErrChoiceRequired | A client or embedder whose config names no provider while several are registered. Names the client and the registered providers. fxwiring's sentinel. |
+| ErrNothingDeclared | A client or embedder with no provider registered, whatever its config names, or New and NewEmbedder given no Provider. Names the client. fxwiring's sentinel. |
+| ErrInvalidBuild | A ProvideClient, ProvideStreamClient or ProvideEmbedder constructor that doesn't return a Spec, optionally followed by an error, such as one returning a bare Config. Fails startup in every command, naming the client and the types. fxwiring's sentinel. |
 | ErrDuplicateProvider | A provider name registered twice. |
-| ErrInvalidName | An empty client, embedder or provider name, or one with a character other than a letter, a digit, "-", "_" or ".". |
-| ErrUnsupportedSetting | A setting the client or its provider can't honour: an option another provider takes, a nonzero http.timeout, a request field the model lacks, images on an assistant turn, tool parameters that aren't a JSON object, tools or logprobs in a streamed request, an embedder on a provider that can't embed, a schema name outside OpenAI's pattern, or tools in a structured request. Names the setting. |
+| ErrInvalidName | An empty client, embedder or provider name, or one with a character other than a lowercase letter, a digit, - or _. fxwiring's sentinel, so it also matches another module's invalid name. |
+| ErrUnsupportedSetting | A setting the client or its provider can't honour: an option another provider takes, a nonzero Settings.HTTP.Timeout, a request field the model lacks, images on an assistant turn, tool parameters that aren't a JSON object, tools or logprobs in a streamed request, an embedder on a provider that can't embed, a schema name outside OpenAI's pattern, or tools in a structured request. Names the setting. |
 | ErrContentFiltered | The provider declined to answer. For a refusal of the answer the response or stream result still carries the usage; for a refusal of the prompt itself, such as OpenAI's 400 with code content_filter, the usage is zero. |
 | ErrEmptyFinalMessage | A request with no messages, or whose last message has no text and no images. Nothing is sent. |
 | ErrNoChoices | The provider answered with no choice. The response still carries the usage. |
@@ -140,15 +155,15 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 
 | Name | Description |
 |------|-------------|
-| Module | Registers New as the openai provider through llmclient.ProvideProvider. |
+| Module | Registers New as the openai provider through llmclient.ProvideProvider, so a client whose config names openai is built through it, as is one whose config names no provider while openai is the only one registered. |
 | New | The openai Provider: Chat Completions and embeddings over openai-go, with the API key applied per call and nothing read from the environment. Fails with llmclient.ErrUnsupportedSetting for an option it doesn't take. |
 
 ### llmclient/anthropic
 
 | Name | Description |
 |------|-------------|
-| Module | Registers New as the anthropic provider through llmclient.ProvideProvider. |
-| New | The anthropic Provider: the Messages API over anthropic-sdk-go, with the API key sent as the x-api-key header per call, nothing read from the environment and the SDK's own spans off. Fails with llmclient.ErrUnsupportedSetting for an option or value it doesn't take, or, on a client that completes, a configured max_output_tokens above the model's non-streaming limit or expected to outlast the timeout. |
+| Module | Registers New as the anthropic provider through llmclient.ProvideProvider, so a client whose config names anthropic is built through it, as is one whose config names no provider while anthropic is the only one registered. |
+| New | The anthropic Provider: the Messages API over anthropic-sdk-go, with the API key sent as the x-api-key header per call, nothing read from the environment and the SDK's own spans off. Fails with llmclient.ErrUnsupportedSetting for an option or value it doesn't take, or, on a client that completes, a Settings.MaxOutputTokens above the model's non-streaming limit or expected to outlast the timeout. |
 
 ### Failure categories
 
@@ -173,7 +188,7 @@ A sentinel the provider returned wins over everything else, and a code the clien
 401, 402, 403 and 404, and exhausted credit or a spend limit with any status, mid-stream included, are unavailable, not denied or missing: a revoked key, exhausted credit, a retired model or a wrong base_url fails every message in flight, which then wait in the queue for the fix rather than being dead-lettered. Their sentinels and codes keep them apart in logs and alerts.
 
 **Left uncategorised**, so the queue requeues them up to its delivery limit:
-- startup errors: ErrUnknownProvider, ErrDuplicateProvider, ErrInvalidName, ErrEmptyAPIKey, and ErrUnsupportedSetting from New, NewEmbedder or startup;
+- startup errors: ErrUndeclared, ErrChoiceRequired, ErrNothingDeclared, ErrInvalidBuild, ErrDuplicateProvider, ErrInvalidName, ErrEmptyAPIKey, and ErrUnsupportedSetting from New, NewEmbedder or startup;
 - ErrNoChoices and ErrEmbeddingMismatch, the provider misbehaving on one call;
 - context cancellation and deadlines, and transport errors that aren't a provider's answer.
 
@@ -183,7 +198,7 @@ An error a Stream callback returns comes back exactly as the callback returned i
 
 ### Standalone
 
-Build a client from a Config and a provider, then complete, stream, or ask for a structured answer:
+Build a client from a Spec and a provider, then complete, stream, or ask for a structured answer:
 
 ```go
 type Classification struct {
@@ -198,7 +213,9 @@ func Classify(ctx context.Context, categories []string, text string) (Classifica
 		return Classification{}, err
 	}
 
-	c, err := llmclient.New(llmclient.Params{Name: "classifier", Config: cfg, Provider: openai.New})
+	spec := llmclient.Spec{Config: cfg, Settings: llmclient.Settings{Timeout: time.Minute}}
+
+	c, err := llmclient.New(llmclient.Params{Name: "classifier", Spec: spec, Provider: openai.New})
 	if err != nil {
 		return Classification{}, err
 	}
@@ -252,7 +269,7 @@ result, err := c.Stream(ctx, req, func(piece string) error {
 
 ### With fx
 
-List httpclient.Module, llmclient.Module and a provider's Module, then declare clients by name. Each client's HTTP goes through an httpclient client of the same name, so httpclient middleware targets it:
+List httpclient.Module, llmclient.Module and a provider's Module, then declare clients by name, each with a constructor returning its Spec. Each client's HTTP goes through an httpclient client of the same name, so httpclient middleware targets it. With one provider listed, a client's config needn't name it:
 
 ```go
 type Config struct {
@@ -264,7 +281,9 @@ var Module = fx.Options(
 	httpclient.Module,
 	llmclient.Module,
 	openai.Module,
-	llmclient.ProvideClient("chat", func(c Config) llmclient.Config { return c.Chat }),
+	llmclient.ProvideClient("chat", func(c Config) llmclient.Spec {
+		return llmclient.Spec{Config: c.Chat, Settings: llmclient.Settings{MaxOutputTokens: 4096}}
+	}),
 	httpclient.ProvideMiddleware("chat", newAuditMiddleware),
 )
 
@@ -305,7 +324,9 @@ var Metering = fx.Provide(llmclient.AsRecorder(func(logger *slog.Logger) *Meter 
 
 ```go
 func NewLocal() llmclient.Provider {
-	return func(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, error) {
+	return func(spec llmclient.Spec, p llmclient.ProviderParams) (llmclient.Model, error) {
+		cfg := spec.Config
+
 		if len(cfg.Options) > 0 {
 			return nil, fmt.Errorf("%w: options on provider local", llmclient.ErrUnsupportedSetting)
 		}
@@ -350,7 +371,9 @@ func NewSummariser(chat *llmclient.Client, save func(ctx context.Context, id, su
 **Embeddings:**
 
 ```go
-var Embeddings = llmclient.ProvideEmbedder("vectors", func(c Config) llmclient.Config { return c.Vectors })
+var Embeddings = llmclient.ProvideEmbedder("vectors", func(c Config) llmclient.Spec {
+	return llmclient.Spec{Config: c.Vectors}
+})
 
 type IndexerParams struct {
 	fx.In
@@ -370,7 +393,7 @@ func (i *Indexer) Index(ctx context.Context, texts []string) error {
 
 ## Test Helpers
 
-[testing/llmclienttest](../../testing/llmclienttest/README.md) gives [testing/httpclienttest](../../testing/httpclienttest/README.md)'s fake answers shaped as OpenAI's and Anthropic's, registered under the path patterns it exports: text, tool calls, streams, refusals, embeddings and provider errors, every error answer telling the SDKs not to retry it. A real client, built with an empty base_url and max_retries 0, sends through the fake, so a test covers the provider, the classification and the recording production runs.
+[testing/llmclienttest](../../testing/llmclienttest/README.md) gives [testing/httpclienttest](../../testing/httpclienttest/README.md)'s fake answers shaped as OpenAI's and Anthropic's, registered under the path patterns it exports: text, tool calls, streams, refusals, embeddings and provider errors, every error answer telling the SDKs not to retry it. A real client, built with an empty base_url and Settings.MaxRetries 0, sends through the fake, so a test covers the provider, the classification and the recording production runs.
 
 ```go
 fake := httpclienttest.New(t)
@@ -378,7 +401,10 @@ fake.Handle(llmclienttest.OpenAIChat, llmclienttest.OpenAIError(http.StatusTooMa
 
 c, err := llmclient.New(llmclient.Params{
 	Name:       "chat",
-	Config:     llmclient.Config{Provider: "openai", Model: "gpt-5", MaxRetries: new(0)},
+	Spec: llmclient.Spec{
+		Config:   llmclient.Config{Provider: "openai", Model: "gpt-5"},
+		Settings: llmclient.Settings{MaxRetries: new(0)},
+	},
 	Provider:   openai.New,
 	HTTPClient: &http.Client{Transport: fake.Transport(nil)},
 })

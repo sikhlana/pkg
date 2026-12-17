@@ -11,9 +11,10 @@ import (
 )
 
 // Option returns an fx option decorating [httpclient.Provider] so every client it builds sends through the fake: the
-// real Provider builds the client, so an invalid Config fails as in production, then the fake wraps its transport, and
-// [httpclient.ProvideClient] chains the client's middleware around the fake. Allowed strays go out through the real
-// transport. The fake answers through the app's codec group, decorations included, replacing any [WithCodecs] gave it.
+// real Provider builds the client from its [httpclient.Spec], so an invalid Config or invalid Settings fail as in
+// production, then the fake wraps its transport, and [httpclient.ProvideClient] chains the client's middleware around
+// the fake. Allowed strays go out through the real transport. The fake answers through the app's codec group,
+// decorations included, replacing any [WithCodecs] gave it.
 //
 // fx allows one decoration of a type per scope: an app decorating [httpclient.Provider] itself puts either decoration
 // in an [fx.Module]. A decoration applies to the clients provided in its scope and beneath, so list Option at or above the
@@ -39,8 +40,8 @@ func (f *Fake) decorate(p decorateParams) (httpclient.Provider, error) {
 
 	f.setCodecs(n)
 
-	return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
-		c, buildErr := p.Provider(cfg, opts...)
+	return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+		c, buildErr := p.Provider(spec, opts...)
 		if buildErr != nil {
 			return nil, buildErr
 		}

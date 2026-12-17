@@ -2,7 +2,6 @@ package grpcserver
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 
 	"connectrpc.com/connect/v2"
@@ -96,7 +95,7 @@ func orderOf(i Interceptor) int {
 // [ProvideInterceptor]: a constructor registered into the group directly isn't checked against the provided servers,
 // so a misspelled name is silently never served.
 func InterceptorGroup(name string) string {
-	return fmt.Sprintf(`group:"grpcserver:interceptor:%s"`, name)
+	return wiring.InstanceGroupTag("interceptor", name)
 }
 
 // ProvideInterceptor adds the interceptor constructor builds to the server name's, run as [OrderedInterceptor]
@@ -106,7 +105,7 @@ func InterceptorGroup(name string) string {
 // returns a nil Interceptor leaves it out, for a condition known only when the server is built. anns are applied after
 // its own; one that tags or converts the result fails startup.
 func ProvideInterceptor(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 

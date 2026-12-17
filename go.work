@@ -15,6 +15,7 @@ use (
 	./config/configvalue
 	./crypt
 	./faults
+	./fx/fxwiring
 	./grpc/grpcserver
 	./http/httpauth
 	./http/httpbroadcast

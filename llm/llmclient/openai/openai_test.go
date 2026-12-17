@@ -30,8 +30,8 @@ func TestCompleteMapsTheRequestAndTheAnswer(t *testing.T) {
 
 	cfg := config(h)
 	cfg.MaxOutputTokens = 300
-	cfg.Options = map[string]any{"reasoning_effort": "low", "organization": "org-1"}
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("sk-1")))
+	cfg.Config.Options = map[string]any{"reasoning_effort": "low", "organization": "org-1"}
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("sk-1")))
 
 	schema, err := llmschema.Reflect[answer]()
 	require.NoError(t, err)
@@ -158,7 +158,7 @@ func TestCompleteMapsLogprobsAtEffortNone(t *testing.T) {
 		`"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`))
 
 	cfg := config(h)
-	cfg.Options = map[string]any{"reasoning_effort": "none"}
+	cfg.Config.Options = map[string]any{"reasoning_effort": "none"}
 
 	c := client(t, cfg, h.Client())
 	require.True(t, c.SupportsLogprobs())
@@ -174,7 +174,7 @@ func TestCompleteMapsLogprobsAtEffortNone(t *testing.T) {
 	assert.Equal(t, true, h.Requests()[0].body["logprobs"])
 
 	other := config(h)
-	other.Options = map[string]any{"reasoning_effort": "low"}
+	other.Config.Options = map[string]any{"reasoning_effort": "low"}
 	assert.False(t, client(t, other, h.Client()).SupportsLogprobs())
 }
 
@@ -268,10 +268,10 @@ func TestEmbedReturnsVectorsInInputOrder(t *testing.T) {
 		`"usage":{"prompt_tokens":6,"total_tokens":6}}`))
 
 	cfg := config(h)
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("sk-e")))
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("sk-e")))
 
 	e, err := llmclient.NewEmbedder(
-		llmclient.Params{Name: "vectors", Config: cfg, Provider: openai.New, HTTPClient: h.Client()},
+		llmclient.Params{Name: "vectors", Spec: cfg, Provider: openai.New, HTTPClient: h.Client()},
 	)
 	require.NoError(t, err)
 
@@ -354,9 +354,9 @@ func TestThinkingFailsStartup(t *testing.T) {
 		httpclient.Module,
 		llmclient.Module,
 		openai.Module,
-		llmclient.ProvideClient("chat", func() llmclient.Config {
+		llmclient.ProvideClient("chat", func() llmclient.Spec {
 			cfg := config(h)
-			cfg.Options = map[string]any{"thinking": "adaptive"}
+			cfg.Config.Options = map[string]any{"thinking": "adaptive"}
 
 			return cfg
 		}),
@@ -384,7 +384,7 @@ func TestModuleRegistersOpenAI(t *testing.T) {
 		httpclient.Module,
 		llmclient.Module,
 		openai.Module,
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config(h) }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config(h) }),
 		fx.Populate(&got),
 	).RequireStart().RequireStop()
 
@@ -404,13 +404,13 @@ func TestTheEnvironmentNeverReachesARequest(t *testing.T) {
 	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Leak: yes")
 
 	cfg := config(h)
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("sk-config")))
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("sk-config")))
 
 	_, err := client(t, cfg, h.Client()).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
 
 	e, err := llmclient.NewEmbedder(
-		llmclient.Params{Name: "vectors", Config: config(h), Provider: openai.New, HTTPClient: h.Client()},
+		llmclient.Params{Name: "vectors", Spec: config(h), Provider: openai.New, HTTPClient: h.Client()},
 	)
 	require.NoError(t, err)
 
@@ -443,7 +443,7 @@ func TestTheEnvironmentNeverReachesARequest(t *testing.T) {
 		}, nil
 	})}
 
-	production := llmclient.Config{Provider: "openai", Model: "gpt-test"}
+	production := llmclient.Spec{Config: llmclient.Config{Provider: "openai", Model: "gpt-test"}}
 
 	_, err = client(t, production, captured).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
@@ -460,7 +460,7 @@ func TestAKeyFileRotatesThroughTheProvider(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("sk-file\n"), 0o600))
 
 	cfg := config(h)
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("file://"+path)))
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("file://"+path)))
 
 	_, err := client(t, cfg, h.Client()).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
@@ -501,7 +501,7 @@ func TestCapabilitiesFollowTheReasoningEffort(t *testing.T) {
 			cfg := config(h)
 
 			if effort != "" {
-				cfg.Options = map[string]any{"reasoning_effort": effort}
+				cfg.Config.Options = map[string]any{"reasoning_effort": effort}
 			}
 
 			c := client(t, cfg, h.Client())
@@ -594,7 +594,7 @@ func TestEmbedFailsUnlessEveryInputGetsOneVector(t *testing.T) {
 			)
 
 			e, err := llmclient.NewEmbedder(
-				llmclient.Params{Name: "vectors", Config: config(h), Provider: openai.New, HTTPClient: h.Client()},
+				llmclient.Params{Name: "vectors", Spec: config(h), Provider: openai.New, HTTPClient: h.Client()},
 			)
 			require.NoError(t, err)
 
@@ -621,9 +621,9 @@ func TestReasoningEffortIsChecked(t *testing.T) {
 			h := newHost(t, reply(completion("ok", "stop")))
 
 			cfg := config(h)
-			cfg.Options = map[string]any{"reasoning_effort": effort}
+			cfg.Config.Options = map[string]any{"reasoning_effort": effort}
 
-			_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: openai.New})
+			_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: openai.New})
 
 			require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 			assert.Contains(t, err.Error(), `reasoning_effort "`+effort+`" on provider openai`)
@@ -631,13 +631,13 @@ func TestReasoningEffortIsChecked(t *testing.T) {
 	}
 
 	for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
-		cfg := llmclient.Config{
+		cfg := llmclient.Spec{Config: llmclient.Config{
 			Provider: "openai",
 			Model:    "gpt-test",
 			Options:  map[string]any{"reasoning_effort": effort},
-		}
+		}}
 
-		_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: openai.New})
+		_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: openai.New})
 		require.NoError(t, err, effort)
 	}
 }
@@ -645,9 +645,11 @@ func TestReasoningEffortIsChecked(t *testing.T) {
 func TestAnOptionOfTheWrongTypeNamesItAndTheProvider(t *testing.T) {
 	t.Parallel()
 
-	cfg := llmclient.Config{Provider: "openai", Model: "gpt-test", Options: map[string]any{"organization": 5}}
+	cfg := llmclient.Spec{
+		Config: llmclient.Config{Provider: "openai", Model: "gpt-test", Options: map[string]any{"organization": 5}},
+	}
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: openai.New})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: openai.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Contains(t, err.Error(), "organization on provider openai")
@@ -691,9 +693,11 @@ func TestTheProvidersFinishReasonIsKept(t *testing.T) {
 func TestAnEmbedderRefusesReasoningEffort(t *testing.T) {
 	t.Parallel()
 
-	cfg := llmclient.Config{Provider: "openai", Model: "emb", Options: map[string]any{"reasoning_effort": "low"}}
+	cfg := llmclient.Spec{
+		Config: llmclient.Config{Provider: "openai", Model: "emb", Options: map[string]any{"reasoning_effort": "low"}},
+	}
 
-	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: cfg, Provider: openai.New})
+	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: cfg, Provider: openai.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Contains(t, err.Error(), "reasoning_effort on an embedder on provider openai")

@@ -18,8 +18,8 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// configs holds each test client's Config by name, supplied whole so constructors can pick their own.
-type configs map[string]httprestclient.Config
+// specs holds each test client's Spec by name, supplied whole so constructors can pick their own.
+type specs map[string]httprestclient.Spec
 
 // clients is what a test injects to reach the named clients of both layers, as an app would.
 type clients struct {
@@ -30,17 +30,17 @@ type clients struct {
 	BillingHTTP *http.Client  `name:"httpclient:client:billing"     optional:"true"`
 }
 
-// provide provides the REST client name from its entry in configs, counting its constructor's calls in calls.
+// provide provides the REST client name from its entry in specs, counting its constructor's calls in calls.
 func provide(name string, calls *atomic.Int32) fx.Option {
-	return httprestclient.ProvideClient(name, func(c configs) httprestclient.Config {
+	return httprestclient.ProvideClient(name, func(c specs) httprestclient.Spec {
 		calls.Add(1)
 
 		return c[name]
 	})
 }
 
-// shared returns the options every test app lists: both Modules and the configs.
-func shared(c configs, opts ...fx.Option) fx.Option {
+// shared returns the options every test app lists: both Modules and the specs.
+func shared(c specs, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{httpclient.Module, httprestclient.Module, fx.Supply(c)}, opts...)...)
 }
 
@@ -57,17 +57,14 @@ func inject(t *testing.T, opts ...fx.Option) clients {
 	return got
 }
 
-// missingCA returns a Config for baseURL with TLS enabled and a CA file that doesn't exist.
-func missingCA(t *testing.T) httprestclient.Config {
+// missingCA returns a Spec with TLS enabled and a CA file that doesn't exist.
+func missingCA(t *testing.T) httprestclient.Spec {
 	t.Helper()
 
-	return httprestclient.Config{
-		TLS: tlsconfig.ClientConfig{
-			Enabled: true,
-			CA:      fileURI[[]byte](t.TempDir() + "/missing.pem"),
-		},
-		BaseURL: "https://api.test",
-	}
+	spec := base("https://api.test")
+	spec.Config.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](t.TempDir() + "/missing.pem")}
+
+	return spec
 }
 
 func TestProvideClientSitsOnTheHTTPClientOfTheSameName(t *testing.T) {
@@ -76,10 +73,10 @@ func TestProvideClientSitsOnTheHTTPClientOfTheSameName(t *testing.T) {
 	var calls, sent atomic.Int32
 
 	b := newBackend(t, http.StatusOK)
-	cfg := fast(b.srv.URL, 0)
-	cfg.Timeout = 3 * time.Second
+	spec := fast(b.srv.URL, 0)
+	spec.Timeout = 3 * time.Second
 
-	got := inject(t, shared(configs{"billing": cfg},
+	got := inject(t, shared(specs{"billing": spec},
 		provide("billing", &calls),
 		httpclient.ProvideMiddleware("billing", func() httpclient.Middleware {
 			return httpclient.MiddlewareFunc(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
@@ -97,7 +94,7 @@ func TestProvideClientSitsOnTheHTTPClientOfTheSameName(t *testing.T) {
 	assert.Same(t, got.BillingHTTP, got.Billing.Client())
 	assert.Equal(t, 3*time.Second, got.BillingHTTP.Timeout)
 	assert.Equal(t, int32(1), sent.Load(), "the request went through the httpclient client's chain")
-	assert.Equal(t, int32(1), calls.Load(), "both layers built from one config call")
+	assert.Equal(t, int32(1), calls.Load(), "both layers built from one constructor call")
 }
 
 func TestProvideClientBuildsNothingNotInjected(t *testing.T) {
@@ -105,7 +102,7 @@ func TestProvideClientBuildsNothingNotInjected(t *testing.T) {
 
 	var calls atomic.Int32
 
-	app := fxtest.New(t, shared(configs{"billing": missingCA(t)}, provide("billing", &calls)))
+	app := fxtest.New(t, shared(specs{"billing": missingCA(t)}, provide("billing", &calls)))
 
 	app.RequireStart().RequireStop()
 	assert.Zero(t, calls.Load())
@@ -118,7 +115,7 @@ func TestProvideClientBuildFailureNamesTheClient(t *testing.T) {
 
 	app := fx.New(
 		fx.NopLogger,
-		shared(configs{"billing": missingCA(t)}, provide("billing", &calls)),
+		shared(specs{"billing": missingCA(t)}, provide("billing", &calls)),
 		fx.Invoke(fx.Annotate(func(*resty.Client) {}, fx.ParamTags(httprestclient.NameTag("billing")))),
 	)
 
@@ -133,7 +130,7 @@ func TestProvideClientRESTBuildFailureNamesTheClient(t *testing.T) {
 
 	app := fx.New(
 		fx.NopLogger,
-		shared(configs{"billing": {}}, provide("billing", &calls)),
+		shared(specs{"billing": {}}, provide("billing", &calls)),
 		fx.Invoke(fx.Annotate(func(*resty.Client) {}, fx.ParamTags(httprestclient.NameTag("billing")))),
 	)
 
@@ -142,7 +139,7 @@ func TestProvideClientRESTBuildFailureNamesTheClient(t *testing.T) {
 	assert.Contains(t, app.Err().Error(), "base_url")
 }
 
-func TestProvideClientReportsEveryConfigProblemAtOnce(t *testing.T) {
+func TestProvideClientReportsEverySpecProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
 	invokes := map[string]fx.Option{
@@ -159,7 +156,11 @@ func TestProvideClientReportsEveryConfigProblemAtOnce(t *testing.T) {
 			app := fx.New(
 				fx.NopLogger,
 				shared(
-					configs{"billing": {Config: httpclient.Config{Timeout: -time.Second}}},
+					specs{
+						"billing": {
+							Settings: httprestclient.Settings{Settings: httpclient.Settings{Timeout: -time.Second}},
+						},
+					},
 					provide("billing", &calls),
 				),
 				invoke,
@@ -167,7 +168,7 @@ func TestProvideClientReportsEveryConfigProblemAtOnce(t *testing.T) {
 
 			require.Error(t, app.Err())
 			assert.Contains(t, app.Err().Error(), `"billing"`)
-			assert.Contains(t, app.Err().Error(), "timeout")
+			assert.Contains(t, app.Err().Error(), "Settings.Timeout")
 			assert.Contains(t, app.Err().Error(), "base_url")
 		})
 	}
@@ -180,7 +181,7 @@ func TestProvideClientMiddlewareRunsOnEveryAttempt(t *testing.T) {
 
 	b := newBackend(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusOK)
 
-	got := inject(t, shared(configs{"billing": fast(b.srv.URL, 2)},
+	got := inject(t, shared(specs{"billing": fast(b.srv.URL, 2)},
 		provide("billing", &calls),
 		httpclient.ProvideMiddleware("billing", func() httpclient.Middleware {
 			return httpclient.MiddlewareFunc(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
@@ -203,9 +204,10 @@ func TestProvideClientTwiceFailsStartup(t *testing.T) {
 
 	var calls atomic.Int32
 
-	app := fx.New(fx.NopLogger, shared(configs{}, provide("billing", &calls), provide("billing", &calls)))
+	app := fx.New(fx.NopLogger, shared(specs{}, provide("billing", &calls), provide("billing", &calls)))
 
 	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), "billing")
 }
 
 func TestProvideClientAcceptsAConstructorError(t *testing.T) {
@@ -213,9 +215,9 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 
 	app := fx.New(
 		fx.NopLogger,
-		shared(configs{}),
-		httprestclient.ProvideClient("billing", func() (httprestclient.Config, error) {
-			return httprestclient.Config{}, fs.ErrPermission
+		shared(specs{}),
+		httprestclient.ProvideClient("billing", func() (httprestclient.Spec, error) {
+			return httprestclient.Spec{}, fs.ErrPermission
 		}),
 		fx.Invoke(func(clients) {}),
 	)
@@ -227,12 +229,32 @@ func TestProvideClientForwardsAnnotations(t *testing.T) {
 	t.Parallel()
 
 	got := inject(t,
-		shared(configs{}),
+		shared(specs{}),
 		fx.Supply(fx.Annotate(httprestclient.Config{BaseURL: "https://api.test"}, fx.ResultTags(`name:"billing"`))),
-		httprestclient.ProvideClient("billing", func(c httprestclient.Config) httprestclient.Config {
-			return c
+		httprestclient.ProvideClient("billing", func(c httprestclient.Config) httprestclient.Spec {
+			return httprestclient.Spec{Config: c}
 		}, fx.ParamTags(`name:"billing"`)),
 	)
 
 	assert.Equal(t, "https://api.test", got.Billing.BaseURL())
+}
+
+func TestProvideClientRefusesAConstructorReturningAConfig(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	app := fx.New(
+		fx.NopLogger,
+		shared(specs{}),
+		httprestclient.ProvideClient("billing", func() httprestclient.Config {
+			calls.Add(1)
+
+			return httprestclient.Config{BaseURL: "https://api.test"}
+		}),
+	)
+
+	require.ErrorIs(t, app.Err(), httprestclient.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"billing"`)
+	assert.Zero(t, calls.Load())
 }

@@ -45,11 +45,24 @@ func (i *inbox) count() int {
 	return len(i.frames)
 }
 
-// opened opens cfg's subscribe half and closes it when the test ends, returning it and its URL.
+// opened opens cfg's subscribe half with the default Settings and closes it when the test ends, returning it and its
+// URL.
 func opened(t *testing.T, cfg httpbroadcast.SubscribeConfig, scheme string) (broadcast.Subscription, string) {
 	t.Helper()
 
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	return openedWith(t, cfg, httpbroadcast.Settings{}, scheme)
+}
+
+// openedWith is opened with the Settings s.
+func openedWith(
+	t *testing.T,
+	cfg httpbroadcast.SubscribeConfig,
+	s httpbroadcast.Settings,
+	scheme string,
+) (broadcast.Subscription, string) {
+	t.Helper()
+
+	backend, err := httpbroadcast.New(s, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: cfg},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
@@ -64,11 +77,11 @@ func opened(t *testing.T, cfg httpbroadcast.SubscribeConfig, scheme string) (bro
 	return sub, scheme + "://" + httpbroadcast.Addr(sub).String() + "/"
 }
 
-// serving opens cfg's subscribe half and serves it into in until the test ends, returning its URL.
-func serving(t *testing.T, cfg httpbroadcast.SubscribeConfig, in *inbox) string {
+// serving opens cfg's subscribe half with the Settings s and serves it into in until the test ends, returning its URL.
+func serving(t *testing.T, cfg httpbroadcast.SubscribeConfig, s httpbroadcast.Settings, in *inbox) string {
 	t.Helper()
 
-	sub, url := opened(t, cfg, "http")
+	sub, url := openedWith(t, cfg, s, "http")
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan error, 1)
 
@@ -177,15 +190,26 @@ func TestFrameSizeLimitIsASize(t *testing.T) {
 
 	var in inbox
 
-	cfg := subscribeOn("key")
-	require.NoError(t, cfg.BodyLimit.UnmarshalText([]byte("1KiB")))
-	require.Equal(t, configsize.KiB, cfg.BodyLimit)
-
-	url := serving(t, cfg, &in)
+	url := serving(t, subscribeOn("key"),
+		httpbroadcast.Settings{Subscribe: httpbroadcast.SubscribeSettings{BodyLimit: configsize.KiB}}, &in)
 
 	code, _ := postReading(t, http.DefaultClient, url, "key", "application/x-protobuf", bytes.Repeat([]byte{0}, 1025))
 	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
 	assert.Zero(t, in.count())
+}
+
+func TestFrameSizeLimitDefaultsToAMebibyte(t *testing.T) {
+	t.Parallel()
+
+	var in inbox
+
+	url := serving(t, subscribeOn("key"), httpbroadcast.Settings{}, &in)
+	body := bytes.Repeat([]byte{0}, int(httpbroadcast.DefaultBodyLimit)+1)
+
+	code, _ := postReading(t, http.DefaultClient, url, "key", "application/x-protobuf", body)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
+	assert.Zero(t, in.count())
+	assert.Equal(t, configsize.MiB, httpbroadcast.DefaultBodyLimit)
 }
 
 func TestServerAnswers(t *testing.T) {
@@ -193,9 +217,8 @@ func TestServerAnswers(t *testing.T) {
 
 	var in inbox
 
-	cfg := subscribeOn("key")
-	cfg.BodyLimit = 64
-	url := serving(t, cfg, &in)
+	url := serving(t, subscribeOn("key"),
+		httpbroadcast.Settings{Subscribe: httpbroadcast.SubscribeSettings{BodyLimit: 64}}, &in)
 	before := in.count()
 
 	tests := []struct {
@@ -243,7 +266,7 @@ func TestKeyRotation(t *testing.T) {
 
 	var in inbox
 
-	url := serving(t, subscribeOn("new", "old"), &in)
+	url := serving(t, subscribeOn("new", "old"), httpbroadcast.Settings{}, &in)
 
 	assert.Equal(t, http.StatusAccepted, post(t, http.DefaultClient, url, "old", frame(t, "x")))
 	assert.Equal(t, http.StatusAccepted, post(t, http.DefaultClient, url, "new", frame(t, "x")))
@@ -310,7 +333,7 @@ func TestClientCertificateNamingThePeerNameAuthenticates(t *testing.T) {
 func TestClientCertificatesAloneNeedAPeerName(t *testing.T) {
 	t.Parallel()
 
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 		Config: httpbroadcast.Config{
 			Publish:   publishTo(""),
 			Subscribe: mtls(t, newAuthority(t), ""),
@@ -337,7 +360,7 @@ func TestPortsMustMatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			backend, err := httpbroadcast.New(httpbroadcast.Params{
+			backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 				Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: sub},
 				ServerProvider: servers(),
 				ClientProvider: newNetwork().clients(),
@@ -380,7 +403,7 @@ func TestRefusesToOpenWithoutAuthentication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			backend, err := httpbroadcast.New(httpbroadcast.Params{
+			backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 				Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: cfg},
 				ServerProvider: servers(),
 				ClientProvider: newNetwork().clients(),
@@ -399,7 +422,7 @@ func TestFailingSubscriberStillGets202(t *testing.T) {
 
 	errSecret := errors.New("secret detail")
 	built := &capture{}
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: publishTo(""), Subscribe: subscribeOn("key")},
 		ServerProvider: built.provider(servers()),
 		ClientProvider: newNetwork().clients(),
@@ -407,7 +430,7 @@ func TestFailingSubscriberStillGets202(t *testing.T) {
 	require.NoError(t, err)
 
 	called := make(chan struct{}, 1)
-	receiver, err := broadcast.NewReceiver(broadcast.ReceiverParams{
+	receiver, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
 		Config:  broadcast.Config{Mode: "http"},
 		Backend: backend,
 		Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict",
@@ -553,17 +576,19 @@ func TestListenerFailureIsReturnedOnce(t *testing.T) {
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	t.Parallel()
 
+	// The subscribe host fails a validate tag in httpserver's Config, which stops the walk reaching Config.Validate, so
+	// the backend's own problems are added beside it.
+	sub := subscribeOn("key")
+	sub.Host = "not a host"
 	cfg := httpbroadcast.Config{
 		Publish: httpbroadcast.PublishConfig{
 			Config: httpclient.Config{
-				Timeout: -time.Second,
-				TLS:     tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(newAuthority(t).certPEM)},
+				TLS: tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(newAuthority(t).certPEM)},
 			},
-			RetryAttempts: -1,
 		},
-		Subscribe: subscribeOn("key"),
+		Subscribe: sub,
 	}
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 		Config:         cfg,
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
@@ -575,10 +600,9 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	require.Error(t, err)
 
 	for _, key := range []string{
-		"http.publish.timeout",
+		"http.subscribe.host",
 		"http.publish.service",
 		"http.publish.port",
-		"http.publish.retry_attempts",
 		"http.publish.tls.server_name",
 		"http.subscribe.port",
 	} {

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httphealth"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/kernelrun"
@@ -109,12 +112,14 @@ func handler(t *testing.T, checks ...httphealth.Check) *httphealth.Handler {
 	return httphealth.NewHandler(httphealth.HandlerParams{Checker: checker(t, checks...)})
 }
 
-// built builds a plaintext httpserver server on 127.0.0.1:0 without fx, with opts, and binds it, closing it at the
-// end of the test.
-func built(t *testing.T, opts ...httpserver.Option) *httpserver.Server {
+// built builds a plaintext httpserver server on 127.0.0.1:0 without fx, with settings, and binds it, closing it at
+// the end of the test.
+func built(t *testing.T, settings httpserver.Settings) *httpserver.Server {
 	t.Helper()
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), answering("api"), opts...)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(
+		httpserver.Spec{Config: plain(), Settings: settings, Handler: answering("api")},
+	)
 	require.NoError(t, err)
 	require.NoError(t, s.Listen(t.Context()))
 	t.Cleanup(func() { _ = s.Close() })
@@ -193,25 +198,25 @@ func answering(name string) http.Handler {
 	})
 }
 
-// provide provides the httpserver server name, answering with its name.
-func provide(name string) fx.Option {
+// provide provides the httpserver server name, answering with its name, with a drain delay of delay.
+func provide(name string, delay time.Duration) fx.Option {
 	return httpserver.ProvideServer(name, func() httpserver.Spec {
-		return httpserver.Spec{Config: plain(), Handler: answering(name)}
+		return httpserver.Spec{
+			Config:     plain(),
+			DrainDelay: delay,
+			Handler:    answering(name),
+		}
 	})
 }
 
-// mounted provides the httpserver server name serving the module's Handler under /health.
-func mounted(name string) fx.Option {
+// mounted provides the httpserver server name serving the module's Handler under /health, with a drain delay of
+// delay.
+func mounted(name string, delay time.Duration) fx.Option {
 	return httpserver.ProvideServer(name, func(h *httphealth.Handler) httpserver.Spec {
-		return httpserver.Spec{Config: plain(), Handler: http.StripPrefix("/health", h)}
-	})
-}
-
-// drainDelay decorates the app's httpserver Provider to give every server it builds a drain delay of d.
-func drainDelay(d time.Duration) fx.Option {
-	return fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-		return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-			return p(cfg, h, append(opts, httpserver.WithDrainDelay(d))...)
+		return httpserver.Spec{
+			Config:     plain(),
+			DrainDelay: delay,
+			Handler:    http.StripPrefix("/health", h),
 		}
 	})
 }
@@ -301,4 +306,33 @@ func waitFor[T any](t *testing.T, done <-chan T) T {
 
 		return zero
 	}
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }

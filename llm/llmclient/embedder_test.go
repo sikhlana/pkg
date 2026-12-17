@@ -39,11 +39,11 @@ func TestEmbedderEmbedsAndRecords(t *testing.T) {
 
 	a := app(m,
 		llmclient.WithRecorder(rec),
-		llmclient.ProvideEmbedder("vectors", func() llmclient.Config { return config("local") }),
+		llmclient.ProvideEmbedder("vectors", func() llmclient.Spec { return config("local") }),
 		fx.Populate(&got),
 	)
 
-	inject(t, a, llmclient.ProvideClient("chat", func() llmclient.Config { return config("local") }))
+	inject(t, a, llmclient.ProvideClient("chat", func() llmclient.Spec { return config("local") }))
 
 	vectors, gotUsage, err := got.Embedder.Embed(t.Context(), []string{"a", "b"})
 	require.NoError(t, err)
@@ -62,7 +62,7 @@ func TestEmbedderRefusesAProviderThatCannotEmbed(t *testing.T) {
 	t.Parallel()
 
 	a := fx.New(app(&fakeModel{},
-		llmclient.ProvideEmbedder("vectors", func() llmclient.Config { return config("local") }),
+		llmclient.ProvideEmbedder("vectors", func() llmclient.Spec { return config("local") }),
 		fx.Invoke(fx.Annotate(func(*llmclient.Embedder) {}, fx.ParamTags(llmclient.NameTag("vectors")))),
 	))
 
@@ -78,7 +78,7 @@ func TestNewEmbedderWorksWithoutFx(t *testing.T) {
 		return [][]float32{{1}}, llmclient.Usage{}, nil
 	}}
 
-	e, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: config("local"), Provider: m.provider()})
+	e, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: config("local"), Provider: m.provider()})
 	require.NoError(t, err)
 
 	vectors, _, err := e.Embed(t.Context(), []string{"a"})
@@ -104,7 +104,7 @@ func TestEmbedFailsUnlessEveryInputGetsOneVector(t *testing.T) {
 			}}
 
 			e, err := llmclient.NewEmbedder(
-				llmclient.Params{Name: "vectors", Config: config("local"), Provider: m.provider()},
+				llmclient.Params{Name: "vectors", Spec: config("local"), Provider: m.provider()},
 			)
 			require.NoError(t, err)
 
@@ -127,10 +127,10 @@ func TestEmbedWithNoInputsSendsNothing(t *testing.T) {
 		rec := &spyRecorder{}
 
 		cfg := config("local")
-		cfg.RequestsPerMinute = 1
+		cfg.Config.RequestsPerMinute = 1
 
 		e, err := llmclient.NewEmbedder(
-			llmclient.Params{Name: "vectors", Config: cfg, Provider: m.provider(), Recorder: rec},
+			llmclient.Params{Name: "vectors", Spec: cfg, Provider: m.provider(), Recorder: rec},
 		)
 		require.NoError(t, err)
 
@@ -159,18 +159,18 @@ func TestEmbedderRefusesChatOnlySettings(t *testing.T) {
 	cfg := config("local")
 	cfg.MaxOutputTokens = 100
 
-	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: cfg, Provider: m.provider()})
+	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: cfg, Provider: m.provider()})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
-	assert.Contains(t, err.Error(), "max_output_tokens")
+	assert.Contains(t, err.Error(), "Settings.MaxOutputTokens")
 
 	cfg.MaxOutputTokens = 0
 
-	_, err = llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: cfg, Provider: m.provider()})
+	_, err = llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: cfg, Provider: m.provider()})
 	require.NoError(t, err)
 	assert.True(t, m.params.Embedding)
 
-	_, err = llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: m.provider()})
+	_, err = llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: m.provider()})
 	require.NoError(t, err)
 	assert.False(t, m.params.Embedding)
 }

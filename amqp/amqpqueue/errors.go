@@ -3,8 +3,8 @@ package amqpqueue
 import "errors"
 
 var (
-	// ErrInvalidRetryTier fails validation, under amqp.retry_tiers[i], for a tier that isn't a positive whole number
-	// of seconds, since each tier names its retry queue in seconds.
+	// ErrInvalidRetryTier fails [New], under Settings.RetryTiers[i], for a tier that isn't a positive whole number of
+	// seconds, since each tier names its retry queue in seconds.
 	ErrInvalidRetryTier = errors.New("retry tier not a positive whole number of seconds")
 
 	// ErrSendNotOpen fails opening a receiving half while the backend's send half isn't open, since every settlement

@@ -29,7 +29,7 @@ func TestHandlerLivenessRunsNoCheck(t *testing.T) {
 func TestHandlerLivenessWhileTheAppDrains(t *testing.T) {
 	t.Parallel()
 
-	api := built(t, httpserver.WithDrainDelay(time.Second))
+	api := built(t, httpserver.Settings{DrainDelay: time.Second})
 	h := httphealth.NewHandler(httphealth.HandlerParams{Checker: running(t, "api", api)})
 
 	ctx, cancel := context.WithCancel(t.Context())

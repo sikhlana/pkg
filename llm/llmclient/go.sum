@@ -165,8 +165,10 @@ go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQP
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
 go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
 go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
-go.saifmahmud.name/pkg/http/httpclient v0.4.0 h1:7yMOjn1Qk/xtdSUF+bXpAt/fZN/47G30/Qgj4N5zIxo=
-go.saifmahmud.name/pkg/http/httpclient v0.4.0/go.mod h1:TeOk0bJzpMYEgzVgZdBnTPbcKYH/RylI2CuCOTNcw7E=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/http/httpclient v0.5.0 h1:YYqqu4cM9VG14IdwJ7wyXznmhtWwOTZJLBGSyVEFdYw=
+go.saifmahmud.name/pkg/http/httpclient v0.5.0/go.mod h1:M1j7aHzjlzGqsSPlB6ZYFDyVEzMokheR6VosAtsc+Ps=
 go.saifmahmud.name/pkg/llm/llmschema v0.1.0 h1:Kbtu/w7XhUKKG9tiBFCJtmqQeBiOQabwRhSJj5sd3UI=
 go.saifmahmud.name/pkg/llm/llmschema v0.1.0/go.mod h1:QfyvV7aANjXMTlr/CHXnjwPz9ZFSCeB1DL4reus+52c=
 go.saifmahmud.name/pkg/proto/protoschema v0.1.0 h1:P68HIl+2JK1eR5/fWQm1Bz/HhQhLhaMq/69BHqiv5JI=

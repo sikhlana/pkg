@@ -10,7 +10,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,6 +32,7 @@ import (
 
 	"go.saifmahmud.name/pkg/amqp/amqpclient"
 	"go.saifmahmud.name/pkg/amqp/amqpqueue"
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/kernelrun"
 	"go.saifmahmud.name/pkg/queue"
@@ -321,19 +324,44 @@ func (b broker) dropConnections(t *testing.T) {
 	b.rabbitmqctlIdempotent(t, "close_all_connections", "test drops the connection")
 }
 
-// client returns the amqpclient config for the broker, reconnecting quickly.
+// client returns the amqpclient config for the broker.
 func (b broker) client() amqpclient.Config {
 	return amqpclient.Config{
-		Addrs:             []string{b.addr},
-		User:              user,
-		Password:          configvalue.Literal(password),
-		ReconnectInterval: 200 * time.Millisecond,
+		Addrs:    []string{b.addr},
+		User:     user,
+		Password: configvalue.Literal(password),
 	}
 }
 
-// config returns the backend's section for the broker, with tiers when any are given.
-func (b broker) config(tiers ...time.Duration) amqpqueue.Config {
-	return amqpqueue.Config{Client: b.client(), RetryTiers: tiers}
+// config returns the backend's section for the broker.
+func (b broker) config() amqpqueue.Config {
+	return amqpqueue.Config{Client: b.client()}
+}
+
+// reconnectQuickly returns next with every connection it builds reconnecting after 200ms, rather than amqpclient's
+// default 5s, so a test that drops connections doesn't wait the default out. The backend builds its connections at
+// amqpclient's defaults, so tests change them only here.
+func reconnectQuickly(next amqpclient.Provider) amqpclient.Provider {
+	return func(spec amqpclient.Spec, opts ...amqpclient.Option) (*rabbitmq.Conn, error) {
+		spec.ReconnectInterval = 200 * time.Millisecond
+
+		return next(spec, opts...)
+	}
+}
+
+// newBackend builds a backend over cfg and s, connecting through amqpclient's Provider as reconnectQuickly changes
+// it, failing the test if New refuses them.
+func newBackend(t *testing.T, cfg amqpqueue.Config, s amqpqueue.Settings, logger *slog.Logger) *amqpqueue.Backend {
+	t.Helper()
+
+	backend, err := amqpqueue.New(s, amqpqueue.Params{
+		Config:   cfg,
+		Provider: reconnectQuickly(amqpclient.NewProvider(amqpclient.ProviderParams{})),
+		Logger:   logger,
+	})
+	require.NoError(t, err)
+
+	return backend
 }
 
 // raw returns a plain amqp091 channel on the broker, closed when the test ends, for provisioning and inspecting
@@ -455,19 +483,23 @@ type halves struct {
 }
 
 // openHalves builds a backend for cfg and opens its send half and a receiving half for orders with opts.
-func openHalves(
+func openHalves(t *testing.T, cfg amqpqueue.Config, opts queue.ReceiveOptions) halves {
+	t.Helper()
+
+	return openHalvesWith(t, cfg, amqpqueue.Settings{}, opts, nil)
+}
+
+// openHalvesWith builds a backend for cfg and s and opens its send half and a receiving half for orders with opts.
+func openHalvesWith(
 	t *testing.T,
 	cfg amqpqueue.Config,
+	s amqpqueue.Settings,
 	opts queue.ReceiveOptions,
 	logger *slog.Logger,
 ) halves {
 	t.Helper()
 
-	h := halves{backend: amqpqueue.New(amqpqueue.Params{
-		Config:   cfg,
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-		Logger:   logger,
-	})}
+	h := halves{backend: newBackend(t, cfg, s, logger)}
 
 	var err error
 
@@ -528,10 +560,10 @@ func receiveFrom(t *testing.T, recv queue.Receiver) queue.Delivery {
 func counting(builds *atomic.Int32) amqpclient.Provider {
 	next := amqpclient.NewProvider(amqpclient.ProviderParams{})
 
-	return func(cfg amqpclient.Config, opts ...amqpclient.Option) (*rabbitmq.Conn, error) {
+	return func(spec amqpclient.Spec, opts ...amqpclient.Option) (*rabbitmq.Conn, error) {
 		builds.Add(1)
 
-		return next(cfg, opts...)
+		return next(spec, opts...)
 	}
 }
 
@@ -557,8 +589,10 @@ func service(t *testing.T, cfg amqpqueue.Config, opts ...fx.Option) queue.Sender
 		fx.NopLogger,
 		queue.Module,
 		queue.ProvideRunner(),
-		fx.Supply(queue.Config{Mode: "amqp", MaxAttempts: 3, RetryDelay: time.Second}, cfg),
+		queue.WithSettings(queue.Settings{MaxAttempts: 3, RetryDelay: time.Second}),
+		fx.Supply(queue.Config{Mode: "amqp"}, cfg),
 		amqpclient.Module,
+		fx.Decorate(reconnectQuickly),
 		amqpqueue.Module,
 		fx.Options(opts...),
 		fx.Populate(&sender, &worker),
@@ -633,4 +667,33 @@ func (r *recorder) count(message string) int {
 	}
 
 	return n
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }

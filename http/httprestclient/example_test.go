@@ -20,18 +20,23 @@ func ExampleNewProvider() {
 	}))
 	defer srv.Close()
 
-	cfg := httprestclient.Config{
-		Timeout:    5 * time.Second,
-		BaseURL:    srv.URL + "/v1",
-		RetryCount: 2,
+	spec := httprestclient.Spec{
+		Config: httprestclient.Config{BaseURL: srv.URL + "/v1"},
+		Settings: httprestclient.Settings{
+			Settings:   httpclient.Settings{Timeout: 5 * time.Second},
+			RetryCount: 2,
+		},
 	}
 
-	hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(cfg.Config, httpclient.WithName("billing"))
+	hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(
+		httpclient.Spec{Config: spec.Config.Config, Settings: spec.Settings.Settings},
+		httpclient.WithName("billing"),
+	)
 	if err != nil {
 		panic(err)
 	}
 
-	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, hc)
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(spec, hc)
 	if err != nil {
 		panic(err)
 	}
@@ -64,8 +69,8 @@ func ExampleProvideClient() {
 		fx.Supply(billingConfig{Client: httprestclient.Config{BaseURL: srv.URL}}),
 		httpclient.Module,
 		httprestclient.Module,
-		httprestclient.ProvideClient("billing", func(c billingConfig) httprestclient.Config {
-			return c.Client
+		httprestclient.ProvideClient("billing", func(c billingConfig) httprestclient.Spec {
+			return httprestclient.Spec{Config: c.Client, RetryCount: 2}
 		}),
 		fx.Decorate(fx.Annotate(
 			func(c *resty.Client) *resty.Client {

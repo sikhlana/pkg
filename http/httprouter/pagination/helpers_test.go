@@ -19,6 +19,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httpnegotiation/protobuf"
 	"go.saifmahmud.name/pkg/http/httppagination"
 	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/http/httpvalidation"
 )
 
@@ -65,7 +66,9 @@ func router(t *testing.T, h echo.HandlerFunc) *echo.Echo {
 		Logger:     slog.New(slog.DiscardHandler),
 		Codecs:     []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}, protobuf.Codec{}},
 		Validators: []httpvalidation.Validator{structs},
-	})(httprouter.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}, []httprouter.Handler{
+	})(httprouter.Spec{
+		Config: httprouter.Config{Config: httpserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}},
+	}, []httprouter.Handler{
 		httprouter.RegisterFunc(func(g *echo.Group) {
 			g.GET("/orders", h)
 		}),

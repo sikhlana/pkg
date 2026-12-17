@@ -214,6 +214,7 @@ type recorder struct {
 	builds atomic.Int32
 
 	mu       sync.Mutex
+	specs    []redisclient.Spec
 	clients  []goredis.UniversalClient
 	commands [][]any
 }
@@ -230,10 +231,14 @@ func newRecorderWith(p redisclient.ProviderParams) *recorder {
 
 // provider returns the recorder as a redisclient.Provider.
 func (r *recorder) provider() redisclient.Provider {
-	return func(cfg redisclient.Config, opts ...redisclient.Option) (goredis.UniversalClient, error) {
+	return func(spec redisclient.Spec, opts ...redisclient.Option) (goredis.UniversalClient, error) {
 		r.builds.Add(1)
 
-		c, err := r.next(cfg, opts...)
+		r.mu.Lock()
+		r.specs = append(r.specs, spec)
+		r.mu.Unlock()
+
+		c, err := r.next(spec, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -357,8 +362,8 @@ func app(t *testing.T, mode string, cfg redislock.Config, rec *recorder, opts ..
 	)
 }
 
-// started builds and starts app with mode, cfg and rec, populating the Locker, and stops it when the test ends.
-func started(t *testing.T, mode string, cfg redislock.Config, rec *recorder) *lock.Locker {
+// started builds and starts app with mode, cfg, rec and opts, populating the Locker, and stops it when the test ends.
+func started(t *testing.T, mode string, cfg redislock.Config, rec *recorder, opts ...fx.Option) *lock.Locker {
 	t.Helper()
 
 	var l *lock.Locker
@@ -368,6 +373,7 @@ func started(t *testing.T, mode string, cfg redislock.Config, rec *recorder) *lo
 		lock.Module,
 		fx.Supply(lock.Config{Mode: mode}, cfg, rec.provider()),
 		redislock.Module,
+		fx.Options(opts...),
 		fx.Populate(&l),
 	)
 

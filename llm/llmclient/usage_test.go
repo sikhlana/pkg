@@ -151,7 +151,7 @@ func TestEveryCallIsRecorded(t *testing.T) {
 
 			c, err := llmclient.New(llmclient.Params{
 				Name:           "chat",
-				Config:         config("local"),
+				Spec:           config("local"),
 				Provider:       m.provider(),
 				TracerProvider: tel.tp,
 				MeterProvider:  tel.mp,
@@ -300,7 +300,7 @@ func TestTheSpanParentsTheProvidersWork(t *testing.T) {
 	}}
 
 	c, err := llmclient.New(
-		llmclient.Params{Name: "chat", Config: config("local"), Provider: m.provider(), TracerProvider: tel.tp},
+		llmclient.Params{Name: "chat", Spec: config("local"), Provider: m.provider(), TracerProvider: tel.tp},
 	)
 	require.NoError(t, err)
 
@@ -322,7 +322,7 @@ func TestEmbeddingsAreRecorded(t *testing.T) {
 
 	e, err := llmclient.NewEmbedder(llmclient.Params{
 		Name:           "vectors",
-		Config:         config("local"),
+		Spec:           config("local"),
 		Provider:       m.provider(),
 		TracerProvider: tel.tp,
 		MeterProvider:  tel.mp,
@@ -363,7 +363,7 @@ func TestTelemetryNeverUsesTheGlobals(t *testing.T) {
 		"tracer": {TracerProvider: local.tp},
 		"meter":  {MeterProvider: local.mp},
 	} {
-		p.Name, p.Config, p.Provider = "chat", config("local"), (&fakeModel{}).provider()
+		p.Name, p.Spec, p.Provider = "chat", config("local"), (&fakeModel{}).provider()
 
 		c, err := llmclient.New(p)
 		require.NoError(t, err, name)
@@ -385,7 +385,7 @@ func TestARecorderCanAnnotateTheSpan(t *testing.T) {
 
 	c, err := llmclient.New(llmclient.Params{
 		Name:           "chat",
-		Config:         config("local"),
+		Spec:           config("local"),
 		Provider:       (&fakeModel{}).provider(),
 		TracerProvider: tel.tp,
 		Recorder:       annotator{},
@@ -418,7 +418,7 @@ func TestAStreamsResponseModelIsOnTheSpan(t *testing.T) {
 	}
 
 	c, err := llmclient.New(
-		llmclient.Params{Name: "chat", Config: config("local"), Provider: m.provider(), TracerProvider: tel.tp},
+		llmclient.Params{Name: "chat", Spec: config("local"), Provider: m.provider(), TracerProvider: tel.tp},
 	)
 	require.NoError(t, err)
 

@@ -4,25 +4,42 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 var (
-	// ErrUnknownProvider fails startup for a client whose config names a provider nobody registered. The error names
-	// the client and the provider.
-	ErrUnknownProvider = errors.New("unknown provider")
+	// ErrUndeclared fails startup for a client or an embedder whose config's provider names none registered. The error
+	// names the client, the provider and the registered providers. It's fxwiring's sentinel.
+	ErrUndeclared = fxwiring.ErrUndeclared
+
+	// ErrChoiceRequired fails startup for a client or an embedder whose config names no provider while several are
+	// registered. The error names the client and the registered providers. It's fxwiring's sentinel.
+	ErrChoiceRequired = fxwiring.ErrChoiceRequired
+
+	// ErrNothingDeclared fails startup for a client or an embedder when no provider is registered, whatever its config
+	// names, and fails [New] and [NewEmbedder] given no [Params.Provider]. The error names the client. It's fxwiring's
+	// sentinel.
+	ErrNothingDeclared = fxwiring.ErrNothingDeclared
+
+	// ErrInvalidBuild fails startup, in every command, for a [ProvideClient], [ProvideStreamClient] or
+	// [ProvideEmbedder] constructor that isn't a func returning a [Spec], optionally followed by an error, such as one
+	// returning a bare [Config]. The error names the client and the types. It's fxwiring's sentinel.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
 
 	// ErrDuplicateProvider fails startup for a provider name registered twice, whether or not a client uses it. The
 	// error names the provider.
 	ErrDuplicateProvider = errors.New("provider registered twice")
 
 	// ErrInvalidName fails startup for a client, embedder or provider given an empty name, or one with a character
-	// other than a letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid name")
+	// other than a lowercase letter, a digit, "-" or "_", and fails [New] and [NewEmbedder] given one. The error
+	// carries the name. It's fxwiring's sentinel, so it also matches another module's invalid name.
+	ErrInvalidName = fxwiring.ErrInvalidName
 
-	// ErrUnsupportedSetting reports a setting the client or its provider can't honour: at startup for a config value,
-	// such as an option another provider takes or a nonzero http.timeout, and on a call for a request field the model's
-	// capabilities lack, or a structured request carrying tools. The error names the setting and, where it's the
-	// provider's, the provider.
+	// ErrUnsupportedSetting reports a setting the client or its provider can't honour: at startup for a config value or
+	// a setting, such as an option another provider takes or a nonzero Settings.HTTP.Timeout, and on a call for a
+	// request field the model's capabilities lack, or a structured request carrying tools. The error names the setting
+	// and, where it's the provider's, the provider.
 	ErrUnsupportedSetting = errors.New("unsupported setting")
 
 	// ErrContentFiltered is returned by [Client.Complete] and [Client.Stream] when the provider declined to answer: a

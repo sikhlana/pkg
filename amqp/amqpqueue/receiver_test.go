@@ -25,7 +25,7 @@ func TestProvisionedQueueIsLeftUnchanged(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	assert.Equal(t, "m1", h.receive(t).Message().ID)
@@ -42,10 +42,7 @@ func TestMissingQueueFailsOpeningByName(t *testing.T) {
 	t.Parallel()
 
 	b := startBroker(t)
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   b.config(),
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
 
 	sender, err := backend.OpenSender(t.Context())
 	require.NoError(t, err)
@@ -70,10 +67,12 @@ func TestMissingQueueFailsOpeningByName(t *testing.T) {
 func TestOpeningTheReceiverNeedsTheSendHalf(t *testing.T) {
 	t.Parallel()
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   amqpqueue.Config{Client: amqpclient.Config{Addrs: []string{"127.0.0.1:1"}, User: "queue"}},
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(
+		t,
+		amqpqueue.Config{Client: amqpclient.Config{Addrs: []string{"127.0.0.1:1"}, User: "queue"}},
+		amqpqueue.Settings{},
+		nil,
+	)
 
 	_, err := backend.OpenReceiver(t.Context(), "orders", queue.ReceiveOptions{Concurrency: 1})
 
@@ -86,7 +85,7 @@ func TestDelayedRetryWaitsOnTheBroker(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 
@@ -113,7 +112,7 @@ func TestShortRetryDoesntWaitBehindALongOne(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "long")
 	require.NoError(t, h.receive(t).Retry(t.Context(), 60*time.Second))
@@ -141,7 +140,13 @@ func TestDelayBeyondTheTiersIsCapped(t *testing.T) {
 	b.provision(t, "orders", time.Second, 2*time.Second)
 
 	logs := &recorder{}
-	h := openHalves(t, b.config(time.Second, 2*time.Second), queue.ReceiveOptions{}, slog.New(logs))
+	h := openHalvesWith(
+		t,
+		b.config(),
+		amqpqueue.Settings{RetryTiers: []time.Duration{time.Second, 2 * time.Second}},
+		queue.ReceiveOptions{},
+		slog.New(logs),
+	)
 
 	h.send(t, "orders", "m1")
 	h.send(t, "orders", "m2")
@@ -172,7 +177,7 @@ func TestRetryZeroGoesStraightBack(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).Retry(t.Context(), 0))
@@ -186,7 +191,7 @@ func TestDeadLetterLandsInTheDLQ(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).DeadLetter(t.Context(), "permanent: bad order"))
@@ -208,7 +213,7 @@ func TestReleaseKeepsTheAttempt(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).Retry(t.Context(), 0))
@@ -227,7 +232,7 @@ func TestRedeliveryAfterADroppedConnectionCountsOnce(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).Retry(t.Context(), 0))
@@ -255,7 +260,7 @@ func TestRedeliveryThenRetryDoesntDoubleCount(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 
@@ -282,7 +287,7 @@ func TestHandlerOutlastsALoweredConsumerTimeout(t *testing.T) {
 	b.rabbitmqctlIdempotent(t, "set_policy", "consumer-timeout", "^(orders|control)$", `{"consumer-timeout":5000}`,
 		"--apply-to", "queues")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{HandlerTimeout: time.Second}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{HandlerTimeout: time.Second})
 
 	h.send(t, "orders", "m1")
 	h.send(t, "control", "c1")
@@ -333,7 +338,7 @@ func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
 	)
 
 	opts := queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: handlerTimeout}
-	h := openHalves(t, b.config(), opts, nil)
+	h := openHalves(t, b.config(), opts)
 
 	control, err := h.backend.OpenReceiver(t.Context(), "control", opts)
 	require.NoError(t, err)
@@ -366,7 +371,7 @@ func TestAttemptHeadersDroppedOnRepublish(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 
@@ -403,7 +408,7 @@ func TestREADMEDefinitionsProvisionAQueue(t *testing.T) {
 	)
 	b.rabbitmqctlIdempotent(t, "import_definitions", "/tmp/definitions.json")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).Retry(t.Context(), time.Second))
@@ -427,7 +432,7 @@ func TestLeastPermissions(t *testing.T) {
 	cfg.Client.User = "worker"
 	cfg.Client.Password = configvalue.Literal("worker-s3cret")
 
-	h := openHalves(t, cfg, queue.ReceiveOptions{}, nil)
+	h := openHalves(t, cfg, queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 	require.NoError(t, h.receive(t).Retry(t.Context(), time.Second))
@@ -466,7 +471,7 @@ func TestSettlingAcrossADroppedChannelMakesNoCopy(t *testing.T) {
 			b := startBroker(t)
 			b.provision(t, "orders")
 
-			h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+			h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 			h.send(t, "orders", "m1")
 
@@ -490,7 +495,7 @@ func TestFailedRepublishHandsTheDeliveryBack(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	h.send(t, "orders", "m1")
 
@@ -520,7 +525,7 @@ func TestStopWithPrefetchedMessagesKeepsTheirAttempt(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	first := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2}, nil)
+	first := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2})
 
 	first.send(t, "orders", "m1")
 	first.send(t, "orders", "m2")
@@ -529,7 +534,7 @@ func TestStopWithPrefetchedMessagesKeepsTheirAttempt(t *testing.T) {
 	waitDepth(t, b.raw(t), "orders", 0)
 	require.NoError(t, first.recv.Close(t.Context()))
 
-	second := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2}, nil)
+	second := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2})
 
 	for range 2 {
 		d := second.receive(t)
@@ -545,7 +550,7 @@ func TestXPrefixedMetadataRoundTrips(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	require.NoError(t, h.sender.Send(t.Context(), "orders", queue.Message{
 		ID:          "m1",
@@ -564,10 +569,7 @@ func TestBrokerCancelledConsumerResumes(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	backend := amqpqueue.New(amqpqueue.Params{
-		Config:   b.config(),
-		Provider: amqpclient.NewProvider(amqpclient.ProviderParams{}),
-	})
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
 
 	amqpqueue.SetConsumerTimeoutMargin(backend, 0)
 
@@ -632,7 +634,7 @@ func TestMessageArrivingAsCloseBeginsKeepsItsAttempt(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	first := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	first := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	first.send(t, "orders", "m1")
 	require.NoError(t, first.receive(t).Ack(t.Context()))
@@ -644,7 +646,7 @@ func TestMessageArrivingAsCloseBeginsKeepsItsAttempt(t *testing.T) {
 	first.send(t, "orders", "m2")
 	require.NoError(t, <-closed)
 
-	second := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	second := openHalves(t, b.config(), queue.ReceiveOptions{})
 	d := second.receive(t)
 
 	assert.Equal(t, "m2", d.Message().ID)
@@ -657,7 +659,7 @@ func TestRepublishKeepsAnotherProducersProperties(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 	ch := b.raw(t)
 
 	require.NoError(t, ch.PublishWithContext(t.Context(), "", "orders", false, false, amqp.Publishing{
@@ -691,7 +693,7 @@ func TestReceiveReturnsWhenItsContextEnds(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
 
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
@@ -707,7 +709,7 @@ func TestReceiverFetchesNoMoreAheadThanItsConcurrency(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2})
 
 	for _, id := range []string{"m1", "m2", "m3"} {
 		h.send(t, "orders", id)
@@ -732,7 +734,7 @@ func TestConcurrentReceivesGetEveryMessageOnce(t *testing.T) {
 	b := startBroker(t)
 	b.provision(t, "orders")
 
-	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: concurrency}, nil)
+	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: concurrency})
 
 	for i := range messages {
 		h.send(t, "orders", "m"+strconv.Itoa(i))
@@ -803,7 +805,7 @@ func TestSettlingAfterTheReceiverClosesFailsAsLeaseLost(t *testing.T) {
 			b.provision(t, "orders")
 
 			opts := queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Minute}
-			h := openHalves(t, b.config(), opts, nil)
+			h := openHalves(t, b.config(), opts)
 
 			h.send(t, "orders", "m1")
 

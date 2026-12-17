@@ -20,6 +20,7 @@ import (
 	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/grpc/grpcserver"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // answerProto is a SitesService whose Get answers with the HTTP protocol the call was served over.
@@ -45,10 +46,10 @@ func TestPlainGRPCClientWithTLS(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	cfg := plain()
-	cfg.TLS = ca.serverTLS(t, t.TempDir())
+	spec := plain()
+	spec.Config.TLS = ca.serverTLS(t, t.TempDir())
 
-	r := serve(t, cfg, []grpcserver.Service{answerProto()})
+	r := serve(t, spec, []grpcserver.Service{answerProto()})
 
 	res, err := get(t.Context(), dial(t, r.addr(), ca.clientTLS()), "acme")
 	require.NoError(t, err)
@@ -109,14 +110,18 @@ func TestMessagesOverTheLimitAreRefused(t *testing.T) {
 
 	var called atomic.Bool
 
-	cfg := plain()
-	cfg.MaxMessageSize = 1024
+	spec := plain()
+	spec.MaxMessageSize = configsize.KiB
 
-	r := serve(t, cfg, []grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
-		called.Store(true)
+	r := serve(
+		t,
+		spec,
+		[]grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
+			called.Store(true)
 
-		return &GetResponse{Name: req.GetName()}, nil
-	}}})
+			return &GetResponse{Name: req.GetName()}, nil
+		}}},
+	)
 	conn := h2c(t, r)
 
 	var res GetResponse
@@ -129,34 +134,6 @@ func TestMessagesOverTheLimitAreRefused(t *testing.T) {
 
 	_, err = get(t.Context(), conn, "small")
 	require.NoError(t, err, "a message under the limit is served")
-}
-
-func TestMessageLimitIsASize(t *testing.T) {
-	t.Parallel()
-
-	cfg, err := load(t, "grpc:\n  host: 127.0.0.1\n  shutdown_timeout: 1s\n  max_message_size: 1KiB\n")
-	require.NoError(t, err)
-	require.Equal(t, configsize.KiB, cfg.GRPC.MaxMessageSize)
-
-	var called atomic.Bool
-
-	r := serve(
-		t,
-		cfg.GRPC,
-		[]grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
-			called.Store(true)
-
-			return &GetResponse{Name: req.GetName()}, nil
-		}}},
-	)
-
-	var res GetResponse
-
-	err = h2c(t, r).Invoke(t.Context(), SitesServiceGetProcedure, &GetRequest{Padding: make([]byte, 2048)}, &res)
-
-	code, _ := codeOf(t, err)
-	assert.Equal(t, codes.ResourceExhausted, code)
-	assert.False(t, called.Load(), "the handler isn't called")
 }
 
 func TestMessagesUpToTheDefaultLimitAreServed(t *testing.T) {
@@ -251,15 +228,30 @@ func TestAPanicWhileRegisteringFailsTheBuild(t *testing.T) {
 func TestAnInvalidConfigFailsTheBuild(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.MaxCallDuration = -1
+	spec := plain()
+	spec.Config.ShutdownTimeout = -1
 
-	_, err := grpcserver.NewProvider(grpcserver.ProviderParams{})(cfg, nil)
+	_, err := grpcserver.NewProvider(grpcserver.ProviderParams{})(spec, nil)
 
-	violations, ok := errors.AsType[configvalidator.Errors](err)
-	require.True(t, ok, "not a configvalidator.Errors: %v", err)
-	assert.Len(t, violations, 1)
+	require.ErrorIs(t, err, httpserver.ErrNegativeTimeout)
+	assert.Equal(t, map[string]error{"shutdown_timeout": httpserver.ErrNegativeTimeout}, byKey(t, err))
 	assert.True(t, strings.HasPrefix(err.Error(), "validating config: "), err.Error())
+}
+
+func TestAnInvalidSettingFailsTheBuild(t *testing.T) {
+	t.Parallel()
+
+	spec := plain()
+	spec.MaxMessageSize = -1
+	spec.MaxCallDuration = -1
+
+	_, err := grpcserver.NewProvider(grpcserver.ProviderParams{})(spec, nil)
+
+	assert.Equal(t, map[string]error{
+		"Settings.MaxMessageSize":  &configvalidator.RuleError{Tag: "gte", Param: "0"},
+		"Settings.MaxCallDuration": &configvalidator.RuleError{Tag: "gte", Param: "0"},
+	}, byKey(t, err))
+	assert.True(t, strings.HasPrefix(err.Error(), "validating settings: "), err.Error())
 }
 
 func TestANilOptionIsSkipped(t *testing.T) {
@@ -290,10 +282,10 @@ func TestReflectionListsTheServedServices(t *testing.T) {
 
 	var seen atomic.Value
 
-	cfg := plain()
-	cfg.Reflection = true
+	spec := plain()
+	spec.Config.Reflection = true
 
-	r := serve(t, cfg, []grpcserver.Service{&sites{}}, grpcserver.WithInterceptors(
+	r := serve(t, spec, []grpcserver.Service{&sites{}}, grpcserver.WithInterceptors(
 		grpcserver.InterceptorFunc(func(next connect.ServerFunc) connect.ServerFunc {
 			return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 				seen.Store(spec.Procedure)
@@ -337,10 +329,10 @@ func TestReflectionIsOffByDefault(t *testing.T) {
 func TestAServiceRegisteringReflectionItselfFailsTheBuild(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.Reflection = true
+	spec := plain()
+	spec.Config.Reflection = true
 
-	_, err := grpcserver.NewProvider(grpcserver.ProviderParams{})(cfg, []grpcserver.Service{
+	_, err := grpcserver.NewProvider(grpcserver.ProviderParams{})(spec, []grpcserver.Service{
 		grpcserver.RegisterFunc(func(s *connect.Server) { grpcreflect.Register(s) }),
 	})
 

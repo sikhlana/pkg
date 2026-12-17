@@ -130,7 +130,8 @@ const (
 	StopContentFilter Stop = "content_filter"
 )
 
-// Request is one model call. The model, output cap and provider options come from the client's [Config].
+// Request is one model call. The model and provider options come from the client's [Config], and the output cap from
+// its [Settings].
 type Request struct {
 	System   string
 	Messages []Message

@@ -16,24 +16,26 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
-// Provider builds the handler of a gRPC server from a [Config] and the services it serves, for an httpserver server
-// to serve. The Config is validated, and an invalid one fails the build. A nil service, or a nil pointer or func
+// Provider builds the handler of a gRPC server from a [Spec] and the services it serves, for an httpserver server to
+// serve. The Spec's Config is validated, then its Settings are checked, each problem reported under its config key or
+// field path, such as Settings.MaxMessageSize; an invalid Spec fails the build. The embedded httpserver Settings are
+// left to httpserver's Provider, which checks them when it builds the server. A nil service, or a nil pointer or func
 // behind the interface, is left out. A service that panics while registering fails the build with an error matching
 // [ErrServiceRegistration]. opts set per-build settings, [WithName] and [WithInterceptors], and a nil [Option] is
 // skipped.
 //
 // The handler answers the gRPC, gRPC-Web and Connect protocols for every procedure the services register, refuses an
-// incoming message over max_message_size with ResourceExhausted, and fails a call to an unknown method of a served
-// service with Unimplemented, through the interceptors; an unknown service gets net/http's 404, which clients read as
-// Unimplemented. With reflection on it also serves the gRPC server reflection service. Each call runs under the
-// earlier of the client's deadline and max_call_duration, and the request's read and write deadlines fall a second
-// past max_call_duration, replacing the server's read_timeout and write_timeout.
+// incoming message over the maximum message size with ResourceExhausted, and fails a call to an unknown method of a
+// served service with Unimplemented, through the interceptors; an unknown service gets net/http's 404, which clients
+// read as Unimplemented. With reflection on it also serves the gRPC server reflection service. Each call runs under the
+// earlier of the client's deadline and the maximum call duration, and the request's read and write deadlines fall a
+// second past it, replacing the server's ReadTimeout and WriteTimeout.
 //
 // Built-in interceptors run outside every interceptor given, outermost first: telemetry, which names the request's
 // span after the procedure and records the code the client receives; drain, which ends a streaming call with
 // Unavailable once [httpserver.ShuttingDown] fires; error logging, which logs at Error every failure the client
 // receives without a message of the handler's; and recovery, which turns a panic into Internal and logs it.
-type Provider func(cfg Config, services []Service, opts ...Option) (http.Handler, error)
+type Provider func(spec Spec, services []Service, opts ...Option) (http.Handler, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -79,7 +81,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, services []Service, opts ...Option) (http.Handler, error) {
+	return func(spec Spec, services []Service, opts ...Option) (http.Handler, error) {
 		var o options
 
 		for _, opt := range opts {
@@ -94,16 +96,20 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("server", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		return newHandler(cfg, logger, services, o.interceptors)
+		if err := spec.check(); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
+		}
+
+		return newHandler(spec, logger, services, o.interceptors)
 	}
 }
 
-// newHandler builds the handler for a validated cfg, as Provider describes it.
-func newHandler(cfg Config, logger *slog.Logger, services []Service, interceptors []Interceptor) (http.Handler, error) {
+// newHandler builds the handler for a checked spec, as Provider describes it.
+func newHandler(spec Spec, logger *slog.Logger, services []Service, interceptors []Interceptor) (http.Handler, error) {
 	// Filled once every procedure is registered, before the handler serves, for the telemetry interceptor.
 	known := make(procedures)
 	server := connect.NewServer(slices.Concat(builtins(logger, known), chain(interceptors))...)
@@ -118,24 +124,24 @@ func newHandler(cfg Config, logger *slog.Logger, services []Service, interceptor
 		}
 	}
 
-	if cfg.Reflection {
+	if spec.Config.Reflection {
 		// Through register, so a service that registered reflection itself fails the build rather than panicking.
 		if err := register(server, RegisterFunc(func(s *connect.Server) { grpcreflect.Register(s) })); err != nil {
 			return nil, err
 		}
 	}
 
-	for spec := range server.Specs() {
-		known[spec.Procedure] = struct{}{}
+	for s := range server.Specs() {
+		known[s.Procedure] = struct{}{}
 	}
 
 	server.SetUnknownHandler(unknownMethod)
 
 	mux := http.NewServeMux()
 	// Clamped before the conversion, so a size past a 32-bit int can't wrap.
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(int(min(cfg.maxMessageSize(), math.MaxInt))))
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(int(min(spec.maxMessageSize(), math.MaxInt))))
 
-	return &bound{next: mux, maxCallDuration: cfg.maxCallDuration(), logger: logger}, nil
+	return &bound{next: mux, maxCallDuration: spec.maxCallDuration(), logger: logger}, nil
 }
 
 // register calls s.Register on server, returning ErrServiceRegistration, naming s's type and wrapping the panic, when

@@ -23,7 +23,7 @@ type Resolver interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
 }
 
-// Params is New's input.
+// Params is New's input from the graph, beside the Settings.
 type Params struct {
 	fx.In
 
@@ -50,9 +50,11 @@ type Params struct {
 
 // Backend is the http broadcast backend. Building it reads, binds and dials nothing: the publish half builds its
 // client and reads its keys when it opens, and the subscribe half builds and binds its server and reads its keys when
-// it opens. Each half validates the whole Config first.
+// it opens. Each half validates the whole Config first. Its client and server are built at httpclient's and
+// httpserver's default settings.
 type Backend struct {
 	cfg      Config
+	settings Settings
 	servers  httpserver.Provider
 	clients  httpclient.Provider
 	resolver Resolver
@@ -60,8 +62,13 @@ type Backend struct {
 	failures metric.Int64Counter
 }
 
-// New returns a Backend over p. It fails only when its metric instrument can't be created.
-func New(p Params) (*Backend, error) {
+// New returns a Backend over p with the developer's settings s. It checks s, failing with every problem under its field
+// path, such as Settings.Publish.RetryAttempts, and fails otherwise only when its metric instrument can't be created.
+func New(s Settings, p Params) (*Backend, error) {
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("validating settings: %w", err)
+	}
+
 	mp := p.MeterProvider
 
 	if mp == nil {
@@ -91,6 +98,7 @@ func New(p Params) (*Backend, error) {
 
 	return &Backend{
 		cfg:      p.Config,
+		settings: s,
 		servers:  p.ServerProvider,
 		clients:  p.ClientProvider,
 		resolver: resolver,

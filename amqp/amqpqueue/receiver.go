@@ -24,7 +24,8 @@ const defaultConsumerTimeoutMargin = time.Minute
 // receiverParams is newReceiver's input.
 type receiverParams struct {
 	provider amqpclient.Provider
-	cfg      Config
+	client   amqpclient.Config
+	tiers    []time.Duration
 	name     string
 	opts     queue.ReceiveOptions
 	margin   time.Duration
@@ -68,7 +69,7 @@ type receiver struct {
 // newReceiver builds the queue-receive connection and starts a consumer on p.name that declares nothing, returning once
 // it consumes, or with the broker's error when it can't, such as for a queue that doesn't exist.
 func newReceiver(ctx context.Context, p receiverParams) (*receiver, error) {
-	conn, err := p.provider(p.cfg.Client, amqpclient.WithName("queue-receive"))
+	conn, err := p.provider(amqpclient.Spec{Config: p.client}, amqpclient.WithName("queue-receive"))
 	if err != nil {
 		return nil, fmt.Errorf("building connection: %w", err)
 	}
@@ -77,7 +78,7 @@ func newReceiver(ctx context.Context, p receiverParams) (*receiver, error) {
 		name:        p.name,
 		conn:        conn,
 		sender:      p.sender,
-		tiers:       p.cfg.tiers(),
+		tiers:       p.tiers,
 		logger:      p.logger,
 		concurrency: p.opts.Concurrency,
 		timeout:     (p.opts.HandlerTimeout + p.margin).Milliseconds(),

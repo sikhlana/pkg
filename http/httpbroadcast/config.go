@@ -2,28 +2,17 @@ package httpbroadcast
 
 import (
 	"errors"
-	"time"
 
-	"go.saifmahmud.name/pkg/config/configsize"
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpclient"
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
-const (
-	// DefaultRetryAttempts is how many times a frame is tried on a peer when PublishConfig.RetryAttempts is zero.
-	DefaultRetryAttempts = 3
-
-	// DefaultRetryMaxDelay caps the wait between attempts on a peer when PublishConfig.RetryMaxDelay is zero.
-	DefaultRetryMaxDelay = time.Second
-
-	// DefaultBodyLimit is the largest frame the server accepts when [SubscribeConfig.BodyLimit] is zero: 1 MiB.
-	DefaultBodyLimit = configsize.MiB
-)
-
 // Config is the http backend's section of the app's broadcast config, under the key http. The backend validates
 // it when one of its halves opens, reporting each problem under http., so the app's section marks it validate:"-".
+// Its retries and frame size limit are the developer's [Settings], and its client's and server's timeouts and
+// connection limits are httpclient's and httpserver's defaults.
 type Config struct {
 	// Publish configures sending.
 	Publish PublishConfig `mapstructure:"publish"`
@@ -32,10 +21,10 @@ type Config struct {
 	Subscribe SubscribeConfig `mapstructure:"subscribe"`
 }
 
-// Validate returns both halves' problems, and the backend's own, each under its key: a missing publish.service or
-// publish.port, a publish.port out of range, a negative retry setting or body_limit, a missing publish.tls.server_name
-// with TLS enabled, and a subscribe.port that is unset or differs from publish.port, since every replica dials its
-// peers on publish.port and a server listening anywhere else, a random port included, never receives a frame.
+// Validate returns the problems with both halves' operator config, and the backend's own, each under its key: a missing
+// publish.service or publish.port, a publish.port out of range, a missing publish.tls.server_name with TLS enabled, and
+// a subscribe.port that is unset or differs from publish.port, since every replica dials its peers on publish.port and
+// a server listening anywhere else, a random port included, never receives a frame.
 func (c Config) Validate() error {
 	return errors.Join(append([]error{
 		configvalidator.ValidateField(&c, &c.Publish),
@@ -69,20 +58,8 @@ func problems(c Config) []error {
 		add("publish.port", &configvalidator.RuleError{Tag: "lte", Param: "65535"})
 	}
 
-	if c.Publish.RetryAttempts < 0 {
-		add("publish.retry_attempts", atLeast("0"))
-	}
-
-	if c.Publish.RetryMaxDelay < 0 {
-		add("publish.retry_max_delay", atLeast("0"))
-	}
-
 	if c.Publish.TLS.Enabled && c.Publish.TLS.ServerName == "" {
 		add("publish.tls.server_name", required())
-	}
-
-	if c.Subscribe.BodyLimit < 0 {
-		add("subscribe.body_limit", atLeast("0"))
 	}
 
 	switch {
@@ -95,11 +72,11 @@ func problems(c Config) []error {
 	return errs
 }
 
-// PublishConfig configures the publish half: where the peers are, the HTTP client that reaches them, the key it
-// sends and how it retries.
+// PublishConfig configures the publish half: where the peers are, the HTTP client that reaches them and the key it
+// sends. How it retries is the developer's [PublishSettings].
 type PublishConfig struct {
-	// Config is the HTTP client's settings, squashed. With TLS enabled, TLS.ServerName is required: peers are dialled
-	// by address, and every peer's certificate is verified against that one name.
+	// Config is the HTTP client's operator config, squashed. With TLS enabled, TLS.ServerName is required: peers are
+	// dialled by address, and every peer's certificate is verified against that one name.
 	httpclient.Config `mapstructure:",squash"`
 
 	// Service is the DNS name every replica's address resolves from, such as a Kubernetes headless service. It's
@@ -112,28 +89,18 @@ type PublishConfig struct {
 	// PreSharedKeys are the keys this replica may send; the first is sent as a bearer token. Empty sends none, for
 	// peers that authenticate by client certificate. Each may be given from a file, and is re-read as it rotates.
 	PreSharedKeys []configvalue.String `mapstructure:"pre_shared_keys"`
-
-	// RetryAttempts is how many times a frame is tried on a peer that certainly didn't receive it. Zero means
-	// DefaultRetryAttempts.
-	RetryAttempts int `mapstructure:"retry_attempts"`
-
-	// RetryMaxDelay caps the jittered, growing wait between attempts. Zero means DefaultRetryMaxDelay.
-	RetryMaxDelay time.Duration `mapstructure:"retry_max_delay"`
 }
 
-// SubscribeConfig configures the subscribe half: the server frames arrive on, and the keys it accepts.
+// SubscribeConfig configures the subscribe half: the server frames arrive on, and the keys it accepts. The largest
+// frame it accepts is the developer's [SubscribeSettings].
 type SubscribeConfig struct {
-	// Config is the server's settings, squashed. With TLS enabled and client certificates required and verified,
+	// Config is the server's operator config, squashed. With TLS enabled and client certificates required and verified,
 	// peers may authenticate by certificate.
 	httpserver.Config `mapstructure:",squash"`
 
 	// PreSharedKeys are the keys the server accepts as a bearer token, any of them, so a key rotates by adding the new
 	// one here first. Each may be given from a file, and is re-read as it rotates.
 	PreSharedKeys []configvalue.String `mapstructure:"pre_shared_keys"`
-
-	// BodyLimit is the largest frame the server accepts, a size such as 1MiB or 1048576. Zero means
-	// [DefaultBodyLimit].
-	BodyLimit configsize.Bytes `mapstructure:"body_limit"`
 
 	// PeerName is the DNS name a client certificate must carry among its subject alternative names to authenticate,
 	// usually the shared name in publish.tls.server_name, so other workloads holding certificates from the same CA
@@ -142,41 +109,13 @@ type SubscribeConfig struct {
 	PeerName string `mapstructure:"peer_name"`
 }
 
-// retryAttempts returns RetryAttempts, or DefaultRetryAttempts when it's zero.
-func (c PublishConfig) retryAttempts() int {
-	if c.RetryAttempts == 0 {
-		return DefaultRetryAttempts
-	}
-
-	return c.RetryAttempts
-}
-
-// retryMaxDelay returns RetryMaxDelay, or DefaultRetryMaxDelay when it's zero.
-func (c PublishConfig) retryMaxDelay() time.Duration {
-	if c.RetryMaxDelay == 0 {
-		return DefaultRetryMaxDelay
-	}
-
-	return c.RetryMaxDelay
-}
-
-// bodyLimit returns BodyLimit, or [DefaultBodyLimit] when it's zero.
-func (c SubscribeConfig) bodyLimit() configsize.Bytes {
-	if c.BodyLimit == 0 {
-		return DefaultBodyLimit
-	}
-
-	return c.BodyLimit
-}
-
 // section holds Config under its key in broadcast's config, so problems are reported as an operator writes them.
 type section struct {
 	HTTP Config `mapstructure:"http"`
 }
 
-// validate returns every problem with cfg, each under http. A failed validate tag in a library's settings stops the walk
-// reaching Config.Validate, so the backend's own problems are added here too, each once, and one report lists them
-// all.
+// validate returns every problem with cfg, each under http. A failed validate tag in a library's config stops the walk
+// reaching Config.Validate, so the backend's own problems are added here too, each once, and one report lists them all.
 func validate(cfg Config) error {
 	err := configvalidator.Validate(&section{HTTP: cfg})
 	reported := map[string]bool{}

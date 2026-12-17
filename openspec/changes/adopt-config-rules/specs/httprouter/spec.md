@@ -134,7 +134,7 @@ Under fx, one declaration SHALL provide the httpserver server of a given name, s
 
 ### Requirement: Routers without fx
 
-A router SHALL be buildable without fx from a spec, handlers and an optional name, through a Provider that validates the spec it's handed, its config and its settings, and fails on an invalid one. A router built with a name SHALL put it on its log records as `server`; one built without SHALL add nothing.
+A router SHALL be buildable without fx from a spec, handlers and an optional name, through a Provider that validates the spec it's handed, its config and the router's own settings, and fails on an invalid one; the server settings the router's settings embed SHALL be checked by httpserver's Provider when it builds the server. A router built with a name SHALL put it on its log records as `server`; one built without SHALL add nothing.
 
 #### Scenario: Standalone
 - **WHEN** a router is built from a valid spec and a handler serving `GET /ping`, and served with net/http's test server

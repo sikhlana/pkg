@@ -148,10 +148,12 @@ go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQP
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
 go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
 go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
-go.saifmahmud.name/pkg/lock v0.3.0 h1:BRzer8y71lEnbV1FII2FAXT7BQHX8Ie4tFaH7U4Q/4U=
-go.saifmahmud.name/pkg/lock v0.3.0/go.mod h1:L/IJC/vlLviJR9T9SZYZ8xAlCgpUN27VcbHLL8sRrkQ=
-go.saifmahmud.name/pkg/redis/redisclient v0.2.0 h1:mjzJTBvxb7fBSJ9r1Cru5TgmaoSpT+lPY++VeV+Ozt0=
-go.saifmahmud.name/pkg/redis/redisclient v0.2.0/go.mod h1:jlTbGms0JwSKY2sHxqXea5Hv4SYqi+C8G4i7LAVAgu4=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/lock v0.4.0 h1:Mpebmz4xhYFX2I1CFgxrE+YAYLoW4aOPQXHbuvBK7Fg=
+go.saifmahmud.name/pkg/lock v0.4.0/go.mod h1:lkctkWgCxSYO/Fs8UfrPNlaMkfBp1pXWLy6y6Tqpnjo=
+go.saifmahmud.name/pkg/redis/redisclient v0.3.0 h1:uigkMJH2zZJsW+KN3mJCFuONqKfJMha14SRe+iwbpCA=
+go.saifmahmud.name/pkg/redis/redisclient v0.3.0/go.mod h1:ORrwN0hL7w80eSSVZNSQYgnEmFLhZ5WEhs3kdu850rU=
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 h1:AWDqJ0syy0k/TDaW90QpiB/Z6pxSr9G7YJafTNsY0IY=
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0/go.mod h1:+AdisfZRDjTOsOaY5nA5YjxEwoKnNICagooHjzd9/sE=
 go.saifmahmud.name/pkg/testing/locktest v0.2.0 h1:bX4MNoY3cO6u8TM/uZm/7CGiorCi5V245ziL5AjpUNs=

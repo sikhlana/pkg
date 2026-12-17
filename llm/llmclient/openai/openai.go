@@ -31,11 +31,13 @@ const effortNone = "none"
 // idempotencyHeader carries [llmclient.Request.IdempotencyKey].
 const idempotencyHeader = "Idempotency-Key"
 
-// New is the openai [llmclient.Provider]: it builds a [llmclient.Model] over cfg, failing with
+// New is the openai [llmclient.Provider]: it builds a [llmclient.Model] over spec, failing with
 // [llmclient.ErrUnsupportedSetting] for an option it doesn't take. Its services are built without openai-go's
-// environment defaults, against cfg.BaseURL or OpenAI's production endpoint, so no OPENAI_* variable reaches a request.
-// An embedder refuses reasoning_effort, which only chat calls take. The API key is applied on every call.
-func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, error) {
+// environment defaults, against the Config's BaseURL or OpenAI's production endpoint, so no OPENAI_* variable reaches
+// a request. An embedder refuses reasoning_effort, which only chat calls take. The API key is applied on every call.
+func New(spec llmclient.Spec, p llmclient.ProviderParams) (llmclient.Model, error) {
+	cfg := spec.Config
+
 	o, err := decodeOptions(cfg.Options)
 	if err != nil {
 		return nil, err
@@ -57,8 +59,8 @@ func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, err
 
 	opts := []option.RequestOption{option.WithHTTPClient(p.HTTPClient), option.WithBaseURL(base)}
 
-	if cfg.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(*cfg.MaxRetries))
+	if spec.MaxRetries != nil {
+		opts = append(opts, option.WithMaxRetries(*spec.MaxRetries))
 	}
 
 	if o.Organization != "" {
@@ -71,7 +73,7 @@ func New(cfg llmclient.Config, p llmclient.ProviderParams) (llmclient.Model, err
 		apiKey:          p.APIKey,
 		model:           cfg.Model,
 		effort:          o.ReasoningEffort,
-		maxOutputTokens: int64(cfg.MaxOutputTokens),
+		maxOutputTokens: int64(spec.MaxOutputTokens),
 	}, nil
 }
 

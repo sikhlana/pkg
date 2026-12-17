@@ -21,7 +21,6 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
-	"go.saifmahmud.name/pkg/http/httpclient"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -70,11 +69,26 @@ type cluster struct {
 }
 
 // newCluster starts a peer server per host, routes each host to it, and opens a sender whose resolver answers with
-// every host, configured by cfg.
+// every host, configured by cfg, with fastRetries and unbounded clients.
 func newCluster(t *testing.T, cfg httpbroadcast.PublishConfig, peers map[string]*peer) *cluster {
 	t.Helper()
 
+	return newClusterWith(t, cfg, fastRetries(), 0, peers)
+}
+
+// newClusterWith is newCluster with the sender's Settings s, and its clients' exchanges bounded by timeout, unbounded
+// when it's zero.
+func newClusterWith(
+	t *testing.T,
+	cfg httpbroadcast.PublishConfig,
+	s httpbroadcast.Settings,
+	timeout time.Duration,
+	peers map[string]*peer,
+) *cluster {
+	t.Helper()
+
 	c := &cluster{res: &resolver{}, net: newNetwork(), reader: sdkmetric.NewManualReader(), logs: &logRecorder{}}
+	c.net.timeout = timeout
 	hosts := make([]string, 0, len(peers))
 
 	for host, p := range peers {
@@ -98,7 +112,7 @@ func newCluster(t *testing.T, cfg httpbroadcast.PublishConfig, peers map[string]
 	c.res.set(hosts...)
 
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(c.reader))
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(s, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: cfg, Subscribe: subscribeOn("key")},
 		ServerProvider: servers(),
 		ClientProvider: c.net.clients(),
@@ -249,10 +263,10 @@ func TestPeerStillStartingIsRetried(t *testing.T) {
 func TestRetriesRunOut(t *testing.T) {
 	t.Parallel()
 
-	cfg := publishTo("key")
-	cfg.RetryAttempts = 2
+	s := fastRetries()
+	s.Publish.RetryAttempts = 2
 	unready := &peer{script: []int{http.StatusServiceUnavailable}}
-	cl := newCluster(t, cfg, map[string]*peer{"10.0.0.2": unready})
+	cl := newClusterWith(t, publishTo("key"), s, 0, map[string]*peer{"10.0.0.2": unready})
 
 	require.ErrorIs(
 		t,
@@ -277,10 +291,8 @@ func TestRefusedConnectionIsRetried(t *testing.T) {
 func TestTimeoutAfterSendingIsNotRetried(t *testing.T) {
 	t.Parallel()
 
-	cfg := publishTo("key")
-	cfg.Config = httpclient.Config{Timeout: 100 * time.Millisecond}
 	slow := &peer{script: []int{http.StatusAccepted}, release: make(chan struct{})}
-	cl := newCluster(t, cfg, map[string]*peer{"10.0.0.2": slow})
+	cl := newClusterWith(t, publishTo("key"), fastRetries(), 100*time.Millisecond, map[string]*peer{"10.0.0.2": slow})
 
 	err := cl.pub.Publish(t.Context(), "cache.evict", frame(t, "cache.evict"))
 
@@ -332,7 +344,7 @@ func TestTLSNeedsAServerName(t *testing.T) {
 
 	cfg := publishTo("key")
 	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(newAuthority(t).certPEM)}
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: cfg, Subscribe: subscribeOn("key")},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
@@ -348,7 +360,7 @@ func TestTLSNeedsAServerName(t *testing.T) {
 func TestStagedSectionIsReportedUnderItsKeys(t *testing.T) {
 	t.Parallel()
 
-	backend, err := httpbroadcast.New(httpbroadcast.Params{
+	backend, err := httpbroadcast.New(httpbroadcast.Settings{}, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{},
 		ServerProvider: servers(),
 		ClientProvider: newNetwork().clients(),
@@ -409,10 +421,8 @@ func TestStartingPeerDoesntHoldUpABroadcast(t *testing.T) {
 	t.Parallel()
 
 	_, startingURL := opened(t, subscribeOn("key"), "http")
-	cfg := publishTo("key")
-	cfg.Config = httpclient.Config{Timeout: 30 * time.Second}
 	healthy := accepting()
-	cl := newCluster(t, cfg, map[string]*peer{"10.0.0.3": healthy})
+	cl := newClusterWith(t, publishTo("key"), fastRetries(), 30*time.Second, map[string]*peer{"10.0.0.3": healthy})
 	addr, err := net.ResolveTCPAddr("tcp", strings.TrimSuffix(strings.TrimPrefix(startingURL, "http://"), "/"))
 	require.NoError(t, err)
 
@@ -461,9 +471,9 @@ func TestFailuresCarryTheirCause(t *testing.T) {
 		t.Run(strconv.Itoa(attempts), func(t *testing.T) {
 			t.Parallel()
 
-			cfg := publishTo("key")
-			cfg.RetryAttempts = attempts
-			cl := newCluster(t, cfg, map[string]*peer{
+			s := fastRetries()
+			s.Publish.RetryAttempts = attempts
+			cl := newClusterWith(t, publishTo("key"), s, 0, map[string]*peer{
 				"10.0.0.2": {script: []int{http.StatusUnauthorized}},
 				"10.0.0.3": {script: []int{http.StatusServiceUnavailable}},
 			})

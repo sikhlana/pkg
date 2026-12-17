@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -12,12 +13,13 @@ import (
 	"go.uber.org/fx"
 )
 
-// Provider builds a [Model] from a client's [Config]. It validates the shared settings it can't honour and its own
-// Options, failing with [ErrUnsupportedSetting] naming the setting and the provider, and makes no network call. It
-// never reads the environment.
-type Provider func(cfg Config, p ProviderParams) (Model, error)
+// Provider builds a [Model] from a client's [Spec]: the shared settings of its [Config] and [Settings], and the
+// Config's Options. It validates the shared settings it can't honour and its own Options, failing with
+// [ErrUnsupportedSetting] naming the setting and the provider, and makes no network call. It never reads the
+// environment.
+type Provider func(spec Spec, p ProviderParams) (Model, error)
 
-// ProviderParams is what a client hands its [Provider] besides the [Config].
+// ProviderParams is what a client hands its [Provider] besides the [Spec].
 type ProviderParams struct {
 	// HTTPClient sends every request. Its Timeout is zero: the client bounds calls itself.
 	HTTPClient *http.Client
@@ -29,8 +31,8 @@ type ProviderParams struct {
 	// StreamOnly is set for a client that only streams, so checks that guard non-streaming calls don't apply.
 	StreamOnly bool
 
-	// Timeout is the client's resolved bound on a non-streaming call: [Config].Timeout, or [DefaultTimeout] when that's
-	// zero. A provider whose SDK applies its own per-request timeout sets this one instead.
+	// Timeout is the client's resolved bound on a non-streaming call: [Settings].Timeout, or [DefaultTimeout] when
+	// that's zero. A provider whose SDK applies its own per-request timeout sets this one instead.
 	Timeout time.Duration
 
 	// Embedding is set for an [Embedder], so the provider refuses its chat-only settings, such as a reasoning effort,
@@ -94,18 +96,22 @@ type registration struct {
 	provider Provider
 }
 
-// ProvideProvider registers the [Provider] constructor returns under name, so a client whose config names it is built
-// through it. The built-in providers register the same way. constructor can take any parameters fx can supply, and
-// returns a [Provider], optionally followed by an error. A name registered twice fails startup with
-// [ErrDuplicateProvider], whether or not any client uses it, and an invalid one with [ErrInvalidName]. anns are applied
-// after its own; one that tags or converts the result fails startup.
+// providerKind is the kind of name a provider is registered under, which each client's [Config.Provider] chooses
+// among. Providers aren't instances, so a client may share its provider's name.
+const providerKind = "provider"
+
+// ProvideProvider registers the [Provider] constructor returns under name, so a client whose config names it, or
+// names none when it's the only one registered, is built through it. The built-in providers register the same way.
+// constructor can take any parameters fx can supply, and returns a [Provider], optionally followed by an error. A
+// name registered twice fails startup with [ErrDuplicateProvider], whether or not any client uses it, and one that's
+// empty or holds a character other than a lowercase letter, a digit, "-" or "_" with [ErrInvalidName]. A client may
+// share its provider's name. anns are applied after its own; one that tags or converts the result fails startup.
 func ProvideProvider(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"llmclient",
+	return wiring.Module(
 		fx.Provide(
 			fx.Private,
 			fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(providedProvider)}, anns...)...),
@@ -147,13 +153,14 @@ func newRegistry(p registryParams) (registry, error) {
 	return r, nil
 }
 
-// lookup returns the provider registered as name, or [ErrUnknownProvider] naming it.
-func (r registry) lookup(name string) (Provider, error) {
-	p, ok := r[name]
-
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, name)
+// choose returns the provider chosen resolves to among the registered ones, and its name: chosen itself, or the only
+// one registered when chosen is empty. It fails as fxwiring's Choose does, with [ErrNothingDeclared],
+// [ErrChoiceRequired] or [ErrUndeclared], naming the registered providers.
+func (r registry) choose(chosen string) (string, Provider, error) {
+	name, err := wiring.Choose(providerKind, "provider", chosen, slices.Collect(maps.Keys(r)))
+	if err != nil {
+		return "", nil, err
 	}
 
-	return p, nil
+	return name, r[name], nil
 }

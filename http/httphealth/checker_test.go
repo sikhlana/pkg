@@ -40,8 +40,8 @@ func TestCheckerNotReadyBeforeTheServersServe(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard),
-		provide("api"),
-		provide("admin"),
+		provide("api", 0),
+		provide("admin", 0),
 		httpserver.ProvideRunner("api"),
 		httpserver.ProvideRunner("admin"),
 		probe(func(context.Context, *httphealth.Handler) error { return nil }),
@@ -71,8 +71,8 @@ func TestCheckerReadyOnceEveryServerServes(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard),
-		provide("api"),
-		provide("admin"),
+		provide("api", 0),
+		provide("admin", 0),
 		httpserver.ProvideRunner("api"),
 		httpserver.ProvideRunner("admin"),
 		httphealth.ProvideCheck("db", func() httphealth.CheckFunc { return passing }),
@@ -100,7 +100,7 @@ func TestCheckerReadyOnceEveryServerServes(t *testing.T) {
 func TestCheckerNotReadyWhileAServerDrains(t *testing.T) {
 	t.Parallel()
 
-	api := built(t, httpserver.WithDrainDelay(time.Second))
+	api := built(t, httpserver.Settings{DrainDelay: time.Second})
 	h := httphealth.NewHandler(httphealth.HandlerParams{Checker: running(t, "api", api)})
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -141,8 +141,8 @@ func TestCheckerIgnoresServersTheCommandDoesntRun(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard),
-		provide("api"),
-		provide("admin"),
+		provide("api", 0),
+		provide("admin", 0),
 		httpserver.ProvideRunner("api"),
 		probe(func(_ context.Context, h *httphealth.Handler) error {
 			require.Eventually(t, func() bool {

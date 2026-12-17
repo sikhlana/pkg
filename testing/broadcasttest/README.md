@@ -10,7 +10,7 @@ None. The doubles take no settings: an app on a hub selects its backend with bro
 
 | Name | Description |
 |------|-------------|
-| Spy | A broadcast.Sender that records every broadcast's topic and value, in order, and fails each with the error SetError set until it's cleared. The zero Spy records and succeeds. Safe for concurrent use. |
+| Spy | A broadcast.Sender that records every broadcast's topic and value, in order, and fails each with the error SetError set until it's cleared. The zero Spy records and succeeds. Takes any topic, subscribed or not. Safe for concurrent use. |
 | Spy.Broadcast | Records the topic and value, and returns the error SetError set, if any. A failed broadcast is recorded too. |
 | Spy.Calls | Every broadcast recorded so far, in order. |
 | Spy.SetError | Makes every later broadcast fail with an error; nil clears it. |
@@ -41,20 +41,23 @@ spy.SetError(errors.New("redis down"))
 
 ### With fx
 
-Swap the Spy in for the app's broadcaster with fx.Decorate, keeping the rest of the app's wiring:
+Swap the Spy in for the app's broadcaster with fx.Decorate, keeping the rest of the app's wiring. broadcast.Module still selects a backend while the app is built, so the app lists one, such as broadcast.ProvideLocal():
 
 ```go
 spy := &broadcasttest.Spy{}
 
 app := fxtest.New(t,
 	broadcast.Module,
-	fx.Supply(broadcast.Config{Mode: "local"}),
+	broadcast.ProvideLocal(),
+	fx.Supply(broadcast.Config{}),
 	cacheModule,
 	fx.Decorate(func(broadcast.Sender) broadcast.Sender { return spy }),
 )
 ```
 
-To run several apps as replicas, give each the same Hub's backend under a name and select it with mode. Each app runs broadcast's runner, so the apps exchange broadcasts through the real core: framing, origins, per-topic ordering, queues, codecs, and the drop of a sender's own echo, which the Hub always delivers.
+**The Spy takes unsubscribed topics.** It records a broadcast on any topic, so it doesn't catch one no subscriber in the app subscribes to: only the real Broadcaster refuses that, with broadcast.ErrUndeclared. A test that should catch it runs the real core, on a Hub.
+
+To run several apps as replicas, give each the same Hub's backend under a name and select it with mode. Each app runs broadcast's runner, so the apps exchange broadcasts through the real core: framing, origins, per-topic ordering, queues, codecs, the refusal of a topic no subscriber in the app subscribes to, and the drop of a sender's own echo, which the Hub always delivers. Replicas of one service subscribe to the topics they broadcast, so each app lists the subscribers.
 
 ```go
 hub := broadcasttest.NewHub()

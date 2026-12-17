@@ -23,8 +23,7 @@ func TestRunHealthServerStopsLast(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard, healthConfig()),
-		provide("api"),
-		drainDelay(delay),
+		provide("api", delay),
 		httpserver.ProvideRunner("api"),
 		httphealth.ProvideRunner(),
 	)
@@ -70,8 +69,7 @@ func TestRunProbesOnAServerTheCommandRuns(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard),
-		mounted("internal"),
-		drainDelay(delay),
+		mounted("internal", delay),
 		httpserver.ProvideRunner("internal"),
 	)
 
@@ -107,7 +105,7 @@ func TestRunProbesAlongsideTheHealthServer(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard, healthConfig()),
-		mounted("internal"),
+		mounted("internal", 0),
 		httpserver.ProvideRunner("internal"),
 		httphealth.ProvideRunner(),
 		httphealth.ProvideCheck("db", func() httphealth.CheckFunc { return db.check }),

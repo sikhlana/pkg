@@ -89,16 +89,16 @@ func sse(events ...string) func(http.ResponseWriter, received) {
 	}
 }
 
-// config returns a Config for the openai provider against h.
-func config(h *host) llmclient.Config {
-	return llmclient.Config{Provider: "openai", Model: "gpt-test", BaseURL: h.URL + "/v1"}
+// config returns a Spec for the openai provider against h, with nothing else set.
+func config(h *host) llmclient.Spec {
+	return llmclient.Spec{Config: llmclient.Config{Provider: "openai", Model: "gpt-test", BaseURL: h.URL + "/v1"}}
 }
 
-// client builds a client for cfg through the openai provider.
-func client(t *testing.T, cfg llmclient.Config, hc *http.Client) *llmclient.Client {
+// client builds a client for spec through the openai provider.
+func client(t *testing.T, spec llmclient.Spec, hc *http.Client) *llmclient.Client {
 	t.Helper()
 
-	c, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: openai.New, HTTPClient: hc})
+	c, err := llmclient.New(llmclient.Params{Name: "chat", Spec: spec, Provider: openai.New, HTTPClient: hc})
 	require.NoError(t, err)
 
 	return c
@@ -137,12 +137,12 @@ func failWith(status int, code string) func(http.ResponseWriter, received) {
 	}
 }
 
-// noRetries returns a Config against h with the SDK's retries off.
-func noRetries(h *host) llmclient.Config {
-	cfg := config(h)
-	cfg.MaxRetries = new(0)
+// noRetries returns a Spec against h with the SDK's retries off.
+func noRetries(h *host) llmclient.Spec {
+	spec := config(h)
+	spec.MaxRetries = new(0)
 
-	return cfg
+	return spec
 }
 
 // assertCategory checks err matches sentinel with category and code.

@@ -44,15 +44,28 @@ func TestProviderServesStandalone(t *testing.T) {
 func TestProviderRejectsAnInvalidConfig(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.BodyLimit = -1
+	spec := plain()
+	spec.Config.CORS = httprouter.CORSConfig{Enabled: true}
 
-	_, err := httprouter.NewProvider(httprouter.ProviderParams{})(cfg, nil)
+	_, err := httprouter.NewProvider(httprouter.ProviderParams{})(spec, nil)
+
+	require.ErrorIs(t, err, httprouter.ErrCORSNoOrigins)
+	assert.Equal(t, map[string]error{"cors.allow_origins": httprouter.ErrCORSNoOrigins}, byKey(t, err))
+}
+
+func TestProviderRejectsAnInvalidSetting(t *testing.T) {
+	t.Parallel()
+
+	spec := plain()
+	spec.BodyLimit = -1
+
+	_, err := httprouter.NewProvider(httprouter.ProviderParams{})(spec, nil)
 
 	rule, ok := errors.AsType[*configvalidator.RuleError](err)
 	require.True(t, ok, "not a rule violation: %v", err)
 	assert.Equal(t, "gte", rule.Tag)
-	assert.Contains(t, err.Error(), "body_limit")
+	assert.Equal(t, map[string]error{"Settings.BodyLimit": &configvalidator.RuleError{Tag: "gte", Param: "0"}},
+		byKey(t, err))
 }
 
 func TestProviderRemovesATrailingSlash(t *testing.T) {
@@ -67,10 +80,10 @@ func TestProviderRemovesATrailingSlash(t *testing.T) {
 func TestProviderRejectsABodyOverTheLimit(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.BodyLimit = 4
+	spec := plain()
+	spec.BodyLimit = 4
 
-	e := router(t, cfg, echoBody)
+	e := router(t, spec, echoBody)
 
 	assert.Equal(t, http.StatusOK, do(e, request(t, http.MethodPost, "/echo", "1234")).Code)
 	requireProblem(t, do(e, request(t, http.MethodPost, "/echo", "12345")), http.StatusRequestEntityTooLarge)
@@ -79,8 +92,8 @@ func TestProviderRejectsABodyOverTheLimit(t *testing.T) {
 func TestProviderTimesOutWithA503(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.ContextTimeout = 20 * time.Millisecond
+	spec := plain()
+	spec.ContextTimeout = 20 * time.Millisecond
 
 	slow := route{method: http.MethodGet, path: "/slow", h: func(c *echo.Context) error {
 		<-c.Request().Context().Done()
@@ -88,7 +101,7 @@ func TestProviderTimesOutWithA503(t *testing.T) {
 		return c.Request().Context().Err()
 	}}
 
-	requireProblem(t, do(router(t, cfg, slow), request(t, http.MethodGet, "/slow", "")), http.StatusServiceUnavailable)
+	requireProblem(t, do(router(t, spec, slow), request(t, http.MethodGet, "/slow", "")), http.StatusServiceUnavailable)
 }
 
 func TestProviderRendersAndLogsAPanic(t *testing.T) {
@@ -224,10 +237,10 @@ func TestProviderRealIPOutsideHTTPServer(t *testing.T) {
 func TestProviderAnswersAllowedOrigins(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"https://app.example.com"}}
+	spec := plain()
+	spec.Config.CORS = httprouter.CORSConfig{Enabled: true, AllowOrigins: []string{"https://app.example.com"}}
 
-	e := router(t, cfg, route{method: http.MethodPost, path: "/x", h: text("x")})
+	e := router(t, spec, route{method: http.MethodPost, path: "/x", h: text("x")})
 
 	allowed := do(e, preflight(t, "/x", "https://app.example.com"))
 	assert.Equal(t, http.StatusNoContent, allowed.Code)
@@ -240,12 +253,12 @@ func TestProviderAnswersAllowedOrigins(t *testing.T) {
 func TestProviderRejectsAStateChangingRequestWithoutACSRFToken(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.CSRF = httprouter.CSRFConfig{Enabled: true}
+	spec := plain()
+	spec.CSRF = httprouter.CSRFSettings{Enabled: true}
 
 	var calls atomic.Int32
 
-	e := router(t, cfg, route{method: http.MethodPost, path: "/x", h: func(c *echo.Context) error {
+	e := router(t, spec, route{method: http.MethodPost, path: "/x", h: func(c *echo.Context) error {
 		calls.Add(1)
 
 		return c.NoContent(http.StatusOK)

@@ -34,8 +34,8 @@ func TestCompleteMapsTheRequestAndTheAnswer(t *testing.T) {
 	h := newHost(t, reply(message("Paris", "end_turn")))
 
 	cfg := config(h)
-	cfg.Options = map[string]any{"thinking": "adaptive", "reasoning_effort": "high"}
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("sk-1")))
+	cfg.Config.Options = map[string]any{"thinking": "adaptive", "reasoning_effort": "high"}
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("sk-1")))
 
 	schema, err := llmschema.Reflect[answer]()
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestEmbeddingsAreRefused(t *testing.T) {
 
 	h := newHost(t, reply(message("x", "end_turn")))
 
-	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Config: config(h), Provider: anthropic.New})
+	_, err := llmclient.NewEmbedder(llmclient.Params{Name: "vectors", Spec: config(h), Provider: anthropic.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Contains(t, err.Error(), "embeddings on provider anthropic")
@@ -306,12 +306,12 @@ func TestMaxOutputTokensIsCheckedOnClientsThatComplete(t *testing.T) {
 	cfg := config(h)
 	cfg.MaxOutputTokens = 64000
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
-	assert.Contains(t, err.Error(), "max_output_tokens 64000 on provider anthropic")
+	assert.Contains(t, err.Error(), "Settings.MaxOutputTokens 64000 on provider anthropic")
 
-	_, err = llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New, StreamOnly: true})
+	_, err = llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New, StreamOnly: true})
 	require.NoError(t, err)
 }
 
@@ -335,9 +335,9 @@ func TestOptionsAreChecked(t *testing.T) {
 			h := newHost(t, reply(message("x", "end_turn")))
 
 			cfg := config(h)
-			cfg.Options = tc.options
+			cfg.Config.Options = tc.options
 
-			_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New})
+			_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New})
 
 			require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 			assert.Contains(t, err.Error(), tc.want)
@@ -404,7 +404,7 @@ func TestModuleRegistersAnthropic(t *testing.T) {
 		httpclient.Module,
 		llmclient.Module,
 		anthropic.Module,
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config(h) }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config(h) }),
 		fx.Populate(&got),
 	).RequireStart().RequireStop()
 
@@ -423,7 +423,7 @@ func TestTheEnvironmentNeverReachesARequest(t *testing.T) {
 	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Leak: yes")
 
 	cfg := config(h)
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("sk-config")))
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("sk-config")))
 
 	_, err := client(t, cfg, h.Client()).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
@@ -457,7 +457,7 @@ func TestTheEnvironmentNeverReachesARequest(t *testing.T) {
 		}, nil
 	})}
 
-	production := llmclient.Config{Provider: "anthropic", Model: "claude-test"}
+	production := llmclient.Spec{Config: llmclient.Config{Provider: "anthropic", Model: "claude-test"}}
 
 	_, err = client(t, production, captured).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
@@ -519,7 +519,7 @@ func TestUnsetMaxOutputTokensFitsTheModelsNonStreamingLimit(t *testing.T) {
 	h := newHost(t, reply(message("ok", "end_turn")))
 
 	cfg := config(h)
-	cfg.Model = "claude-opus-4-0"
+	cfg.Config.Model = "claude-opus-4-0"
 
 	_, err := client(t, cfg, h.Client()).Complete(t.Context(), ask("hi"))
 	require.NoError(t, err)
@@ -528,10 +528,10 @@ func TestUnsetMaxOutputTokensFitsTheModelsNonStreamingLimit(t *testing.T) {
 
 	cfg.MaxOutputTokens = 16000
 
-	_, err = llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New})
+	_, err = llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
-	assert.Contains(t, err.Error(), "max_output_tokens 16000")
+	assert.Contains(t, err.Error(), "Settings.MaxOutputTokens 16000")
 }
 
 func TestMaxOutputTokensIsCheckedAgainstTheTimeout(t *testing.T) {
@@ -542,7 +542,7 @@ func TestMaxOutputTokensIsCheckedAgainstTheTimeout(t *testing.T) {
 	cfg := config(h)
 	cfg.MaxOutputTokens = 40000
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New})
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 
 	cfg.Timeout = 20 * time.Minute
@@ -556,9 +556,11 @@ func TestMaxOutputTokensIsCheckedAgainstTheTimeout(t *testing.T) {
 func TestAnOptionOfTheWrongTypeNamesItAndTheProvider(t *testing.T) {
 	t.Parallel()
 
-	cfg := llmclient.Config{Provider: "anthropic", Model: "claude-test", Options: map[string]any{"thinking": 5}}
+	cfg := llmclient.Spec{
+		Config: llmclient.Config{Provider: "anthropic", Model: "claude-test", Options: map[string]any{"thinking": 5}},
+	}
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: anthropic.New})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: anthropic.New})
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Contains(t, err.Error(), "thinking on provider anthropic")

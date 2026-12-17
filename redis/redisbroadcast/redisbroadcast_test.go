@@ -2,12 +2,13 @@ package redisbroadcast_test
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
@@ -282,11 +283,15 @@ func TestReconnectsWithoutReplaying(t *testing.T) {
 func TestUnselectedBackendBuildsNoClient(t *testing.T) {
 	t.Parallel()
 
-	var builds atomic.Int32
+	var (
+		builds atomic.Int32
+		got    collector
+	)
 
-	r := start(t, "local", redisbroadcast.Config{}, &builds)
+	r := start(t, "local", redisbroadcast.Config{}, &builds, broadcast.ProvideLocal(), got.subscribe())
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "k"))
+	assert.Equal(t, []string{"k"}, got.waitFor(t, 1))
 	assert.Zero(t, builds.Load())
 }
 
@@ -342,23 +347,63 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	assert.Contains(t, err.Error(), "redis.client.addrs")
 }
 
-func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
+func TestTheOnlyBackendIsSelectedWithModeUnset(t *testing.T) {
 	t.Parallel()
+
+	srv := startServer(t)
+
+	var (
+		a, b   collector
+		builds atomic.Int32
+	)
+
+	ra := start(t, "", srv.config("orders"), &builds, a.subscribe())
+
+	start(t, "redis", srv.config("orders"), &builds, b.subscribe())
+
+	require.NoError(t, ra.Sender.Broadcast(t.Context(), "cache.evict", "k"))
+	assert.Equal(t, []string{"k"}, b.waitFor(t, 1), "the broadcast travelled over Redis")
+}
+
+// errNoRedis is the failure a test's Provider returns in place of a client.
+var errNoRedis = errors.New("no redis")
+
+func TestClientRunsAtRedisclientDefaults(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu    sync.Mutex
+		specs []redisclient.Spec
+	)
 
 	backend := redisbroadcast.New(redisbroadcast.Params{
 		Config: redisbroadcast.Config{
-			ChannelPrefix: "orders:eu",
-			Client: redisclient.Config{
-				Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:6379"}},
-				ConnectTimeout: -time.Second,
-			},
+			ChannelPrefix: "orders",
+			Client:        redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"127.0.0.1:1"}}},
 		},
-		Provider: redisclient.NewProvider(redisclient.ProviderParams{}),
+		Provider: func(spec redisclient.Spec, _ ...redisclient.Option) (goredis.UniversalClient, error) {
+			mu.Lock()
+			defer mu.Unlock()
+
+			specs = append(specs, spec)
+
+			return nil, errNoRedis
+		},
 	})
 
 	_, err := backend.OpenPublisher(t.Context())
+	require.ErrorIs(t, err, errNoRedis)
 
-	require.ErrorIs(t, err, redisbroadcast.ErrInvalidChannelPrefix)
-	assert.Contains(t, err.Error(), "redis.client.connect_timeout")
-	assert.Equal(t, 1, strings.Count(err.Error(), "redis.channel_prefix"), "reported once")
+	_, err = backend.OpenSubscriber(t.Context(), []string{"cache.evict"})
+	require.ErrorIs(t, err, errNoRedis)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	require.Len(t, specs, 2)
+
+	for _, spec := range specs {
+		assert.Equal(t, []string{"127.0.0.1:1"}, spec.Config.Topology.Addrs)
+		assert.Zero(t, spec.Settings, "the client runs at redisclient's default timeouts and connection lifetimes")
+	}
 }

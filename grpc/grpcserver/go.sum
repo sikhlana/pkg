@@ -89,8 +89,10 @@ go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7q
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQPETluqpPordnGEOM=
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
-go.saifmahmud.name/pkg/http/httpserver v0.10.0 h1:f6oZV2UCoIPjKegzy51IGBVp3oDmjoPFqz2Hj9Hx8B0=
-go.saifmahmud.name/pkg/http/httpserver v0.10.0/go.mod h1:7n11G87Et6JidtK9CHH/VeQDsJKBqFBnPxojwuQZVko=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/http/httpserver v0.11.0 h1:eSSqxtXdpHAHpsyX0xBgVEJzu/MLYuJqQnwr2LHtDjw=
+go.saifmahmud.name/pkg/http/httpserver v0.11.0/go.mod h1:VJNOPeb5iJHcec0/20QGhnp5RfuSaeGLDrxrPH2aikI=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=

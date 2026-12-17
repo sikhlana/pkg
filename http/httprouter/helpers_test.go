@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // record is one log record a recorder kept, with its attributes, those of the logger it came through included, as
@@ -149,32 +150,34 @@ func realIP() route {
 	}}
 }
 
-// plain returns a Config for a plaintext server on 127.0.0.1:0.
-func plain() httprouter.Config {
-	return httprouter.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}
+// plain returns a Spec for a plaintext server on 127.0.0.1:0, with default settings.
+func plain() httprouter.Spec {
+	return httprouter.Spec{
+		Config: httprouter.Config{Config: httpserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}},
+	}
 }
 
-// build builds a router for cfg and handlers through a Provider logging to logger, with opts.
+// build builds a router for spec and handlers through a Provider logging to logger, with opts.
 func build(
 	t *testing.T,
-	cfg httprouter.Config,
+	spec httprouter.Spec,
 	logger *slog.Logger,
 	handlers []httprouter.Handler,
 	opts ...httprouter.Option,
 ) *echo.Echo {
 	t.Helper()
 
-	e, err := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger})(cfg, handlers, opts...)
+	e, err := httprouter.NewProvider(httprouter.ProviderParams{Logger: logger})(spec, handlers, opts...)
 	require.NoError(t, err)
 
 	return e
 }
 
-// router builds a router for cfg and handlers that discards its logs.
-func router(t *testing.T, cfg httprouter.Config, handlers ...httprouter.Handler) *echo.Echo {
+// router builds a router for spec and handlers that discards its logs.
+func router(t *testing.T, spec httprouter.Spec, handlers ...httprouter.Handler) *echo.Echo {
 	t.Helper()
 
-	return build(t, cfg, slog.New(slog.DiscardHandler), handlers)
+	return build(t, spec, slog.New(slog.DiscardHandler), handlers)
 }
 
 // do serves req with h and returns the recorded response.

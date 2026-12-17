@@ -14,9 +14,9 @@ import (
 // context still writes its DeadlineExceeded status before the HTTP deadline resets the stream.
 const grace = time.Second
 
-// bound runs each call under its server's max_call_duration: next sees a request whose context ends at the cap, or
+// bound runs each call under its server's maximum call duration: next sees a request whose context ends at the cap, or
 // earlier at the client's deadline once connect applies it, and whose read and write deadlines fall grace after the
-// cap, replacing the server's read_timeout and write_timeout. The request's context carries a stopper for the drain
+// cap, replacing the server's ReadTimeout and WriteTimeout. The request's context carries a stopper for the drain
 // interceptor.
 type bound struct {
 	next            http.Handler

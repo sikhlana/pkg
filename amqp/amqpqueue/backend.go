@@ -16,14 +16,15 @@ import (
 // mode is the name Module registers the backend under.
 const mode = "amqp"
 
-// Params is New's input.
+// Params is New's input from the graph, beside the Settings.
 type Params struct {
 	fx.In
 
 	// Config is the backend's section. It's validated when a half opens, never when the backend is built.
 	Config Config
 
-	// Provider builds each half's connection from Config.Client when the half opens.
+	// Provider builds each half's connection from Config.Client, at amqpclient's default developer settings, when the
+	// half opens.
 	Provider amqpclient.Provider
 
 	// Logger receives go-rabbitmq's lines and the backend's own: a retry delay capped at the longest tier. Nil, or
@@ -32,11 +33,13 @@ type Params struct {
 }
 
 // Backend is the amqp queue backend. Building it connects to nothing: each half validates the whole Config and
-// builds its own connection from Config.Client when it opens, named queue-send and queue-receive, so a publishing
-// connection the broker blocks never stalls acknowledgements. Every settlement but an acknowledgement republishes
-// through the send half, so a receiving half opens only while the send half is open.
+// builds its own connection from Config.Client when it opens, at amqpclient's default developer settings, named
+// queue-send and queue-receive, so a publishing connection the broker blocks never stalls acknowledgements. Every
+// settlement but an acknowledgement republishes through the send half, so a receiving half opens only while the send
+// half is open.
 type Backend struct {
 	cfg      Config
+	tiers    []time.Duration
 	provider amqpclient.Provider
 	logger   *slog.Logger
 
@@ -47,15 +50,27 @@ type Backend struct {
 	sender *sender
 }
 
-// New returns a Backend over p.
-func New(p Params) *Backend {
+// New returns a Backend over p.Config, retrying on s's tiers, connecting through p.Provider. It checks s, failing with
+// [ErrInvalidRetryTier] under the field path of each invalid tier, such as Settings.RetryTiers[1], but validates
+// p.Config only when a half opens.
+func New(s Settings, p Params) (*Backend, error) {
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("validating settings: %w", err)
+	}
+
 	logger := p.Logger
 
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	return &Backend{cfg: p.Config, provider: p.Provider, logger: logger, margin: defaultConsumerTimeoutMargin}
+	return &Backend{
+		cfg:      p.Config,
+		tiers:    s.tiers(),
+		provider: p.Provider,
+		logger:   logger,
+		margin:   defaultConsumerTimeoutMargin,
+	}, nil
 }
 
 // OpenSender validates the Config, builds the queue-send connection and a publisher in confirm mode on it.
@@ -104,7 +119,8 @@ func (b *Backend) OpenReceiver(ctx context.Context, name string, opts queue.Rece
 
 	return newReceiver(ctx, receiverParams{
 		provider: b.provider,
-		cfg:      b.cfg,
+		client:   b.cfg.Client,
+		tiers:    b.tiers,
 		name:     name,
 		opts:     opts,
 		margin:   b.margin,

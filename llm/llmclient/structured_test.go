@@ -357,7 +357,7 @@ func TestStructuredRecordsEachAttemptsOutcome(t *testing.T) {
 			tel := newTelemetryRecorder()
 
 			c, err := llmclient.New(llmclient.Params{
-				Name: "chat", Config: config("local"), Provider: m.provider(), Recorder: rec, TracerProvider: tel.tp,
+				Name: "chat", Spec: config("local"), Provider: m.provider(), Recorder: rec, TracerProvider: tel.tp,
 			})
 			require.NoError(t, err)
 

@@ -2,13 +2,16 @@ package httphealth_test
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,7 +75,7 @@ func TestModuleBuildsNoCheckWhereAServerRunsWithoutTheProbes(t *testing.T) {
 		httphealth.Module,
 		fx.Supply(discard),
 		counted(&built, &calls),
-		provide("api"),
+		provide("api", 0),
 		httpserver.ProvideRunner("api"),
 	)
 
@@ -109,6 +112,54 @@ func TestModuleServerTakesItsSettingsFromConfig(t *testing.T) {
 	assert.Equal(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), s.Addr().String())
 }
 
+func TestModuleServerServesWithHTTPServersDefaults(t *testing.T) {
+	t.Parallel()
+
+	if testing.Short() {
+		t.Skip("waits out httpserver's default read header timeout")
+	}
+
+	s, cancel, result := background(t, true, httphealth.Module, fx.Supply(discard, healthConfig()),
+		httphealth.ProvideRunner())
+
+	var d net.Dialer
+
+	conn, err := d.DialContext(t.Context(), "tcp", s.Health.Addr().String())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = conn.Close() })
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*httpserver.DefaultReadHeaderTimeout)))
+
+	start := time.Now()
+
+	// Headers that never end: the server closes the connection once its read header timeout passes.
+	_, err = io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: health\r\n")
+	require.NoError(t, err)
+
+	_, err = io.ReadAll(conn)
+	require.NoError(t, err)
+
+	elapsed := time.Since(start)
+	assert.GreaterOrEqual(t, elapsed, httpserver.DefaultReadHeaderTimeout-500*time.Millisecond)
+	assert.Less(t, elapsed, httpserver.DefaultReadHeaderTimeout+3*time.Second)
+
+	cancel()
+	require.NoError(t, waitFor(t, result))
+}
+
+func TestModuleConfigHoldsNoDeveloperKeys(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[httphealth.Config](), "")
+
+	assert.Subset(t, keys, []string{"host", "port", "shutdown_timeout", "tls.enabled", "public_endpoint"})
+
+	for _, key := range []string{"read_timeout", "read_header_timeout", "write_timeout", "idle_timeout"} {
+		assert.NotContains(t, keys, key)
+	}
+}
+
 func TestModuleConfigValidatesUnderItsKey(t *testing.T) {
 	t.Parallel()
 
@@ -143,15 +194,18 @@ func TestModuleAppWideDecorationsDontReachTheHealthServer(t *testing.T) {
 		httpserver.Module,
 		httphealth.Module,
 		fx.Supply(discard, healthConfig()),
-		provide("api"),
+		provide("api", 0),
 		httpserver.ProvideRunner("api"),
 		httphealth.ProvideRunner(),
 		fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-			return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-				return p(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+				h := spec.Handler
+				spec.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					wrapped.Add(1)
 					h.ServeHTTP(w, r)
-				}), opts...)
+				})
+
+				return p(spec, opts...)
 			}
 		}),
 	)
@@ -184,7 +238,7 @@ func TestModuleTelemetryInTheAppDoesntReachTheHealthServer(t *testing.T) {
 			fx.Annotate(tp, fx.As(new(trace.TracerProvider))),
 			fx.Annotate(metric.MeterProvider(mp), fx.As(new(metric.MeterProvider))),
 		),
-		provide("api"),
+		provide("api", 0),
 		httpserver.ProvideRunner("api"),
 		httphealth.ProvideRunner(),
 	)

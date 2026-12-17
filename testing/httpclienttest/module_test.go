@@ -15,7 +15,7 @@ import (
 	"go.saifmahmud.name/pkg/testing/httpclienttest"
 )
 
-// apiClient builds an fx app with the real httpclient and httpnegotiation modules, the client api with a zero Config,
+// apiClient builds an fx app with the real httpclient and httpnegotiation modules, the client api with a zero Spec,
 // the fake's option and opts, starts it, and returns the client.
 func apiClient(t *testing.T, f *httpclienttest.Fake, opts ...fx.Option) *http.Client {
 	t.Helper()
@@ -25,7 +25,7 @@ func apiClient(t *testing.T, f *httpclienttest.Fake, opts ...fx.Option) *http.Cl
 	app := fxtest.New(t,
 		httpclient.Module,
 		httpnegotiation.Module,
-		httpclient.ProvideClient("api", func() httpclient.Config { return httpclient.Config{} }),
+		httpclient.ProvideClient("api", func() httpclient.Spec { return httpclient.Spec{} }),
 		f.Option(),
 		fx.Options(opts...),
 		fx.Invoke(fx.Annotate(func(cl *http.Client) { c = cl }, fx.ParamTags(httpclient.NameTag("api")))),
@@ -76,20 +76,23 @@ func TestOptionRetriesReachFake(t *testing.T) {
 	assert.Len(t, f.Requests(), 2)
 }
 
-func TestOptionInvalidConfigFails(t *testing.T) {
+func TestOptionInvalidSettingsFail(t *testing.T) {
 	f := httpclienttest.New(t)
 
 	app := fx.New(
 		fx.NopLogger,
 		httpclient.Module,
 		httpnegotiation.Module,
-		httpclient.ProvideClient("api", func() httpclient.Config { return httpclient.Config{Timeout: -time.Second} }),
+		httpclient.ProvideClient("api", func() httpclient.Spec {
+			return httpclient.Spec{Timeout: -time.Second}
+		}),
 		f.Option(),
 		fx.Invoke(fx.Annotate(func(*http.Client) {}, fx.ParamTags(httpclient.NameTag("api")))),
 	)
 
 	require.Error(t, app.Err())
-	assert.Contains(t, app.Err().Error(), `building client "api": validating config`)
+	assert.Contains(t, app.Err().Error(), `building client "api": validating spec`)
+	assert.Contains(t, app.Err().Error(), "Settings.Timeout")
 }
 
 func TestOptionUsesAppCodecs(t *testing.T) {
@@ -135,10 +138,10 @@ func TestOptionStacksWithAppDecoration(t *testing.T) {
 		fx.Module("app",
 			httpclient.Module,
 			httpnegotiation.Module,
-			httpclient.ProvideClient("api", func() httpclient.Config { return httpclient.Config{} }),
+			httpclient.ProvideClient("api", func() httpclient.Spec { return httpclient.Spec{} }),
 			fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
-				return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
-					cl, err := p(cfg, opts...)
+				return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+					cl, err := p(spec, opts...)
 					if err != nil {
 						return nil, err
 					}

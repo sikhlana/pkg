@@ -26,6 +26,12 @@ func TestInvalidNamesFailStartup(t *testing.T) {
 			opt:  grpcserver.ProvideInterceptor("grpc:v1", func() step { return step{} }),
 			want: `"grpc:v1"`,
 		},
+		{name: "server with a capital", opt: grpcserver.ProvideServer("GRPC", plain), want: `"GRPC"`},
+		{
+			name: "interceptor with a dot, for no server",
+			opt:  grpcserver.ProvideInterceptor("grpc.v1", func() step { return step{} }),
+			want: `"grpc.v1"`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -35,6 +41,7 @@ func TestInvalidNamesFailStartup(t *testing.T) {
 			app := fx.New(fx.NopLogger, modules(), tt.opt)
 
 			require.ErrorIs(t, app.Err(), grpcserver.ErrInvalidName)
+			require.NotErrorIs(t, app.Err(), grpcserver.ErrUnknownServer)
 			assert.Contains(t, app.Err().Error(), tt.want)
 		})
 	}

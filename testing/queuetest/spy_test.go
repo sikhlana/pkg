@@ -83,7 +83,8 @@ func TestSpyReplacesTheProducer(t *testing.T) {
 	t.Cleanup(app.RequireStop)
 
 	require.NoError(t, c.place(t.Context(), "order-1"))
-	assert.Equal(t, []queuetest.Call{{Queue: "orders", Value: "order-1"}}, spy.Calls())
+	assert.Equal(t, []queuetest.Call{{Queue: "orders", Value: "order-1"}}, spy.Calls(),
+		"orders is declared nowhere in the app: the spy takes it, where the real producer would refuse it")
 	assert.Zero(t, broker.opens.Load(), "the real producer isn't built, so the backend's send half never opens")
 }
 

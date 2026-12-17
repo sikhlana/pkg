@@ -58,10 +58,10 @@ func TestAStreamOpenAtShutdownEndsWithUnavailable(t *testing.T) {
 	t.Parallel()
 
 	entered := make(chan struct{}, 1)
-	cfg := plain()
-	cfg.ShutdownTimeout = 5 * time.Second
+	spec := plain()
+	spec.Config.ShutdownTimeout = 5 * time.Second
 
-	r := serve(t, cfg, []grpcserver.Service{&sites{watch: sendForever(entered)}})
+	r := serve(t, spec, []grpcserver.Service{&sites{watch: sendForever(entered)}})
 
 	stream, err := watch(t.Context(), h2c(t, r))
 	require.NoError(t, err)
@@ -88,12 +88,12 @@ func TestABidiHandlerWaitingToReceiveStopsAtShutdown(t *testing.T) {
 
 	entered := make(chan struct{}, 1)
 	returned := make(chan error, 1)
-	cfg := plain()
-	cfg.ShutdownTimeout = 5 * time.Second
+	spec := plain()
+	spec.Config.ShutdownTimeout = 5 * time.Second
 
 	r := serve(
 		t,
-		cfg,
+		spec,
 		[]grpcserver.Service{&sites{sync: func(_ context.Context, stream SitesServiceSyncServerStream) error {
 			entered <- struct{}{}
 
@@ -130,16 +130,20 @@ func TestAUnaryCallInFlightFinishesAtShutdown(t *testing.T) {
 	t.Parallel()
 
 	entered := make(chan struct{}, 1)
-	cfg := plain()
-	cfg.ShutdownTimeout = 5 * time.Second
+	spec := plain()
+	spec.Config.ShutdownTimeout = 5 * time.Second
 
-	r := serve(t, cfg, []grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
-		entered <- struct{}{}
+	r := serve(
+		t,
+		spec,
+		[]grpcserver.Service{&sites{get: func(_ context.Context, req *GetRequest) (*GetResponse, error) {
+			entered <- struct{}{}
 
-		time.Sleep(200 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond)
 
-		return &GetResponse{Name: req.GetName()}, nil
-	}}})
+			return &GetResponse{Name: req.GetName()}, nil
+		}}},
+	)
 
 	type result struct {
 		res *GetResponse
@@ -171,10 +175,10 @@ func TestShutdownAsAStreamEnds(t *testing.T) {
 	for range 20 {
 		release := make(chan struct{})
 		entered := make(chan struct{}, 1)
-		cfg := plain()
-		cfg.ShutdownTimeout = 5 * time.Second
+		spec := plain()
+		spec.Config.ShutdownTimeout = 5 * time.Second
 
-		r := serve(t, cfg, []grpcserver.Service{&sites{
+		r := serve(t, spec, []grpcserver.Service{&sites{
 			watch: func(_ context.Context, _ *WatchRequest, stream SitesServiceWatchServerStream) error {
 				entered <- struct{}{}
 
@@ -396,10 +400,10 @@ func TestADrainedStreamIsntLogged(t *testing.T) {
 
 	rec := newRecorder()
 	entered := make(chan struct{}, 1)
-	cfg := plain()
-	cfg.ShutdownTimeout = 5 * time.Second
+	spec := plain()
+	spec.Config.ShutdownTimeout = 5 * time.Second
 
-	r := serveWith(t, params{server: httpserver.ProviderParams{Logger: slog.New(rec)}}, cfg,
+	r := serveWith(t, params{server: httpserver.ProviderParams{Logger: slog.New(rec)}}, spec,
 		[]grpcserver.Service{&sites{watch: sendForever(entered)}})
 
 	stream, err := watch(t.Context(), h2c(t, r))
@@ -624,10 +628,10 @@ func TestACappedCallRecordsDeadlineExceeded(t *testing.T) {
 	t.Parallel()
 
 	tm := newTelemetry(t)
-	cfg := plain()
-	cfg.MaxCallDuration = 100 * time.Millisecond
+	spec := plain()
+	spec.MaxCallDuration = 100 * time.Millisecond
 
-	r := serveWith(t, params{server: tm.params}, cfg, []grpcserver.Service{waitForContext(make(chan error, 1))})
+	r := serveWith(t, params{server: tm.params}, spec, []grpcserver.Service{waitForContext(make(chan error, 1))})
 
 	_, err := get(t.Context(), h2c(t, r), "acme")
 
@@ -675,10 +679,10 @@ func TestAMessageTooLargeIsStillNamed(t *testing.T) {
 	t.Parallel()
 
 	tm := newTelemetry(t)
-	cfg := plain()
-	cfg.MaxMessageSize = 1024
+	spec := plain()
+	spec.MaxMessageSize = 1024
 
-	r := serveWith(t, params{server: tm.params}, cfg, []grpcserver.Service{&sites{}})
+	r := serveWith(t, params{server: tm.params}, spec, []grpcserver.Service{&sites{}})
 
 	var res GetResponse
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
@@ -55,17 +57,42 @@ func TestNewRefusesInvalidSettings(t *testing.T) {
 
 	cases := map[string]struct {
 		name string
-		cfg  llmclient.Config
+		spec llmclient.Spec
 		is   error
 		key  string
 	}{
-		"invalid name":     {name: "a b", cfg: config("local"), is: llmclient.ErrInvalidName},
-		"missing provider": {name: "chat", cfg: llmclient.Config{Model: "m-1"}, key: "provider"},
-		"missing model":    {name: "chat", cfg: llmclient.Config{Provider: "local"}, key: "model"},
+		"invalid name": {name: "a b", spec: config("local"), is: llmclient.ErrInvalidName},
+		"a capital":    {name: "Chat", spec: config("local"), is: llmclient.ErrInvalidName},
+		"missing model": {
+			name: "chat",
+			spec: llmclient.Spec{Config: llmclient.Config{Provider: "local"}},
+			key:  "model",
+		},
+		"negative timeout": {
+			name: "chat",
+			spec: llmclient.Spec{Config: config("local").Config, Settings: llmclient.Settings{Timeout: -time.Second}},
+			key:  "Settings.Timeout",
+		},
+		"negative max output tokens": {
+			name: "chat",
+			spec: llmclient.Spec{Config: config("local").Config, Settings: llmclient.Settings{MaxOutputTokens: -1}},
+			key:  "Settings.MaxOutputTokens",
+		},
+		"negative http dial timeout": {
+			name: "chat",
+			spec: llmclient.Spec{
+				Config:   config("local").Config,
+				Settings: llmclient.Settings{HTTP: httpclient.Settings{DialTimeout: -time.Second}},
+			},
+			key: "Settings.HTTP.DialTimeout",
+		},
 		"http timeout": {
 			name: "chat",
-			cfg:  llmclient.Config{Provider: "local", Model: "m-1", HTTP: httpclient.Config{Timeout: time.Second}},
-			is:   llmclient.ErrUnsupportedSetting,
+			spec: llmclient.Spec{
+				Config:   config("local").Config,
+				Settings: llmclient.Settings{HTTP: httpclient.Settings{Timeout: time.Second}},
+			},
+			is: llmclient.ErrUnsupportedSetting,
 		},
 	}
 
@@ -75,7 +102,7 @@ func TestNewRefusesInvalidSettings(t *testing.T) {
 
 			m := &fakeModel{}
 
-			_, err := llmclient.New(llmclient.Params{Name: tc.name, Config: tc.cfg, Provider: m.provider()})
+			_, err := llmclient.New(llmclient.Params{Name: tc.name, Spec: tc.spec, Provider: m.provider()})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), fmt.Sprintf("%q", tc.name))
 
@@ -95,7 +122,7 @@ func TestNewRefusesInvalidSettings(t *testing.T) {
 func TestProviderSettingFailsStartupNamingTheClient(t *testing.T) {
 	t.Parallel()
 
-	refusing := func(llmclient.Config, llmclient.ProviderParams) (llmclient.Model, error) {
+	refusing := func(llmclient.Spec, llmclient.ProviderParams) (llmclient.Model, error) {
 		return nil, fmt.Errorf("%w: thinking on provider strict", llmclient.ErrUnsupportedSetting)
 	}
 
@@ -104,7 +131,7 @@ func TestProviderSettingFailsStartupNamingTheClient(t *testing.T) {
 		httpclient.Module,
 		llmclient.Module,
 		llmclient.ProvideProvider("strict", func() llmclient.Provider { return refusing }),
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("strict") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("strict") }),
 		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
 	)
 
@@ -113,25 +140,180 @@ func TestProviderSettingFailsStartupNamingTheClient(t *testing.T) {
 	assert.Contains(t, a.Err().Error(), "thinking")
 }
 
-func TestProvideClientFailsOnAnUnknownProvider(t *testing.T) {
+func TestProvideClientFailsOnAnUnregisteredProvider(t *testing.T) {
 	t.Parallel()
 
-	a := fx.New(app(&fakeModel{},
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("gemini") }),
+	a := fx.New(vendors(
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("gemini") }),
 		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
 	))
 
-	require.ErrorIs(t, a.Err(), llmclient.ErrUnknownProvider)
+	require.ErrorIs(t, a.Err(), llmclient.ErrUndeclared)
 	assert.Contains(t, a.Err().Error(), `"chat"`)
 	assert.Contains(t, a.Err().Error(), `"gemini"`)
+	assert.Contains(t, a.Err().Error(), "anthropic, openai")
+}
+
+func TestProvideClientUnsetProviderResolvesToTheOnlyOne(t *testing.T) {
+	t.Parallel()
+
+	m := &fakeModel{embed: func(context.Context, []string) ([][]float32, llmclient.Usage, error) {
+		return [][]float32{{1}}, llmclient.Usage{}, nil
+	}}
+
+	var got struct {
+		fx.In
+
+		Client   *llmclient.Client   `name:"llmclient:client:chat"`
+		Embedder *llmclient.Embedder `name:"llmclient:client:vectors"`
+	}
+
+	unset := func() llmclient.Spec { return config("") }
+
+	fxtest.New(t,
+		fx.NopLogger,
+		httpclient.Module,
+		llmclient.Module,
+		llmclient.ProvideProvider("anthropic", func() llmclient.Provider { return m.provider() }),
+		llmclient.ProvideClient("chat", unset),
+		llmclient.ProvideEmbedder("vectors", unset),
+		fx.Populate(&got),
+	).RequireStart().RequireStop()
+
+	_, err := got.Client.Complete(t.Context(), ask("hello"))
+	require.NoError(t, err)
+
+	_, _, err = got.Embedder.Embed(t.Context(), []string{"a"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "anthropic", m.spec.Config.Provider, "the provider sees the resolved name")
+	assert.Len(t, m.Requests(), 2, "a completion and an embedding")
+}
+
+func TestProvideClientUnsetProviderAmongSeveralFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	a := fx.New(vendors(
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("") }),
+		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
+	))
+
+	require.ErrorIs(t, a.Err(), llmclient.ErrChoiceRequired)
+	assert.Contains(t, a.Err().Error(), `"chat"`)
+	assert.Contains(t, a.Err().Error(), "anthropic, openai")
+}
+
+func TestProvideClientWithNoProviderRegisteredFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	a := fx.New(
+		fx.NopLogger,
+		httpclient.Module,
+		llmclient.Module,
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("openai") }),
+		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
+	)
+
+	require.ErrorIs(t, a.Err(), llmclient.ErrNothingDeclared)
+	assert.Contains(t, a.Err().Error(), `"chat"`)
+}
+
+func TestProvideClientNamedAfterItsProvider(t *testing.T) {
+	t.Parallel()
+
+	m := &fakeModel{}
+
+	var got struct {
+		fx.In
+
+		Client *llmclient.Client `name:"llmclient:client:anthropic"`
+	}
+
+	fxtest.New(t,
+		fx.NopLogger,
+		httpclient.Module,
+		llmclient.Module,
+		llmclient.ProvideProvider("anthropic", func() llmclient.Provider { return m.provider() }),
+		llmclient.ProvideClient("anthropic", func() llmclient.Spec { return config("anthropic") }),
+		fx.Populate(&got),
+	).RequireStart().RequireStop()
+
+	_, err := got.Client.Complete(t.Context(), ask("hello"))
+	require.NoError(t, err)
+
+	assert.Len(t, m.Requests(), 1)
+}
+
+func TestProvideClientRefusesAConstructorReturningAConfig(t *testing.T) {
+	t.Parallel()
+
+	provides := map[string]func(name string, constructor any, anns ...fx.Annotation) fx.Option{
+		"client":   llmclient.ProvideClient,
+		"embedder": llmclient.ProvideEmbedder,
+	}
+
+	for kind, provide := range provides {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+
+			a := fx.New(app(&fakeModel{},
+				provide("chat", func() llmclient.Config {
+					calls.Add(1)
+
+					return config("local").Config
+				}),
+			))
+
+			require.ErrorIs(t, a.Err(), llmclient.ErrInvalidBuild)
+			assert.Contains(t, a.Err().Error(), `"chat"`)
+			assert.Zero(t, calls.Load())
+		})
+	}
+}
+
+func TestProvideClientBuildsItsHTTPClientFromItsSettings(t *testing.T) {
+	t.Parallel()
+
+	withIdle := func() llmclient.Spec {
+		spec := config("local")
+		spec.HTTP.IdleConnTimeout = 7 * time.Second
+
+		return spec
+	}
+
+	t.Run("under fx", func(t *testing.T) {
+		t.Parallel()
+
+		m := &fakeModel{}
+
+		inject(t, app(m, llmclient.ProvideClient("chat", withIdle)))
+
+		transport, ok := m.params.HTTPClient.Transport.(*http.Transport)
+		require.True(t, ok)
+		assert.Equal(t, 7*time.Second, transport.IdleConnTimeout)
+	})
+
+	t.Run("standalone", func(t *testing.T) {
+		t.Parallel()
+
+		m := &fakeModel{}
+
+		newClient(t, m, withIdle(), nil)
+
+		transport, ok := m.params.HTTPClient.Transport.(*http.Transport)
+		require.True(t, ok)
+		assert.Equal(t, 7*time.Second, transport.IdleConnTimeout)
+	})
 }
 
 func TestProvideClientFailsOnADuplicateName(t *testing.T) {
 	t.Parallel()
 
 	a := fx.New(app(&fakeModel{},
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("local") }),
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("local") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("local") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("local") }),
 	))
 
 	require.Error(t, a.Err())
@@ -142,11 +324,20 @@ func TestProvideClientFailsOnAnInvalidName(t *testing.T) {
 	t.Parallel()
 
 	a := fx.New(
-		app(&fakeModel{}, llmclient.ProvideClient("chat:v2", func() llmclient.Config { return config("local") })),
+		app(&fakeModel{}, llmclient.ProvideClient("chat:v2", func() llmclient.Spec { return config("local") })),
 	)
 
 	require.ErrorIs(t, a.Err(), llmclient.ErrInvalidName)
 	assert.Contains(t, a.Err().Error(), `"chat:v2"`)
+}
+
+func TestProvideClientFailsOnACapitalInItsName(t *testing.T) {
+	t.Parallel()
+
+	a := fx.New(app(&fakeModel{}, llmclient.ProvideClient("Chat", func() llmclient.Spec { return config("local") })))
+
+	require.ErrorIs(t, a.Err(), llmclient.ErrInvalidName)
+	assert.Contains(t, a.Err().Error(), `"Chat"`)
 }
 
 func TestProvideClientTakesAnnotations(t *testing.T) {
@@ -157,13 +348,15 @@ func TestProvideClientTakesAnnotations(t *testing.T) {
 	c := inject(t, app(m,
 		fx.Supply(fx.Annotate("m-3", fx.ResultTags(`name:"model"`))),
 		llmclient.ProvideClient("chat",
-			func(model string) llmclient.Config { return llmclient.Config{Provider: "local", Model: model} },
+			func(model string) llmclient.Spec {
+				return llmclient.Spec{Config: llmclient.Config{Provider: "local", Model: model}}
+			},
 			fx.ParamTags(`name:"model"`),
 		),
 	))
 
 	require.NotNil(t, c)
-	assert.Equal(t, "m-3", m.cfg.Model)
+	assert.Equal(t, "m-3", m.spec.Config.Model)
 }
 
 func TestProvideStreamClientRefusesComplete(t *testing.T) {
@@ -171,7 +364,7 @@ func TestProvideStreamClientRefusesComplete(t *testing.T) {
 
 	m := &fakeModel{}
 
-	c := inject(t, app(m, llmclient.ProvideStreamClient("chat", func() llmclient.Config { return config("local") })))
+	c := inject(t, app(m, llmclient.ProvideStreamClient("chat", func() llmclient.Spec { return config("local") })))
 
 	_, err := c.Complete(t.Context(), ask("hello"))
 
@@ -193,7 +386,7 @@ func TestHTTPGoesThroughHTTPClientMiddleware(t *testing.T) {
 
 	c := inject(t, app(m,
 		httpclient.ProvideMiddleware("chat", func() httpclient.Middleware { return mw }),
-		llmclient.ProvideClient("chat", func() llmclient.Config { return config("local") }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec { return config("local") }),
 	))
 
 	for range 2 {
@@ -210,24 +403,25 @@ func TestProvideClientRefusesAnHTTPTimeout(t *testing.T) {
 	t.Parallel()
 
 	a := fx.New(app(&fakeModel{},
-		llmclient.ProvideClient("chat", func() llmclient.Config {
-			cfg := config("local")
-			cfg.HTTP.Timeout = time.Minute
+		llmclient.ProvideClient("chat", func() llmclient.Spec {
+			spec := config("local")
+			spec.HTTP.Timeout = 30 * time.Second
 
-			return cfg
+			return spec
 		}),
 		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
 	))
 
 	require.ErrorIs(t, a.Err(), llmclient.ErrUnsupportedSetting)
-	assert.Contains(t, a.Err().Error(), "http.timeout")
+	assert.Contains(t, a.Err().Error(), `"chat"`)
+	assert.Contains(t, a.Err().Error(), "Settings.HTTP.Timeout")
 }
 
 func TestLongStreamOutlivesTheHTTPDefaultTimeout(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Config{})
+		hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Spec{})
 		require.NoError(t, err)
 		require.Equal(t, httpclient.DefaultTimeout, hc.Timeout)
 
@@ -270,7 +464,7 @@ func TestLongStreamOutlivesTheHTTPDefaultTimeout(t *testing.T) {
 		}
 
 		c, err := llmclient.New(
-			llmclient.Params{Name: "chat", Config: config("local"), Provider: m.provider(), HTTPClient: hc},
+			llmclient.Params{Name: "chat", Spec: config("local"), Provider: m.provider(), HTTPClient: hc},
 		)
 		require.NoError(t, err)
 
@@ -299,7 +493,7 @@ func TestAPIKeyRotatesWithoutARestart(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("key-1\n"), 0o600))
 
 		cfg := config("local")
-		require.NoError(t, cfg.APIKey.UnmarshalText([]byte("file://"+path)))
+		require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("file://"+path)))
 
 		m := &fakeModel{}
 		c := newClient(t, m, cfg, nil)
@@ -329,14 +523,14 @@ func TestAPIKeyReloaderLogsThroughTheClientLogger(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("key-1"), 0o600))
 
 		cfg := config("local")
-		require.NoError(t, cfg.APIKey.UnmarshalText([]byte("file://"+path)))
+		require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("file://"+path)))
 
 		logs := newCapture()
 		m := &fakeModel{}
 
 		c, err := llmclient.New(llmclient.Params{
 			Name:     "chat",
-			Config:   cfg,
+			Spec:     cfg,
 			Provider: m.provider(),
 			Logger:   slog.New(logs),
 		})
@@ -620,7 +814,7 @@ func TestRequestsArePaced(t *testing.T) {
 		}}
 
 		cfg := config("local")
-		cfg.RequestsPerMinute = 60
+		cfg.Config.RequestsPerMinute = 60
 
 		c := newClient(t, m, cfg, nil)
 		start := time.Now()
@@ -648,7 +842,7 @@ func TestPacingWaitEndsWithTheContext(t *testing.T) {
 		m := &fakeModel{}
 
 		cfg := config("local")
-		cfg.RequestsPerMinute = 1
+		cfg.Config.RequestsPerMinute = 1
 
 		c := newClient(t, m, cfg, nil)
 
@@ -790,7 +984,7 @@ func TestPacingWaitPastTheDeadlineFailsAsDeadlineExceeded(t *testing.T) {
 		m := &fakeModel{}
 
 		cfg := config("local")
-		cfg.RequestsPerMinute = 1
+		cfg.Config.RequestsPerMinute = 1
 
 		c := newClient(t, m, cfg, nil)
 
@@ -815,13 +1009,13 @@ func TestAnEmptyKeyFileKeepsTheLastGoodKey(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("key-1\n"), 0o600))
 
 		cfg := config("local")
-		require.NoError(t, cfg.APIKey.UnmarshalText([]byte("file://"+path)))
+		require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("file://"+path)))
 
 		logs := newCapture()
 		m := &fakeModel{}
 
 		c, err := llmclient.New(
-			llmclient.Params{Name: "chat", Config: cfg, Provider: m.provider(), Logger: slog.New(logs)},
+			llmclient.Params{Name: "chat", Spec: cfg, Provider: m.provider(), Logger: slog.New(logs)},
 		)
 		require.NoError(t, err)
 
@@ -848,9 +1042,9 @@ func TestAnEmptyKeyFileAtStartupFailsNew(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("\n"), 0o600))
 
 	cfg := config("local")
-	require.NoError(t, cfg.APIKey.UnmarshalText([]byte("file://"+path)))
+	require.NoError(t, cfg.Config.APIKey.UnmarshalText([]byte("file://"+path)))
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: cfg, Provider: (&fakeModel{}).provider()})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: cfg, Provider: (&fakeModel{}).provider()})
 
 	require.ErrorIs(t, err, llmclient.ErrEmptyAPIKey)
 	assert.Contains(t, err.Error(), `"chat"`)
@@ -920,7 +1114,7 @@ func TestNewBuildsItsHTTPClientFromTheConfig(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", proxy(&environment).URL)
 
 	cfg := config("local")
-	require.NoError(t, cfg.HTTP.Proxy.URL.UnmarshalText([]byte(proxy(&configured).URL)))
+	require.NoError(t, cfg.Config.HTTP.Proxy.URL.UnmarshalText([]byte(proxy(&configured).URL)))
 
 	m := &fakeModel{}
 	m.complete = func(ctx context.Context, _ llmclient.Request) (llmclient.Response, error) {
@@ -938,21 +1132,55 @@ func TestNewBuildsItsHTTPClientFromTheConfig(t *testing.T) {
 	assert.Zero(t, m.params.HTTPClient.Timeout)
 }
 
-func TestProvideClientValidatesTheConfigBeforeTheProviderLookup(t *testing.T) {
+func TestProvideClientChecksTheSpecBeforeChoosingTheProvider(t *testing.T) {
 	t.Parallel()
 
 	a := fx.New(app(&fakeModel{},
-		llmclient.ProvideClient("chat", func() llmclient.Config { return llmclient.Config{Model: "m-1"} }),
+		llmclient.ProvideClient("chat", func() llmclient.Spec {
+			return llmclient.Spec{Config: llmclient.Config{Provider: "gemini"}}
+		}),
 		fx.Invoke(fx.Annotate(func(*llmclient.Client) {}, fx.ParamTags(llmclient.NameTag("chat")))),
 	))
 
 	require.Error(t, a.Err())
-	require.NotErrorIs(t, a.Err(), llmclient.ErrUnknownProvider)
+	require.NotErrorIs(t, a.Err(), llmclient.ErrUndeclared)
 
 	violation, ok := errors.AsType[*configvalidator.Error](a.Err())
 	require.True(t, ok)
-	assert.Equal(t, "provider", violation.Key)
+	assert.Equal(t, "model", violation.Key)
 	assert.Contains(t, a.Err().Error(), `"chat"`)
+}
+
+func TestProvideClientReportsEverySpecProblemAtOnce(t *testing.T) {
+	t.Parallel()
+
+	a := fx.New(app(&fakeModel{},
+		llmclient.ProvideClient("chat", func() llmclient.Spec {
+			return llmclient.Spec{
+				Config:  llmclient.Config{Provider: "local", RequestsPerMinute: -1},
+				Timeout: -time.Second, HTTP: httpclient.Settings{MaxIdleConns: -1},
+			}
+		}),
+		fx.Invoke(fx.Annotate(func(*http.Client) {}, fx.ParamTags(httpclient.NameTag("chat")))),
+	))
+
+	require.Error(t, a.Err())
+
+	for _, key := range []string{`"chat"`, "model", "requests_per_minute", "Settings.Timeout", "Settings.HTTP.MaxIdleConns"} {
+		assert.Contains(t, a.Err().Error(), key)
+	}
+}
+
+func TestSettingsAreNotConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[llmclient.Config](), "")
+
+	for _, moved := range []string{"timeout", "max_retries", "max_output_tokens", "http.timeout", "http.max_idle_conns"} {
+		assert.NotContains(t, keys, moved)
+	}
+
+	assert.Contains(t, keys, "http.proxy.url", "the http section keeps httpclient's operator keys")
 }
 
 func TestCallDurationIsTheProvidersTime(t *testing.T) {
@@ -980,9 +1208,9 @@ func TestCallDurationIsTheProvidersTime(t *testing.T) {
 func TestNewWithoutAProviderFailsNamingTheClient(t *testing.T) {
 	t.Parallel()
 
-	_, err := llmclient.New(llmclient.Params{Name: "chat", Config: config("local")})
+	_, err := llmclient.New(llmclient.Params{Name: "chat", Spec: config("local")})
 
-	require.ErrorIs(t, err, llmclient.ErrUnknownProvider)
+	require.ErrorIs(t, err, llmclient.ErrNothingDeclared)
 	assert.Contains(t, err.Error(), `"chat"`)
 }
 

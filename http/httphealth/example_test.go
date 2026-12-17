@@ -29,7 +29,9 @@ func Example() {
 	mux := http.NewServeMux()
 	mux.Handle("/health/", http.StripPrefix("/health", probes))
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Config{Host: "127.0.0.1"}, mux)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(
+		httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: mux},
+	)
 	if err != nil {
 		panic(err)
 	}

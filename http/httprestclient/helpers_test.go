@@ -113,31 +113,39 @@ func (b *backend) gap(t *testing.T, i int) time.Duration {
 	return b.arrivals[i+1].Sub(b.arrivals[i])
 }
 
-// fast returns a Config for baseURL with retry_count retries and waits short enough for tests.
-func fast(baseURL string, retries int) httprestclient.Config {
-	return httprestclient.Config{
-		BaseURL:          baseURL,
+// fast returns a Spec for baseURL with retries retries and waits short enough for tests.
+func fast(baseURL string, retries int) httprestclient.Spec {
+	return httprestclient.Spec{
+		Config:           httprestclient.Config{BaseURL: baseURL},
 		RetryCount:       retries,
 		RetryWaitTime:    time.Millisecond,
 		RetryMaxWaitTime: 5 * time.Millisecond,
 	}
 }
 
-// wrapped builds the *http.Client for cfg through httpclient's Provider.
-func wrapped(t *testing.T, cfg httprestclient.Config) *http.Client {
+// base returns a Spec for baseURL with nothing else set.
+func base(baseURL string) httprestclient.Spec {
+	return httprestclient.Spec{Config: httprestclient.Config{BaseURL: baseURL}}
+}
+
+// wrapped builds the *http.Client for spec through httpclient's Provider, from the httpclient config and settings it
+// embeds.
+func wrapped(t *testing.T, spec httprestclient.Spec) *http.Client {
 	t.Helper()
 
-	hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(cfg.Config)
+	hc, err := httpclient.NewProvider(httpclient.ProviderParams{})(
+		httpclient.Spec{Config: spec.Config.Config, Settings: spec.Settings.Settings},
+	)
 	require.NoError(t, err)
 
 	return hc
 }
 
-// build builds a REST client for cfg around a client httpclient's Provider builds from it.
-func build(t *testing.T, cfg httprestclient.Config) *resty.Client {
+// build builds a REST client for spec around a client httpclient's Provider builds from it.
+func build(t *testing.T, spec httprestclient.Spec) *resty.Client {
 	t.Helper()
 
-	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(cfg, wrapped(t, cfg))
+	c, err := httprestclient.NewProvider(httprestclient.ProviderParams{})(spec, wrapped(t, spec))
 	require.NoError(t, err)
 
 	return c

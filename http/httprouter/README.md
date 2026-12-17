@@ -4,36 +4,43 @@ Routes HTTP for an fx app's servers on [Echo v5](https://echo.labstack.com). One
 
 ## Configuration
 
-One Config per server, holding the server's settings beside the router's. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+One Config per server, holding the server's operator config beside the router's. configloader validates it when it loads it; the Provider validates the Config it's handed too.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| host, port, read_timeout, read_header_timeout, write_timeout, idle_timeout, shutdown_timeout, tls, trusted_proxies | httpserver.Config | The server's settings, squashed into the same block, validated as httpserver defines them, public_endpoint among them with httpserver 0.8.0 or later. See [http/httpserver](../httpserver/README.md#configuration). |
-| body_limit | configsize.Bytes | Bounds a request body, a size such as 1MiB or 1048576, where MB is 10^6 bytes and MiB 2^20; a larger one is rejected with a 413. Zero means 1 MiB. |
-| context_timeout | duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
+| host, port, shutdown_timeout, tls, trusted_proxies, public_endpoint | httpserver.Config | The server's operator config, squashed into the same block, validated as httpserver defines it. See [http/httpserver](../httpserver/README.md#configuration). |
 | cors.enabled | bool | Installs the CORS middleware. Disabled settings aren't validated, so they can be staged. |
 | cors.allow_origins | []string | The origins allowed, each scheme://host[:port] and matched exactly, ignoring case, or * for any. At least one is required. |
-| cors.allow_methods | []string | The methods a preflight allows. Empty means the route's own methods, or GET, HEAD, PUT, PATCH, POST and DELETE. |
-| cors.allow_headers | []string | The request headers a preflight allows. Empty echoes the headers the preflight asks for. |
-| cors.allow_credentials | bool | Lets requests carry credentials. Can't be paired with the * origin. |
-| cors.expose_headers | []string | The response headers a client may read. |
-| cors.max_age | int | How long, in seconds, a client may cache a preflight's answer. Zero sends no Access-Control-Max-Age. |
-| csrf.enabled | bool | Installs the CSRF middleware. Disabled settings aren't validated. |
-| csrf.token_length | uint8 | The length of a generated token. Zero means 32. |
-| csrf.token_lookup | string | Where a request's token is read from: comma-separated source:name entries, with source header, query, form or param (a path parameter); a header entry may add :prefix to cut. Empty means header:X-CSRF-Token. A cookie source is refused: the token would be checked against the cookie it came from, so the check would always pass. |
-| csrf.context_key | string | The key a handler reads the request's token under, to render it into a form. Empty means csrf. |
-| csrf.cookie_name | string | The cookie holding the token. Empty means _csrf. |
-| csrf.cookie_domain | string | The cookie's Domain attribute. Empty sends none. |
-| csrf.cookie_path | string | The cookie's Path attribute. Empty sends none. |
-| csrf.cookie_max_age | int | The cookie's lifetime in seconds. Zero means 86400. |
-| csrf.cookie_secure | bool | Marks the cookie Secure. Required with cookie_same_site none. |
-| csrf.cookie_http_only | bool | Marks the cookie HttpOnly. |
-| csrf.cookie_same_site | string | The cookie's SameSite mode: default, lax, strict or none. Empty means default. |
-| csrf.trusted_origins | []string | Origins, each scheme://host[:port] and never *, whose cross-site requests pass without a token when they carry a Sec-Fetch-Site header. |
+| csrf.cookie_domain | string | The CSRF cookie's Domain attribute. Empty sends none. |
+| csrf.cookie_secure | bool | Marks the CSRF cookie Secure. Required with Settings.CSRF.CookieSameSite none. |
+| csrf.trusted_origins | []string | Origins, each scheme://host[:port] and never *, whose cross-site requests pass without a CSRF token when they carry a Sec-Fetch-Site header. Validated whether or not CSRF is on. |
 
-A negative body_limit or context_timeout fails its validate tag under its key, reported with the server's host and port problems. The checks below run once those pass. Enabled CORS settings with no origin fail with ErrCORSNoOrigins, ones allowing * with credentials with ErrCORSWildcardCredentials, and an origin that isn't scheme://host[:port] with ErrInvalidOrigin, all under cors.allow_origins. Enabled CSRF settings fail with ErrCSRFInvalidSameSite for an unknown cookie_same_site, ErrCSRFSameSiteNoneRequiresSecure for none without cookie_secure, ErrCSRFInvalidTokenLookup for a malformed token_lookup, and ErrInvalidOrigin for a malformed trusted origin. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
+The router's contract and tuning are the developer's, the same in every environment, so they're Settings in the server's Spec, beside its Config, with no mapstructure keys. Settings embeds httpserver's Settings, so the server's timeouts, drain delay, TLS reload interval and unencrypted HTTP/2 sit beside the router's fields; see [http/httpserver](../httpserver/README.md#configuration) for those.
 
-**Keep context_timeout below write_timeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising context_timeout past write_timeout lets net/http cut a response the handler is still writing; validation doesn't couple the two, since streaming handlers extend their own deadlines.
+| Field | Type | Description |
+|-------|------|-------------|
+| BodyLimit | configsize.Bytes | Bounds a request body, such as 2 * configsize.KiB; a larger one is rejected with a 413. Zero means 1 MiB. |
+| ContextTimeout | time.Duration | Ends each request's context after it; a handler that fails because of it renders a 503. Zero means 2.5s. |
+| CORS.AllowMethods | []string | The methods a preflight allows. Empty means the route's own methods, or GET, HEAD, PUT, PATCH, POST and DELETE. |
+| CORS.AllowHeaders | []string | The request headers a preflight allows. Empty echoes the headers the preflight asks for. |
+| CORS.AllowCredentials | bool | Lets requests carry credentials. Can't be paired with the * origin. |
+| CORS.ExposeHeaders | []string | The response headers a client may read. |
+| CORS.MaxAge | int | How long, in seconds, a client may cache a preflight's answer. Zero sends no Access-Control-Max-Age. |
+| CSRF.Enabled | bool | Installs the CSRF middleware. Disabled settings aren't checked. |
+| CSRF.TokenLength | uint8 | The length of a generated token. Zero means 32. |
+| CSRF.TokenLookup | string | Where a request's token is read from: comma-separated source:name entries, with source header, query, form or param (a path parameter); a header entry may add :prefix to cut. Empty means header:X-CSRF-Token. A cookie source is refused: the token would be checked against the cookie it came from, so the check would always pass. |
+| CSRF.ContextKey | string | The key a handler reads the request's token under, to render it into a form. Empty means csrf. |
+| CSRF.CookieName | string | The cookie holding the token. Empty means _csrf. |
+| CSRF.CookiePath | string | The cookie's Path attribute. Empty sends none. |
+| CSRF.CookieMaxAge | int | The cookie's lifetime in seconds. Zero means 86400. |
+| CSRF.CookieHTTPOnly | bool | Marks the cookie HttpOnly. |
+| CSRF.CookieSameSite | string | The cookie's SameSite mode: default, lax, strict or none. Empty means default. |
+
+Config problems are reported as httpserver reports them: every validate tag's together, the server's host and port among them, then, once those pass, the cross-field checks. Enabled CORS with no origin fails with ErrCORSNoOrigins, and an origin that isn't scheme://host[:port] with ErrInvalidOrigin, both under cors.allow_origins; a malformed trusted origin fails with ErrInvalidOrigin under csrf.trusted_origins. The Provider checks the Settings once the Config passes, each problem under its field path: a negative BodyLimit, ContextTimeout or MaxAge fails its validate tag; with CORS enabled, * with CORS.AllowCredentials fails with ErrCORSWildcardCredentials under Settings.CORS.AllowCredentials; with CSRF enabled, an unknown CookieSameSite fails with ErrCSRFInvalidSameSite, none without csrf.cookie_secure with ErrCSRFSameSiteNoneRequiresSecure, and a malformed TokenLookup with ErrCSRFInvalidTokenLookup. httpserver's Settings are checked by httpserver's Provider when it builds the server. A request whose Sec-Fetch-Site header says it's same-origin passes CSRF without a token.
+
+**Keep ContextTimeout below WriteTimeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising ContextTimeout past WriteTimeout lets net/http cut a response the handler is still writing; the check doesn't couple the two, since streaming handlers extend their own deadlines.
+
+Upgrading to 0.15.0: `body_limit`, `context_timeout`, `cors.allow_methods`, `cors.allow_headers`, `cors.allow_credentials`, `cors.expose_headers`, `cors.max_age`, `csrf.enabled`, `csrf.token_length`, `csrf.token_lookup`, `csrf.context_key`, `csrf.cookie_name`, `csrf.cookie_path`, `csrf.cookie_max_age`, `csrf.cookie_http_only` and `csrf.cookie_same_site` are no longer operator config: each is the Settings field of the same name in Go (`Settings.BodyLimit`, `Settings.ContextTimeout`, `Settings.CORS.AllowMethods` and so on, `Settings.CSRF.Enabled` and so on), set in code in the server's Spec, and httpserver 0.11.0's moved keys, `read_timeout`, `read_header_timeout`, `write_timeout` and `idle_timeout`, are fields of its embedded Settings. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_API_BODY_LIMIT`: a stale variable is ignored without a word, and the router falls back to its Settings or the defaults, so CSRF set on through the environment is off. `CORSConfig` keeps only `Enabled` and `AllowOrigins`, beside a new `CORSSettings`, and `CSRFConfig` keeps only `CookieDomain`, `CookieSecure` and `TrustedOrigins`, beside a new `CSRFSettings`; trusted origins are now checked whether or not CSRF is on, and the cross-field and CSRF checks fail the router's build rather than the config's load. A `ProvideServer` constructor returns an `httprouter.Spec` instead of an `httprouter.Config`, and one still returning a Config fails startup with ErrInvalidBuild; the Provider takes the Spec. Server names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName.
 
 ## Exported Members
 
@@ -42,13 +49,13 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | Name | Description |
 |------|-------------|
 | Module | Provides the Provider, over the app's *slog.Logger when it has one. List it beside httpserver.Module. |
-| ProvideServer | Provides the httpserver server under a name, serving a router built from the Config a constructor returns and the Handlers the handler constructors return. The server runs, takes middleware and is injected through httpserver under the same name, and is built only when something injects it. The Config and Handlers are built for that server alone; a handler constructor listed for two servers builds one for each, and one returning a nil Handler leaves it out. An invalid name fails startup with ErrInvalidName, a name httpserver.ProvideServer also provides fails it, and so does a constructor whose result isn't a Handler. Every failure to build the router names the server. Takes no fx annotations. |
+| ProvideServer | Provides the httpserver server under a name, serving a router built from the Spec a constructor returns and the Handlers the handler constructors return; the server is built from the Spec's embedded httpserver Config and Settings. The server runs, takes middleware and is injected through httpserver under the same name, and is built only when something injects it. The Handlers are built for that server alone; a handler constructor listed for two servers builds one for each, and one returning a nil Handler leaves it out. An invalid name fails startup with ErrInvalidName, a name httpserver.ProvideServer also provides fails it, a constructor that doesn't return a Spec fails it in every command with ErrInvalidBuild, and so does a handler constructor whose result isn't a Handler. Every failure to build the router names the server. Takes no fx annotations. |
 | Handler | Mounts its routes on a router: Register(g *echo.Group). |
 | Handler.Register | Registers the handler's routes on a group of its own, with no prefix. Middleware added with g.Use runs only on routes registered on g afterwards. |
 | Mount | Returns a Handler serving a net/http handler for every method under a prefix, with the prefix stripped from the path it sees. Paths outside the prefix, and the bare prefix itself, get the router's own answers; the handler answers every other path under it. The span is named for the route PREFIX/*. A prefix that's empty, doesn't start with / or ends with / fails the build with ErrInvalidPrefix, wrapped in ErrRouteRegistration. |
 | RegisterFunc | Adapts a function taking the handler's group to a Handler, with the same scope as any handler's routes and middleware. |
 | RegisterFunc.Register | Calls the function. |
-| Provider | Builds a router, an *echo.Echo, from a Config, Handlers and any Options. Validates the Config, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
+| Provider | Builds a router, an *echo.Echo, from a Spec, Handlers and any Options. Validates the Config, then checks the Settings but httpserver's, leaves out a nil Handler (or a nil pointer or func), and fails with ErrRouteRegistration when a handler panics while registering. Skips a nil Option. A decoration passes the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the router: every record it logs carries the name as server. An empty name adds nothing. ProvideServer passes it for every server. |
 | ProviderParams | NewProvider's input: an optional Logger, the codecs, the problem extractors, and the validators and rules. |
@@ -57,24 +64,31 @@ A negative body_limit or context_timeout fails its validate tag under its key, r
 | ProviderParams.Extractors | The extractors whose members every router adds to every problem it renders: the app's httpproblem.ExtractorGroup under fx. A nil extractor is left out. |
 | ProviderParams.Validators | The validators every router's c.Validate and c.ValidateCtx run, each on the values it supports: the app's httpvalidation.ValidatorGroup under fx, where httpvalidation.Module plugs in the struct validator with the app's rules. A nil validator is left out. |
 | NewProvider | Returns a Provider whose routers log through ProviderParams.Logger, negotiate through ProviderParams.Codecs, render problems with ProviderParams.Extractors' members and validate with ProviderParams.Validators. |
-| Config | A router's operator settings, its server's among them. |
+| Spec | What a router is built from: the operator's Config beside the developer's Settings. A ProvideServer constructor returns one, and the Provider takes one. |
+| Spec.Config | The router's operator config, as configloader loads it. |
+| Settings | A router's developer settings, embedded in its Spec: httpserver's Settings, embedded, and the fields described under Configuration. Each zero means its default. |
+| Settings.Settings | The server's httpserver.Settings: its timeouts, drain delay, TLS reload interval and unencrypted HTTP/2. |
+| CORSSettings | The router's cross-origin settings: AllowMethods, AllowHeaders, AllowCredentials, ExposeHeaders and MaxAge, used when the Config enables CORS. |
+| CSRFSettings | The router's CSRF settings: Enabled, TokenLength, TokenLookup, ContextKey, CookieName, CookiePath, CookieMaxAge, CookieHTTPOnly and CookieSameSite, checked only when enabled. |
+| Config | A router's operator config, its server's among them. |
 | Config.Config | The server's httpserver.Config, squashed into the router's block. |
-| Config.Validate | Returns the server's problems and the CORS and CSRF settings' own, only for those enabled, each under its config key. configvalidator calls it only once every validate tag passed. |
-| CORSConfig | A router's cross-origin settings, used only when enabled. |
-| CORSConfig.Validate | Returns ErrCORSNoOrigins, ErrCORSWildcardCredentials or ErrInvalidOrigin under allow_origins, checking the settings as if enabled. |
-| CSRFConfig | A router's CSRF settings, used only when enabled. |
-| CSRFConfig.Validate | Returns ErrCSRFInvalidSameSite, ErrCSRFSameSiteNoneRequiresSecure, ErrCSRFInvalidTokenLookup and ErrInvalidOrigin, joined, each under its key, checking the settings as if enabled. |
-| DefaultBodyLimit | 1 MiB, a configsize.Bytes, used when body_limit is zero. |
-| DefaultContextTimeout | 2.5s, used when context_timeout is zero. |
-| ErrCORSNoOrigins | Enabled CORS settings allowing no origin. |
-| ErrCORSWildcardCredentials | Enabled CORS settings allowing the * origin with credentials, which Echo refuses. |
-| ErrInvalidOrigin | An origin in enabled CORS or CSRF settings without a scheme or host, or with a path, query or fragment, which Echo refuses. CORS also allows *; a CSRF trusted origin can't be *. Carries the origin. |
-| ErrCSRFInvalidSameSite | Enabled CSRF settings with a cookie_same_site other than default, lax, strict or none. Carries the value. |
-| ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing cookie_same_site none with a cookie that isn't Secure. |
-| ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose token_lookup isn't a list of header, query, form or param sources with names. Carries the entry. |
+| Config.Validate | Returns the server's problems, the CSRF trusted origins' and, only when enabled, the CORS settings', each under its config key. configvalidator calls it only once every validate tag passed. |
+| CORSConfig | A router's cross-origin operator config, cors.enabled and cors.allow_origins, used only when enabled. |
+| CORSConfig.Validate | Returns ErrCORSNoOrigins or ErrInvalidOrigin under allow_origins, checking the settings as if enabled. |
+| CSRFConfig | A router's CSRF operator config: cookie_domain, cookie_secure and trusted_origins. |
+| CSRFConfig.Validate | Returns ErrInvalidOrigin under trusted_origins for a malformed trusted origin, whether or not CSRF is enabled. |
+| DefaultBodyLimit | 1 MiB, a configsize.Bytes, used when Settings.BodyLimit is zero. |
+| DefaultContextTimeout | 2.5s, used when Settings.ContextTimeout is zero. |
+| ErrCORSNoOrigins | Enabled CORS allowing no origin. |
+| ErrCORSWildcardCredentials | Enabled CORS allowing the * origin while Settings.CORS.AllowCredentials is set, which Echo refuses. Fails the router's build under Settings.CORS.AllowCredentials. |
+| ErrInvalidOrigin | An origin in enabled CORS, or a CSRF trusted origin, without a scheme or host, or with a path, query or fragment, which Echo refuses. CORS also allows *; a CSRF trusted origin can't be *. Carries the origin. |
+| ErrCSRFInvalidSameSite | Enabled CSRF settings with a CookieSameSite other than default, lax, strict or none. Carries the value. |
+| ErrCSRFSameSiteNoneRequiresSecure | Enabled CSRF settings pairing CookieSameSite none with a cookie csrf.cookie_secure doesn't mark Secure. |
+| ErrCSRFInvalidTokenLookup | Enabled CSRF settings whose TokenLookup isn't a list of header, query, form or param sources with names. Carries the entry. |
 | ErrRouteRegistration | A handler panicked while registering its routes, as Echo does for a second route with the same method and path, or a malformed one. Names the handler's type and wraps the panic; ProvideServer adds the server's name. |
 | ErrInvalidPrefix | A Mount prefix that's empty, doesn't start with / or ends with /. Fails the build wrapped in ErrRouteRegistration. Carries the prefix. |
-| ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+| ErrInvalidName | A ProvideServer name that's empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, so it also matches another module's invalid name. |
+| ErrInvalidBuild | A ProvideServer constructor that doesn't return a Spec, optionally followed by an error, such as one returning the Config. Fails startup in every command, naming the server and the types. fxwiring's sentinel. |
 
 ### httprouter/pagination
 
@@ -164,7 +178,7 @@ A tag no rule registers panics when a struct carrying it is validated, which Rec
 
 ### Pagination
 
-The pagination package cuts a list handler to its bind, its validate, its queries and one call. Embed [http/httppagination](../httppagination/README.md)'s OffsetQuery or CursorQuery in the request struct, bind and validate it as any request, then call Offset, Simple or Cursor last with the endpoint's Pages. The helper resolves the page, runs the queries, writes the Link and Pagination-* headers and responds 200 through httpnegotiation.Respond; errors return unchanged and render as problems. List the pagination headers in the router's cors.expose_headers for browsers on another origin.
+The pagination package cuts a list handler to its bind, its validate, its queries and one call. Embed [http/httppagination](../httppagination/README.md)'s OffsetQuery or CursorQuery in the request struct, bind and validate it as any request, then call Offset, Simple or Cursor last with the endpoint's Pages. The helper resolves the page, runs the queries, writes the Link and Pagination-* headers and responds 200 through httpnegotiation.Respond; errors return unchanged and render as problems. List the pagination headers in the router's Settings.CORS.ExposeHeaders for browsers on another origin.
 
 A Simple list and a Cursor fetch bind FetchSize, one more than the page size, as their limit, not Limit: the extra row is how the helper knows another page follows, and binding Limit never shows a next page. An Offset list binds Limit and Offset.
 
@@ -286,7 +300,7 @@ p := httprouter.NewProvider(httprouter.ProviderParams{
 	Validators: []httpvalidation.Validator{structValidator}, // httpvalidation.NewStructValidator(skuRule)
 })
 
-e, err := p(httprouter.Config{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
+e, err := p(httprouter.Spec{}, []httprouter.Handler{pingHandler{}}, httprouter.WithName("api"))
 if err != nil {
 	return err
 }
@@ -297,19 +311,29 @@ defer srv.Close()
 
 ### With fx
 
-`ProvideServer` declares a server, its config and its routes in one place. The server is httpserver's: list `httpserver.ProvideRunner` in the commands that serve it, and wire auth and other middleware that wraps the whole router through `httpserver.ProvideMiddleware`:
+`ProvideServer` declares a server, its spec and its routes in one place. The server is httpserver's: list `httpserver.ProvideRunner` in the commands that serve it, and wire auth and other middleware that wraps the whole router through `httpserver.ProvideMiddleware`:
 
 ```go
 package api
 
-// Config is the API server's operator config: its router's settings.
+// Config is the API server's operator config: its router's.
 type Config struct {
 	httprouter.Config `mapstructure:",squash"`
+
+	Debug bool `mapstructure:"debug"`
 }
 
 var Module = fx.Module("api",
 	httprouter.ProvideServer("api",
-		func(c Config) httprouter.Config { return c.Config },
+		func(c Config) httprouter.Spec {
+			return httprouter.Spec{
+				Config: c.Config,
+				Settings: httprouter.Settings{
+					Settings:  httpserver.Settings{DrainDelay: 5 * time.Second},
+					BodyLimit: 10 * configsize.MiB,
+				},
+			}
+		},
 		NewUsersHandler,
 		NewDebugHandler,
 	),
@@ -332,7 +356,6 @@ cmd.AddCommand(app.Command("serve", "Serve the API", httpserver.ProvideRunner("a
 ```toml
 [api]
 port = 8080
-body_limit = 10485760
 
 [api.cors]
 enabled = true
@@ -394,7 +417,7 @@ Two handlers registering the same method and path fail startup with `ErrRouteReg
 
 ```go
 httprouter.ProvideServer("internal",
-	func(c Config) httprouter.Config { return c.Config },
+	func(c Config) httprouter.Spec { return httprouter.Spec{Config: c.Config} },
 	func() httprouter.Handler {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/pprof/profile", pprof.Profile)
@@ -419,7 +442,7 @@ func(h *httphealth.Handler) httprouter.Handler {
 }
 ```
 
-Configure CORS in the router's `cors` block rather than with Echo's CORS middleware on a handler's group: group middleware doesn't run on unmatched paths, so a per-group CORS middleware doesn't answer preflights for paths the group doesn't route.
+Configure CORS in the router's `cors` block and its Settings.CORS rather than with Echo's CORS middleware on a handler's group: group middleware doesn't run on unmatched paths, so a per-group CORS middleware doesn't answer preflights for paths the group doesn't route.
 
 #### Decorating the Provider
 
@@ -427,8 +450,8 @@ Every router `ProvideServer` builds goes through the Provider, so an `fx.Decorat
 
 ```go
 fx.Decorate(func(p httprouter.Provider, m *Metrics) httprouter.Provider {
-	return func(cfg httprouter.Config, hs []httprouter.Handler, opts ...httprouter.Option) (*echo.Echo, error) {
-		e, err := p(cfg, hs, opts...)
+	return func(spec httprouter.Spec, hs []httprouter.Handler, opts ...httprouter.Option) (*echo.Echo, error) {
+		e, err := p(spec, hs, opts...)
 		if err != nil {
 			return nil, err
 		}

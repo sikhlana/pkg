@@ -30,10 +30,10 @@ func waitForContext(ended chan<- error) *sites {
 func TestAStreamOutlivesTheWriteTimeout(t *testing.T) {
 	t.Parallel()
 
-	cfg := plain()
-	cfg.WriteTimeout = 200 * time.Millisecond
+	spec := plain()
+	spec.WriteTimeout = 200 * time.Millisecond
 
-	r := serve(t, cfg, []grpcserver.Service{&sites{
+	r := serve(t, spec, []grpcserver.Service{&sites{
 		watch: func(_ context.Context, _ *WatchRequest, stream SitesServiceWatchServerStream) error {
 			ticker := time.NewTicker(100 * time.Millisecond)
 			defer ticker.Stop()
@@ -64,10 +64,10 @@ func TestTheCapEndsACall(t *testing.T) {
 	const limit = 300 * time.Millisecond
 
 	ended := make(chan error, 1)
-	cfg := plain()
-	cfg.MaxCallDuration = limit
+	spec := plain()
+	spec.MaxCallDuration = limit
 
-	r := serve(t, cfg, []grpcserver.Service{waitForContext(ended)})
+	r := serve(t, spec, []grpcserver.Service{waitForContext(ended)})
 
 	started := time.Now()
 	_, err := get(t.Context(), h2c(t, r), "acme")
@@ -138,15 +138,15 @@ func TestDeadlinesThatCantBeSetAreLoggedOnce(t *testing.T) {
 
 	rec := newRecorder()
 	logger := slog.New(rec)
-	cfg := plain()
+	spec := plain()
 
 	h, err := grpcserver.NewProvider(grpcserver.ProviderParams{Logger: logger})(
-		cfg, []grpcserver.Service{&sites{}}, grpcserver.WithName("grpc"),
+		spec, []grpcserver.Service{&sites{}}, grpcserver.WithName("grpc"),
 	)
 	require.NoError(t, err)
 
 	s, err := httpserver.NewProvider(httpserver.ProviderParams{Logger: logger})(
-		cfg.Config, httpserver.Chain(h, hidingWriter{}), httpserver.WithUnencryptedHTTP2(),
+		httpSpec(spec, httpserver.Chain(h, hidingWriter{})),
 	)
 	require.NoError(t, err)
 	require.NoError(t, s.Listen(t.Context()))

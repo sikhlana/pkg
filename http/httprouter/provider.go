@@ -24,8 +24,10 @@ type Handler interface {
 	Register(g *echo.Group)
 }
 
-// Provider builds a router from a Config and the handlers that mount its routes. The Config is validated, and an
-// invalid one fails the build. A nil handler, or a nil pointer or func behind the interface, is left out, and a router
+// Provider builds a router from a [Spec] and the handlers that mount its routes. The Spec's Config is validated, then
+// its Settings are checked, each problem reported under its config key or field path, such as Settings.BodyLimit; an
+// invalid Spec fails the build. The embedded httpserver Settings are left to httpserver's Provider, which checks them
+// when it builds the server. A nil handler, or a nil pointer or func behind the interface, is left out, and a router
 // with no handlers answers every request with a 404. A handler that panics while registering fails the build with an
 // error matching ErrRouteRegistration. opts set per-build settings, such as WithName, and a nil Option is skipped.
 //
@@ -40,7 +42,7 @@ type Handler interface {
 // and a validation failure renders as a 422 problem. c.RealIP() is
 // clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver server serving the request, or
 // the remote address's host for a router served any other way.
-type Provider func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)
+type Provider func(spec Spec, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -86,7 +88,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error) {
+	return func(spec Spec, handlers []Handler, opts ...Option) (*echo.Echo, error) {
 		var o options
 
 		for _, opt := range opts {
@@ -101,8 +103,12 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("server", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
+		if err := configvalidator.Validate(&spec.Config); err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
+		}
+
+		if err := spec.check(); err != nil {
+			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
 		negotiator, err := httpnegotiation.NewNegotiator(p.Codecs...)
@@ -110,13 +116,13 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building negotiator: %w", err)
 		}
 
-		return newRouter(cfg, logger, negotiator, problems, httpvalidation.NewSet(p.Validators...), handlers)
+		return newRouter(spec, logger, negotiator, problems, httpvalidation.NewSet(p.Validators...), handlers)
 	}
 }
 
-// newRouter builds a router for a validated cfg, as Provider describes it.
+// newRouter builds a router for a checked spec, as Provider describes it.
 func newRouter(
-	cfg Config,
+	spec Spec,
 	logger *slog.Logger,
 	negotiator *httpnegotiation.Negotiator,
 	problems *httpproblem.Writer,
@@ -135,7 +141,7 @@ func newRouter(
 		Validator:                    validator{set: set},
 	})
 
-	if err := install(e, cfg, logger); err != nil {
+	if err := install(e, spec, logger); err != nil {
 		return nil, err
 	}
 
@@ -167,7 +173,7 @@ func WithName(name string) Option {
 }
 
 // install adds the standard middleware stack to e, as Provider describes it.
-func install(e *echo.Echo, cfg Config, logger *slog.Logger) error {
+func install(e *echo.Echo, spec Spec, logger *slog.Logger) error {
 	pre, err := build(middleware.RemoveTrailingSlashConfig{})
 	if err != nil {
 		return err
@@ -175,17 +181,17 @@ func install(e *echo.Echo, cfg Config, logger *slog.Logger) error {
 
 	configs := []middlewareConfig{middleware.RecoverConfig{DisableStackAll: true}}
 
-	if cfg.CORS.Enabled {
-		configs = append(configs, cfg.CORS.echoConfig())
+	if spec.Config.CORS.Enabled {
+		configs = append(configs, corsConfig(spec.Config.CORS, spec.Settings.CORS))
 	}
 
-	if cfg.CSRF.Enabled {
-		configs = append(configs, cfg.CSRF.echoConfig())
+	if spec.Settings.CSRF.Enabled {
+		configs = append(configs, csrfConfig(spec.Config.CSRF, spec.Settings.CSRF))
 	}
 
 	configs = append(configs,
-		middleware.BodyLimitConfig{LimitBytes: int64(cfg.bodyLimit())},
-		middleware.ContextTimeoutConfig{Timeout: cfg.contextTimeout()},
+		middleware.BodyLimitConfig{LimitBytes: int64(spec.bodyLimit())},
+		middleware.ContextTimeoutConfig{Timeout: spec.contextTimeout()},
 	)
 
 	use, err := build(configs...)

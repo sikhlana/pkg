@@ -19,12 +19,12 @@ import (
 func TestModuleFailsOnAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "billing:v2", `a"b`, "a b", "café"} {
+	for _, name := range []string{"", "billing:v2", `a"b`, "a b", "café", "Billing", "billing.v2"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			app := fx.New(fx.NopLogger, shared(configs{},
-				httprestclient.ProvideClient(name, func() httprestclient.Config { return httprestclient.Config{} }),
+			app := fx.New(fx.NopLogger, shared(specs{},
+				httprestclient.ProvideClient(name, func() httprestclient.Spec { return httprestclient.Spec{} }),
 			))
 
 			require.ErrorIs(t, app.Err(), httprestclient.ErrInvalidName)
@@ -43,21 +43,21 @@ func TestModuleDecorationReachesEveryClient(t *testing.T) {
 	)
 
 	got := inject(t,
-		shared(configs{
-			"billing": {BaseURL: "https://billing.test"},
-			"search":  {BaseURL: "https://search.test"},
+		shared(specs{
+			"billing": base("https://billing.test"),
+			"search":  base("https://search.test"),
 		},
 			provide("billing", &calls),
 			provide("search", &calls),
 		),
 		fx.Decorate(func(p httprestclient.Provider) httprestclient.Provider {
-			return func(cfg httprestclient.Config, hc *http.Client) (*resty.Client, error) {
+			return func(spec httprestclient.Spec, hc *http.Client) (*resty.Client, error) {
 				mu.Lock()
 
-				bases = append(bases, cfg.BaseURL)
+				bases = append(bases, spec.Config.BaseURL)
 				mu.Unlock()
 
-				return p(cfg, hc)
+				return p(spec, hc)
 			}
 		}),
 	)

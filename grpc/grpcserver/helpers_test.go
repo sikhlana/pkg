@@ -94,9 +94,11 @@ func (u users) Register(srv *connect.Server) {
 	RegisterUsersServiceHandler(srv, u)
 }
 
-// plain returns a Config for a plaintext server on 127.0.0.1:0.
-func plain() grpcserver.Config {
-	return grpcserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}
+// plain returns a Spec for a plaintext server on 127.0.0.1:0, with default settings.
+func plain() grpcserver.Spec {
+	return grpcserver.Spec{
+		Config: grpcserver.Config{Config: httpserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}},
+	}
 }
 
 // servers is what a test injects to reach the named servers, as an app would.
@@ -181,40 +183,35 @@ func (r *running) wait(t *testing.T) error {
 	return r.err
 }
 
-// params is how a test builds a server: the logger and telemetry httpserver's Provider takes, the logger grpcserver's
-// Provider takes too, and httpserver's drain delay.
+// params is how a test builds a server: the logger and telemetry httpserver's Provider takes, and the logger
+// grpcserver's Provider takes too.
 type params struct {
-	server     httpserver.ProviderParams
-	drainDelay time.Duration
+	server httpserver.ProviderParams
 }
 
-// serve builds a gRPC server for cfg and services through grpcserver's Provider with opts, wraps it in an httpserver
-// server built with unencrypted HTTP/2, binds it and serves it until the test ends.
-func serve(t *testing.T, cfg grpcserver.Config, services []grpcserver.Service, opts ...grpcserver.Option) *running {
+// serve builds a gRPC server for spec and services through grpcserver's Provider with opts, wraps it in an httpserver
+// server built from the spec's httpserver Config and Settings with unencrypted HTTP/2, binds it and serves it until the
+// test ends.
+func serve(t *testing.T, spec grpcserver.Spec, services []grpcserver.Service, opts ...grpcserver.Option) *running {
 	t.Helper()
 
-	return serveWith(t, params{}, cfg, services, opts...)
+	return serveWith(t, params{}, spec, services, opts...)
 }
 
-// serveWith is serve with the httpserver settings in p.
+// serveWith is serve with the httpserver Provider's params in p.
 func serveWith(
 	t *testing.T,
 	p params,
-	cfg grpcserver.Config,
+	spec grpcserver.Spec,
 	services []grpcserver.Service,
 	opts ...grpcserver.Option,
 ) *running {
 	t.Helper()
 
-	h, err := grpcserver.NewProvider(grpcserver.ProviderParams{Logger: p.server.Logger})(cfg, services, opts...)
+	h, err := grpcserver.NewProvider(grpcserver.ProviderParams{Logger: p.server.Logger})(spec, services, opts...)
 	require.NoError(t, err)
 
-	s, err := httpserver.NewProvider(p.server)(
-		cfg.Config,
-		h,
-		httpserver.WithUnencryptedHTTP2(),
-		httpserver.WithDrainDelay(p.drainDelay),
-	)
+	s, err := httpserver.NewProvider(p.server)(httpSpec(spec, h))
 	require.NoError(t, err)
 
 	require.NoError(t, s.Listen(t.Context()))
@@ -235,6 +232,15 @@ func serveWith(
 	})
 
 	return r
+}
+
+// httpSpec returns the httpserver spec serving h from spec's httpserver Config and Settings, with unencrypted HTTP/2,
+// as ProvideServer builds it.
+func httpSpec(spec grpcserver.Spec, h http.Handler) httpserver.Spec {
+	settings := spec.Settings.Settings
+	settings.UnencryptedHTTP2 = true
+
+	return httpserver.Spec{Config: spec.Config.Config, Settings: settings, Handler: h}
 }
 
 // dial returns a grpc-go client of the server at addr over creds, closed at the end of the test.

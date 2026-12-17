@@ -45,7 +45,8 @@ func service(t *testing.T, hub *queuetest.Hub, opts ...fx.Option) queue.Sender {
 		fx.NopLogger,
 		queue.Module,
 		queue.ProvideRunner(),
-		fx.Supply(queue.Config{Mode: "memory", MaxAttempts: 2, RetryDelay: time.Millisecond}),
+		fx.Supply(queue.Config{Mode: "memory"}),
+		queue.WithSettings(queue.Settings{MaxAttempts: 2, RetryDelay: time.Millisecond}),
 		queue.ProvideBackend("memory", hub.Backend),
 		fx.Options(opts...),
 		fx.Populate(&sender, &worker),
@@ -92,7 +93,7 @@ func TestHubLinksTwoApps(t *testing.T) {
 		return nil
 	}))
 
-	sender := service(t, hub)
+	sender := service(t, hub, queue.DeclareQueue("orders"))
 
 	require.NoError(t, sender.Send(t.Context(), "orders", order{ID: 7}))
 
@@ -111,7 +112,7 @@ func TestHubsShareNothing(t *testing.T) {
 
 	service(t, first, handleOrders(func(context.Context, order) error { return nil }))
 
-	sender := service(t, second)
+	sender := service(t, second, queue.DeclareQueue("orders"))
 
 	require.ErrorIs(t, sender.Send(t.Context(), "orders", order{ID: 7}), queue.ErrNoRoute,
 		"the other hub's queue is out of reach")
@@ -151,7 +152,7 @@ func TestHubAppliesThePolicy(t *testing.T) {
 	require.NoError(t, sender.Send(t.Context(), "orders", order{ID: 7}))
 	require.Eventually(t, func() bool { return len(hub.DeadLetters("orders")) == 1 }, 5*time.Second, time.Millisecond)
 	assert.Equal(t, 1, <-attempts)
-	assert.Equal(t, 2, <-attempts, "retried once, then dead-lettered at max_attempts")
+	assert.Equal(t, 2, <-attempts, "retried once, then dead-lettered at MaxAttempts")
 }
 
 // errFailing is a transient failure tests' handlers return.

@@ -189,7 +189,7 @@ func TestCheckRepeatedNameFailsStartup(t *testing.T) {
 func TestCheckInvalidNameFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "db:primary", "a b", `a"b`, "café"} {
+	for _, name := range []string{"", "db:primary", "a b", `a"b`, "café", "DB", "db.primary"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

@@ -30,9 +30,9 @@ func TestConformanceOverMemory(t *testing.T) {
 		t.Helper()
 
 		c, err := cachetiered.New(cachetiered.Params{
-			Name:   tieredName,
-			Config: cachetiered.Config{Under: "memory"},
-			Sender: &broadcasttest.Spy{},
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: "memory"},
+			Sender:   &broadcasttest.Spy{},
 		})
 		require.NoError(t, err)
 
@@ -50,7 +50,7 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 
 	s, err := cachetiered.New(cachetiered.Params{
 		Name:          "app",
-		Config:        cachetiered.Config{Under: backingMode},
+		Settings:      cachetiered.InstanceSettings{Under: backingMode},
 		Sender:        spy,
 		MeterProvider: meterProvider{counter: failures},
 		Logger:        textLogger(&logs),
@@ -75,9 +75,9 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 	// and the next phase opens it again, whose run of failures carries over.
 	require.NoError(t, s.Close(t.Context()))
 	assert.Equal(t, int64(3), failures.n.Load(), "every failed drop is counted")
-	assert.Equal(t, []string{"app"}, failures.stores(), "counted under the instance's name")
+	assert.Equal(t, []string{"app"}, failures.instanceNames(), "counted under the instance's name")
 	assert.Equal(t, 1, logs.count("broadcasting cache drop"), "logged once per run of failures")
-	assert.Equal(t, 1, logs.count("cache.store=app"), "the log names the instance")
+	assert.Equal(t, 1, logs.count("cache.instance=app"), "the log names the instance")
 
 	spy.SetError(nil)
 
@@ -108,7 +108,7 @@ func TestCountersAndSwapsGoToL2(t *testing.T) {
 	spy := &broadcasttest.Spy{}
 
 	s, err := cachetiered.New(
-		cachetiered.Params{Name: tieredName, Config: cachetiered.Config{Under: backingMode}, Sender: spy},
+		cachetiered.Params{Name: tieredName, Settings: cachetiered.InstanceSettings{Under: backingMode}, Sender: spy},
 	)
 	require.NoError(t, err)
 
@@ -159,9 +159,9 @@ func TestACopyReportsTheLifetimeItsValueHasLeft(t *testing.T) {
 
 	s, err := cachetiered.New(
 		cachetiered.Params{
-			Name:   tieredName,
-			Config: cachetiered.Config{Under: backingMode},
-			Sender: &broadcasttest.Spy{},
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Sender:   &broadcasttest.Spy{},
 		},
 	)
 	require.NoError(t, err)
@@ -190,9 +190,9 @@ func TestConcurrentWritersLeaveL1InStepWithL2(t *testing.T) {
 
 	s, err := cachetiered.New(
 		cachetiered.Params{
-			Name:   tieredName,
-			Config: cachetiered.Config{Under: backingMode},
-			Sender: &broadcasttest.Spy{},
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Sender:   &broadcasttest.Spy{},
 		},
 	)
 	require.NoError(t, err)
@@ -264,7 +264,7 @@ func TestADropOutlivesItsCallersContext(t *testing.T) {
 
 	s, err := cachetiered.New(cachetiered.Params{
 		Name:          tieredName,
-		Config:        cachetiered.Config{Under: backingMode},
+		Settings:      cachetiered.InstanceSettings{Under: backingMode},
 		Sender:        sender,
 		MeterProvider: meterProvider{counter: failures},
 	})
@@ -289,7 +289,7 @@ func TestOnlyChangesThatMayHaveWrittenBroadcast(t *testing.T) {
 	spy := &broadcasttest.Spy{}
 
 	s, err := cachetiered.New(
-		cachetiered.Params{Name: tieredName, Config: cachetiered.Config{Under: backingMode}, Sender: spy},
+		cachetiered.Params{Name: tieredName, Settings: cachetiered.InstanceSettings{Under: backingMode}, Sender: spy},
 	)
 	require.NoError(t, err)
 
@@ -371,7 +371,11 @@ func TestAHungBroadcastDoesntHoldUpWrites(t *testing.T) {
 	sender := blockingSender{release: make(chan struct{})}
 
 	s, err := cachetiered.New(
-		cachetiered.Params{Name: tieredName, Config: cachetiered.Config{Under: backingMode}, Sender: sender},
+		cachetiered.Params{
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Sender:   sender,
+		},
 	)
 	require.NoError(t, err)
 
@@ -437,9 +441,9 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 
 	s, err := cachetiered.New(
 		cachetiered.Params{
-			Name:   tieredName,
-			Config: cachetiered.Config{Under: backingMode},
-			Sender: &broadcasttest.Spy{},
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Sender:   &broadcasttest.Spy{},
 		},
 	)
 	require.NoError(t, err)
@@ -493,9 +497,9 @@ func TestANeverOpenedStoreFailsItsCallsAndClosesQuietly(t *testing.T) {
 
 	s, err := cachetiered.New(
 		cachetiered.Params{
-			Name:   tieredName,
-			Config: cachetiered.Config{Under: backingMode},
-			Sender: &broadcasttest.Spy{},
+			Name:     tieredName,
+			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Sender:   &broadcasttest.Spy{},
 		},
 	)
 	require.NoError(t, err)
@@ -547,8 +551,8 @@ func TestReopeningStartsWithAnEmptyL1AndTakesDrops(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	other := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
-	s := detached(t, hub, cachetiered.Config{Under: backingMode})
+	other := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
+	s := detached(t, hub, cachetiered.InstanceSettings{Under: backingMode})
 
 	value := func() string {
 		got, _, err := s.Get(t.Context(), key)
@@ -579,7 +583,7 @@ func TestAHandBuiltStoreAppliesDropsNamingItsInstanceOrNone(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	s := detached(t, hub, cachetiered.Config{Under: backingMode})
+	s := detached(t, hub, cachetiered.InstanceSettings{Under: backingMode})
 	send := sender(t, hub)
 
 	require.NoError(t, s.OpenOver(t.Context(), backing))
@@ -613,12 +617,18 @@ func TestAHandBuiltStoreAppliesDropsNamingItsInstanceOrNone(t *testing.T) {
 	assert.JSONEq(t, `"old"`, value("other"), "a drop naming another instance is ignored")
 }
 
-func TestNewRequiresAPlainName(t *testing.T) {
+func TestNewRequiresAnInstanceName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "a:b", "a b"} {
+	for _, name := range []string{"", "a:b", "a b", "App", "app.v2"} {
 		_, err := cachetiered.New(cachetiered.Params{Name: name, Sender: &broadcasttest.Spy{}})
 
 		require.ErrorIs(t, err, cache.ErrInvalidName, "%q", name)
+	}
+
+	for _, name := range []string{"app", "app-2", "app_2"} {
+		_, err := cachetiered.New(cachetiered.Params{Name: name, Sender: &broadcasttest.Spy{}})
+
+		require.NoError(t, err, "%q", name)
 	}
 }

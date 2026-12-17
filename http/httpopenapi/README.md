@@ -4,11 +4,13 @@ Serves an OpenAPI 3.1 document of an [http/httprouter](../httprouter/README.md) 
 
 ## Configuration
 
-One Config per documented server, inside the Spec its ProvideServer call's docConfig constructor returns. configloader validates it when it loads it.
+One Config per documented server, inside the Spec its ProvideServer call's docSpec constructor returns. configloader validates it when it loads it.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | server_urls | []string | The base URLs the document lists as its servers, in order, each a valid URL. Empty leaves the servers out. |
+
+Upgrading to 0.3.0: ProvideServer's first constructor returns an httprouter.Spec, the router's Config beside its Settings, as httprouter 0.15.0's ProvideServer takes, instead of an httprouter.Config; one still returning the Config fails startup with ErrInvalidBuild, naming the server. The second constructor, docSpec, returns a Spec whose Path, Middleware, Title, Version and Description moved into its embedded Settings, so set them as Spec{Config: c.OpenAPI, Settings: httpopenapi.Settings{Title: ...}}. Server names follow httprouter's rule, lowercase letters, digits, - and _: a name holding a capital or a dot now fails startup with ErrInvalidName. The router keys that leave a documented server's config, such as body_limit and the CORS and CSRF contract keys, are listed in [httprouter 0.15.0's upgrade note](../httprouter/README.md#configuration).
 
 ## Exported Members
 
@@ -16,26 +18,27 @@ One Config per documented server, inside the Spec its ProvideServer call's docCo
 
 | Name | Description |
 |------|-------------|
-| ProvideServer | Stands in for httprouter.ProvideServer: provides the same server from the same config and handlers, and also serves the server's document on its router. Takes a docConfig constructor returning the server's Spec; nil means a zero Spec, and a zero Title means the server's name. Provides the server's *Document to its handlers only; a handler listed for two documented servers records into each one's, and one taking it on a server not wired through ProvideServer fails startup. An invalid name fails startup with ErrInvalidName; every other failure httprouter.ProvideServer reports, it reports the same way. |
+| ProvideServer | Stands in for httprouter.ProvideServer: provides the same server from the same httprouter.Spec and handlers, and also serves the server's document on its router. Takes a docSpec constructor returning the document's Spec; nil means a zero Spec, and a zero Settings.Title means the server's name. Provides the server's *Document to its handlers only; a handler listed for two documented servers records into each one's, and one taking it on a server not wired through ProvideServer fails startup. The name, the router spec constructor and the handlers go to httprouter.ProvideServer as they are, so it fails startup wherever that would, the same way: an invalid name with ErrInvalidName, a router spec constructor returning anything but an httprouter.Spec with ErrInvalidBuild, naming the server, and every other failure httprouter reports. |
 | Document | One router's OpenAPI document. Handlers record routes into it while the router is built, and it serves itself on that router. Serving is safe for concurrent use. |
 | Document.On | Returns a recording Group over an Echo group, with group options such as Tags for every route it records. |
-| Document.Register | Serves the document for GET and HEAD at the Spec's path, with the Spec's middleware only. Makes the Document an httprouter.Handler; ProvideServer lists it for you. |
+| Document.Register | Serves the document for GET and HEAD at the Settings' path, with the Settings' middleware only. Makes the Document an httprouter.Handler; ProvideServer lists it for you. |
 | New | Returns an empty Document for a router built by hand. Pass it to the router's Provider as one of its handlers. |
 | Params | New's input. |
-| Params.Spec | The document's settings. |
+| Params.Spec | What the document is built from: the operator's Config and the developer's Settings. |
 | Params.Codecs | The codecs the router binds and answers through, which the bodies' media types come from. A nil codec is left out. |
 | Params.Sources | The schema sources describing types the core can't, such as proto messages. A nil source is left out. |
 | Params.Logger | Receives the one record of a document that fails to assemble. Nil discards it. |
-| Spec | One documented server's settings: the operator's Config beside the developer's path, middleware, title, version and description. |
+| Spec | What one documented server's document is built from: the operator's Config beside the developer's Settings, embedded. |
 | Spec.Config | The operator's part, loaded from config. |
-| Spec.Path | Where the document is served. Empty means DefaultPath. A trailing slash is dropped, since the router removes it from every request before routing. |
-| Spec.Middleware | Route middleware on the document's routes only, such as a check that gates the document. |
-| Spec.Title | The document's title. Empty means the server's name under ProvideServer; New leaves it empty, which OpenAPI doesn't allow, so set it for a router built by hand. |
-| Spec.Version | The API's version. Empty means DefaultVersion. |
-| Spec.Description | The document's description, in CommonMark. Empty leaves it out. |
+| Settings | A documented server's developer settings: where its document is served and what it says about the API. Each zero means its default. |
+| Settings.Path | Where the document is served. Empty means DefaultPath. A trailing slash is dropped, since the router removes it from every request before routing. |
+| Settings.Middleware | Route middleware on the document's routes only, such as a check that gates the document. |
+| Settings.Title | The document's title. Empty means the server's name under ProvideServer; New leaves it empty, which OpenAPI doesn't allow, so set it for a router built by hand. |
+| Settings.Version | The API's version. Empty means DefaultVersion. |
+| Settings.Description | The document's description, in CommonMark. Empty leaves it out. |
 | Config | A documented server's operator settings. |
-| DefaultPath | /openapi.json, where the document is served when Spec.Path is empty. |
-| DefaultVersion | 0.0.0, the document's version when Spec.Version is empty. |
+| DefaultPath | /openapi.json, where the document is served when Settings.Path is empty. |
+| DefaultVersion | 0.0.0, the document's version when Settings.Version is empty. |
 | Group | Registers routes on the Echo group it wraps, as that group would, and records each one's description. A route that can't be described panics, naming it, which the Provider recovers into httprouter.ErrRouteRegistration. |
 | Group.GET, Group.PUT, Group.POST, Group.DELETE, Group.OPTIONS, Group.HEAD, Group.PATCH, Group.TRACE | Register and record a route for that method, described by route options. |
 | Group.Add | Registers and records a route for a method. Panics with ErrUnrepresentableRoute for a method OpenAPI has no field for, such as CONNECT or QUERY, or a path with a match-any *. |
@@ -68,7 +71,8 @@ One Config per documented server, inside the Spec its ProvideServer call's docCo
 | Schema | A described type's JSON Schema, draft 2020-12, as JSON: its own Body and the further Components it references, by name. |
 | Schema.Body | The type's own schema, listed as its component. |
 | Schema.Components | The further components Body references. A name already listed keeps its first schema. |
-| ErrInvalidName | A ProvideServer name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. It's httprouter.ErrInvalidName. Carries the name. |
+| ErrInvalidName | A ProvideServer name that's empty or holds a character other than a lowercase letter, a digit, - or _. It's httprouter.ErrInvalidName. Carries the name. |
+| ErrInvalidBuild | A ProvideServer router spec constructor that isn't a func returning an httprouter.Spec, optionally followed by an error, such as one returning the router's Config. Fails startup in every command. It's httprouter.ErrInvalidBuild. Names the server and the types. |
 | ErrUnrepresentableRoute | A route recorded through a Group with a method OpenAPI has no field for, or a match-any * path. Carries the method and path. |
 | ErrUndescribableType | A route type with no JSON schema, such as a func or a channel. Carries the route and the type. |
 | ErrComponentClash | Two different types that would share a component name, such as two function-local types of one name in one package; give them distinct names. Carries the name, both types and the routes that reached them. |
@@ -205,7 +209,7 @@ Build the Document with New, record routes through it in the handlers' Register,
 ```go
 codecs := []httpnegotiation.Codec{httpnegotiation.JSON{}, httpnegotiation.Text{}}
 doc := httpopenapi.New(httpopenapi.Params{
-	Spec:   httpopenapi.Spec{Title: "Sites", Version: "1.0.0"},
+	Spec:   httpopenapi.Spec{Settings: httpopenapi.Settings{Title: "Sites", Version: "1.0.0"}},
 	Codecs: codecs,
 })
 
@@ -213,7 +217,7 @@ sites := httprouter.RegisterFunc(func(g *echo.Group) {
 	doc.On(g, httpopenapi.Tags("sites")).GET("/sites/:id", getSite, httpopenapi.Responds[Site](http.StatusOK))
 })
 
-e, err := httprouter.NewProvider(httprouter.ProviderParams{Codecs: codecs})(httprouter.Config{}, []httprouter.Handler{doc, sites})
+e, err := httprouter.NewProvider(httprouter.ProviderParams{Codecs: codecs})(httprouter.Spec{}, []httprouter.Handler{doc, sites})
 if err != nil {
 	return err
 }
@@ -221,12 +225,12 @@ if err != nil {
 
 ### With fx
 
-Swap httprouter.ProvideServer for httpopenapi.ProvideServer and add the docConfig constructor. Handlers take the server's *Document:
+Swap httprouter.ProvideServer for httpopenapi.ProvideServer and add the docSpec constructor. Handlers take the server's *Document:
 
 ```go
 package api
 
-// Config is the API server's operator config: its router's settings, with its document's beside them.
+// Config is the API server's operator config: its router's, with its document's beside it.
 type Config struct {
 	httprouter.Config `mapstructure:",squash"`
 
@@ -235,9 +239,14 @@ type Config struct {
 
 var Module = fx.Module("api",
 	httpopenapi.ProvideServer("api",
-		func(c Config) httprouter.Config { return c.Config },
+		func(c Config) httprouter.Spec {
+			return httprouter.Spec{Config: c.Config, Settings: httprouter.Settings{BodyLimit: 64 * configsize.KiB}}
+		},
 		func(c Config) httpopenapi.Spec {
-			return httpopenapi.Spec{Config: c.OpenAPI, Title: "Sites API", Version: "1.4.0"}
+			return httpopenapi.Spec{
+				Config:   c.OpenAPI,
+				Settings: httpopenapi.Settings{Title: "Sites API", Version: "1.4.0"},
+			}
 		},
 		NewSitesHandler,
 	),
@@ -267,4 +276,4 @@ func (h *SitesHandler) Register(g *echo.Group) {
 }
 ```
 
-To gate the document, set Spec.Middleware; to move it, set Spec.Path. A server that shouldn't publish a document is wired through httprouter.ProvideServer instead.
+To gate the document, set Settings.Middleware; to move it, set Settings.Path. A server that shouldn't publish a document is wired through httprouter.ProvideServer instead.

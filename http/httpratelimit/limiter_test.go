@@ -19,10 +19,14 @@ func TestUnconfiguredLimiterUsesTheDefault(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t)
-	l := a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 2}})
+	l := a.limiters(
+		t,
+		httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 2}},
+		"exports",
+	)
 	exports := limiter(t, l, "exports")
 
-	assert.Same(t, exports, limiter(t, l, "Exports"), "names match ignoring case")
+	assert.Same(t, exports, limiter(t, l, "exports"), "every call with the name returns the same limiter")
 	assert.Equal(t, 1, strings.Count(a.logs.String(), "limiter=exports"), "the name is logged once, before start")
 
 	a.start(t)
@@ -35,16 +39,16 @@ func TestUnusedEntryIsReported(t *testing.T) {
 
 	a := newApp(t)
 	l := a.limiters(t, httpratelimit.Config{Limiters: map[string]httpratelimit.LimitConfig{
-		"lgoin": {Every: time.Minute, Burst: 5},
-		"login": {Every: time.Minute, Burst: 5},
-	}})
+		"exports": {Every: time.Minute, Burst: 5},
+		"login":   {Every: time.Minute, Burst: 5},
+	}}, "login", "exports")
 	limiter(t, l, "login")
 
 	a.start(t)
 
 	out := a.logs.String()
 	assert.Contains(t, out, "level=WARN")
-	assert.Contains(t, out, "limiter=lgoin")
+	assert.Contains(t, out, "limiter=exports")
 	assert.NotContains(t, out, "limiter=login")
 }
 
@@ -54,8 +58,8 @@ func TestEntryOverridesTheDefault(t *testing.T) {
 	a := newApp(t)
 	l := a.limiters(t, httpratelimit.Config{
 		Default:  httpratelimit.LimitConfig{Every: time.Minute, Burst: 60},
-		Limiters: map[string]httpratelimit.LimitConfig{"Login": {Every: time.Minute, Burst: 5}},
-	})
+		Limiters: map[string]httpratelimit.LimitConfig{"login": {Every: time.Minute, Burst: 5}},
+	}, "login")
 	login := limiter(t, l, "login")
 
 	a.start(t)
@@ -64,15 +68,44 @@ func TestEntryOverridesTheDefault(t *testing.T) {
 	assert.NotContains(t, a.logs.String(), "limiter=login", "a configured limiter isn't logged")
 }
 
-func TestInvalidLimiterName(t *testing.T) {
+func TestUndeclaredLimiterIsRefused(t *testing.T) {
 	t.Parallel()
 
-	l := newApp(t).limiters(t, httpratelimit.Config{})
+	l := newApp(t).limiters(t, httpratelimit.Config{}, "login")
 
-	for _, name := range []string{"", "log in", "login:v2"} {
+	_, err := l.Limiter("exports")
+	require.ErrorIs(t, err, httpratelimit.ErrUndeclared)
+	assert.Contains(t, err.Error(), `"exports"`)
+	assert.Contains(t, err.Error(), "declared: login")
+
+	_, err = newApp(t).limiters(t, httpratelimit.Config{}).Limiter("login")
+	require.ErrorIs(t, err, httpratelimit.ErrUndeclared)
+	assert.Contains(t, err.Error(), "none declared")
+}
+
+func TestMalformedLimiterNameIsRefusedOnItsForm(t *testing.T) {
+	t.Parallel()
+
+	l := newApp(t).limiters(t, httpratelimit.Config{}, "login")
+
+	for _, name := range []string{"Login", "login.v2", "", "log in", "login:v2"} {
 		_, err := l.Limiter(name)
 		require.ErrorIs(t, err, httpratelimit.ErrInvalidName, "name %q", name)
+		require.NotErrorIs(t, err, httpratelimit.ErrUndeclared, "name %q", name)
 	}
+}
+
+func TestDeclaringANameTwiceCountsOnce(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t)
+	l := a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}},
+		"login", "login")
+	login := limiter(t, l, "login")
+
+	a.start(t)
+
+	assert.Equal(t, 1, allow(t, login, "203.0.113.7", 2))
 }
 
 func TestKeysAreCountedApart(t *testing.T) {
@@ -81,7 +114,7 @@ func TestKeysAreCountedApart(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}, "login"),
 		"login",
 	)
 
@@ -96,8 +129,8 @@ func TestReplicasShareABucket(t *testing.T) {
 
 	a := newApp(t)
 	cfg := httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 2}}
-	first := limiter(t, a.limiters(t, cfg), "login")
-	second := limiter(t, a.limiters(t, cfg), "login")
+	first := limiter(t, a.limiters(t, cfg, "login"), "login")
+	second := limiter(t, a.limiters(t, cfg, "login"), "login")
 
 	a.start(t)
 
@@ -110,7 +143,12 @@ func TestLimitersKeepSeparateBuckets(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t)
-	l := a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}})
+	l := a.limiters(
+		t,
+		httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}},
+		"login",
+		"exports",
+	)
 	login, exports := limiter(t, l, "login"), limiter(t, l, "exports")
 
 	a.start(t)
@@ -122,8 +160,14 @@ func TestLimitersKeepSeparateBuckets(t *testing.T) {
 func TestUnknownStoreFails(t *testing.T) {
 	t.Parallel()
 
-	_, err := newApp(t).limiters(t, httpratelimit.Config{Store: "redis"}).Limiter("login")
-	require.ErrorIs(t, err, cache.ErrUnknownName)
+	a := newApp(t, cache.NamedStore{Name: "sessions", Store: cache.NewMemory(cache.MemoryConfig{})})
+
+	_, err := a.limitersWith(t, httpratelimit.Settings{Store: "ratelimit"}, httpratelimit.Config{}, "login").
+		Limiter("login")
+	require.ErrorIs(t, err, httpratelimit.ErrUndeclared)
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	assert.Contains(t, err.Error(), "Settings.Store")
+	assert.Contains(t, err.Error(), "declared: memory, sessions")
 }
 
 func TestBucketsLiveInTheNamedStore(t *testing.T) {
@@ -131,10 +175,9 @@ func TestBucketsLiveInTheNamedStore(t *testing.T) {
 
 	shared := cache.NewMemory(cache.MemoryConfig{})
 	a := newApp(t, cache.NamedStore{Name: "limiter", Store: shared})
-	login := limiter(t, a.limiters(t, httpratelimit.Config{
-		Store:   "limiter",
+	login := limiter(t, a.limitersWith(t, httpratelimit.Settings{Store: "limiter"}, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: time.Minute},
-	}), "login")
+	}, "login"), "login")
 	memory, err := a.caches.Cache("memory")
 	require.NoError(t, err)
 
@@ -157,8 +200,9 @@ func TestRefusalOnAStaleLayerStaysRefused(t *testing.T) {
 		cache.NamedStore{Name: "tiered", Store: layer},
 	)
 	limit := httpratelimit.LimitConfig{Every: 12 * time.Second, Burst: 5}
-	throughLayer := limiter(t, a.limiters(t, httpratelimit.Config{Store: "tiered", Default: limit}), "login")
-	beneath := limiter(t, a.limiters(t, httpratelimit.Config{Store: "shared", Default: limit}), "login")
+	cfg := httpratelimit.Config{Default: limit}
+	throughLayer := limiter(t, a.limitersWith(t, httpratelimit.Settings{Store: "tiered"}, cfg, "login"), "login")
+	beneath := limiter(t, a.limitersWith(t, httpratelimit.Settings{Store: "shared"}, cfg, "login"), "login")
 
 	a.start(t)
 
@@ -176,7 +220,7 @@ func TestFloodOnOneKeyStaysLimited(t *testing.T) {
 	a := newApp(t)
 	login := limiter(t, a.limiters(t, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 5},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -191,7 +235,7 @@ func TestConcurrentRequestsWithinTheBurstAreAllowed(t *testing.T) {
 	a := newApp(t)
 	login := limiter(t, a.limiters(t, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 60},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -204,7 +248,7 @@ func TestEndedContextStopsTheDecision(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t)
-	login := limiter(t, a.limiters(t, httpratelimit.Config{}), "login")
+	login := limiter(t, a.limiters(t, httpratelimit.Config{}, "login"), "login")
 
 	a.start(t)
 
@@ -223,7 +267,7 @@ func TestEmptyKeyIsUnlimited(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}, "login"),
 		"login",
 	)
 

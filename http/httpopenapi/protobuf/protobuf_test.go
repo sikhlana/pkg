@@ -226,8 +226,10 @@ func TestModuleTwoServersKeepSeparateComponents(t *testing.T) {
 
 	var s servers
 
-	cfg := func() httprouter.Config {
-		return httprouter.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}
+	cfg := func() httprouter.Spec {
+		return httprouter.Spec{
+			Config: httprouter.Config{Config: httpserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}},
+		}
 	}
 
 	sites := func(d *httpopenapi.Document) httprouter.Handler {

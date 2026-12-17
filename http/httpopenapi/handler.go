@@ -20,8 +20,8 @@ import (
 // openAPIVersion is the OpenAPI version the document is written in.
 const openAPIVersion = "3.1.0"
 
-// Register serves the document on g for GET and HEAD at the Spec's path, with the Spec's middleware only. Listing the
-// Document as one of a router's handlers is how it's served; ProvideServer does so itself.
+// Register serves the document on g for GET and HEAD at the Settings' path, with the Settings' middleware only. Listing
+// the Document as one of a router's handlers is how it's served; ProvideServer does so itself.
 //
 // The document is assembled once, on its first request, from every route the router serves whose method OpenAPI has
 // a field for and whose path has no match-any "*", other than its own two: a route recorded through On with its

@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,9 +54,11 @@ type site struct {
 	Host string `json:"host"`
 }
 
-// config returns a router Config for a plaintext server on 127.0.0.1:0.
-func config() httprouter.Config {
-	return httprouter.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}
+// config returns a router Spec for a plaintext server on 127.0.0.1:0, at the default settings.
+func config() httprouter.Spec {
+	return httprouter.Spec{
+		Config: httprouter.Config{Config: httpserver.Config{Host: "127.0.0.1", ShutdownTimeout: time.Second}},
+	}
 }
 
 // start runs an app of opts beside the modules a documented server needs, until the test ends, and returns its
@@ -201,10 +205,8 @@ func TestProvideServerSpecSettings(t *testing.T) {
 
 	spec := func() httpopenapi.Spec {
 		return httpopenapi.Spec{
-			Config:      httpopenapi.Config{ServerURLs: []string{"https://api.example.com"}},
-			Title:       "Sites",
-			Version:     "1.2.0",
-			Description: "Manages sites.",
+			Config: httpopenapi.Config{ServerURLs: []string{"https://api.example.com"}},
+			Title:  "Sites", Version: "1.2.0", Description: "Manages sites.",
 		}
 	}
 
@@ -232,7 +234,9 @@ func TestProvideServerMovedAndGated(t *testing.T) {
 	}
 
 	spec := func() httpopenapi.Spec {
-		return httpopenapi.Spec{Path: "/_meta/openapi.json", Middleware: []echo.MiddlewareFunc{gate}}
+		return httpopenapi.Spec{
+			Path: "/_meta/openapi.json", Middleware: []echo.MiddlewareFunc{gate},
+		}
 	}
 
 	s := start(t, httpopenapi.ProvideServer("api", config, spec, sites))
@@ -309,7 +313,64 @@ func TestProvideServerServesHTTPRoutersRoutes(t *testing.T) {
 func TestProvideServerFailsForAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	app := fx.New(fx.NopLogger, httpserver.Module, httprouter.Module, httpopenapi.ProvideServer("a b", config, nil))
+	for _, name := range []string{"a b", "API", "api.v1"} {
+		app := fx.New(fx.NopLogger, httpserver.Module, httprouter.Module, httpopenapi.ProvideServer(name, config, nil))
 
-	require.ErrorIs(t, app.Err(), httpopenapi.ErrInvalidName)
+		require.ErrorIs(t, app.Err(), httpopenapi.ErrInvalidName, name)
+		assert.ErrorContains(t, app.Err(), name)
+	}
+}
+
+func TestProvideServerFailsForASpecReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	routerConfig := func() httprouter.Config { return config().Config }
+
+	app := fx.New(fx.NopLogger,
+		httpserver.Module, httprouter.Module, httpnegotiation.Module,
+		httpopenapi.ProvideServer("api", routerConfig, nil, sites),
+	)
+
+	require.ErrorIs(t, app.Err(), httpopenapi.ErrInvalidBuild)
+	assert.ErrorContains(t, app.Err(), `"api"`)
+}
+
+func TestProvideServerAppliesTheRoutersSettings(t *testing.T) {
+	t.Parallel()
+
+	limited := func() httprouter.Spec {
+		spec := config()
+		spec.BodyLimit = 1 << 10 // 1 KiB
+
+		return spec
+	}
+
+	echoes := func(d *httpopenapi.Document) httprouter.Handler {
+		return recording(func(g *httpopenapi.Group) {
+			g.POST("/echo", func(c *echo.Context) error {
+				_, err := io.Copy(io.Discard, c.Request().Body)
+				if err != nil {
+					return err
+				}
+
+				return c.NoContent(http.StatusNoContent)
+			}, httpopenapi.RespondsEmpty(http.StatusNoContent))
+		})(d)
+	}
+
+	h := start(t, httpopenapi.ProvideServer("api", limited, nil, echoes)).API.Handler()
+
+	post := func(size int) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/echo",
+			strings.NewReader(strings.Repeat("a", size)))
+		w := httptest.NewRecorder()
+
+		h.ServeHTTP(w, req)
+
+		return w.Code
+	}
+
+	assert.Equal(t, http.StatusNoContent, post(512), "a body under the limit passes")
+	assert.Equal(t, http.StatusRequestEntityTooLarge, post(2<<10))
+	assert.Equal(t, []string{"/echo"}, paths(load(t, h, httpopenapi.DefaultPath)), "served on the limited router")
 }

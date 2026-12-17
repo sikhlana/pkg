@@ -60,8 +60,8 @@ visible only to that instance's build, so two instances' specs never collide and
 
 ### Requirement: A name is wired once
 
-Wiring the same instance name twice in one module SHALL fail startup, whatever the instance's result is tagged or
-converted to.
+Wiring the same instance name twice in one module SHALL fail startup, whatever kind each is declared under and whatever
+the instance's result is tagged or converted to.
 
 #### Scenario: A repeated name
 
@@ -73,11 +73,17 @@ converted to.
 - **WHEN** a module wires two instances named `cache`, each provided only as an interface
 - **THEN** startup fails
 
+#### Scenario: One name under two kinds
+
+- **WHEN** a module wires an instance named `cache` and another named `cache` declared under a different kind
+- **THEN** startup fails
+
 ### Requirement: A singleton's settings are optional
 
 A singleton module's build constructor SHALL receive the developer's settings when they were supplied, and the zero
 settings otherwise, so a zero field means the module's default, whether or not the module has a Config. Settings
-supplied twice SHALL fail startup.
+supplied twice SHALL fail startup. Settings of any type but the module's own SHALL fail rather than reach the build as
+the zero settings.
 
 #### Scenario: Settings supplied
 
@@ -93,6 +99,39 @@ supplied twice SHALL fail startup.
 
 - **WHEN** an app supplies a singleton module's settings twice
 - **THEN** startup fails
+
+#### Scenario: Settings of another type
+
+- **WHEN** an app provides a singleton module's settings from a constructor returning another package's settings, or a
+  pointer to the module's own
+- **THEN** wiring fails, naming the module, and the build never receives the zero settings in their place
+
+### Requirement: A build of the wrong shape fails startup
+
+A build that isn't a func of the documented shape returning one value, optionally followed by an error (nil or
+variadic included), a spec constructor not returning exactly the spec the build takes, and a names constructor not
+returning a string slice SHALL fail startup with an error matching the invalid-build sentinel that names the module,
+the instance where there is one, and the types, rather than crashing or failing on a tag the caller never wrote.
+
+#### Scenario: A nil build
+
+- **WHEN** a module wires an instance named `cache` with a nil build
+- **THEN** startup fails with the invalid-build sentinel, naming the module and `cache`
+
+#### Scenario: A variadic build
+
+- **WHEN** a module wires an instance whose build takes its last input variadically
+- **THEN** startup fails with the invalid-build sentinel
+
+#### Scenario: A nil names constructor
+
+- **WHEN** a module checks operator names with a nil names constructor
+- **THEN** startup fails with the invalid-build sentinel, naming the module
+
+#### Scenario: A spec of another type
+
+- **WHEN** a consumer's spec constructor for the instance `cache` returns a pointer to the spec the build takes
+- **THEN** startup fails with the invalid-build sentinel, naming the module, `cache` and both types
 
 ### Requirement: Operator names must be declared
 

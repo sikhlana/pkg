@@ -123,10 +123,13 @@ context: |
     struct embedding fx.In, even for one dependency. Name it Params, or
     by purpose (PublisherParams) when a module has several. The
     fx.Lifecycle field is named Lifecycle. Optional dependencies use
-    `optional:"true"`. The one exception: a constructor whose tags
-    depend on an instance name given at wiring time can't carry them
-    in struct tags, so it takes positional parameters annotated with
-    fx.ParamTags.
+    `optional:"true"`. Two exceptions take inputs whose tags are only
+    known at wiring time positionally. A constructor wired through
+    fx/fxwiring takes them before an optional Params: an instance's
+    name, spec and tagged extras, or a singleton's settings and the
+    graph inputs before them. One fxwiring doesn't wire whose tags
+    depend on an instance name (a runner) takes positional parameters
+    annotated with fx.ParamTags.
   - Name tags are name:"<module>:<purpose>:<name>", where <module> is
     the fx.Module name, as in group tags below. An exported helper
     (ConfigNameTag(name)) builds them so callers never format them.
@@ -172,11 +175,18 @@ context: |
     instance name. A private tag with both an action and an instance
     name puts the name last: "<module>:<purpose>::<action>:<name>"
     (group:"httprouter:handler::provided:<name>").
-  - Instance names (a named server) are non-empty and limited to
-    letters, digits, "-", "_" and ".", so they read cleanly in tags,
-    runner names and logs. Every helper that takes one checks it, and
-    an invalid name fails startup through fx.Error with an exported
-    ErrInvalidName.
+  - Instance names (a named server) and every name a module declares
+    are non-empty and limited to lowercase letters, digits, "-" and
+    "_", so operator config can reach them as map keys and they read
+    cleanly in tags, runner names and logs. Modules check them through
+    fx/fxwiring, and an invalid one fails startup through fx.Error with
+    the module's re-export of fxwiring's ErrInvalidName.
+  - Modules wire names, tags, instances, settings and declared sets
+    through fx/fxwiring, which consumers never import. A module
+    re-exports every fxwiring sentinel its errors can carry, and keeps
+    the helpers consumers call (NameTag, WithSettings) as its own. A
+    module moves to fxwiring, and to the name rule above, in its
+    family's config change; until then it keeps its own wiring.
 
   Choosing how to expose a type (one shape per type):
   1. Singleton: fx.Provide(New) when one instance per app suffices.

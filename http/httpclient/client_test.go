@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,8 +18,8 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// configs holds each test client's Config by name, supplied whole so constructors can pick their own.
-type configs map[string]httpclient.Config
+// configs holds each test client's Spec by name, supplied whole so constructors can pick their own.
+type configs map[string]httpclient.Spec
 
 // clients is what a test injects to reach the named clients, as an app would.
 type clients struct {
@@ -30,7 +31,7 @@ type clients struct {
 
 // provide provides the client name from its entry in configs, counting its constructor's calls in calls.
 func provide(name string, calls *atomic.Int32) fx.Option {
-	return httpclient.ProvideClient(name, func(c configs) httpclient.Config {
+	return httpclient.ProvideClient(name, func(c configs) httpclient.Spec {
 		calls.Add(1)
 
 		return c[name]
@@ -55,14 +56,14 @@ func inject(t *testing.T, opts ...fx.Option) clients {
 	return got
 }
 
-// missingCA returns a Config with TLS enabled and a CA file that doesn't exist.
-func missingCA(t *testing.T) httpclient.Config {
+// missingCA returns a Spec with TLS enabled and a CA file that doesn't exist.
+func missingCA(t *testing.T) httpclient.Spec {
 	t.Helper()
 
-	return httpclient.Config{TLS: tlsconfig.ClientConfig{
+	return httpclient.Spec{Config: httpclient.Config{TLS: tlsconfig.ClientConfig{
 		Enabled: true,
 		CA:      fileURI[[]byte](t.TempDir() + "/missing.pem"),
-	}}
+	}}}
 }
 
 func TestProvideClientBuildsNothingNotInjected(t *testing.T) {
@@ -98,13 +99,16 @@ func TestProvideClientBuildFailureNamesTheClient(t *testing.T) {
 	assert.Contains(t, app.Err().Error(), `"billing"`)
 }
 
-func TestProvideClientGivesEachClientItsOwnConfig(t *testing.T) {
+func TestProvideClientGivesEachClientItsOwnSpec(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int32
 
 	got := inject(t, shared(slog.New(slog.DiscardHandler),
-		configs{"billing": {Timeout: time.Second}, "search": {Timeout: 5 * time.Second}},
+		configs{
+			"billing": {Settings: httpclient.Settings{Timeout: time.Second}},
+			"search":  {Settings: httpclient.Settings{Timeout: 5 * time.Second}},
+		},
 		provide("billing", &calls),
 		provide("search", &calls),
 	))
@@ -132,8 +136,8 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		httpclient.Module,
-		httpclient.ProvideClient("billing", func() (httpclient.Config, error) {
-			return httpclient.Config{}, fs.ErrPermission
+		httpclient.ProvideClient("billing", func() (httpclient.Spec, error) {
+			return httpclient.Spec{}, fs.ErrPermission
 		}),
 		fx.Invoke(func(clients) {}),
 	)
@@ -141,24 +145,71 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 	require.ErrorIs(t, app.Err(), fs.ErrPermission)
 }
 
+func TestProvideClientRefusesAConstructorReturningAConfig(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	app := fx.New(
+		fx.NopLogger,
+		httpclient.Module,
+		httpclient.ProvideClient("billing", func() httpclient.Config {
+			calls.Add(1)
+
+			return httpclient.Config{}
+		}),
+	)
+
+	require.ErrorIs(t, app.Err(), httpclient.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"billing"`)
+	assert.Zero(t, calls.Load())
+}
+
+func TestProvideClientChecksItsSettings(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	app := fx.New(
+		fx.NopLogger,
+		shared(slog.New(slog.DiscardHandler),
+			configs{"billing": {Settings: httpclient.Settings{DialTimeout: -time.Second}}},
+			provide("billing", &calls),
+		),
+		fx.Invoke(func(clients) {}),
+	)
+
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), `"billing"`)
+	assert.Contains(t, app.Err().Error(), "Settings.DialTimeout")
+}
+
 func TestProvideClientDecorationReachesEveryClient(t *testing.T) {
 	t.Parallel()
 
-	var calls, builds atomic.Int32
+	var (
+		calls  atomic.Int32
+		mu     sync.Mutex
+		builds []time.Duration
+	)
 
 	rec := newRecorder()
-	proxyCfg := withProxy("http://proxy.test:3128")
+	billing, search := withProxy("http://proxy.test:3128"), withProxy("http://proxy.test:3128")
+	billing.Timeout, search.Timeout = time.Second, 5*time.Second
 
 	inject(t,
-		shared(slog.New(rec), configs{"billing": proxyCfg, "search": proxyCfg},
+		shared(slog.New(rec), configs{"billing": billing, "search": search},
 			provide("billing", &calls),
 			provide("search", &calls),
 		),
 		fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
-			return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
-				builds.Add(1)
+			return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+				mu.Lock()
 
-				return p(cfg, opts...)
+				builds = append(builds, spec.Timeout)
+				mu.Unlock()
+
+				return p(spec, opts...)
 			}
 		}),
 	)
@@ -171,7 +222,7 @@ func TestProvideClientDecorationReachesEveryClient(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, int32(2), builds.Load())
+	assert.ElementsMatch(t, []time.Duration{time.Second, 5 * time.Second}, builds, "each build got its own spec")
 	assert.ElementsMatch(t, []string{"billing", "search"}, names, "the decoration passed each client's name on")
 }
 
@@ -183,10 +234,13 @@ func TestProvideClientForwardsAnnotations(t *testing.T) {
 
 	got := inject(t,
 		httpclient.Module,
-		fx.Supply(fx.Annotate(httpclient.Config{Timeout: 3 * time.Second}, fx.ResultTags(`name:"billing"`))),
+		fx.Supply(fx.Annotate(
+			httpclient.Spec{Timeout: 3 * time.Second},
+			fx.ResultTags(`name:"billing"`),
+		)),
 		fx.Supply(fx.Annotate("tagged", fx.ResultTags(`name:"label"`))),
-		httpclient.ProvideClient("billing", func(c httpclient.Config) httpclient.Config {
-			return c
+		httpclient.ProvideClient("billing", func(s httpclient.Spec) httpclient.Spec {
+			return s
 		}, fx.ParamTags(`name:"billing"`)),
 		httpclient.ProvideMiddleware("billing", func(label string) step {
 			return step{tr, label}
@@ -197,4 +251,34 @@ func TestProvideClientForwardsAnnotations(t *testing.T) {
 
 	assert.Equal(t, 3*time.Second, got.Billing.Timeout)
 	assert.Equal(t, []string{"tagged"}, tr.all())
+}
+
+func TestProvideClientReloadIntervalIsPerClient(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	billingOld, billingNew := newProxy(t, "billing old"), newProxy(t, "billing new")
+	searchOld, searchNew := newProxy(t, "search old"), newProxy(t, "search new")
+	billingDir, searchDir := t.TempDir(), t.TempDir()
+
+	billing := withProxyFile(writeProxyFile(t, billingDir, billingOld.url(nil)))
+	billing.ReloadInterval = 10 * time.Millisecond
+
+	search := withProxyFile(writeProxyFile(t, searchDir, searchOld.url(nil)))
+
+	got := inject(t, shared(slog.New(slog.DiscardHandler), configs{"billing": billing, "search": search},
+		provide("billing", &calls),
+		provide("search", &calls),
+	))
+
+	writeProxyFile(t, billingDir, billingNew.url(nil))
+	writeProxyFile(t, searchDir, searchNew.url(nil))
+	time.Sleep(20 * time.Millisecond)
+
+	_, body := get(t, got.Billing, "http://example.test/")
+	assert.Equal(t, "via billing new", body)
+
+	_, body = get(t, got.Search, "http://example.test/")
+	assert.Equal(t, "via search old", body)
 }

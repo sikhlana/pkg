@@ -1,6 +1,7 @@
 package broadcast_test
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/broadcast"
 )
@@ -64,8 +66,8 @@ func (c *clock) tick(t *testing.T) {
 func heartbeating(t *testing.T, c *clock, h *hub, cfg broadcast.Config, opts ...fx.Option) replica {
 	t.Helper()
 
-	cfg.HeartbeatInterval, cfg.HeartbeatTimeout = interval, timeout
-	a := build(t, receiving(h, cfg, opts...))
+	settings := broadcast.WithSettings(broadcast.Settings{HeartbeatInterval: interval, HeartbeatTimeout: timeout})
+	a := build(t, receiving(h, cfg, append([]fx.Option{settings}, opts...)...))
 
 	broadcast.SetClock(a.Receiver, c.elapsed, c.ticks)
 	a.run()
@@ -177,6 +179,74 @@ func TestHeartbeatCheckPassesUnderTheLocalBackend(t *testing.T) {
 	require.NoError(t, r.Receiver.HeartbeatCheck()(t.Context()))
 }
 
+func TestHeartbeatCheckPassesOnAHandBuiltLocalReceiverWithNoMode(t *testing.T) {
+	t.Parallel()
+
+	receiver, err := broadcast.NewReceiver(
+		broadcast.Settings{HeartbeatInterval: interval, HeartbeatTimeout: timeout},
+		broadcast.ReceiverParams{
+			Config:  broadcast.Config{},
+			Backend: broadcast.Local{},
+			Subscribers: []broadcast.Subscriber{
+				broadcast.NewSubscriber("cache.evict", func(context.Context, string) error { return nil }),
+			},
+		},
+	)
+	require.NoError(t, err)
+
+	c := newClock()
+	broadcast.SetClock(receiver, c.elapsed, c.ticks)
+
+	lc := fxtest.NewLifecycle(t)
+	lc.Append(fx.Hook{OnStart: receiver.Start, OnStop: receiver.Stop})
+	lc.RequireStart()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- receiver.Serve(ctx) }()
+
+	check := receiver.Check()
+
+	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+
+	c.advance(10 * timeout)
+	require.NoError(t, receiver.HeartbeatCheck()(t.Context()), "the local backend needs no heartbeat")
+
+	cancel()
+	require.NoError(t, <-done)
+	lc.RequireStop()
+}
+
+// wrappedLocal is the local backend behind a wrapper, as an app instrumenting its backends registers it.
+type wrappedLocal struct {
+	broadcast.Local
+}
+
+func TestHeartbeatCheckPassesOnAWrappedLocalRegisteredAsLocal(t *testing.T) {
+	t.Parallel()
+
+	a := build(t,
+		broadcast.Module,
+		broadcast.ProvideRunner(),
+		fx.Supply(broadcast.Config{}),
+		broadcast.ProvideBackend("local", func() broadcast.Backend { return wrappedLocal{} }),
+		broadcast.WithSettings(broadcast.Settings{HeartbeatInterval: interval, HeartbeatTimeout: timeout}),
+		ignoring("cache.evict"),
+	)
+
+	c := newClock()
+	broadcast.SetClock(a.Receiver, c.elapsed, c.ticks)
+	a.run()
+
+	check := a.Receiver.Check()
+
+	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+
+	c.advance(10 * timeout)
+	require.NoError(t, a.Receiver.HeartbeatCheck()(t.Context()), "the mode local needs no heartbeat")
+}
+
 func TestHeartbeatCheckFailsWhileNotServing(t *testing.T) {
 	t.Parallel()
 
@@ -188,7 +258,7 @@ func TestHeartbeatCheckFailsWhileNotServing(t *testing.T) {
 func TestHeartbeatTimeoutNotLongerThanTheInterval(t *testing.T) {
 	t.Parallel()
 
-	for name, cfg := range map[string]broadcast.Config{
+	for name, s := range map[string]broadcast.Settings{
 		"equal":         {HeartbeatInterval: time.Second, HeartbeatTimeout: time.Second},
 		"shorter":       {HeartbeatInterval: time.Second, HeartbeatTimeout: time.Millisecond},
 		"default below": {HeartbeatTimeout: 5 * time.Second},
@@ -196,9 +266,10 @@ func TestHeartbeatTimeoutNotLongerThanTheInterval(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := broadcast.NewReceiver(broadcast.ReceiverParams{Config: cfg, Backend: (&hub{}).backend()})
+			_, err := broadcast.NewReceiver(s, broadcast.ReceiverParams{Backend: (&hub{}).backend()})
 
 			require.ErrorIs(t, err, broadcast.ErrHeartbeatTimeout)
+			assert.Contains(t, err.Error(), "Settings.HeartbeatTimeout")
 		})
 	}
 }
@@ -211,7 +282,7 @@ func TestNotInReadinessByDefaultFailingHeartbeatFailsOnlyItsOwnCheck(t *testing.
 
 	c := newClock()
 	h := &hub{}
-	r := heartbeating(t, c, h, broadcast.Config{})
+	r := heartbeating(t, c, h, broadcast.Config{}, ignoring("cache.evict"))
 
 	h.silent.Store(true)
 	c.advance(timeout + time.Nanosecond)

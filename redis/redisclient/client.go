@@ -10,64 +10,58 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 // NameTag returns the fx name tag ProvideClient provides the client name under, for injecting it with fx.ParamTags or
 // a name struct tag.
 func NameTag(name string) string {
-	return fmt.Sprintf(`name:"redisclient:client:%s"`, name)
+	return wiring.NameTag("client", name)
 }
 
-// builtConfig names a ProvideClient constructor's result inside the private module that builds the client from it.
-const builtConfig = `name:"redisclient:config::built"`
-
 // ProvideClient provides the client name under NameTag(name), built through the Provider with WithName(name) from
-// the Config constructor returns. constructor can take any parameters fx can supply, and returns a Config, optionally
-// followed by an error. Nothing is built, and no file is read, until something injects the client. The app pings the
+// the [Spec] constructor returns. constructor can take any parameters fx can supply, and returns a Spec, optionally
+// followed by an error; one returning anything else, the Config alone included, fails startup with ErrInvalidBuild,
+// naming the client. Nothing is built, and no file is read, until something injects the client. The app pings the
 // client when it starts, so an unreachable server or rejected credentials fail startup, and closes it when it stops.
 // With a metric.MeterProvider in the graph, the client records each command's duration and reports its pool from the
 // moment it's built, so a cluster node created by a constructor that uses it before start is reported too, until it's
-// closed. Every failure names the client. A name provided twice fails startup, and an invalid one
-// with ErrInvalidName. anns are applied after its own; one that tags or converts the result fails startup.
+// closed. Every failure names the client. A name provided twice fails startup, and an invalid one with
+// ErrInvalidName. anns are applied to constructor after its own; one that tags or converts the result fails startup.
 func ProvideClient(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := checkName(name); err != nil {
-		return fx.Error(err)
+	return wiring.Instance(name, constructor, newClient,
+		fxwiring.SpecAnnotations(anns...),
+		fxwiring.ResultTags(NameTag(name)))
+}
+
+// clientParams is newClient's input from the graph.
+type clientParams struct {
+	fx.In
+
+	Provider      Provider
+	Lifecycle     fx.Lifecycle
+	LoggerInstall loggerInstall        `optional:"true"`
+	MeterProvider metric.MeterProvider `optional:"true"`
+}
+
+// newClient builds the client name from spec through the Provider, instruments it and hooks it into the lifecycle.
+func newClient(name string, spec Spec, p clientParams) (redis.UniversalClient, error) {
+	rdb, err := p.Provider(spec, WithName(name))
+	if err != nil {
+		return nil, fmt.Errorf("building client %q: %w", name, err)
 	}
 
-	return fx.Module(
-		"redisclient",
-		fx.Provide(
-			fx.Private,
-			fx.Annotate(constructor, append([]fx.Annotation{fx.ResultTags(builtConfig)}, anns...)...),
-		),
-		fx.Provide(fx.Annotate(
-			func(
-				cfg Config,
-				p Provider,
-				lc fx.Lifecycle,
-				_ loggerInstall,
-				mp metric.MeterProvider,
-			) (redis.UniversalClient, error) {
-				rdb, err := p(cfg, WithName(name))
-				if err != nil {
-					return nil, fmt.Errorf("building client %q: %w", name, err)
-				}
+	c := &client{name: name, rdb: rdb}
 
-				c := &client{name: name, rdb: rdb}
+	err = c.instrument(p.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
 
-				err = c.instrument(mp)
-				if err != nil {
-					return nil, err
-				}
+	p.Lifecycle.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
 
-				lc.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
-
-				return rdb, nil
-			},
-			fx.ParamTags(builtConfig, "", "", `optional:"true"`, `optional:"true"`),
-			fx.ResultTags(NameTag(name)),
-		)),
-	)
+	return rdb, nil
 }
 
 // client is a named client's lifecycle.

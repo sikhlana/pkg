@@ -277,7 +277,7 @@ func TestLocalModeExcludesWithinProcess(t *testing.T) {
 
 	var locker *lock.Locker
 
-	app := fxtest.New(t, lock.Module, fx.Supply(lock.Config{Mode: "local"}), fx.Populate(&locker))
+	app := fxtest.New(t, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{Mode: "local"}), fx.Populate(&locker))
 
 	app.RequireStart()
 	defer app.RequireStop()

@@ -185,6 +185,9 @@ func (i *instruments) drop(ctx context.Context, topic, reason string) {
 	i.dropped.Add(ctx, 1, metric.WithAttributes(attrs...))
 }
 
+// unsubscribedDestination stands in for a topic no subscriber has on a refused broadcast's span and metrics.
+const unsubscribedDestination = "invalid"
+
 // errorType returns err's error.type: a short stable name for the broadcast failures a send or a subscriber call can
 // meet, and semconv.ErrorType's reading for anything else, such as a backend's or a handler's own error.
 func errorType(err error) attribute.KeyValue {
@@ -199,6 +202,8 @@ func errorType(err error) attribute.KeyValue {
 		return semconv.ErrorTypeKey.String("invalid_json")
 	case errors.Is(err, ErrSubscriberPanic):
 		return semconv.ErrorTypeKey.String("subscriber_panic")
+	case errors.Is(err, ErrUndeclared):
+		return semconv.ErrorTypeKey.String("undeclared")
 	default:
 		return semconv.ErrorType(err)
 	}

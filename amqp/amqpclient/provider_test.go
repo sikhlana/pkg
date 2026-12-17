@@ -42,7 +42,7 @@ func TestResolverBuildsOneURLPerAddressInOrder(t *testing.T) {
 		Vhost:    "orders/prod",
 	}
 
-	r, _, err := amqpclient.Settings(cfg)
+	r, _, err := amqpclient.ConnectionSettings(amqpclient.Spec{Config: cfg})
 	require.NoError(t, err)
 
 	urls, err := r.Resolve()
@@ -67,7 +67,9 @@ func TestResolverBuildsOneURLPerAddressInOrder(t *testing.T) {
 func TestResolverWithoutPasswordCarriesTheUserOnly(t *testing.T) {
 	t.Parallel()
 
-	r, _, err := amqpclient.Settings(amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders"})
+	r, _, err := amqpclient.ConnectionSettings(
+		amqpclient.Spec{Config: amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders"}},
+	)
 	require.NoError(t, err)
 
 	urls, err := r.Resolve()
@@ -83,7 +85,9 @@ func TestResolverRereadsARotatedPassword(t *testing.T) {
 
 	cfg := amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders", Password: fileURI[string](path)}
 
-	r, _, err := amqpclient.Settings(cfg, amqpclient.WithReloadInterval(time.Millisecond))
+	r, _, err := amqpclient.ConnectionSettings(
+		amqpclient.Spec{Config: cfg, ReloadInterval: time.Millisecond},
+	)
 	require.NoError(t, err)
 
 	urls, err := r.Resolve()
@@ -99,12 +103,15 @@ func TestResolverRereadsARotatedPassword(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 }
 
-func TestSettingsMapTheOptions(t *testing.T) {
+func TestConnectionSettingsMapTheSpec(t *testing.T) {
 	t.Parallel()
 
-	cfg := amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders", Heartbeat: 3 * time.Second}
+	spec := amqpclient.Spec{
+		Config:    amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders"},
+		Heartbeat: 3 * time.Second,
+	}
 
-	_, named, err := amqpclient.Settings(cfg, amqpclient.WithName("orders"))
+	_, named, err := amqpclient.ConnectionSettings(spec, amqpclient.WithName("orders"))
 	require.NoError(t, err)
 
 	assert.Equal(t, "orders", named.Properties["connection_name"])
@@ -115,21 +122,24 @@ func TestSettingsMapTheOptions(t *testing.T) {
 	assert.Nil(t, named.TLSClientConfig, "TLS happens in the dial")
 	assert.NotNil(t, named.Dial)
 
-	_, unnamed, err := amqpclient.Settings(cfg, nil)
+	_, unnamed, err := amqpclient.ConnectionSettings(spec, nil)
 	require.NoError(t, err)
 	assert.NotContains(t, unnamed.Properties, "connection_name")
 }
 
-func TestSettingsRejectANegativeReloadInterval(t *testing.T) {
+func TestConnectionSettingsRejectANegativeReloadInterval(t *testing.T) {
 	t.Parallel()
 
-	cfg := amqpclient.Config{
-		Addrs:    []string{"broker.internal:5672"},
-		User:     "orders",
-		Password: configvalue.Literal("pw"),
+	spec := amqpclient.Spec{
+		Config: amqpclient.Config{
+			Addrs:    []string{"broker.internal:5672"},
+			User:     "orders",
+			Password: configvalue.Literal("pw"),
+		},
+		ReloadInterval: -time.Second,
 	}
 
-	_, _, err := amqpclient.Settings(cfg, amqpclient.WithReloadInterval(-time.Second))
+	_, _, err := amqpclient.ConnectionSettings(spec)
 	require.Error(t, err)
 }
 
@@ -191,15 +201,13 @@ func TestBuildFailsWithinTheConnectTimeoutWhenTheBrokerStalls(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg := amqpclient.Config{
-				Addrs:          []string{silentListener(t)},
-				User:           "orders",
-				TLS:            tt.tls,
+			spec := amqpclient.Spec{
+				Config:         amqpclient.Config{Addrs: []string{silentListener(t)}, User: "orders", TLS: tt.tls},
 				ConnectTimeout: 300 * time.Millisecond,
 			}
 
 			begun := time.Now()
-			_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(cfg)
+			_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(spec)
 
 			require.Error(t, err)
 			assert.Less(t, time.Since(begun), 5*time.Second)
@@ -213,15 +221,17 @@ func TestBuildFailsWithinTheConnectTimeoutWhenTLSStalls(t *testing.T) {
 	ca := newAuthority(t)
 
 	// The listener completes TLS, then never speaks AMQP.
-	cfg := amqpclient.Config{
-		Addrs:          []string{ca.tlsListener(t, "localhost")},
-		User:           "orders",
-		TLS:            tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(ca.pem), ServerName: "localhost"},
+	spec := amqpclient.Spec{
+		Config: amqpclient.Config{
+			Addrs: []string{ca.tlsListener(t, "localhost")},
+			User:  "orders",
+			TLS:   tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(ca.pem), ServerName: "localhost"},
+		},
 		ConnectTimeout: 300 * time.Millisecond,
 	}
 
 	begun := time.Now()
-	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(cfg)
+	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(spec)
 
 	require.Error(t, err)
 	assert.Less(t, time.Since(begun), 5*time.Second)
@@ -230,7 +240,11 @@ func TestBuildFailsWithinTheConnectTimeoutWhenTLSStalls(t *testing.T) {
 func TestBuildConnects(t *testing.T) {
 	t.Parallel()
 
-	conn := build(t, amqpclient.ProviderParams{}, amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"})
+	conn := build(
+		t,
+		amqpclient.ProviderParams{},
+		amqpclient.Spec{Config: amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}},
+	)
 
 	assert.False(t, conn.IsClosed())
 	require.NoError(t, conn.Close())
@@ -250,7 +264,12 @@ func TestBuildTriesTheAddressesInTurn(t *testing.T) {
 		Password: configvalue.Literal("hunter2"),
 	}
 
-	conn := build(t, amqpclient.ProviderParams{Logger: logger}, cfg, amqpclient.WithName("orders"))
+	conn := build(
+		t,
+		amqpclient.ProviderParams{Logger: logger},
+		amqpclient.Spec{Config: cfg},
+		amqpclient.WithName("orders"),
+	)
 
 	assert.False(t, conn.IsClosed())
 	assert.Contains(t, logs.String(), down, "the failed address is logged")
@@ -267,7 +286,7 @@ func TestBuildFailureNamesTheAddressNotThePassword(t *testing.T) {
 	addr := refusingAddr(t)
 	cfg := amqpclient.Config{Addrs: []string{addr}, User: "orders", Password: configvalue.Literal("hunter2")}
 
-	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger})(cfg)
+	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger})(amqpclient.Spec{Config: cfg})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), addr)
@@ -278,7 +297,11 @@ func TestBuildFailureNamesTheAddressNotThePassword(t *testing.T) {
 func TestBuildValidatesTheConfig(t *testing.T) {
 	t.Parallel()
 
-	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(amqpclient.Config{User: "orders"})
+	_, err := amqpclient.NewProvider(
+		amqpclient.ProviderParams{},
+	)(
+		amqpclient.Spec{Config: amqpclient.Config{User: "orders"}},
+	)
 
 	require.Error(t, err)
 	assert.Equal(t, []string{"addrs"}, keys(t, err))
@@ -296,7 +319,7 @@ func TestBuildFailureForAnUnparsableAddressKeepsThePasswordOut(t *testing.T) {
 		Password: configvalue.Literal("s3cret"),
 	}
 
-	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger})(cfg)
+	_, err := amqpclient.NewProvider(amqpclient.ProviderParams{Logger: logger})(amqpclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, amqpclient.ErrInvalidAddress)
 	assert.NotContains(t, err.Error(), "s3cret")

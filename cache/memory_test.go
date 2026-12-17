@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/cache"
 	"go.saifmahmud.name/pkg/config/configsize"
@@ -392,14 +391,20 @@ func TestMemoryLongestLifetimeDoesNotWrap(t *testing.T) {
 	assert.Equal(t, int64(2), n)
 }
 
-// startModule starts an app over cache's Module, cfg and opts, stopped when the test ends.
-func startModule(t *testing.T, cfg cache.Config, opts ...fx.Option) {
-	t.Helper()
+// memoryInstances lists the memory store, declares each instance of cfg and makes sessions, also declared, the default.
+func memoryInstances(cfg cache.Config[noStores]) fx.Option {
+	opts := []fx.Option{
+		cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		cache.WithSettings(cache.Settings{Default: "sessions"}), provideConfig(cfg),
+	}
 
-	app := fxtest.New(t, append([]fx.Option{cache.Module, fx.Supply(cfg)}, opts...)...)
+	for name := range cfg {
+		if name != "sessions" {
+			opts = append(opts, cache.ProvideInstance(name))
+		}
+	}
 
-	app.RequireStart()
-	t.Cleanup(app.RequireStop)
+	return fx.Options(opts...)
 }
 
 func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
@@ -407,8 +412,8 @@ func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
 
 	var caches *cache.Caches
 
-	startModule(t,
-		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"small": {MaxSize: 1024}, "big": {}}},
+	startApp(t,
+		memoryInstances(cache.Config[noStores]{"small": {Memory: cache.MemoryConfig{MaxSize: 1024}}, "big": {}}),
 		fx.Populate(&caches),
 		fx.Invoke(func(caches *cache.Caches) error {
 			for _, name := range []string{"small", "big"} {
@@ -451,10 +456,8 @@ func TestMemoryInstanceBudgetIsASize(t *testing.T) {
 
 	var c *cache.Cache
 
-	startModule(t,
-		cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxSize: budget}}},
-		fx.Populate(&c),
-	)
+	startApp(t, memoryInstances(cache.Config[noStores]{"sessions": {Memory: cache.MemoryConfig{MaxSize: budget}}}),
+		fx.Populate(&c))
 
 	value := strings.Repeat("v", 100)
 	keys := make([]string, 100)
@@ -478,8 +481,7 @@ func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
 	t.Parallel()
 
 	app := fx.New(fx.NopLogger,
-		cache.Module,
-		fx.Supply(cache.Config{Default: "limiter", Memory: map[string]cache.MemoryConfig{"limiter": {MaxSize: -1}}}),
+		memoryInstances(cache.Config[noStores]{"sessions": {Memory: cache.MemoryConfig{MaxSize: -1}}}),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 	require.NoError(t, app.Err())
@@ -490,45 +492,23 @@ func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
 
 	verr, ok := errors.AsType[*configvalidator.Error](err)
 	require.True(t, ok)
-	assert.Equal(t, "memory.limiter.max_size", verr.Key)
-	assert.Equal(t, "opening cache store limiter: memory.limiter.max_size: fails gte=0", err.Error())
+	assert.Equal(t, "cache.sessions.memory.max_size", verr.Key)
+	assert.Equal(t, "opening cache instance sessions: cache.sessions.memory.max_size: fails gte=0", err.Error())
 }
 
 func TestMemoryInstanceNegativeBudgetUnusedFailsNothing(t *testing.T) {
 	t.Parallel()
 
-	startModule(t,
-		cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{"unused": {MaxSize: -1}}},
-		fx.Invoke(func(*cache.Cache) {}),
-	)
+	startApp(t, memoryInstances(cache.Config[noStores]{"unused": {Memory: cache.MemoryConfig{MaxSize: -1}}}),
+		fx.Invoke(func(*cache.Cache) {}))
 }
 
-func TestMemoryInstanceNamedLikeABuiltIn(t *testing.T) {
-	t.Parallel()
-
-	for _, name := range []string{"memory", "discard"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			err := fx.New(
-				fx.NopLogger,
-				cache.Module,
-				fx.Supply(
-					cache.Config{Default: "memory", Memory: map[string]cache.MemoryConfig{name: {MaxSize: 1024}}},
-				),
-			).Err()
-
-			require.ErrorIs(t, err, cache.ErrDuplicateStore)
-		})
-	}
-}
-
-func TestMemoryBuiltInNeedsNoSection(t *testing.T) {
+func TestMemoryInstanceNeedsNoSection(t *testing.T) {
 	t.Parallel()
 
 	var c *cache.Cache
 
-	startModule(t, cache.Config{Default: "memory"}, fx.Populate(&c))
+	startApp(t, memoryInstances(cache.Config[noStores]{"sessions": {Store: "memory"}}), fx.Populate(&c))
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 

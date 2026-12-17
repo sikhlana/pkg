@@ -22,7 +22,7 @@ func TestSeveralSubscribersPerTopic(t *testing.T) {
 	)
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	start(t, receiving(h, broadcast.Config{},
 		keys.subscribe("cache.evict"),
@@ -77,7 +77,7 @@ func TestSkipSelfStillRunsForPeers(t *testing.T) {
 	var skipping collector[string]
 
 	h := &hub{}
-	peer := start(t, on(h, broadcast.Config{}))
+	peer := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	start(t, receiving(h, broadcast.Config{}, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
 

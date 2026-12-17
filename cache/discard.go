@@ -3,11 +3,21 @@ package cache
 import (
 	"context"
 	"time"
+
+	"go.uber.org/fx"
 )
 
-// Discard is the store [Module] registers as discard: it keeps nothing. Every read misses, every write and removal
-// succeeds, and a compare-and-swap reports success, so [Cache.Add] and [Cache.IncrementOrAdd] do too. Opening it does
-// nothing.
+// ProvideDiscard registers the discard store, which gives each instance that resolves to it a [Discard]. Its section
+// is an empty struct.
+func ProvideDiscard() fx.Option {
+	return ProvideStore(discardName, func() func(string, struct{}) Store {
+		return func(string, struct{}) Store { return Discard{} }
+	})
+}
+
+// Discard is the store [ProvideDiscard] registers as discard: it keeps nothing. Every read misses, every write and
+// removal succeeds, and a compare-and-swap reports success, so [Cache.Add] and [Cache.IncrementOrAdd] do too. Opening
+// it does nothing.
 type Discard struct{}
 
 // Open does nothing.

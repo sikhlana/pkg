@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/faults"
 	"go.saifmahmud.name/pkg/kernelrun"
 	"go.saifmahmud.name/pkg/queue"
@@ -46,6 +49,10 @@ type fakeBackend struct {
 
 	// closeNeedsLiveContext makes a receiver's Close fail on a context that has ended, as a broker's would.
 	closeNeedsLiveContext bool
+
+	// deliveryLimit, when set, is how many deliveries the broker allows before it dead-letters a message natively, so
+	// opening a queue whose maximum attempts are more fails with ErrPolicyUnsupported.
+	deliveryLimit int
 
 	// sendGate, when set, holds every Send until it's closed, and sending is closed once a Send waits on it.
 	sendGate chan struct{}
@@ -164,6 +171,11 @@ func (f *fakeBackend) OpenReceiver(_ context.Context, name string, opts queue.Re
 
 	if err != nil {
 		return nil, err
+	}
+
+	if f.deliveryLimit > 0 && opts.MaxAttempts > f.deliveryLimit {
+		return nil, fmt.Errorf("%w: %d attempts beyond the broker's %d deliveries", queue.ErrPolicyUnsupported,
+			opts.MaxAttempts, f.deliveryLimit)
 	}
 
 	return fakeReceiver{f: f, name: name}, nil
@@ -551,12 +563,8 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on f: the Module, cfg with the fake mode unless cfg sets one, and f's backend.
+// on returns the options of an app on f: the Module, cfg and f's backend, the only one unless opts register more.
 func on(f *fakeBackend, cfg queue.Config, opts ...fx.Option) fx.Option {
-	if cfg.Mode == "" {
-		cfg.Mode = fakeMode
-	}
-
 	return fx.Options(append([]fx.Option{
 		queue.Module,
 		fx.Supply(cfg),
@@ -775,4 +783,33 @@ func (r *recorder) attr(message, key string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }

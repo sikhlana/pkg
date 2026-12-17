@@ -122,8 +122,9 @@ func TestTelemetryOutcomesCounted(t *testing.T) {
 
 	app := fxtest.New(t,
 		cache.Module,
+		cache.ProvideMemory(),
+		cache.ProvideInstance("app"),
 		fx.Supply(
-			cache.Config{Default: "memory"},
 			fx.Annotate(tel.tracer, fx.As(new(trace.TracerProvider))),
 			fx.Annotate(tel.meter, fx.As(new(metric.MeterProvider))),
 		),
@@ -237,8 +238,8 @@ func TestTelemetryManyCountsOnePerCall(t *testing.T) {
 	assert.Equal(t, map[string]int64{"put/stored": 1, "many/hit": 1, "many/miss": 1}, tel.operations(t))
 }
 
-// stores returns, for each counter, the cache.store each data point carries, by counter name, "" for none.
-func (tel telemetry) stores(t *testing.T) map[string]map[string]int64 {
+// instances returns, for each counter, the cache.instance each data point carries, by counter name, "" for none.
+func (tel telemetry) instances(t *testing.T) map[string]map[string]int64 {
 	t.Helper()
 
 	var rm metricdata.ResourceMetrics
@@ -256,13 +257,13 @@ func (tel telemetry) stores(t *testing.T) map[string]map[string]int64 {
 			}
 
 			for _, dp := range sum.DataPoints {
-				store, _ := dp.Attributes.Value("cache.store")
+				instance, _ := dp.Attributes.Value("cache.instance")
 
 				if out[m.Name] == nil {
 					out[m.Name] = map[string]int64{}
 				}
 
-				out[m.Name][store.AsString()] += dp.Value
+				out[m.Name][instance.AsString()] += dp.Value
 			}
 		}
 	}
@@ -307,8 +308,8 @@ func TestTelemetryCountsAndLogsCarryTheInstanceName(t *testing.T) {
 	assert.Equal(t, map[string]map[string]int64{
 		"cache.operations":     {"app": 1, "limiter": 1, "failing": 1},
 		"cache.write_failures": {"failing": 1},
-	}, tel.stores(t))
-	assert.Contains(t, out.String(), "cache.store=failing")
+	}, tel.instances(t))
+	assert.Contains(t, out.String(), "cache.instance=failing")
 }
 
 func TestTelemetryStandaloneCacheCarriesNoInstanceName(t *testing.T) {
@@ -320,5 +321,5 @@ func TestTelemetryStandaloneCacheCarriesNoInstanceName(t *testing.T) {
 	_, _, err := cache.Get[int](t.Context(), c, "k")
 	require.NoError(t, err)
 
-	assert.Equal(t, map[string]map[string]int64{"cache.operations": {"": 1}}, tel.stores(t))
+	assert.Equal(t, map[string]map[string]int64{"cache.operations": {"": 1}}, tel.instances(t))
 }

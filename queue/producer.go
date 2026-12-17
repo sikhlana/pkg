@@ -3,6 +3,8 @@ package queue
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -14,6 +16,10 @@ import (
 
 	"go.saifmahmud.name/pkg/codec"
 )
+
+// sendableQueue is the group of queue names the app declares, by ProvideHandler or DeclareQueue, which the Producer
+// sends to. It's queue's own, apart from the group fxwiring keeps for a declared kind.
+const sendableQueue = `group:"queue:queue::sendable"`
 
 // Sender sends values to named queues. *Producer implements it; consumers inject Sender so a test can swap in a spy.
 type Sender interface {
@@ -36,11 +42,16 @@ type ProducerParams struct {
 	// Lifecycle opens the backend's send half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the backend's mode, which labels the producer's spans and metrics.
+	// Config names the backend's mode, which labels the producer's spans and metrics as it's given: Module resolves an
+	// unset mode first, while a Producer built by hand with an unset mode labels them with the empty mode.
 	Config Config
 
 	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
 	Backend Backend `name:"queue:backend::selected"`
+
+	// Queues are the queues the Producer sends to: those the app declares, by ProvideHandler or DeclareQueue. A name
+	// given twice counts once.
+	Queues []string `group:"queue:queue::sendable"`
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that encodes messages.
 	Codecs []codec.Codec `group:"queue:codec"`
@@ -56,8 +67,13 @@ type ProducerParams struct {
 // Producer sends values to named queues through the selected backend. It's safe for concurrent use.
 type Producer struct {
 	backend Backend
-	chain   codec.Chain
-	instr   *instruments
+	queues  map[string]struct{}
+
+	// declared describes the declared queues for an undeclared send's error, built once, since input may drive those
+	// sends.
+	declared string
+	chain    codec.Chain
+	instr    *instruments
 
 	mu     sync.Mutex
 	sender SendCloser
@@ -78,8 +94,25 @@ func WithID(id string) SendOption {
 	}
 }
 
-// NewProducer returns a Producer that opens p.Backend's send half when the app starts and closes it when the app
-// stops. It fails when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
+// DeclareQueue declares the queue name for sending, so the Producer sends to it though no handler in the app is on
+// it, as when another service consumes it. A queue with a handler needs no DeclareQueue, and declaring a name twice
+// counts once. An invalid name fails startup with ErrInvalidQueue.
+func DeclareQueue(name string) fx.Option {
+	if err := checkQueue(name); err != nil {
+		return fx.Error(fmt.Errorf("declaring queue: %w", err))
+	}
+
+	return declareQueue(name)
+}
+
+// declareQueue adds the queue name, already checked, to the queues the Producer sends to.
+func declareQueue(name string) fx.Option {
+	return fx.Supply(fx.Annotate(name, fx.ResultTags(sendableQueue)))
+}
+
+// NewProducer returns a Producer that sends to p.Queues and opens p.Backend's send half when the app starts and
+// closes it when the app stops. It fails when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's
+// errors).
 func NewProducer(p ProducerParams) (*Producer, error) {
 	chain, err := newChain(p.Codecs)
 	if err != nil {
@@ -91,7 +124,19 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 		return nil, err
 	}
 
-	pr := &Producer{backend: p.Backend, chain: chain, instr: instr}
+	queues := make(map[string]struct{}, len(p.Queues))
+
+	for _, name := range p.Queues {
+		queues[name] = struct{}{}
+	}
+
+	pr := &Producer{
+		backend:  p.Backend,
+		queues:   queues,
+		declared: nameList("declared", slices.Sorted(maps.Keys(queues))),
+		chain:    chain,
+		instr:    instr,
+	}
 
 	p.Lifecycle.Append(fx.Hook{OnStart: pr.open, OnStop: pr.close})
 
@@ -102,8 +147,9 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 // other value as JSON, and sends it to the queue name, returning once the backend reports the broker has it. The
 // message carries a fresh UUIDv7 as its ID unless WithID sets one. Every send is traced and counted, a failed one with
 // its error's type. It fails with ErrInvalidQueue for an invalid name, ErrEncodeFailed when the codec can't encode v,
-// ErrNotStarted while the send half isn't open, and the backend's error, which wraps ErrNoRoute when the broker has
-// no such queue and the backend can tell. A nil option is skipped.
+// ErrUndeclared for a queue the app doesn't declare, reaching no backend, ErrNotStarted while the send half isn't
+// open, and the backend's error, which wraps ErrNoRoute when the broker has no such queue and the backend can tell. A
+// nil option is skipped.
 func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOption) error {
 	var o sendOptions
 
@@ -115,9 +161,9 @@ func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOpt
 
 	m := Message{ID: o.id, Metadata: map[string]string{}}
 
-	// An invalid name, perhaps built from input, is traced and counted under a fixed destination, so it can't inflate
-	// the span names and the metric's cardinality.
-	if err := checkQueue(name); err != nil {
+	// An invalid or undeclared name, perhaps built from input, is traced and counted under a fixed destination, so it
+	// can't inflate the span names and the metric's cardinality.
+	if err := p.check(name); err != nil {
 		return p.instr.send(ctx, invalidDestination, m.Metadata, func(context.Context) error { return err })
 	}
 
@@ -142,6 +188,20 @@ func (p *Producer) Send(ctx context.Context, name string, v any, opts ...SendOpt
 
 		return p.send(ctx, name, m)
 	})
+}
+
+// check returns ErrInvalidQueue for an invalid queue name, and ErrUndeclared, naming the declared queues, for one
+// the Producer doesn't send to.
+func (p *Producer) check(name string) error {
+	if err := checkQueue(name); err != nil {
+		return err
+	}
+
+	if _, ok := p.queues[name]; !ok {
+		return fmt.Errorf("%w: queue %q, %s", ErrUndeclared, name, p.declared)
+	}
+
+	return nil
 }
 
 // send hands m to the send half, on a context close cancels once it gives up waiting for sends in flight.

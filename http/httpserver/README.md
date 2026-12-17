@@ -4,28 +4,42 @@ Named HTTP servers for an fx app. An app declares its servers once, for every co
 
 ## Configuration
 
-One Config per server. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+One Config per server, holding what follows from the operator's infrastructure: where it listens, how long it may drain, its TLS and the proxies in front of it. configloader validates it when it loads it; the Provider validates the Config it's handed too. The request timeouts, the drain delay, the TLS reload interval and unencrypted HTTP/2 are the developer's [Settings](#settings), set in code beside the Config in the server's Spec.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | host | string | The hostname or IP address to listen on, IPv6 written bare (::1). Empty listens on every interface. |
 | port | int | The TCP port, from 0 to 65535. 0 picks a free port, which Server.Addr reports once bound, so set it explicitly in production: a forgotten port listens somewhere random rather than failing. |
-| read_timeout | duration | Bounds reading a whole request, body included. Zero means 5s. |
-| read_header_timeout | duration | Bounds reading a request's headers. Zero means 5s. With TLS it can bound the handshake too; see below. |
-| write_timeout | duration | Bounds writing a response, from the end of the request's headers. Zero means 10s. |
-| idle_timeout | duration | Bounds the wait for a keep-alive connection's next request. Zero means 60s. |
 | shutdown_timeout | duration | Bounds draining in-flight requests once the server is told to stop. Zero means 10s. See the note on shutdown below. |
 | tls | tlsconfig.ServerConfig | Serves HTTPS when enabled, offering HTTP/2 and HTTP/1.1 through ALPN, and re-reads the key pair and client CAs as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
 | trusted_proxies | clientip.TrustedProxies | The proxies whose X-Forwarded-For entries the server believes when it resolves a request's client IP. Trusts nothing by default. See below. |
 | public_endpoint | bool | Marks a server facing clients you don't control. On an instrumented server, each request's span starts a new trace linked to the caller's instead of continuing it, and the caller's baggage is dropped, so a client can't force sampling or push baggage downstream. Set it on any server that faces clients you don't control, such as a public API. Does nothing on a server that isn't instrumented. See Instrumentation below. |
 
-A negative timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only and don't serve cleartext HTTP/2 (h2c), unless built with unencrypted HTTP/2; see [Unencrypted HTTP/2](#unencrypted-http2).
+A negative shutdown_timeout fails validation with ErrNegativeTimeout under its key. Plaintext servers speak HTTP/1.1 only and don't serve cleartext HTTP/2 (h2c), unless built with unencrypted HTTP/2; see [Unencrypted HTTP/2](#unencrypted-http2).
+
+Upgrading to 0.11.0: `read_timeout`, `read_header_timeout`, `write_timeout` and `idle_timeout` are no longer operator config; they're `Settings.ReadTimeout`, `Settings.ReadHeaderTimeout`, `Settings.WriteTimeout` and `Settings.IdleTimeout` in the server's Spec, with the same defaults. Remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_API_READ_TIMEOUT`: a stale variable is ignored without a word, so the timeout reverts to its default. `WithDrainDelay`, `WithTLSReloadInterval` and `WithUnencryptedHTTP2` are gone: set `Settings.DrainDelay`, `Settings.TLSReloadInterval` and `Settings.UnencryptedHTTP2` in each server's Spec, per server, rather than by decorating the Provider for every server at once. `UnencryptedHTTP2` moved into the Spec's embedded Settings, so a Spec literal sets it as `Settings: httpserver.Settings{UnencryptedHTTP2: true}`. The Provider takes the Spec in place of the Config and the handler, and a ProvideServer constructor returning anything but a Spec fails startup with ErrInvalidBuild. Names, of servers, middleware targets and runners, are lowercase letters, digits, `-` and `_`: one with a capital or a dot now fails startup with ErrInvalidName.
+
+### Settings
+
+The developer's Settings are the same in every environment, so they're code, not operator config. Each zero field means its default. The Provider checks them, reporting each problem under its field path, such as Settings.ReadTimeout; under fx, a problem fails startup in the commands that build the server.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| ReadTimeout | time.Duration | Bounds reading a whole request, body included. Zero means 5s. |
+| ReadHeaderTimeout | time.Duration | Bounds reading a request's headers. Zero means 5s. With TLS it can bound the handshake too; see below. |
+| WriteTimeout | time.Duration | Bounds writing a response, from the end of the request's headers. Zero means 10s. |
+| IdleTimeout | time.Duration | Bounds the wait for a keep-alive connection's next request. Zero means 60s. |
+| DrainDelay | time.Duration | How long the server keeps accepting connections once its runner's context ends, before it drains. Zero, the default, drains at once. See the note on shutdown below. |
+| TLSReloadInterval | time.Duration | The least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. |
+| UnencryptedHTTP2 | bool | Makes a server with TLS disabled accept HTTP/2 with prior knowledge beside HTTP/1.1; see [Unencrypted HTTP/2](#unencrypted-http2). |
+
+A negative timeout fails with ErrNegativeTimeout, a negative drain delay with ErrNegativeDrainDelay, and a negative reload interval with tlsconfig.ErrNegativeReloadInterval, whether or not TLS is enabled.
 
 **Timeouts can't be turned off.** Zero means the default, so every server bounds reads and writes. A handler that streams (server-sent events, long polling) or takes large uploads extends its own deadlines per request with `http.ResponseController`'s `SetWriteDeadline` and `SetReadDeadline`, leaving the rest of the server protected from slow clients.
 
-**TLS handshakes share the shortest timeout.** net/http bounds each TLS handshake by the smallest of read_header_timeout, read_timeout and write_timeout, 5s with the defaults. Lowering any of them lowers the handshake's bound too: a handshake that runs out of time, from a client on a high-latency link or with client certificates to verify, fails with an i/o timeout that's logged only at Debug. Keep all three above a second or two when serving TLS to distant clients.
+**TLS handshakes share the shortest timeout.** net/http bounds each TLS handshake by the smallest of ReadHeaderTimeout, ReadTimeout and WriteTimeout, 5s with the defaults. Lowering any of them lowers the handshake's bound too: a handshake that runs out of time, from a client on a high-latency link or with client certificates to verify, fails with an i/o timeout that's logged only at Debug. Keep all three above a second or two when serving TLS to distant clients.
 
-**Shutdown.** When a server's runner is cancelled it first keeps accepting connections for its drain delay (WithDrainDelay, zero by default), so a load balancer still routing to a terminating instance reaches a server rather than a refused connection. It does so however the runner's context ended, including when another runner crashed at start, so a crashloop is slowed by the delay. Then it stops accepting and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. A long-lived handler, such as a stream or a server-sent events feed, would hold the drain until it's cut, so it watches ShuttingDown and ends itself; see [Long-lived requests](#long-lived-requests). The shutdown timeout starts once the delay has passed, so keep the drain delay plus shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL. With the delay set, a preStop sleep in the pod spec is unnecessary.
+**Shutdown.** When a server's runner is cancelled it first keeps accepting connections for its drain delay (Settings.DrainDelay, zero by default), so a load balancer still routing to a terminating instance reaches a server rather than a refused connection. It does so however the runner's context ended, including when another runner crashed at start, so a crashloop is slowed by the delay. Then it stops accepting and waits up to shutdown_timeout for in-flight requests, whose contexts carry the runner context's values but aren't cancelled with it. Connections still active then are closed, and the runner returns an error matching ErrShutdownTimeout, which kernelrun reports as a crash: requests were cut, and the process exits non-zero. A long-lived handler, such as a stream or a server-sent events feed, would hold the drain until it's cut, so it watches ShuttingDown and ends itself; see [Long-lived requests](#long-lived-requests). The shutdown timeout starts once the delay has passed, so keep the drain delay plus shutdown_timeout below your orchestrator's grace period (Kubernetes' terminationGracePeriodSeconds, 30s by default), so the drain finishes before a SIGKILL. With the delay set, a preStop sleep in the pod spec is unnecessary.
 
 ### trusted_proxies
 
@@ -48,25 +62,30 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Name | Description |
 |------|-------------|
 | Module | Provides the Provider and checks at startup that every ProvideMiddleware names a provided server. Builds no server itself. Takes the app's *slog.Logger when there is one. |
-| ProvideServer | Provides a server under a name, built from the Spec a constructor returns, optionally with an error. Wraps the Spec's handler in that name's middleware, then builds the server through the app's Provider with WithName, so the server's, net/http's and tlsconfig's records carry the name, and a decoration of the Provider at the app's root, or in a module enclosing ProvideServer, applies to the server. Built only when something injects it. A name provided twice fails startup, a Spec whose handler is nil (or a nil pointer or func) fails it with ErrNilHandler, every build failure names the server, and an invalid name fails it with ErrInvalidName. Further fx annotations apply to the constructor after its own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency. |
+| ProvideServer | Provides a server under a name, built from the Spec a constructor returns, optionally with an error. Wraps the Spec's handler in that name's middleware, then builds the server through the app's Provider with WithName, so the server's, net/http's and tlsconfig's records carry the name, and a decoration of the Provider at the app's root, or in a module enclosing ProvideServer, applies to the server. The Spec's Settings apply to that server alone. Built only when something injects it. A name provided twice fails startup, a constructor returning anything but a Spec, such as the Config or a pointer to a Spec, fails it with ErrInvalidBuild, a Spec whose handler is nil (or a nil pointer or func) fails it with ErrNilHandler, every build failure names the server, and an invalid name fails it with ErrInvalidName. Further fx annotations apply to the constructor after its own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency. |
 | ProvideRunner | Opts a command in to running the named server as the kernelrun runner httpserver:name: binds in OnStart, serves in the runner, releases an unserved listener in OnStop. Adds the server to RunningGroup. Fails startup with ErrUnknownServer for an unknown name and ErrInvalidName for an invalid one. |
 | RunningGroup | The group tag, group:"httpserver:running", listing the servers the command runs, for a module that watches them, such as httphealth. Only ProvideRunner adds to it; there's no helper to add a server by hand, since one that nothing runs would never be ready. |
 | Running | A member of RunningGroup: a server the command runs. |
 | Running.Name | The name the server was provided under. |
 | Running.Server | The server. |
 | ProvideMiddleware | Adds the middleware a constructor builds to the named server's chain. The constructor returns any type implementing Middleware and runs only when the server is built. A constructor returning a nil Middleware leaves it out. Fails startup with ErrUnknownServer for an unknown name and ErrInvalidName for an invalid one. Further fx annotations apply to the constructor after its own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency. |
-| Spec | What a ProvideServer constructor says a server serves. |
+| Spec | What a server is built from: the operator's Config, the developer's Settings and the handler. A ProvideServer constructor returns one, and a Provider takes one. |
 | Spec.Config | The server's Config. |
+| Spec.Settings | The server's Settings, embedded, so their fields read as the Spec's. |
 | Spec.Handler | The handler the server serves, before its middleware. Must not be nil. |
-| Spec.UnencryptedHTTP2 | Builds the server with WithUnencryptedHTTP2, for that server alone. Set by the code that provides the server, never by its config: unencrypted_http2 isn't a config key. |
+| Settings | A server's developer settings, described under Settings. Zero fields mean the defaults. |
+| Settings.ReadTimeout | Bounds reading a whole request. Zero means DefaultReadTimeout. |
+| Settings.ReadHeaderTimeout | Bounds reading a request's headers. Zero means DefaultReadHeaderTimeout. |
+| Settings.WriteTimeout | Bounds writing a response. Zero means DefaultWriteTimeout. |
+| Settings.IdleTimeout | Bounds the wait for a keep-alive connection's next request. Zero means DefaultIdleTimeout. |
+| Settings.DrainDelay | How long the server keeps accepting connections once its runner's context ends, before it drains. The shutdown timeout starts once it has passed. |
+| Settings.TLSReloadInterval | The least time between checks of the server's TLS files for changes. Zero means tlsconfig's default, 30s. |
+| Settings.UnencryptedHTTP2 | Makes a server with TLS disabled accept HTTP/2 with prior knowledge beside HTTP/1.1, as gRPC clients speak it without TLS. Changes nothing with TLS enabled, since ALPN already offers both. |
 | NameTag | Returns the name tag a server is provided under: name:"httpserver:server:NAME". |
 | MiddlewareGroup | Returns the group tag a server collects its middleware from, group:"httpserver:middleware:NAME", for injecting it elsewhere. Add to it with ProvideMiddleware: registering into the group directly skips the unknown-name check. |
-| Provider | Builds a Server from a Config, a handler and any Options. Validates the Config, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, builds the server's client IP resolver from trusted_proxies, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Options on to keep them. |
+| Provider | Builds a Server from a Spec and any Options. Validates the Config and the Settings, reads the TLS key pair and client CAs to build the TLS configuration, which re-reads files as they rotate, builds the server's client IP resolver from trusted_proxies, and fails for a nil handler (or a nil pointer or func) or a key pair that can't be loaded. Skips a nil Option. A decoration passes the Spec and the Options on to keep them. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the server: every record it logs, net/http's and tlsconfig's included, carries the name as server. An empty name adds nothing. ProvideServer passes it for every server; pass it yourself to a server built without fx. |
-| WithTLSReloadInterval | Sets the least time between checks of the server's TLS files for changes, passed to tlsconfig as it is. Zero means 30s. A negative interval fails the build of a server with TLS enabled with tlsconfig.ErrNegativeReloadInterval. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
-| WithDrainDelay | Sets how long the server keeps accepting connections once its runner's context ends, before it drains. Zero, the default, drains at once. A negative delay fails the build with ErrNegativeDrainDelay. The shutdown timeout starts once the delay has passed. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
-| WithUnencryptedHTTP2 | Makes a server with TLS disabled accept HTTP/2 with prior knowledge beside HTTP/1.1, as gRPC clients speak it without TLS. Changes nothing with TLS enabled, since ALPN already offers both. Developer wiring, not operator config: under fx, set Spec.UnencryptedHTTP2. |
 | ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the servers. |
 | ProviderParams.Logger | Receives the servers' records, and net/http's own error reports, such as failed TLS handshakes, at Debug. Nil discards them. |
 | ProviderParams.TracerProvider | Starts a server span for every request, outside every middleware, when set. Under fx, the app's trace.TracerProvider, when there is one. |
@@ -83,11 +102,11 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | Server.Handler | Returns the handler the server serves: the handler its Provider was given, inside its telemetry when it's instrumented, and exactly that handler when it isn't. Leaves out what Serve adds per connection: the client IP resolver and the shutdown signal, TLS and the timeouts. For in-process serving, such as tests; add the resolver with clientip.NewContext. Without the signal, ShuttingDown returns nil. |
 | ShuttingDown | Returns a channel that closes when the server that served a request shuts down: once its runner's context has ended and its drain delay has passed, as it stops accepting connections and starts draining. Unlike Server.Ready's ErrDraining, which starts as soon as the context ends and covers the drain delay, it stays open through the delay, while the server still accepts connections. A listener failure while serving never closes it, since Serve closes every connection instead, ending their requests' contexts. Returns nil, which never closes, for a context no server gave. |
 | Config | A server's operator settings. |
-| Config.Validate | Returns ErrNegativeTimeout for each negative timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
-| DefaultReadTimeout | 5s, used when read_timeout is zero. |
-| DefaultReadHeaderTimeout | 5s, used when read_header_timeout is zero. |
-| DefaultWriteTimeout | 10s, used when write_timeout is zero. |
-| DefaultIdleTimeout | 60s, used when idle_timeout is zero. |
+| Config.Validate | Returns ErrNegativeTimeout for a negative shutdown_timeout and the tls settings' own errors, each under its config key. Host, port and each trusted_proxies.additional entry are checked by their validate tags. |
+| DefaultReadTimeout | 5s, used when Settings.ReadTimeout is zero. |
+| DefaultReadHeaderTimeout | 5s, used when Settings.ReadHeaderTimeout is zero. |
+| DefaultWriteTimeout | 10s, used when Settings.WriteTimeout is zero. |
+| DefaultIdleTimeout | 60s, used when Settings.IdleTimeout is zero. |
 | DefaultShutdownTimeout | 10s, used when shutdown_timeout is zero. |
 | Middleware | Handles a request on its way to the handler: ServeHTTP(w, r, next). Calls next to pass it on, or writes a response and returns to end it there. next is built once per position in the chain, the same for every request. |
 | OrderedMiddleware | A Middleware with Order() int. Lower orders run first, outermost. A Middleware without it counts as 0. Equal orders run in an unspecified relative order. |
@@ -95,8 +114,8 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | MiddlewareFunc.ServeHTTP | Calls the function. |
 | Ordered | Returns a Middleware at a given order, replacing any order it declares. |
 | Chain | Wraps a handler in middleware, lowest order outermost, keeping the given order for ties. For servers built without fx. Leaves out a nil Middleware, a nil pointer, func, map, slice or channel behind one, and either wrapped by Ordered. |
-| ErrNegativeTimeout | A negative timeout. Carried under the timeout's key. |
-| ErrNegativeDrainDelay | Returned by a Provider handed a negative WithDrainDelay. Carries the delay. |
+| ErrNegativeTimeout | A negative timeout: shutdown_timeout under its key, or a Settings timeout under its field path, such as Settings.ReadTimeout. |
+| ErrNegativeDrainDelay | Returned by a Provider handed a negative Settings.DrainDelay, under Settings.DrainDelay. |
 | ErrNilHandler | Returned by a Provider handed a nil handler, rather than serving http.DefaultServeMux. Fails startup for a ProvideServer whose Spec has no handler, naming the server. |
 | ErrNotListening | Server.Serve on a server that hasn't bound, or has been closed. |
 | ErrAlreadyListening | Server.Listen on a server that has bound. |
@@ -104,7 +123,8 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | ErrNotServing | Server.Ready on a server that hasn't started serving, or whose Serve has returned. |
 | ErrDraining | Server.Ready on a server whose context has ended while Serve still runs, through the drain delay and the drain. |
 | ErrShutdownTimeout | Returned by Server.Serve when connections were still active once shutdown_timeout passed, and were closed. Deliberately doesn't match context.DeadlineExceeded, so kernelrun reports it as a crash however the run ended. |
-| ErrInvalidName | A ProvideServer, ProvideMiddleware or ProvideRunner name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+| ErrInvalidName | A ProvideServer, ProvideMiddleware or ProvideRunner name that's empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, so it also matches another module's invalid name. |
+| ErrInvalidBuild | A ProvideServer constructor that doesn't return a Spec, optionally followed by an error, such as one returning the Config or a pointer to a Spec. Names the server and the types. fxwiring's sentinel, so it also matches another module's invalid build. |
 | ErrUnknownServer | A ProvideMiddleware or ProvideRunner naming no provided server. Carries the name. |
 
 ### httpserver/clientip
@@ -128,11 +148,11 @@ Build a server through a Provider, bind it, and serve it until the context ends.
 ```go
 p := httpserver.NewProvider(httpserver.ProviderParams{Logger: logger})
 
-s, err := p(
-	httpserver.Config{Port: 8080},
-	httpserver.Chain(mux, recovery{logger: logger}, requestCounter{}),
-	httpserver.WithName("api"),
-)
+s, err := p(httpserver.Spec{
+	Config:   httpserver.Config{Port: 8080},
+	Settings: httpserver.Settings{DrainDelay: 5 * time.Second},
+	Handler:  httpserver.Chain(mux, recovery{logger: logger}, requestCounter{}),
+}, httpserver.WithName("api"))
 if err != nil {
 	return err
 }
@@ -148,7 +168,7 @@ return s.Serve(ctx)
 
 ### With fx
 
-A module that serves HTTP owns its server. Its Config embeds `httpserver.Config`, squashed so the server's keys sit beside the module's own, and its `Module` provides the server with `ProvideServer` and a constructor that says what to serve, the server's Config and its handler. `ProvideServer` wraps the handler in the server's middleware and builds the server itself:
+A module that serves HTTP owns its server. Its Config embeds `httpserver.Config`, squashed so the server's keys sit beside the module's own, and its `Module` provides the server with `ProvideServer` and a constructor that says what to serve: the server's Config, its Settings and its handler. `ProvideServer` wraps the handler in the server's middleware and builds the server itself:
 
 ```go
 package api
@@ -166,7 +186,11 @@ var Module = fx.Module("api",
 )
 
 func newServer(c Config, h *Handler) httpserver.Spec {
-	return httpserver.Spec{Config: c.Config, Handler: h}
+	return httpserver.Spec{
+		Config:   c.Config,
+		Settings: httpserver.Settings{WriteTimeout: 30 * time.Second, DrainDelay: 5 * time.Second},
+		Handler:  h,
+	}
 }
 ```
 
@@ -183,7 +207,7 @@ func newServer(c Config, store *Store) (httpserver.Spec, error) {
 }
 ```
 
-Return a `Spec` value, not a `*Spec`: fx matches results by type, so a pointer leaves `ProvideServer` waiting for a `Spec` that never comes, and startup fails naming its private tag.
+Return a `Spec` value, not a `*Spec` or the Config: anything else fails startup with `ErrInvalidBuild`, naming the server and the types.
 
 The app's config gives each module its section, and embeds `fx.Out` so configloader provides each one on its own. Each module's Config is its own type, so no name tags are needed:
 
@@ -211,7 +235,7 @@ host = "127.0.0.1"
 port = 9090
 ```
 
-Loaded under `notary`, the env names follow the keys: `NOTARY_API_PORT`, `NOTARY_API_MAX_UPLOAD_SIZE`, `NOTARY_API_TLS_CERT` and `NOTARY_API_TLS_KEY`, which take inline PEM or a `file:` URI. Loading reads none of the TLS files: they're read when a server with TLS enabled is built. The TLS section takes no `reload_interval`; the interval is developer wiring (see `WithTLSReloadInterval`).
+Loaded under `notary`, the env names follow the keys: `NOTARY_API_PORT`, `NOTARY_API_MAX_UPLOAD_SIZE`, `NOTARY_API_TLS_CERT` and `NOTARY_API_TLS_KEY`, which take inline PEM or a `file:` URI. Loading reads none of the TLS files: they're read when a server with TLS enabled is built. The TLS section takes no `reload_interval`; the interval is developer wiring, `Settings.TLSReloadInterval`.
 
 Embedding `httpserver.Config` gives `api.Config` its `Validate` method, so configvalidator calls it for the whole `api` section and looks no deeper for other `Validate` methods; tags on every field still run. When the module's Config holds another section with its own `Validate`, give the Config a `Validate` that checks both (see configvalidator's [Embedding a Validator](../../config/configvalidator/README.md#embedding-a-validator)):
 
@@ -257,15 +281,15 @@ Each `ProvideRunner` also adds its server to `RunningGroup`, so a module that wa
 
 #### Unencrypted HTTP/2
 
-A plaintext server speaks HTTP/1.1 only. A server whose clients speak HTTP/2 without TLS, such as gRPC clients, sets `UnencryptedHTTP2` in its `Spec`, so with TLS disabled it also accepts HTTP/2 with prior knowledge. It's per-server wiring, set by the code that knows what the server serves, never by the operator, and it applies to that server alone: the app's other plaintext servers stay HTTP/1.1-only. With TLS enabled it changes nothing, since ALPN already offers HTTP/2:
+A plaintext server speaks HTTP/1.1 only. A server whose clients speak HTTP/2 without TLS, such as gRPC clients, sets `UnencryptedHTTP2` in its Spec's `Settings`, so with TLS disabled it also accepts HTTP/2 with prior knowledge. It's per-server wiring, set by the code that knows what the server serves, never by the operator, and it applies to that server alone: the app's other plaintext servers stay HTTP/1.1-only. With TLS enabled it changes nothing, since ALPN already offers HTTP/2:
 
 ```go
 func newServer(c Config, h *Handler) httpserver.Spec {
-	return httpserver.Spec{Config: c.Config, Handler: h, UnencryptedHTTP2: true}
+	return httpserver.Spec{Config: c.Config, Settings: httpserver.Settings{UnencryptedHTTP2: true}, Handler: h}
 }
 ```
 
-A server built without fx takes `WithUnencryptedHTTP2()` as an option to the Provider instead.
+A server built without fx sets it the same way, in the Spec it hands the Provider.
 
 #### Long-lived requests
 
@@ -379,28 +403,19 @@ port = 8090
 
 #### Decorating the Provider
 
-Every server `ProvideServer` provides is built through the Provider, so an `fx.Decorate` of the Provider applies to them, such as metrics around every server's handler. fx scopes a decoration to the module that declares it and the modules inside it: declare it at the app's root, or in a module that encloses the `ProvideServer` calls it should reach. A decoration inside a sibling module, such as a `metrics` module next to `api.Module`, reaches no server and reports nothing. Pass the build's options on, or the server loses its name on its records:
+Every server `ProvideServer` provides is built through the Provider, so an `fx.Decorate` of the Provider applies to them, such as metrics around every server's handler. fx scopes a decoration to the module that declares it and the modules inside it: declare it at the app's root, or in a module that encloses the `ProvideServer` calls it should reach. A decoration inside a sibling module, such as a `metrics` module next to `api.Module`, reaches no server and reports nothing. Pass the Spec and the build's options on, or the server loses its Settings, or its name on its records:
 
 ```go
 fx.Decorate(func(p httpserver.Provider, m *Metrics) httpserver.Provider {
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		return p(cfg, m.Instrument(h), opts...)
+	return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+		spec.Handler = m.Instrument(spec.Handler)
+
+		return p(spec, opts...)
 	}
 })
 ```
 
-A decoration is also how fx-built servers get per-build options, such as a shorter TLS reload interval and a drain delay for every server it reaches:
-
-```go
-fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		return p(cfg, h, append(opts,
-			httpserver.WithTLSReloadInterval(10*time.Second),
-			httpserver.WithDrainDelay(5*time.Second),
-		)...)
-	}
-})
-```
+A server's Settings, such as its drain delay and TLS reload interval, come from its own Spec, not from a decoration, so each server sets its own.
 
 The handler a decoration wraps already runs the server's middleware, so its wrap runs outside every middleware, recovery and auth included, though still inside the server span: recovery doesn't catch a panic in the wrap, and the wrap sees the requests auth answered with a 401. Middleware that has to run inside recovery or auth belongs in `ProvideMiddleware` with an order, not in a decoration.
 

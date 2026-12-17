@@ -32,14 +32,16 @@ type BroadcasterParams struct {
 	// Lifecycle opens the backend's publish half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the backend's mode, which labels the broadcaster's spans and metrics.
+	// Config names the backend's mode, which labels the broadcaster's spans and metrics as it's given: Module resolves
+	// an unset mode first, while a Broadcaster built by hand with an unset mode labels them with the empty mode.
 	Config Config
 
 	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
 	Backend Backend `name:"broadcast:backend::selected"`
 
-	// Receiver gets the local copy of each broadcast, for the process's own subscribers, while it serves. Nil sends no
-	// local copies.
+	// Receiver gets the local copy of each broadcast, for the process's own subscribers, while it serves, and holds
+	// the topics the app's subscribers subscribe to, the only ones Broadcast sends on. Nil sends no local copies and
+	// refuses every topic.
 	Receiver *Receiver
 
 	// Codecs join the standard JSON codec in the chain that encodes broadcasts.
@@ -103,11 +105,22 @@ func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
 // A nil error means the backend accepted the message, not that any replica received it: delivery is best-effort and
 // at most once. Once the backend accepts it, the process's own subscribers of topic get it too, through the local
 // copy, while the receiver serves. It fails with ErrInvalidTopic or ErrReservedTopic for a topic applications can't
-// use, ErrEncodeFailed when the codec can't encode v, ErrNotStarted while the publish half isn't open, and the
-// backend's error, in which case no local copy is made.
+// use, then with [ErrUndeclared] for a topic no subscriber in the app subscribes to, whether or not the receiver runs,
+// sending nothing either way; with ErrEncodeFailed when the codec can't encode v, ErrNotStarted while the publish half
+// isn't open, and the backend's error, in which case no local copy is made.
 func (b *Broadcaster) Broadcast(ctx context.Context, topic string, v any) error {
 	if err := checkTopic(topic); err != nil {
 		return err
+	}
+
+	// A topic no subscriber has, perhaps built from input, is traced and counted under a fixed destination, so it can't
+	// inflate the span names and the metric's cardinality.
+	if !b.receiver.subscribed(topic) {
+		err := fmt.Errorf("%w: broadcast: no subscriber subscribes to topic %q", ErrUndeclared, topic)
+
+		return b.instr.publish(ctx, unsubscribedDestination, map[string]string{}, func(context.Context) error {
+			return err
+		})
 	}
 
 	m := message{topic: topic, origin: b.origin, metadata: map[string]string{}}
@@ -210,4 +223,21 @@ func checkTopic(topic string) error {
 	}
 
 	return nil
+}
+
+// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
+func plain(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+
+	return true
 }

@@ -26,7 +26,7 @@ import (
 // defaultTimeout bounds a JWKS fetch when no HTTP client is supplied.
 const defaultTimeout = 10 * time.Second
 
-// schemePrefix starts the name of a verifier's security scheme, followed by its issuer's lowercased name.
+// schemePrefix starts the name of a verifier's security scheme, followed by its issuer's declared name.
 const schemePrefix = "jwt."
 
 // scheme is a verifier's OpenAPI Security Scheme Object: an HTTP bearer token in the JWT format.
@@ -39,8 +39,12 @@ type Params struct {
 	// Lifecycle starts the JWKS fetches when the app starts, and stops them when it stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the issuers.
+	// Config holds each issuer's entry.
 	Config Config
+
+	// Declared holds the settings of each issuer declared, by its name: under fx, those [DeclareIssuer] declares.
+	// [Verifiers.Verifier] hands out a verifier only for a declared issuer.
+	Declared map[string]IssuerSettings `name:"httpauth/jwt:issuers::declared"`
 
 	// Logger logs, at warn, each entry no handler asked for, the first failure of each run of failed fetches and a
 	// JWKS holding no asymmetric key, and at info each recovery. Nil logs nothing.
@@ -51,13 +55,14 @@ type Params struct {
 	HTTPClient *http.Client `name:"httpauth/jwt:http_client" optional:"true"`
 }
 
-// Verifiers hands out a [Verifier] per issuer named in [Config], and keeps the JWKS of every issuer asked for current.
-// It's safe for concurrent use.
+// Verifiers hands out a [Verifier] per declared issuer, and keeps the JWKS of every issuer asked for current. It's safe
+// for concurrent use.
 type Verifiers struct {
-	issuers map[string]IssuerConfig
-	client  *http.Client
-	logger  *slog.Logger
-	timings timings
+	issuers  map[string]IssuerConfig
+	declared map[string]IssuerSettings
+	client   *http.Client
+	logger   *slog.Logger
+	timings  timings
 
 	mu        sync.Mutex
 	started   bool
@@ -69,14 +74,15 @@ type Verifiers struct {
 	wg     sync.WaitGroup
 }
 
-// New returns the Verifiers of p.Config's issuers. When the app starts, it logs, at warn, each issuer no handler asked
-// for, when at least one was asked for, and starts fetching the JWKS of each one asked for without waiting for it.
-// When the app stops, it stops fetching. An app that asks for no verifier fetches nothing.
+// New returns the Verifiers of p.Declared's issuers, over their entries in p.Config. When the app starts, it logs, at
+// warn, each issuer no handler asked for, when at least one was asked for, and starts fetching the JWKS of each one
+// asked for without waiting for it. When the app stops, it stops fetching. An app that asks for no verifier fetches
+// nothing.
 func New(p Params) *Verifiers {
 	return newVerifiers(p, defaultTimings())
 }
 
-// newVerifiers returns the Verifiers of p.Config's issuers, keeping t.
+// newVerifiers returns the Verifiers of p.Declared's issuers, keeping t.
 func newVerifiers(p Params, t timings) *Verifiers {
 	logger := p.Logger
 
@@ -90,14 +96,9 @@ func newVerifiers(p Params, t timings) *Verifiers {
 		client = &http.Client{Timeout: defaultTimeout}
 	}
 
-	issuers := make(map[string]IssuerConfig, len(p.Config.Issuers))
-
-	for name, issuer := range p.Config.Issuers {
-		issuers[strings.ToLower(name)] = issuer
-	}
-
 	v := &Verifiers{
-		issuers:   issuers,
+		issuers:   maps.Clone(p.Config.Issuers),
+		declared:  maps.Clone(p.Declared),
 		client:    client,
 		logger:    logger,
 		timings:   t,
@@ -110,17 +111,17 @@ func newVerifiers(p Params, t timings) *Verifiers {
 	return v
 }
 
-// Verifier returns the verifier of the issuer named name, ignoring case, the same one for every call with the name.
-// Ask for it in a handler's constructor, while the graph is built, so its JWKS is fetched when the app starts. It
-// fails with [ErrInvalidName] for a name that is empty or holds a character other than a letter, a digit, "-", "_" or
-// ".", with [ErrStarted] once the app has started, and with [ErrUnknownIssuer] for a name [Config.Issuers] has no entry
-// for.
+// Verifier returns the verifier of the issuer declared as name, matched exactly, the same one for every call with the
+// name. Ask for it in a handler's constructor, while the graph is built, so its JWKS is fetched when the app starts.
+// It checks the name's form first, failing with [ErrInvalidName] for a name that is empty or holds a character other
+// than a lowercase letter, a digit, "-" or "_"; then it fails with [ErrStarted] once the app has started, with
+// [ErrUndeclared] for a name no issuer was declared under, naming the declared ones, with [ErrUnconfiguredIssuer] for
+// a declared issuer with no entry in [Config.Issuers], and with an error naming IssuerSettings.Leeway for a negative
+// leeway.
 func (v *Verifiers) Verifier(name string) (*Verifier, error) {
-	if !plain(name) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidName, name)
+	if err := wiring.CheckName(name); err != nil {
+		return nil, err
 	}
-
-	key := strings.ToLower(name)
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -129,14 +130,24 @@ func (v *Verifiers) Verifier(name string) (*Verifier, error) {
 		return nil, ErrStarted
 	}
 
-	if verifier, ok := v.verifiers[key]; ok {
+	if verifier, ok := v.verifiers[name]; ok {
 		return verifier, nil
 	}
 
-	issuer, ok := v.issuers[key]
+	settings, ok := v.declared[name]
 
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownIssuer, name)
+		return nil, v.undeclared(name)
+	}
+
+	if err := settings.check(); err != nil {
+		return nil, fmt.Errorf("validating settings of issuer %q: %w", name, err)
+	}
+
+	issuer, ok := v.issuers[name]
+
+	if !ok {
+		return nil, unconfigured(name)
 	}
 
 	source, ok := v.sources[issuer.JWKSURL]
@@ -151,19 +162,30 @@ func (v *Verifiers) Verifier(name string) (*Verifier, error) {
 		v.sources[issuer.JWKSURL] = source
 	}
 
-	source.issuers = append(source.issuers, key)
+	source.issuers = append(source.issuers, name)
 
 	verifier := &Verifier{
-		name:      key,
+		name:      name,
 		issuer:    issuer.Issuer,
 		audiences: slices.Clone(issuer.Audiences),
-		leeway:    issuer.Leeway,
+		leeway:    settings.Leeway,
 		keys:      source,
 	}
 
-	v.verifiers[key] = verifier
+	v.verifiers[name] = verifier
 
 	return verifier, nil
+}
+
+// undeclared returns the [ErrUndeclared] error of a verifier asked for under name, naming the declared issuers.
+func (v *Verifiers) undeclared(name string) error {
+	declared := "none declared"
+
+	if len(v.declared) > 0 {
+		declared = "declared: " + strings.Join(slices.Sorted(maps.Keys(v.declared)), ", ")
+	}
+
+	return fmt.Errorf("%w: httpauth/jwt: verifier %q names no declared issuer; %s", ErrUndeclared, name, declared)
 }
 
 // Ready reports whether the JWKS of every issuer asked for has been fetched, failing with [ErrUnavailable], naming
@@ -255,7 +277,7 @@ func (v *Verifiers) shutdown(ctx context.Context) error {
 	return nil
 }
 
-// warnUnused logs, at warn, each issuer the config names that no handler asked for, so a misspelt entry is caught.
+// warnUnused logs, at warn, each issuer with an entry that no handler asked for, so a leftover issuer is noticed.
 func (v *Verifiers) warnUnused(ctx context.Context) {
 	var names []string
 
@@ -279,7 +301,7 @@ func (v *Verifiers) sink(ctx context.Context, err error) {
 	}
 }
 
-// Verifier verifies the JWTs of one issuer named in [Config], against the asymmetric keys of its JWKS. Turn it into
+// Verifier verifies the JWTs of one declared issuer, against the asymmetric keys of its JWKS. Turn it into
 // an httpauth.Authenticator with [Claims] or [Resolve]. It's safe for concurrent use.
 type Verifier struct {
 	name      string
@@ -308,7 +330,7 @@ func Claims[T any](v *Verifier) httpauth.Authenticator[T] {
 // nbf and iat holding within its leeway, all before C is decoded or resolve runs. A kid the keys don't hold forces one
 // refresh of the JWKS, at most once a minute; while the JWKS has never been fetched, or after that refresh failed for
 // the rest of the minute, it fails with an [*UnavailableError]. Every other failure is a refusal. Its security scheme
-// is jwt.<name>, the issuer's lowercased name, an HTTP bearer scheme in the JWT format.
+// is jwt.<name>, after the issuer's declared name, an HTTP bearer scheme in the JWT format.
 func Resolve[C, T any](v *Verifier, resolve func(ctx context.Context, claims C) (T, error)) httpauth.Authenticator[T] {
 	return &authenticator[C, T]{verifier: v, resolve: resolve}
 }
@@ -498,21 +520,4 @@ func isCompact(token string) bool {
 	}
 
 	return dots == 2
-}
-
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for i := range len(s) {
-		switch c := s[i]; {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
-		default:
-			return false
-		}
-	}
-
-	return true
 }

@@ -311,32 +311,26 @@ func through(t *testing.T, s *httpserver.Server, remoteAddr string, xff ...strin
 	return rec.Body.String()
 }
 
-// build builds a server for cfg through a Provider logging to logger, with opts.
-func build(
-	t *testing.T,
-	cfg httpserver.Config,
-	h http.Handler,
-	logger *slog.Logger,
-	opts ...httpserver.Option,
-) *httpserver.Server {
+// build builds a server for spec through a Provider logging to logger, with opts.
+func build(t *testing.T, spec httpserver.Spec, logger *slog.Logger, opts ...httpserver.Option) *httpserver.Server {
 	t.Helper()
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{Logger: logger})(cfg, h, opts...)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{Logger: logger})(spec, opts...)
 	require.NoError(t, err)
 
 	return s
 }
 
-// listening builds a plaintext server for h with opts, on 127.0.0.1 unless cfg sets a host, and binds it, closing it
-// at the end of the test.
-func listening(t *testing.T, cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) *httpserver.Server {
+// listening builds a plaintext server for spec, on 127.0.0.1 unless its Config sets a host, and binds it, closing it at
+// the end of the test.
+func listening(t *testing.T, spec httpserver.Spec) *httpserver.Server {
 	t.Helper()
 
-	if cfg.Host == "" {
-		cfg.Host = "127.0.0.1"
+	if spec.Config.Host == "" {
+		spec.Config.Host = "127.0.0.1"
 	}
 
-	s := build(t, cfg, h, slog.New(slog.DiscardHandler), opts...)
+	s := build(t, spec, slog.New(slog.DiscardHandler))
 
 	require.NoError(t, s.Listen(t.Context()))
 	t.Cleanup(func() { _ = s.Close() })
@@ -443,6 +437,29 @@ func provide(name string, calls *atomic.Int32) fx.Option {
 		return httpserver.Spec{Config: c[name], Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, name)
 		})}
+	})
+}
+
+// provideSettings provides the server name, answering with its own name, built from its Config in configs and
+// settings.
+func provideSettings(name string, settings httpserver.Settings) fx.Option {
+	return httpserver.ProvideServer(name, func(c configs) httpserver.Spec {
+		return httpserver.Spec{Config: c[name], Settings: settings, Handler: http.HandlerFunc(
+			func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, name)
+			},
+		)}
+	})
+}
+
+// passOn decorates the Provider to pass each server's spec on unchanged, counting the servers it builds in built.
+func passOn(built *atomic.Int32) fx.Option {
+	return fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
+		return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+			built.Add(1)
+
+			return p(spec, opts...)
+		}
 	})
 }
 

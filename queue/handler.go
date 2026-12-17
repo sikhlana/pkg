@@ -13,14 +13,19 @@ import (
 	"go.saifmahmud.name/pkg/faults"
 )
 
-// HandlerGroup is the fx group tag handlers are registered in. ProvideHandler registers into it.
+// HandlerGroup is the fx group tag of handlers provided directly, such as one [NewHandler] builds, annotated into it.
+// Each counts as a queue the app handles, so the Producer sends to it and the operator may give it an entry under
+// Config.Queues; reading their queues builds them, so they're built in every command that lists Module, not only with
+// the Worker, and a malformed queue name among them fails building the app with ErrInvalidQueue. ProvideHandler's
+// handlers aren't in it, and are built only with the Worker.
 const HandlerGroup = `group:"queue:handler"`
 
-// builtHandler names a ProvideHandler constructor's result inside the private module that pairs it with its queue,
-// and registeredHandler is the group of queue names ProvideHandler registers, which Module checks for duplicates
-// without building any handler.
+// builtHandler names a ProvideHandler constructor's result inside the private module that pairs it with its queue;
+// providedHandler is the group of handlers ProvideHandler builds, which only the Worker reads; and registeredHandler
+// is the group of queue names ProvideHandler registers, which Module checks without building any handler.
 const (
 	builtHandler      = `name:"queue:handler::built"`
+	providedHandler   = `group:"queue:handler::provided"`
 	registeredHandler = `group:"queue:handler::registered"`
 )
 
@@ -37,7 +42,7 @@ const (
 // registers one from the graph. A queue has at most one handler in a process.
 type Handler struct {
 	queue   string
-	timeout time.Duration
+	policy  Policy
 	prepare func() (target any, call func(ctx context.Context) error)
 }
 
@@ -69,11 +74,21 @@ type handlerParams[T any] struct {
 	Handler func(ctx context.Context, msg T) error `name:"queue:handler::built"`
 }
 
-// registeredParams is the input of the duplicate check Module runs.
-type registeredParams struct {
+// handledParams is the input of the checks Module runs on the queues the app handles: those ProvideHandler registers,
+// by name, and those of the handlers in HandlerGroup.
+type handledParams struct {
 	fx.In
 
-	Queues []handlerQueue `group:"queue:handler::registered"`
+	Config     Config
+	Registered []handlerQueue `group:"queue:handler::registered"`
+	Direct     []Handler      `group:"queue:handler"`
+}
+
+// directParams is the input of directQueues.
+type directParams struct {
+	fx.In
+
+	Direct []Handler `group:"queue:handler"`
 }
 
 // handlerQueue is a queue name ProvideHandler registered a handler on.
@@ -124,11 +139,12 @@ type outcome struct {
 	deadLetter string
 }
 
-// WithTimeout sets how long the handler's attempts run before their context is cancelled, unless the operator sets
-// the queue's handler_timeout. It wins over the global handler_timeout. Zero or less leaves it unset.
-func WithTimeout(d time.Duration) HandlerOption {
+// WithPolicy sets the handler's own policy, which wins over the global one in [Settings] field by field: a field p
+// leaves zero falls back to the global field, then to its default. The Worker checks p when it's built, failing for a
+// negative field or an unknown OnExhausted.
+func WithPolicy(p Policy) HandlerOption {
 	return func(h *Handler) {
-		h.timeout = max(d, 0)
+		h.policy = p
 	}
 }
 
@@ -164,7 +180,8 @@ func NewHandler[T any](name string, handle func(ctx context.Context, msg T) erro
 	return h
 }
 
-// ProvideHandler registers the handler constructor builds from the graph on the queue name, as NewHandler describes.
+// ProvideHandler registers the handler constructor builds from the graph on the queue name, as NewHandler describes,
+// and declares the queue, so the Producer sends to it and the operator may give it an entry under Config.Queues.
 // constructor can take any parameters fx can supply, and returns a func(context.Context, T) error, optionally
 // followed by an error; it's built only when the Worker is, so a command that only sends never builds it. An invalid
 // name fails startup with ErrInvalidQueue, and a second handler on one queue with ErrDuplicateHandler.
@@ -173,13 +190,13 @@ func ProvideHandler[T any](name string, constructor any, opts ...HandlerOption) 
 		return fx.Error(fmt.Errorf("registering handler: %w", err))
 	}
 
-	return fx.Module(
-		"queue",
+	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(constructor, fx.ResultTags(builtHandler))),
 		fx.Provide(fx.Annotate(func(p handlerParams[T]) Handler {
 			return NewHandler(name, p.Handler, opts...)
-		}, fx.ResultTags(HandlerGroup))),
+		}, fx.ResultTags(providedHandler))),
 		fx.Supply(fx.Annotate(handlerQueue(name), fx.ResultTags(registeredHandler))),
+		declareQueue(name),
 	)
 }
 
@@ -191,7 +208,7 @@ func DeliveryFrom(ctx context.Context) (DeliveryInfo, bool) {
 }
 
 // Retry returns an error a handler returns to have its message retried after exactly after, rather than the policy's
-// backoff, such as an upstream's Retry-After. The retry counts toward max_attempts like any other.
+// backoff, such as an upstream's Retry-After. The retry counts toward the policy's MaxAttempts like any other.
 func Retry(after time.Duration) error {
 	return &retryError{after: max(after, 0)}
 }
@@ -214,15 +231,41 @@ func checkHandlerQueues(names []string) error {
 	return nil
 }
 
-// checkRegistered checks the queue names ProvideHandler registered for duplicates, without building any handler.
-func checkRegistered(p registeredParams) error {
-	names := make([]string, 0, len(p.Queues))
+// checkHandled checks the queues the app handles, ProvideHandler's by name without building their handlers and
+// HandlerGroup's: ErrInvalidQueue for a HandlerGroup handler's malformed queue name, which ProvideHandler checks
+// itself, ErrDuplicateHandler for a queue handled twice, then ErrUndeclared for each key under Config.Queues naming
+// none of them.
+func checkHandled(p handledParams) error {
+	names := make([]string, 0, len(p.Registered)+len(p.Direct))
 
-	for _, q := range p.Queues {
+	for _, q := range p.Registered {
 		names = append(names, string(q))
 	}
 
-	return checkHandlerQueues(names)
+	for _, h := range p.Direct {
+		if err := checkQueue(h.queue); err != nil {
+			return fmt.Errorf("registering handler: %w", err)
+		}
+
+		names = append(names, h.queue)
+	}
+
+	if err := checkHandlerQueues(names); err != nil {
+		return err
+	}
+
+	return checkEntries(p.Config, names)
+}
+
+// directQueues returns the queues of the handlers in HandlerGroup, which the Producer sends to.
+func directQueues(p directParams) []string {
+	names := make([]string, 0, len(p.Direct))
+
+	for _, h := range p.Direct {
+		names = append(names, h.queue)
+	}
+
+	return names
 }
 
 // decide returns how an attempt with result r at attempt number attempt of a queue with policy p is settled, taking
@@ -268,7 +311,7 @@ func retry(p Policy, attempt int, after time.Duration) outcome {
 		return outcome{settlement: settleRetry, after: after}
 	}
 
-	if p.OnExhausted == onExhaustedDrop {
+	if p.OnExhausted == OnExhaustedDrop {
 		return outcome{settlement: settleAck, dropped: reasonExhausted}
 	}
 

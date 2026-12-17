@@ -1,12 +1,18 @@
 package httpserver
 
-import "errors"
+import (
+	"errors"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
+)
 
 var (
-	// ErrNegativeTimeout reports a negative timeout. The error carries the timeout's key.
+	// ErrNegativeTimeout reports a negative timeout: the Config's shutdown_timeout, under its key, or one of the
+	// Settings' timeouts, under its field path, such as Settings.ReadTimeout.
 	ErrNegativeTimeout = errors.New("timeout must not be negative")
 
-	// ErrNegativeDrainDelay is returned by a Provider handed a negative WithDrainDelay. The error carries the delay.
+	// ErrNegativeDrainDelay is returned by a Provider handed a negative [Settings.DrainDelay], under the field path
+	// Settings.DrainDelay.
 	ErrNegativeDrainDelay = errors.New("drain delay must not be negative")
 
 	// ErrNilHandler is returned by a Provider handed a nil handler, or a nil pointer or func behind the interface,
@@ -41,7 +47,13 @@ var (
 	// The error carries the name.
 	ErrUnknownServer = errors.New("unknown server")
 
-	// ErrInvalidName fails startup for a ProvideServer, ProvideMiddleware or ProvideRunner given an empty name, or one
-	// with a character other than a letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid server name")
+	// ErrInvalidName fails startup for a [ProvideServer], [ProvideMiddleware] or [ProvideRunner] given an empty name,
+	// or one with a character other than a lowercase letter, a digit, "-" or "_". The error carries the name. It's
+	// fxwiring's sentinel, so it also matches another module's invalid name.
+	ErrInvalidName = fxwiring.ErrInvalidName
+
+	// ErrInvalidBuild fails startup for a [ProvideServer] constructor that isn't a func returning a [Spec], optionally
+	// followed by an error, such as one returning the Config or a pointer to a Spec. The error names the server and
+	// the types. It's fxwiring's sentinel, so it also matches another module's invalid build.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
 )

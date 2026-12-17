@@ -23,21 +23,23 @@ type pools struct {
 	Orders redis.UniversalClient `name:"redisclient:client:orders" optional:"true"`
 }
 
-// provide provides the pool orders from cfg, counting its constructor's calls in calls.
-func provide(cfg redisclient.Config, calls *atomic.Int32) fx.Option {
-	return redisclient.ProvideClient("orders", func() redisclient.Config {
+// provide provides the pool orders from spec, counting its constructor's calls in calls.
+func provide(spec redisclient.Spec, calls *atomic.Int32) fx.Option {
+	return redisclient.ProvideClient("orders", func() redisclient.Spec {
 		calls.Add(1)
 
-		return cfg
+		return spec
 	})
 }
 
-// unreachable returns a Config for a server that isn't listening.
-func unreachable(t *testing.T) redisclient.Config {
+// unreachable returns a Spec for a server that isn't listening.
+func unreachable(t *testing.T) redisclient.Spec {
 	t.Helper()
 
-	return redisclient.Config{
-		Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+	return redisclient.Spec{
+		Config: redisclient.Config{
+			Topology: redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+		},
 		ConnectTimeout: time.Second,
 	}
 }
@@ -77,14 +79,14 @@ func TestProvideClientBuildFailureNamesTheClient(t *testing.T) {
 
 	var calls atomic.Int32
 
-	cfg := redisclient.Config{
+	spec := redisclient.Spec{Config: redisclient.Config{
 		Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}},
 		Password: fileURI[string](t.TempDir() + "/missing"),
-	}
+	}}
 	app := fx.New(
 		fx.NopLogger,
 		redisclient.Module,
-		provide(cfg, &calls),
+		provide(spec, &calls),
 		fx.Invoke(func(pools) {}),
 	)
 
@@ -111,16 +113,68 @@ func TestProvideClientTwiceFailsStartup(t *testing.T) {
 func TestProvideClientRejectsAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "orders db", "orders:db", "ordérs"} {
+	for _, name := range []string{"", "orders db", "orders:db", "ordérs", "Cache", "cache.primary"} {
 		app := fx.New(
 			fx.NopLogger,
 			redisclient.Module,
-			redisclient.ProvideClient(name, func() redisclient.Config { return redisclient.Config{} }),
+			redisclient.ProvideClient(name, func() redisclient.Spec { return redisclient.Spec{} }),
 		)
 
 		require.ErrorIs(t, app.Err(), redisclient.ErrInvalidName, name)
 		assert.Contains(t, app.Err().Error(), name)
 	}
+}
+
+func TestProvideClientAcceptsAValidName(t *testing.T) {
+	t.Parallel()
+
+	var got struct {
+		fx.In
+
+		Client redis.UniversalClient `name:"redisclient:client:cache-2_eu"`
+	}
+
+	app := fx.New(
+		fx.NopLogger,
+		redisclient.Module,
+		redisclient.ProvideClient("cache-2_eu", func() redisclient.Spec {
+			return redisclient.Spec{
+				Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+			}
+		}),
+		fx.Populate(&got),
+	)
+
+	require.NoError(t, app.Err())
+	t.Cleanup(func() { _ = got.Client.Close() })
+}
+
+func TestProvideClientChecksTheSettings(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	spec := unreachable(t)
+	spec.ConnectTimeout = -time.Second
+
+	app := fx.New(fx.NopLogger, redisclient.Module, provide(spec, &calls), fx.Invoke(func(pools) {}))
+
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), `building client "orders"`)
+	assert.Contains(t, app.Err().Error(), "Settings.ConnectTimeout")
+}
+
+func TestProvideClientRejectsAConstructorReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	app := fx.New(
+		fx.NopLogger,
+		redisclient.Module,
+		redisclient.ProvideClient("orders", func() redisclient.Config { return redisclient.Config{} }),
+	)
+
+	require.ErrorIs(t, app.Err(), redisclient.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"orders"`)
 }
 
 func TestProvideClientAcceptsAConstructorError(t *testing.T) {
@@ -129,8 +183,8 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		redisclient.Module,
-		redisclient.ProvideClient("orders", func() (redisclient.Config, error) {
-			return redisclient.Config{}, fs.ErrPermission
+		redisclient.ProvideClient("orders", func() (redisclient.Spec, error) {
+			return redisclient.Spec{}, fs.ErrPermission
 		}),
 		fx.Invoke(func(pools) {}),
 	)
@@ -146,8 +200,10 @@ func TestProvideClientWorksWithoutModule(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		fx.Provide(redisclient.NewProvider),
-		redisclient.ProvideClient("orders", func() redisclient.Config {
-			return redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}}
+		redisclient.ProvideClient("orders", func() redisclient.Spec {
+			return redisclient.Spec{
+				Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+			}
 		}),
 		fx.Populate(&got),
 	)
@@ -170,8 +226,8 @@ func TestProvideClientForwardsAnnotations(t *testing.T) {
 		fx.NopLogger,
 		redisclient.Module,
 		fx.Supply(fx.Annotate(cfg, fx.ResultTags(`name:"orders"`))),
-		redisclient.ProvideClient("orders", func(c redisclient.Config) redisclient.Config {
-			return c
+		redisclient.ProvideClient("orders", func(c redisclient.Config) redisclient.Spec {
+			return redisclient.Spec{Config: c}
 		}, fx.ParamTags(`name:"orders"`)),
 		fx.Populate(&got),
 	)
@@ -187,12 +243,12 @@ func TestProvideClientClosesTheClientWhenStartFails(t *testing.T) {
 
 	var calls atomic.Int32
 
-	cfg := unreachable(t)
-	cfg.Pool.MinIdleConns = 2
+	spec := unreachable(t)
+	spec.Config.Pool.MinIdleConns = 2
 
 	var got pools
 
-	app := fx.New(fx.NopLogger, redisclient.Module, provide(cfg, &calls), fx.Populate(&got))
+	app := fx.New(fx.NopLogger, redisclient.Module, provide(spec, &calls), fx.Populate(&got))
 
 	require.Error(t, app.Start(t.Context()))
 	require.ErrorContains(

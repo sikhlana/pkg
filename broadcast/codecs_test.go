@@ -114,7 +114,7 @@ func TestProtoMessageWithProtobufAdded(t *testing.T) {
 		broadcast.ProvideCodec(func() codec.Codec { return protobuf.Codec{} }),
 		broadcast.ProvideCodec(func() codec.Codec { return protobuf.JSONCodec{} }),
 	)
-	sender := start(t, on(h, broadcast.Config{}, codecs))
+	sender := start(t, on(h, broadcast.Config{}, codecs, ignoring("fields")))
 
 	start(t, receiving(h, broadcast.Config{}, codecs, got.subscribe("fields")))
 
@@ -136,7 +136,7 @@ func TestPlainStructIsEncodedAsJSON(t *testing.T) {
 	var got collector[key]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict")))
 

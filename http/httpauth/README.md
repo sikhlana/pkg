@@ -1,14 +1,14 @@
 # http/httpauth
 
-Bearer-token authentication for [http/httprouter](../httprouter/README.md) routes: a handler builds a guard over its authenticators in its constructor and attaches the guard's Echo middleware to the routes it protects, and the value the authenticator that took the token returns, of the app's own principal type, reaches the handler through the request's context. Access keys the service issues are generated and checked by the root package; JWTs from an identity provider the operator names are checked by the jwt subpackage.
+Bearer-token authentication for [http/httprouter](../httprouter/README.md) routes: a handler builds a guard over its authenticators in its constructor and attaches the guard's Echo middleware to the routes it protects, and the value the authenticator that took the token returns, of the app's own principal type, reaches the handler through the request's context. Access keys the service issues are generated and checked by the root package; JWTs from an identity provider code declares and the operator configures are checked by the jwt subpackage.
 
 ## Configuration
 
-The root package has no config: a key format's prefix is developer wiring. The jwt subpackage's Config is the jwt section of the app's config, and configloader validates it when it loads it:
+The root package has no config: a key format's prefix is developer wiring. The jwt subpackage's issuers are declared in code with DeclareIssuer, each with its leeway, and its Config is the jwt section of the app's config, holding each declared issuer's entry, which configloader validates when it loads it:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| issuers | map of IssuerConfig | Each issuer handlers can ask for, by name, matched ignoring case. Asking for a name with no entry fails startup with ErrUnknownIssuer. When at least one issuer is asked for, an entry no handler asks for is logged at warn when the app starts, naming it, so a misspelt entry is caught. |
+| issuers | map of IssuerConfig | An entry for each declared issuer, under its declared name, matched exactly. An entry naming no declared issuer fails startup with ErrUndeclared, naming its key, such as issuers.auht, and the declared issuers; a declared issuer without an entry fails startup with ErrUnconfiguredIssuer, naming it. Both fail every command that lists the Module, before anything starts. When at least one issuer is asked for, an entry no handler asks for is logged at warn when the app starts, naming it. |
 
 Each IssuerConfig is one identity provider's issuer:
 
@@ -17,7 +17,6 @@ Each IssuerConfig is one identity provider's issuer:
 | jwks_url | string | The URL of the issuer's JWKS, required and a valid URL. Issuers may share one, as Google's two iss spellings do: it's fetched once, and they share its keys. |
 | issuer | string | The iss its tokens carry, exactly, required. It also picks the verifier a guard hands a token to, so one guard can take tokens from several issuers. |
 | audiences | []string | The aud values a token may carry, at least one, none empty; a token must carry one of them. Without an audience check, a token the provider issued for another service would pass. |
-| leeway | duration | How far a token's exp, nbf and iat may be off the server's clock. Zero means none; a negative value fails validation under its key, such as issuers.auth.leeway. |
 
 ```yaml
 jwt:
@@ -26,8 +25,9 @@ jwt:
       jwks_url: https://auth.example.com/.well-known/jwks.json
       issuer: https://auth.example.com
       audiences: [sites-api]
-      leeway: 30s
 ```
+
+Upgrading to 0.2.0: code declares every issuer with `jwt.DeclareIssuer(name, jwt.IssuerSettings{...})`, and `leeway` has moved from each entry to `IssuerSettings.Leeway`. Declare each issuer the config names, and move its leeway into the declaration: an entry's `leeway` now fails startup as an unknown key unless the app allows unknown keys, and a stale environment variable such as `MY_SVC_JWT_ISSUERS_AUTH_LEEWAY` is ignored without a word, leaving the leeway at its declared value. Issuer names now match exactly and follow the name rule, lowercase letters, digits, `-` and `_`: a verifier asked for as `Auth`, or an issuer named with a dot, fails with ErrInvalidName. An entry naming no declared issuer, or a declared issuer without one, fails startup. ErrUnknownIssuer is gone: a verifier asked for under an undeclared name fails with ErrUndeclared. An app whose commands build different graphs from one config file declares, in each graph, every issuer the file names.
 
 Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a token's alg must suit its key's type and match the key's own alg when it states one, and none never verifies. Symmetric keys in a JWKS are ignored.
 
@@ -72,30 +72,36 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 
 | Name | Description |
 |------|-------------|
-| Module | Provides Verifiers through New, from Config in the graph, with an optional slog.Logger and the HTTP client AsHTTPClient or WithHTTPClient supplies. |
-| New | Returns the Verifiers of a Config's issuers. When the app starts, it logs at warn each issuer no handler asked for, when at least one was asked for, and starts fetching the JWKS of each one asked for without waiting; when it stops, it stops fetching. An app that asks for no verifier fetches nothing. |
-| Params | New's input: Lifecycle, Config, an optional Logger and an optional HTTPClient. |
+| Module | Provides Verifiers through New, from Config in the graph and the issuers DeclareIssuer declares, with an optional slog.Logger and the HTTP client AsHTTPClient or WithHTTPClient supplies. While the app is built, whether or not anything asks for a verifier, it fails with ErrUndeclared for an entry naming no declared issuer and with ErrUnconfiguredIssuer for a declared issuer without an entry. |
+| DeclareIssuer | Declares an issuer by name with its IssuerSettings, so the Config may hold its entry and handlers may ask for its verifier. An invalid name fails startup with ErrInvalidName, and declaring a name twice, with the same settings or not, with ErrDuplicateIssuer. |
+| IssuerSettings | One issuer's developer settings, given with its declaration. Zero fields mean the defaults. |
+| IssuerSettings.Leeway | How far a token's exp, nbf and iat may be off the server's clock. Zero means none; a negative leeway fails asking for the issuer's verifier, naming IssuerSettings.Leeway. |
+| New | Returns the Verifiers of the declared issuers, over their entries in a Config. When the app starts, it logs at warn each issuer with an entry that no handler asked for, when at least one was asked for, and starts fetching the JWKS of each one asked for without waiting; when it stops, it stops fetching. An app that asks for no verifier fetches nothing. |
+| Params | New's input: Lifecycle, Config, Declared, an optional Logger and an optional HTTPClient. |
+| Params.Declared | The settings of each declared issuer, by name. Under fx, the Module fills it from DeclareIssuer. |
 | Params.HTTPClient | The client the JWKS are fetched through, supplied by AsHTTPClient or WithHTTPClient under a tag of the module's own. Nil means a client with a 10-second timeout. |
 | AsHTTPClient | Annotates an http.Client, or a constructor returning one, as the client the verifiers fetch through, such as httpclient's instrumented client or one trusting a private CA. Wrap it in fx.Supply or fx.Provide. |
 | WithHTTPClient | Supplies the client the verifiers fetch through. |
-| Verifiers | Hands out a Verifier per issuer named in Config, and keeps the JWKS of every issuer asked for current. Safe for concurrent use. |
-| Verifiers.Verifier | Returns the Verifier of an issuer's name, ignoring case, the same one for every call with the name. Ask for it in a handler's constructor. Fails with ErrInvalidName, ErrStarted once the app has started, or ErrUnknownIssuer. |
+| Verifiers | Hands out a Verifier per declared issuer, and keeps the JWKS of every issuer asked for current. Safe for concurrent use. |
+| Verifiers.Verifier | Returns the Verifier of the issuer declared under a name, matched exactly, the same one for every call with the name. Ask for it in a handler's constructor. Checks the name's form first, failing with ErrInvalidName, then fails with ErrStarted once the app has started, ErrUndeclared for a name no issuer was declared under, naming the declared ones, ErrUnconfiguredIssuer for a declared issuer without an entry, or an error naming IssuerSettings.Leeway for a negative leeway. |
 | Verifiers.Ready | Fails with ErrUnavailable, naming each issuer asked for whose JWKS has never been fetched; passes when none was asked for. A fetched issuer stays ready through failed refreshes. httphealth's CheckFunc shape, for readiness only. |
 | Verifier | Verifies one issuer's JWTs against the asymmetric keys of its JWKS. Safe for concurrent use. |
 | Claims | Returns an httpauth.Authenticator of a Verifier's tokens that decodes each verified token's claims straight into the principal type, ignoring unknown members and leaving missing ones zero. |
-| Resolve | Returns an httpauth.Authenticator of a Verifier's tokens that decodes each verified token's claims into a claims type and returns what the app's resolver function makes of them. Go infers both types from the function, so a method value needs no type arguments. A resolver refuses a token with an error matching httpauth.ErrInvalidToken; any other error fails the request unchanged. The authenticator's security scheme is jwt. followed by the issuer's lowercased name, such as jwt.auth, an HTTP bearer scheme in the JWT format. |
+| Resolve | Returns an httpauth.Authenticator of a Verifier's tokens that decodes each verified token's claims into a claims type and returns what the app's resolver function makes of them. Go infers both types from the function, so a method value needs no type arguments. A resolver refuses a token with an error matching httpauth.ErrInvalidToken; any other error fails the request unchanged. The authenticator's security scheme is jwt. followed by the issuer's declared name, such as jwt.auth, an HTTP bearer scheme in the JWT format. |
 | Config | The operator config; see Configuration. |
 | IssuerConfig | One issuer; see Configuration. |
 | UnavailableError | The error a verifier returns for a token it can't check because its issuer's keys can't be fetched. Matches ErrUnavailable and renders through httpproblem as a 503, with a detail naming nothing internal and Retry-After from its Header. Never a refusal, so a client keeps its token. |
-| UnavailableError.Issuer | The lowercased name of the issuer's config entry. Only Error names it, for logs. |
+| UnavailableError.Issuer | The issuer's declared name. Only Error names it, for logs. |
 | UnavailableError.RetryAfter | How long until the issuer's keys are fetched again. |
 | UnavailableError.Error | Returns ErrUnavailable's message followed by the issuer's name. |
 | UnavailableError.Unwrap | Returns ErrUnavailable. |
 | UnavailableError.StatusCode | Returns 503. |
 | UnavailableError.Detail | Says the credentials can't be checked right now and to retry after Retry-After. |
 | UnavailableError.Header | Returns Retry-After: RetryAfter in whole seconds, rounded up, and at least 1. httpproblem's writer sets it on the response, as an httpproblem.Headerer. |
-| ErrInvalidName | An issuer name that is empty or holds a character other than a letter, a digit, -, _ or the dot. Carries the name. |
-| ErrUnknownIssuer | An issuer name with no entry in Config. Carries the name. |
+| ErrInvalidName | An issuer name, declared or asked for, that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's, so it also matches another module's invalid name. |
+| ErrUndeclared | An entry in Config naming no declared issuer, naming its key and the declared issuers, or a verifier asked for under a name no issuer was declared under. fxwiring's, so it also matches another module's undeclared name. |
+| ErrUnconfiguredIssuer | A declared issuer with no entry in Config. Carries the name. |
+| ErrDuplicateIssuer | An issuer declared twice, whatever its settings. Fails startup. Carries the name. |
 | ErrStarted | Verifiers.Verifier called once the app has started. |
 | ErrUnavailable | Matches the UnavailableError of a token whose issuer's keys can't be fetched, and the error Verifiers.Ready returns while an issuer's keys have never been fetched. |
 
@@ -258,7 +264,7 @@ To guard and document routes in one declaration, give the guard to [httpopenapi]
 
 ### JWTs
 
-The jwt subpackage verifies JWTs from the issuers the operator names in its Config. A handler asks for each issuer's Verifier in its constructor and turns it into an authenticator with Claims, which decodes the verified claims straight into the principal type through its json tags, or with Resolve, which decodes them into a claims type and hands them to a function of the app's, such as a method that loads the account:
+The jwt subpackage verifies JWTs from the issuers code declares with DeclareIssuer, each configured by its entry in the Config. A handler asks for each issuer's Verifier in its constructor and turns it into an authenticator with Claims, which decodes the verified claims straight into the principal type through its json tags, or with Resolve, which decodes them into a claims type and hands them to a function of the app's, such as a method that loads the account:
 
 ```go
 type UserClaims struct {
@@ -309,15 +315,19 @@ func NewAccountsHandler(p AccountsParams) (*AccountsHandler, error) {
 }
 ```
 
-List the Module, take its Config from the app's config, and wire the readiness check:
+List the Module, declare each issuer with its leeway, take its Config from the app's config, and wire the readiness check:
 
 ```go
 fx.Options(
 	jwt.Module,
+	jwt.DeclareIssuer("auth", jwt.IssuerSettings{Leeway: 30 * time.Second}),
+	jwt.DeclareIssuer("services", jwt.IssuerSettings{}),
 	fx.Provide(func(c AppConfig) jwt.Config { return c.JWT }),
 	httphealth.ProvideCheck("jwks", func(v *jwt.Verifiers) httphealth.CheckFunc { return v.Ready }),
 )
 ```
+
+The leeway is the developer's because it bounds how stale an expired token may be, which is the same in every environment.
 
 **Keys and readiness.** Startup never waits for an identity provider. When the app starts, each asked-for issuer's JWKS is fetched in the background, retried with a backoff of up to 30 seconds until the first fetch succeeds. Until then its tokens get a 503 problem with Retry-After, never a 401, and Ready fails naming the issuer, so readiness keeps traffic away. Wire Ready into readiness only, never liveness: restarting a replica doesn't bring an identity provider back. Once fetched, an issuer stays ready: a failed refresh keeps the last keys fetched, logged at warn once per run of failures and at info when fetches recover.
 
@@ -335,7 +345,7 @@ type jwksClientParams struct {
 }
 
 fx.Options(
-	httpclient.ProvideClient("jwks", func(c AppConfig) httpclient.Config { return c.JWKSClient }),
+	httpclient.ProvideClient("jwks", func(c AppConfig) httpclient.Spec { return httpclient.Spec{Config: c.JWKSClient} }),
 	fx.Provide(jwt.AsHTTPClient(func(p jwksClientParams) *http.Client { return p.Client })),
 )
 ```
@@ -343,7 +353,12 @@ fx.Options(
 Built by hand, ask for every verifier before starting the lifecycle, since one asked for after it starts fails with ErrStarted:
 
 ```go
-verifiers := jwt.New(jwt.Params{Lifecycle: lc, Config: cfg, Logger: logger})
+verifiers := jwt.New(jwt.Params{
+	Lifecycle: lc,
+	Config:    cfg,
+	Declared:  map[string]jwt.IssuerSettings{"auth": {Leeway: 30 * time.Second}},
+	Logger:    logger,
+})
 
 auth, err := verifiers.Verifier("auth")
 if err != nil {

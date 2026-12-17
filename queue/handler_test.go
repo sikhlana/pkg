@@ -20,11 +20,10 @@ import (
 // policy is the resolved policy decide's tests use: five attempts, a 1s delay capped at 5s, dead-lettering.
 var policy = queue.Policy{
 	HandlerTimeout: time.Minute,
-	Concurrency:    1,
 	MaxAttempts:    5,
 	RetryDelay:     time.Second,
 	RetryMaxDelay:  5 * time.Second,
-	OnExhausted:    "dead_letter",
+	OnExhausted:    queue.OnExhaustedDeadLetter,
 }
 
 func TestDecideRowsInOrder(t *testing.T) {
@@ -215,7 +214,7 @@ func TestDecideExhaustion(t *testing.T) {
 	assert.Equal(t, queue.Outcome{Settlement: "dead_letter", DeadLetter: "exhausted"},
 		queue.Decide(p, 3, queue.Result{Err: queue.Retry(time.Second)}), "a requested retry counts")
 
-	p.OnExhausted = "drop"
+	p.OnExhausted = queue.OnExhaustedDrop
 
 	assert.Equal(t, queue.Outcome{Settlement: "ack", Dropped: "exhausted"},
 		queue.Decide(p, 3, queue.Result{Err: errBroken}))
@@ -225,7 +224,7 @@ func TestDecideExhaustion(t *testing.T) {
 // settled, with the app's meter and logs.
 func attemptOne(
 	t *testing.T,
-	cfg queue.Config,
+	s queue.Settings,
 	msg queue.Message,
 	n int,
 	fn func(context.Context, order) error,
@@ -236,7 +235,7 @@ func attemptOne(
 	m := newMeter(t)
 	logs := &recorder{}
 
-	start(t, receiving(f, cfg, m.option(), logs.option(), handle("orders", fn)))
+	start(t, receiving(f, queue.Config{}, queue.WithSettings(s), m.option(), logs.option(), handle("orders", fn)))
 
 	d := newDelivery(msg, n)
 
@@ -255,7 +254,7 @@ func TestHandlerSuccessAcks(t *testing.T) {
 
 	got, _, _ := attemptOne(
 		t,
-		queue.Config{},
+		queue.Settings{},
 		jsonMessage(t, "m1", order{ID: 1}),
 		1,
 		func(context.Context, order) error {
@@ -271,7 +270,7 @@ func TestHandlerPermanentFaultDeadLetters(t *testing.T) {
 
 	got, m, _ := attemptOne(
 		t,
-		queue.Config{},
+		queue.Settings{},
 		jsonMessage(t, "m1", order{ID: 1}),
 		1,
 		func(context.Context, order) error {
@@ -290,7 +289,7 @@ func TestHandlerMissingDeadLettersAtOnce(t *testing.T) {
 
 	got, _, _ := attemptOne(
 		t,
-		queue.Config{},
+		queue.Settings{},
 		jsonMessage(t, "m1", order{ID: 1}),
 		1,
 		func(context.Context, order) error {
@@ -313,7 +312,7 @@ func TestHandlerUnclassifiedAndUnknownRetry(t *testing.T) {
 
 			got, m, _ := attemptOne(
 				t,
-				queue.Config{},
+				queue.Settings{},
 				jsonMessage(t, "m1", order{}),
 				1,
 				func(context.Context, order) error {
@@ -330,7 +329,7 @@ func TestHandlerUnclassifiedAndUnknownRetry(t *testing.T) {
 func TestHandlerRequestedDeadLetter(t *testing.T) {
 	t.Parallel()
 
-	got, m, _ := attemptOne(t, queue.Config{}, jsonMessage(t, "m1", order{}), 1, func(context.Context, order) error {
+	got, m, _ := attemptOne(t, queue.Settings{}, jsonMessage(t, "m1", order{}), 1, func(context.Context, order) error {
 		return fmt.Errorf("bad order: %w", queue.ErrDeadLetter)
 	})
 
@@ -341,9 +340,15 @@ func TestHandlerRequestedDeadLetter(t *testing.T) {
 func TestHandlerRequestedDrop(t *testing.T) {
 	t.Parallel()
 
-	got, m, logs := attemptOne(t, queue.Config{}, jsonMessage(t, "m1", order{}), 1, func(context.Context, order) error {
-		return fmt.Errorf("stale: %w", queue.ErrDrop)
-	})
+	got, m, logs := attemptOne(
+		t,
+		queue.Settings{},
+		jsonMessage(t, "m1", order{}),
+		1,
+		func(context.Context, order) error {
+			return fmt.Errorf("stale: %w", queue.ErrDrop)
+		},
+	)
 
 	assert.Equal(t, settled{kind: "ack"}, got)
 	assert.Equal(t, int64(1), m.sum(t, "queue.dropped.messages", attribute.String("queue.reason", "requested")))
@@ -362,7 +367,7 @@ func TestHandlerUndecodableBody(t *testing.T) {
 			t.Parallel()
 
 			called := false
-			got, m, _ := attemptOne(t, queue.Config{}, msg, 1, func(context.Context, order) error {
+			got, m, _ := attemptOne(t, queue.Settings{}, msg, 1, func(context.Context, order) error {
 				called = true
 
 				return nil
@@ -423,9 +428,10 @@ func TestHandlerBackoff(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	cfg := queue.Config{RetryDelay: time.Second, RetryMaxDelay: 5 * time.Second}
+	s := queue.Settings{RetryDelay: time.Second, RetryMaxDelay: 5 * time.Second}
 
-	start(t, receiving(f, cfg, handle("orders", func(context.Context, order) error { return errBroken })))
+	start(t, receiving(f, queue.Config{}, queue.WithSettings(s),
+		handle("orders", func(context.Context, order) error { return errBroken })))
 
 	for n, want := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second} {
 		d := newDelivery(jsonMessage(t, "m1", order{}), n+1)
@@ -439,7 +445,7 @@ func TestHandlerBackoff(t *testing.T) {
 func TestHandlerAsksForADelay(t *testing.T) {
 	t.Parallel()
 
-	got, m, _ := attemptOne(t, queue.Config{}, jsonMessage(t, "m1", order{}), 1, func(context.Context, order) error {
+	got, m, _ := attemptOne(t, queue.Settings{}, jsonMessage(t, "m1", order{}), 1, func(context.Context, order) error {
 		return queue.Retry(30 * time.Second)
 	})
 
@@ -451,8 +457,8 @@ func TestHandlerAsksForADelay(t *testing.T) {
 func TestHandlerAttemptsRunOut(t *testing.T) {
 	t.Parallel()
 
-	cfg := queue.Config{MaxAttempts: 3}
-	got, m, logs := attemptOne(t, cfg, jsonMessage(t, "m1", order{}), 3, func(context.Context, order) error {
+	s := queue.Settings{MaxAttempts: 3}
+	got, m, logs := attemptOne(t, s, jsonMessage(t, "m1", order{}), 3, func(context.Context, order) error {
 		return errBroken
 	})
 
@@ -465,8 +471,8 @@ func TestHandlerAttemptsRunOut(t *testing.T) {
 func TestHandlerDropsWhenExhausted(t *testing.T) {
 	t.Parallel()
 
-	cfg := queue.Config{MaxAttempts: 3, OnExhausted: "drop"}
-	got, m, logs := attemptOne(t, cfg, jsonMessage(t, "m1", order{}), 3, func(context.Context, order) error {
+	s := queue.Settings{MaxAttempts: 3, OnExhausted: queue.OnExhaustedDrop}
+	got, m, logs := attemptOne(t, s, jsonMessage(t, "m1", order{}), 3, func(context.Context, order) error {
 		return errBroken
 	})
 
@@ -483,7 +489,7 @@ func TestHandlerDeliveryFrom(t *testing.T) {
 
 	var info queue.DeliveryInfo
 
-	got, _, _ := attemptOne(t, queue.Config{}, msg, 2, func(ctx context.Context, _ order) error {
+	got, _, _ := attemptOne(t, queue.Settings{}, msg, 2, func(ctx context.Context, _ order) error {
 		var ok bool
 
 		info, ok = queue.DeliveryFrom(ctx)
@@ -571,7 +577,7 @@ func TestNewWorkerChecksHandlers(t *testing.T) {
 
 	noop := func(context.Context, order) error { return nil }
 
-	_, err := queue.NewWorker(queue.WorkerParams{
+	_, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
 		Config:   queue.Config{Mode: fakeMode},
 		Backend:  newFakeBackend(),
 		Handlers: []queue.Handler{queue.NewHandler("orders", noop), queue.NewHandler("orders", noop)},
@@ -579,7 +585,7 @@ func TestNewWorkerChecksHandlers(t *testing.T) {
 
 	require.ErrorIs(t, err, queue.ErrDuplicateHandler)
 
-	_, err = queue.NewWorker(queue.WorkerParams{
+	_, err = queue.NewWorker(queue.Settings{}, queue.WorkerParams{
 		Config:   queue.Config{Mode: fakeMode},
 		Backend:  newFakeBackend(),
 		Handlers: []queue.Handler{queue.NewHandler("", noop)},

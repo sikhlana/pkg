@@ -23,7 +23,7 @@ import (
 func TestConfigZeroTimeoutsUseTheDefaults(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, nil)
 	srv := httpserver.HTTPServer(t.Context(), s)
 
 	assert.Equal(t, 5*time.Second, srv.ReadTimeout)
@@ -31,26 +31,6 @@ func TestConfigZeroTimeoutsUseTheDefaults(t *testing.T) {
 	assert.Equal(t, 10*time.Second, srv.WriteTimeout)
 	assert.Equal(t, 60*time.Second, srv.IdleTimeout)
 	assert.Equal(t, 10*time.Second, httpserver.ShutdownTimeout(s))
-}
-
-func TestConfigSetTimeoutsWin(t *testing.T) {
-	t.Parallel()
-
-	s := build(t, httpserver.Config{
-		Host:              "127.0.0.1",
-		ReadTimeout:       time.Minute,
-		ReadHeaderTimeout: 2 * time.Second,
-		WriteTimeout:      3 * time.Second,
-		IdleTimeout:       4 * time.Second,
-		ShutdownTimeout:   5 * time.Second,
-	}, ok, nil)
-	srv := httpserver.HTTPServer(t.Context(), s)
-
-	assert.Equal(t, time.Minute, srv.ReadTimeout)
-	assert.Equal(t, 2*time.Second, srv.ReadHeaderTimeout)
-	assert.Equal(t, 3*time.Second, srv.WriteTimeout)
-	assert.Equal(t, 4*time.Second, srv.IdleTimeout)
-	assert.Equal(t, 5*time.Second, httpserver.ShutdownTimeout(s))
 }
 
 func TestConfigValidate(t *testing.T) {
@@ -64,30 +44,6 @@ func TestConfigValidate(t *testing.T) {
 	}{
 		{name: "zero value", cfg: httpserver.Config{}},
 		{name: "host and port", cfg: httpserver.Config{Host: "127.0.0.1", Port: 8080}},
-		{
-			name: "negative read_timeout",
-			cfg:  httpserver.Config{Port: 8080, ReadTimeout: -time.Second},
-			want: httpserver.ErrNegativeTimeout,
-			key:  "read_timeout",
-		},
-		{
-			name: "negative read_header_timeout",
-			cfg:  httpserver.Config{Port: 8080, ReadHeaderTimeout: -time.Second},
-			want: httpserver.ErrNegativeTimeout,
-			key:  "read_header_timeout",
-		},
-		{
-			name: "negative write_timeout",
-			cfg:  httpserver.Config{Port: 8080, WriteTimeout: -time.Second},
-			want: httpserver.ErrNegativeTimeout,
-			key:  "write_timeout",
-		},
-		{
-			name: "negative idle_timeout",
-			cfg:  httpserver.Config{Port: 8080, IdleTimeout: -time.Second},
-			want: httpserver.ErrNegativeTimeout,
-			key:  "idle_timeout",
-		},
 		{
 			name: "negative shutdown_timeout",
 			cfg:  httpserver.Config{Port: 8080, ShutdownTimeout: -time.Second},
@@ -126,18 +82,19 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
-func TestConfigValidateReportsEveryNegativeTimeout(t *testing.T) {
+func TestConfigValidateReportsEveryProblem(t *testing.T) {
 	t.Parallel()
 
 	err := httpserver.Config{
-		Port:            8080,
-		ReadTimeout:     -time.Second,
+		Port:            8443,
 		ShutdownTimeout: -time.Second,
+		TLS:             tlsconfig.ServerConfig{Enabled: true, Cert: fileURI("/etc/tls/server.crt")},
 	}.Validate()
 
 	require.ErrorIs(t, err, httpserver.ErrNegativeTimeout)
-	assert.Contains(t, err.Error(), "read_timeout")
+	require.ErrorIs(t, err, tlsconfig.ErrMissingKeyPair)
 	assert.Contains(t, err.Error(), "shutdown_timeout")
+	assert.Contains(t, err.Error(), "tls")
 }
 
 // app is an application config holding one server's section, as configloader loads it.
@@ -226,7 +183,7 @@ func TestConfigTrustsNothingByDefault(t *testing.T) {
 
 	assert.Zero(t, cfg.HTTP.TrustedProxies)
 
-	s := build(t, cfg.HTTP, answerClientIP, nil)
+	s := build(t, httpserver.Spec{Config: cfg.HTTP, Handler: answerClientIP}, nil)
 
 	assert.Equal(t, "127.0.0.1", through(t, s, "127.0.0.1:51000", "203.0.113.7"))
 }
@@ -409,7 +366,7 @@ func TestTLSKeysLoadFromTheEnvironment(t *testing.T) {
 	cfg, err := load(t, "http:\n  host: 127.0.0.1\n")
 	require.NoError(t, err)
 
-	s := serveTLS(t, cfg.HTTP, nil)
+	s := serveTLS(t, cfg.HTTP, nil, httpserver.Settings{})
 
 	assert.Equal(t, pair.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
 }
@@ -423,7 +380,10 @@ func TestLoadingReadsNoTLSFiles(t *testing.T) {
 	cfg, err := load(t, "http:\n  tls:\n    enabled: true\n    cert: file://"+cert+"\n    key: file://"+key+"\n")
 	require.NoError(t, err)
 
-	_, err = httpserver.NewProvider(httpserver.ProviderParams{})(cfg.HTTP, http.NotFoundHandler())
+	_, err = httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Spec{
+		Config:  cfg.HTTP,
+		Handler: http.NotFoundHandler(),
+	})
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, err.Error(), cert)
 	assert.Contains(t, err.Error(), key)
@@ -443,18 +403,21 @@ func TestRemovedTLSKeysAreUnknown(t *testing.T) {
 	}
 }
 
-func TestDrainDelayIsNotAConfigKey(t *testing.T) {
+func TestDeveloperSettingsAreNotConfigKeys(t *testing.T) {
 	t.Parallel()
 
-	_, err := load(t, "http:\n  drain_delay: 5s\n")
-	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
-	assert.Contains(t, err.Error(), "http.drain_delay")
-}
+	for _, key := range []string{
+		"read_timeout: 5s",
+		"read_header_timeout: 5s",
+		"write_timeout: 5s",
+		"idle_timeout: 5s",
+		"drain_delay: 5s",
+		"unencrypted_http2: true",
+	} {
+		_, err := load(t, "http:\n  "+key+"\n")
+		require.ErrorIs(t, err, configloader.ErrUnknownKeys, key)
 
-func TestUnencryptedHTTP2IsNotAConfigKey(t *testing.T) {
-	t.Parallel()
-
-	_, err := load(t, "http:\n  unencrypted_http2: true\n")
-	require.ErrorIs(t, err, configloader.ErrUnknownKeys)
-	assert.Contains(t, err.Error(), "http.unencrypted_http2")
+		name, _, _ := strings.Cut(key, ":")
+		assert.Contains(t, err.Error(), "http."+name)
+	}
 }

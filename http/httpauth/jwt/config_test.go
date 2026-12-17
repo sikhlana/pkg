@@ -2,6 +2,7 @@ package jwt_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,19 +19,15 @@ func validIssuer() jwt.IssuerConfig {
 		JWKSURL:   "https://auth.example.com/.well-known/jwks.json",
 		Issuer:    "https://auth.example.com",
 		Audiences: []string{"sites-api"},
-		Leeway:    30 * time.Second,
 	}
 }
 
 func TestValidIssuerPassesValidation(t *testing.T) {
 	t.Parallel()
 
-	zeroLeeway := validIssuer()
-	zeroLeeway.Leeway = 0
-
 	require.NoError(t, configvalidator.Validate(&jwt.Config{Issuers: map[string]jwt.IssuerConfig{
 		"auth":     validIssuer(),
-		"services": zeroLeeway,
+		"services": validIssuer(),
 	}}))
 }
 
@@ -47,7 +44,6 @@ func TestInvalidIssuerFailsValidation(t *testing.T) {
 		{"issuers.auth.jwks_url", func(c *jwt.IssuerConfig) { c.JWKSURL = "" }},
 		{"issuers.auth.jwks_url", func(c *jwt.IssuerConfig) { c.JWKSURL = "not a url" }},
 		{"issuers.auth.issuer", func(c *jwt.IssuerConfig) { c.Issuer = "" }},
-		{"issuers.auth.leeway", func(c *jwt.IssuerConfig) { c.Leeway = -time.Second }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			t.Parallel()
@@ -63,4 +59,29 @@ func TestInvalidIssuerFailsValidation(t *testing.T) {
 			assert.Equal(t, tc.key, verr.Key)
 		})
 	}
+}
+
+func TestLeewayIsNotOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[jwt.Config](), "")
+
+	assert.ElementsMatch(t, []string{"issuers.*.jwks_url", "issuers.*.issuer", "issuers.*.audiences"}, keys)
+	assert.NotContains(t, keys, "issuers.*.leeway")
+}
+
+func TestNegativeLeewayFailsAskingForTheVerifier(t *testing.T) {
+	t.Parallel()
+
+	a := newDeclaredApp(t,
+		map[string]jwt.IssuerConfig{"auth": validIssuer()},
+		map[string]jwt.IssuerSettings{"auth": {Leeway: -time.Second}},
+		fast(), nil)
+
+	_, err := a.verifiers.Verifier("auth")
+
+	verr, ok := errors.AsType[*configvalidator.Error](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, "IssuerSettings.Leeway", verr.Key)
+	assert.ErrorContains(t, err, `"auth"`)
 }

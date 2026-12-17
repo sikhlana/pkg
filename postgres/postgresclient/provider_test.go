@@ -51,11 +51,10 @@ func TestProviderRereadsAFilePasswordPerConnection(t *testing.T) {
 	path := writeFile(t, dir, "password", "first\n")
 	cfg := postgresclient.Config{Host: "db.internal", User: "app", Password: fileURI[string](path)}
 
-	poolCfg := build(
+	poolCfg := buildSpec(
 		t,
 		postgresclient.ProviderParams{},
-		cfg,
-		postgresclient.WithReloadInterval(time.Millisecond),
+		postgresclient.Spec{Config: cfg, ReloadInterval: time.Millisecond},
 	).Config()
 	cc := poolCfg.ConnConfig.Copy()
 
@@ -92,7 +91,7 @@ func TestProviderFailsOnAnUnreadablePassword(t *testing.T) {
 
 	cfg := postgresclient.Config{Host: "db.internal", User: "app", Password: fileURI[string](t.TempDir() + "/missing")}
 
-	_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(cfg)
+	_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(postgresclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -140,7 +139,7 @@ func TestProviderFailsOnAnUnreadableCA(t *testing.T) {
 		TLS:  tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](t.TempDir() + "/missing.pem")},
 	}
 
-	_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(cfg)
+	_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(postgresclient.Spec{Config: cfg})
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -175,9 +174,8 @@ func TestProviderIgnoresTheEnvironment(t *testing.T) {
 		t.Setenv(k, v)
 	}
 
-	cc := build(t, postgresclient.ProviderParams{}, postgresclient.Config{
-		Host:   "db.internal",
-		User:   "app",
+	cc := buildSpec(t, postgresclient.ProviderParams{}, postgresclient.Spec{
+		Config: postgresclient.Config{Host: "db.internal", User: "app"},
 		Params: map[string]string{"application_name": "orders"},
 	}).Config().ConnConfig
 
@@ -216,14 +214,17 @@ func TestProviderNeverUsesTheGlobals(t *testing.T) {
 	otel.SetTracerProvider(global.tp) //nolint:forbidigo // the test checks the globals stay unused
 	otel.SetMeterProvider(global.mp)  //nolint:forbidigo // the test checks the globals stay unused
 
-	cfg := postgresclient.Config{Host: "127.0.0.1", Port: closedPort(t), User: "app", ConnectTimeout: time.Second}
+	spec := postgresclient.Spec{
+		Config:         postgresclient.Config{Host: "127.0.0.1", Port: closedPort(t), User: "app"},
+		ConnectTimeout: time.Second,
+	}
 
 	for name, p := range map[string]postgresclient.ProviderParams{
 		"none":        {},
 		"tracer only": {TracerProvider: local.tp},
 		"meter only":  {MeterProvider: local.mp},
 	} {
-		pool := build(t, p, cfg)
+		pool := buildSpec(t, p, spec)
 
 		ctx, parent := global.tp.Tracer("test").Start(t.Context(), "parent")
 		require.Error(t, pool.Ping(ctx), name)
@@ -242,7 +243,7 @@ func TestProviderRefusesTheServiceEnvironment(t *testing.T) {
 			t.Setenv(name, "orders")
 
 			_, err := postgresclient.NewProvider(postgresclient.ProviderParams{})(
-				postgresclient.Config{Host: "db.internal", User: "app"},
+				postgresclient.Spec{Config: postgresclient.Config{Host: "db.internal", User: "app"}},
 			)
 
 			require.ErrorIs(t, err, postgresclient.ErrServiceEnvironment)

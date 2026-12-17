@@ -49,13 +49,15 @@ func TestModuleRoutesGoRedisLogWhileTheAppRuns(t *testing.T) {
 	)
 	app.RequireStart()
 
-	cfg := redisclient.Config{
-		Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+	spec := redisclient.Spec{
+		Config: redisclient.Config{
+			Topology: redisclient.Topology{Addrs: []string{"127.0.0.1:" + strconv.Itoa(closedPort(t))}},
+		},
 		ConnectTimeout: time.Second,
 	}
 
 	// go-redis logs its failed dials itself, beside the error the command returns.
-	running, err := p(cfg)
+	running, err := p(spec)
 	require.NoError(t, err)
 	require.Error(t, running.Ping(t.Context()).Err())
 	require.NoError(t, running.Close())
@@ -68,7 +70,7 @@ func TestModuleRoutesGoRedisLogWhileTheAppRuns(t *testing.T) {
 
 	before := buf.String()
 
-	stopped, err := p(cfg)
+	stopped, err := p(spec)
 	require.NoError(t, err)
 	require.Error(t, stopped.Ping(t.Context()).Err())
 	require.NoError(t, stopped.Close())

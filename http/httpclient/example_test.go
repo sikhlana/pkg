@@ -33,7 +33,7 @@ func ExampleNewProvider() {
 
 	p := httpclient.NewProvider(httpclient.ProviderParams{Logger: slog.New(slog.DiscardHandler)})
 
-	c, err := p(httpclient.Config{Timeout: 5 * time.Second}, httpclient.WithName("billing"))
+	c, err := p(httpclient.Spec{Timeout: 5 * time.Second}, httpclient.WithName("billing"))
 	if err != nil {
 		panic(err)
 	}
@@ -50,7 +50,7 @@ func ExampleNewProvider() {
 	// Output: 200 OK
 }
 
-// billingConfig is a billing module's operator settings, the client's among them.
+// billingConfig is a billing module's operator config, the client's among them.
 type billingConfig struct {
 	Client httpclient.Config `mapstructure:"client"`
 }
@@ -63,14 +63,14 @@ func ExampleProvideMiddleware() {
 
 	app := fx.New(
 		fx.NopLogger,
-		fx.Supply(billingConfig{Client: httpclient.Config{Timeout: 5 * time.Second}}),
+		fx.Supply(billingConfig{}),
 		fx.Supply(fx.Annotate(
 			oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "billing-token"}),
 			fx.As(new(oauth2.TokenSource)),
 		)),
 		httpclient.Module,
-		httpclient.ProvideClient("billing", func(c billingConfig) httpclient.Config {
-			return c.Client
+		httpclient.ProvideClient("billing", func(c billingConfig) httpclient.Spec {
+			return httpclient.Spec{Config: c.Client, Timeout: 5 * time.Second}
 		}),
 		httpclient.ProvideMiddleware("billing", func(src oauth2.TokenSource) httpclient.Middleware {
 			return httpclient.Decorator(func(next http.RoundTripper) http.RoundTripper {

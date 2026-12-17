@@ -237,7 +237,11 @@ func TestMeterProviderInstrumentsServers(t *testing.T) {
 	t.Parallel()
 
 	rec := newTelemetryRecorder(t)
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{MeterProvider: rec.mp})(plain(), ok)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{MeterProvider: rec.mp},
+	)(
+		httpserver.Spec{Config: plain(), Handler: ok},
+	)
 	require.NoError(t, err)
 
 	sendThrough(t, s, nil)
@@ -249,7 +253,11 @@ func TestPropagatorAloneContinuesTheTrace(t *testing.T) {
 	t.Parallel()
 
 	h := &capture{}
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{Propagator: w3c()})(plain(), h)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{Propagator: w3c()},
+	)(
+		httpserver.Spec{Config: plain(), Handler: h},
+	)
 	require.NoError(t, err)
 
 	sendThrough(t, s, incoming)
@@ -268,7 +276,7 @@ func TestNothingGivenLeavesServersUninstrumented(t *testing.T) { //nolint:parall
 	otel.SetTextMapPropagator(w3c())  //nolint:forbidigo // the test checks the globals aren't used
 
 	h := &capture{}
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), h)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Spec{Config: plain(), Handler: h})
 	require.NoError(t, err)
 
 	sendThrough(t, s, incoming)
@@ -290,7 +298,11 @@ func TestPartialSetKeepsTheGlobalsOut(t *testing.T) { //nolint:paralleltest // s
 
 	rec := newTelemetryRecorder(t)
 	h := &capture{}
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(plain(), h)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp},
+	)(
+		httpserver.Spec{Config: plain(), Handler: h},
+	)
 	require.NoError(t, err)
 
 	sendThrough(t, s, incoming)
@@ -355,7 +367,11 @@ func TestPublicServerStartsItsOwnTrace(t *testing.T) {
 	cfg := plain()
 	cfg.PublicEndpoint = true
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()})(cfg, h)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()},
+	)(
+		httpserver.Spec{Config: cfg, Handler: h},
+	)
 	require.NoError(t, err)
 
 	sendThrough(t, s, incoming)
@@ -377,7 +393,11 @@ func TestServerThatIsNotPublicContinuesTheTrace(t *testing.T) {
 	rec := newTelemetryRecorder(t)
 	h := &capture{}
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()})(plain(), h)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()},
+	)(
+		httpserver.Spec{Config: plain(), Handler: h},
+	)
 	require.NoError(t, err)
 
 	sendThrough(t, s, incoming)
@@ -449,7 +469,7 @@ func TestPublicServerDropsTheCallersContextWithoutATracer(t *testing.T) {
 			cfg := plain()
 			cfg.PublicEndpoint = true
 
-			s, err := httpserver.NewProvider(tt.params)(cfg, h)
+			s, err := httpserver.NewProvider(tt.params)(httpserver.Spec{Config: cfg, Handler: h})
 			require.NoError(t, err)
 
 			sendThrough(t, s, incoming)
@@ -469,7 +489,7 @@ func BenchmarkInstrumentation(b *testing.B) {
 
 	for name, params := range map[string]httpserver.ProviderParams{"unwrapped": {}, "wrapped": noops} {
 		b.Run(name, func(b *testing.B) {
-			s, err := httpserver.NewProvider(params)(plain(), ok)
+			s, err := httpserver.NewProvider(params)(httpserver.Spec{Config: plain(), Handler: ok})
 			require.NoError(b, err)
 
 			srv := httpserver.HTTPServer(b.Context(), s)
@@ -506,7 +526,11 @@ func TestHostHeaderAddsNoMetricSeries(t *testing.T) {
 			cfg := plain()
 			cfg.Port = tt.port
 
-			s, err := httpserver.NewProvider(httpserver.ProviderParams{MeterProvider: rec.mp})(cfg, ok, tt.opts...)
+			s, err := httpserver.NewProvider(
+				httpserver.ProviderParams{MeterProvider: rec.mp},
+			)(
+				httpserver.Spec{Config: cfg, Handler: ok},
+				tt.opts...)
 			require.NoError(t, err)
 
 			for _, host := range []string{"a1.example", "a2.example:1234", "a3.example:9999"} {
@@ -547,7 +571,11 @@ func TestPublicServerKeepsWhatTheHandlerSetsOnItsRequest(t *testing.T) {
 	cfg := plain()
 	cfg.PublicEndpoint = true
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()})(cfg, mux)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()},
+	)(
+		httpserver.Spec{Config: cfg, Handler: mux},
+	)
 	require.NoError(t, err)
 
 	body, contentType := multipartUpload(t)
@@ -594,7 +622,11 @@ func TestSpanClientAddressFollowsTrustedProxies(t *testing.T) {
 			cfg := plain()
 			cfg.TrustedProxies = tt.trusted
 
-			s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(cfg, ok)
+			s, err := httpserver.NewProvider(
+				httpserver.ProviderParams{TracerProvider: rec.tp},
+			)(
+				httpserver.Spec{Config: cfg, Handler: ok},
+			)
 			require.NoError(t, err)
 
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -624,7 +656,11 @@ func TestPublicServerKeepsTheMultipartFormOfAnAbortedHandler(t *testing.T) {
 	cfg := plain()
 	cfg.PublicEndpoint = true
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()})(cfg, handler)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()},
+	)(
+		httpserver.Spec{Config: cfg, Handler: handler},
+	)
 	require.NoError(t, err)
 
 	body, contentType := multipartUpload(t)

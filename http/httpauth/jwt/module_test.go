@@ -76,6 +76,7 @@ func TestModuleKeysAndJWTsOnOneRoute(t *testing.T) {
 
 	app := fxtest.New(t,
 		jwt.Module,
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
 		jwt.WithHTTPClient(&http.Client{Transport: transport, Timeout: time.Second}),
 		fx.Supply(
 			jwt.Config{Issuers: map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}},
@@ -104,18 +105,176 @@ func TestModuleKeysAndJWTsOnOneRoute(t *testing.T) {
 	assert.Equal(t, &principal{Subject: "user-42"}, s.seen.Load(), "the verifier's principal")
 }
 
-func TestModuleUnknownIssuerFailsStartup(t *testing.T) {
+// verifierAsker stands in for a handler asking for the verifier of one issuer in its constructor.
+func verifierAsker(name string) fx.Option {
+	return fx.Invoke(func(v *jwt.Verifiers) error {
+		_, err := v.Verifier(name)
+
+		return err
+	})
+}
+
+// startErr builds an app of the Module, opts and an auth entry, and returns why it failed to build or start.
+func startErr(t *testing.T, issuers map[string]jwt.IssuerConfig, opts ...fx.Option) error {
+	t.Helper()
+
+	app := fx.New(append([]fx.Option{
+		fx.NopLogger,
+		jwt.Module,
+		fx.Supply(jwt.Config{Issuers: issuers}),
+	}, opts...)...)
+
+	if err := app.Err(); err != nil {
+		return err
+	}
+
+	err := app.Start(t.Context())
+	if err == nil {
+		require.NoError(t, app.Stop(t.Context()))
+	}
+
+	return err
+}
+
+func TestModuleMisspeltEntryFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	format, err := httpauth.NewKeyFormat("acme_pat")
-	require.NoError(t, err)
+	p := newProvider(t)
 
-	err = fx.New(fx.NopLogger,
+	err := startErr(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss), "auht": issuer(p, iss)},
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{}))
+
+	require.ErrorIs(t, err, jwt.ErrUndeclared)
+	require.ErrorContains(t, err, "issuers.auht")
+	require.ErrorContains(t, err, "declared: auth")
+}
+
+func TestModuleUnconfiguredIssuerFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+	issuers := map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}
+	declare := fx.Options(
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
+		jwt.DeclareIssuer("partner", jwt.IssuerSettings{}),
+	)
+
+	for name, opts := range map[string][]fx.Option{
+		"no handler":                   {declare},
+		"a handler asking for auth":    {declare, verifierAsker("auth")},
+		"a handler asking for partner": {declare, verifierAsker("partner")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := startErr(t, issuers, opts...)
+
+			require.ErrorIs(t, err, jwt.ErrUnconfiguredIssuer)
+			require.ErrorContains(t, err, `"partner"`)
+		})
+	}
+}
+
+func TestModuleUndeclaredVerifierFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+
+	err := startErr(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)},
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
+		verifierAsker("partner"))
+
+	require.ErrorIs(t, err, jwt.ErrUndeclared)
+	require.ErrorContains(t, err, `"partner"`)
+}
+
+func TestModuleIssuerNamesFollowTheNameRule(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+
+	for name, opts := range map[string][]fx.Option{
+		"a capital in a declaration": {jwt.DeclareIssuer("Auth", jwt.IssuerSettings{})},
+		"a dot in a declaration":     {jwt.DeclareIssuer("auth.v2", jwt.IssuerSettings{})},
+		"a capital when asking": {
+			jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
+			verifierAsker("Auth"),
+		},
+		"a dot when asking, before the declaration": {
+			jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
+			verifierAsker("partner.v2"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := startErr(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, opts...)
+
+			require.ErrorIs(t, err, jwt.ErrInvalidName)
+			assert.NotErrorIs(t, err, jwt.ErrUndeclared)
+		})
+	}
+}
+
+func TestModuleIssuerDeclaredTwiceFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+
+	err := startErr(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)},
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{}),
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{Leeway: time.Minute}))
+
+	require.ErrorIs(t, err, jwt.ErrDuplicateIssuer)
+	require.ErrorContains(t, err, `"auth"`)
+}
+
+func TestModuleIssuerDeclaredTwiceAlikeFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+
+	err := startErr(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)},
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{Leeway: time.Minute}),
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{Leeway: time.Minute}))
+
+	require.ErrorIs(t, err, jwt.ErrDuplicateIssuer)
+}
+
+func TestModuleDeclaredLeewayReachesTheVerifier(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+	signing := newKey(t, jwa.ES256(), "k1", true)
+	p.publish(t, signing.key)
+
+	var (
+		v         *jwt.Verifier
+		verifiers *jwt.Verifiers
+	)
+
+	app := fxtest.New(t,
 		jwt.Module,
-		fx.Supply(jwt.Config{Issuers: map[string]jwt.IssuerConfig{}}, format, keyOwners{}),
-		fx.Provide(newAPIHandler),
-		fx.Invoke(func(*apiHandler) {}),
-	).Err()
+		jwt.DeclareIssuer("auth", jwt.IssuerSettings{Leeway: 30 * time.Second}),
+		fx.Supply(jwt.Config{Issuers: map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}}),
+		fx.Invoke(func(vs *jwt.Verifiers) error {
+			auth, err := vs.Verifier("auth")
+			verifiers, v = vs, auth
 
-	require.ErrorIs(t, err, jwt.ErrUnknownIssuer)
+			return err
+		}),
+	)
+
+	app.RequireStart()
+	defer app.RequireStop()
+
+	require.Eventually(t, func() bool { return verifiers.Ready(t.Context()) == nil }, 5*time.Second,
+		5*time.Millisecond)
+
+	s := newServer(httpauth.Required(jwt.Claims[principal](v)).Middleware())
+
+	assert.Equal(t, http.StatusNoContent, s.get(t, signing.sign(t, claims(iss, "sites-api", -10*time.Second))).Code,
+		"expired within the leeway")
+	assert.Equal(t, http.StatusUnauthorized, s.get(t, signing.sign(t, claims(iss, "sites-api", -time.Minute))).Code,
+		"expired past the leeway")
 }

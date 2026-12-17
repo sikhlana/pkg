@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,17 +30,17 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
-// build builds a connection for cfg through p, with opts, and closes it at the end of the test unless the test closed
+// build builds a connection for spec through p, with opts, and closes it at the end of the test unless the test closed
 // it already.
 func build(
 	t *testing.T,
 	p amqpclient.ProviderParams,
-	cfg amqpclient.Config,
+	spec amqpclient.Spec,
 	opts ...amqpclient.Option,
 ) *rabbitmq.Conn {
 	t.Helper()
 
-	conn, err := amqpclient.NewProvider(p)(cfg, opts...)
+	conn, err := amqpclient.NewProvider(p)(spec, opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if !conn.IsClosed() {
@@ -47,6 +49,35 @@ func build(
 	})
 
 	return conn
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		if f.Type.Kind() == reflect.Struct && !configvalidator.DecodesText(f.Type) {
+			keys = append(keys, configKeys(f.Type, key)...)
+
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys
 }
 
 // fileURI returns a value backed by path as a file: URI, as an operator would give it. path must be absolute.

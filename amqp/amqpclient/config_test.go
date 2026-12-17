@@ -1,6 +1,7 @@
 package amqpclient_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,40 +19,99 @@ func minimal() amqpclient.Config {
 	return amqpclient.Config{Addrs: []string{"broker.internal:5672"}, User: "orders"}
 }
 
-func TestConfigDefaults(t *testing.T) {
+func TestDefaults(t *testing.T) {
 	t.Parallel()
 
 	cfg := minimal()
 
 	require.NoError(t, configvalidator.Validate(&cfg))
-	assert.Equal(t, amqpclient.DefaultConnectTimeout, amqpclient.ConnectTimeout(cfg))
-	assert.Equal(t, amqpclient.DefaultHeartbeat, amqpclient.Heartbeat(cfg))
-	assert.Equal(t, amqpclient.DefaultReconnectInterval, amqpclient.ReconnectInterval(cfg))
+	assert.Equal(t, amqpclient.DefaultConnectTimeout, amqpclient.ConnectTimeout(amqpclient.Settings{}))
+	assert.Equal(t, amqpclient.DefaultHeartbeat, amqpclient.Heartbeat(amqpclient.Settings{}))
+	assert.Equal(t, amqpclient.DefaultReconnectInterval, amqpclient.ReconnectInterval(amqpclient.Settings{}))
 
-	_, amqpCfg, err := amqpclient.Settings(cfg)
+	_, amqpCfg, err := amqpclient.ConnectionSettings(amqpclient.Spec{Config: cfg})
 	require.NoError(t, err)
 	assert.Equal(t, "/", amqpCfg.Vhost)
 	assert.Equal(t, 10*time.Second, amqpCfg.Heartbeat)
 }
 
-func TestConfigKeepsSetValues(t *testing.T) {
+func TestSetValuesWin(t *testing.T) {
 	t.Parallel()
 
-	cfg := minimal()
-	cfg.Vhost = "orders"
-	cfg.ConnectTimeout = 3 * time.Second
-	cfg.Heartbeat = time.Second
-	cfg.ReconnectInterval = 250 * time.Millisecond
+	spec := amqpclient.Spec{
+		Config:         minimal(),
+		ConnectTimeout: 3 * time.Second, Heartbeat: time.Second, ReconnectInterval: 250 * time.Millisecond,
+	}
+	spec.Config.Vhost = "orders"
 
-	require.NoError(t, configvalidator.Validate(&cfg))
-	assert.Equal(t, 3*time.Second, amqpclient.ConnectTimeout(cfg))
-	assert.Equal(t, time.Second, amqpclient.Heartbeat(cfg))
-	assert.Equal(t, 250*time.Millisecond, amqpclient.ReconnectInterval(cfg))
+	require.NoError(t, configvalidator.Validate(&spec.Config))
+	assert.Equal(t, 3*time.Second, amqpclient.ConnectTimeout(spec.Settings))
+	assert.Equal(t, time.Second, amqpclient.Heartbeat(spec.Settings))
+	assert.Equal(t, 250*time.Millisecond, amqpclient.ReconnectInterval(spec.Settings))
 
-	_, amqpCfg, err := amqpclient.Settings(cfg)
+	_, amqpCfg, err := amqpclient.ConnectionSettings(spec)
 	require.NoError(t, err)
 	assert.Equal(t, "orders", amqpCfg.Vhost)
 	assert.Equal(t, time.Second, amqpCfg.Heartbeat)
+}
+
+func TestSettingsAreChecked(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		settings amqpclient.Settings
+		key      string
+	}{
+		{"negative connect timeout", amqpclient.Settings{ConnectTimeout: -time.Second}, "Settings.ConnectTimeout"},
+		{"negative heartbeat", amqpclient.Settings{Heartbeat: -time.Second}, "Settings.Heartbeat"},
+		{"heartbeat under 1s", amqpclient.Settings{Heartbeat: 500 * time.Millisecond}, "Settings.Heartbeat"},
+		{
+			"negative reconnect interval",
+			amqpclient.Settings{ReconnectInterval: -time.Second},
+			"Settings.ReconnectInterval",
+		},
+		{
+			"negative reload interval",
+			amqpclient.Settings{ReloadInterval: -time.Second},
+			"Settings.ReloadInterval",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := amqpclient.NewProvider(amqpclient.ProviderParams{})(
+				amqpclient.Spec{Config: minimal(), Settings: tt.settings},
+			)
+
+			assert.Equal(t, []string{tt.key}, keys(t, err))
+			assert.ErrorContains(t, err, "validating settings: "+tt.key)
+		})
+	}
+}
+
+func TestSettingsAcceptAHeartbeatOfOneSecond(t *testing.T) {
+	t.Parallel()
+
+	_, amqpCfg, err := amqpclient.ConnectionSettings(
+		amqpclient.Spec{Config: minimal(), Heartbeat: time.Second},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, time.Second, amqpCfg.Heartbeat)
+}
+
+func TestTimeoutsHeartbeatAndReconnectAreNotOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[amqpclient.Config](), "")
+
+	for _, key := range []string{"connect_timeout", "heartbeat", "reconnect_interval"} {
+		assert.NotContains(t, keys, key)
+	}
+
+	assert.Contains(t, keys, "vhost")
 }
 
 func TestConfigRejectsEachInvalidKey(t *testing.T) {
@@ -67,20 +127,6 @@ func TestConfigRejectsEachInvalidKey(t *testing.T) {
 	}{
 		{"no addresses", func(c *amqpclient.Config) { c.Addrs = nil }, "addrs", nil},
 		{"no user", func(c *amqpclient.Config) { c.User = "" }, "user", nil},
-		{
-			"negative connect timeout",
-			func(c *amqpclient.Config) { c.ConnectTimeout = -time.Second },
-			"connect_timeout",
-			nil,
-		},
-		{"negative heartbeat", func(c *amqpclient.Config) { c.Heartbeat = -time.Second }, "heartbeat", nil},
-		{"heartbeat under 1s", func(c *amqpclient.Config) { c.Heartbeat = 500 * time.Millisecond }, "heartbeat", nil},
-		{
-			"negative reconnect interval",
-			func(c *amqpclient.Config) { c.ReconnectInterval = -time.Second },
-			"reconnect_interval",
-			nil,
-		},
 		{
 			"several addresses with an IP and a CA",
 			func(c *amqpclient.Config) {
@@ -214,10 +260,10 @@ func TestConfigAddresses(t *testing.T) {
 func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
-	cfg := amqpclient.Config{Heartbeat: -time.Second, ConnectTimeout: -time.Second}
+	var cfg amqpclient.Config
 
 	err := configvalidator.Validate(&cfg)
 
 	require.Error(t, err)
-	assert.ElementsMatch(t, []string{"addrs", "user", "heartbeat", "connect_timeout"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"addrs", "user"}, keys(t, err))
 }

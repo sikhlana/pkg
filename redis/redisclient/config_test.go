@@ -2,6 +2,7 @@ package redisclient_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,7 +19,9 @@ func TestConfigZeroValuesUseTheDefaults(t *testing.T) {
 	t.Parallel()
 
 	uo, err := redisclient.UniversalOptions(
-		redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+		redisclient.Spec{
+			Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+		},
 	)
 	require.NoError(t, err)
 
@@ -36,19 +39,16 @@ func TestConfigZeroValuesUseTheDefaults(t *testing.T) {
 func TestConfigSetValuesWin(t *testing.T) {
 	t.Parallel()
 
-	uo, err := redisclient.UniversalOptions(redisclient.Config{
-		Topology:       redisclient.Topology{Addrs: []string{"cache.internal:6379"}, Database: 3},
-		User:           "app",
+	uo, err := redisclient.UniversalOptions(redisclient.Spec{
+		Config: redisclient.Config{
+			Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}, Database: 3},
+			User:     "app",
+			Pool:     redisclient.PoolConfig{MaxConns: 20, MinIdleConns: 2, MaxIdleConns: 5},
+		},
 		ConnectTimeout: 2 * time.Second,
 		ReadTimeout:    3 * time.Second,
 		WriteTimeout:   4 * time.Second,
-		Pool: redisclient.PoolConfig{
-			MaxConns:        20,
-			MinIdleConns:    2,
-			MaxIdleConns:    5,
-			ConnMaxLifetime: time.Hour,
-			ConnMaxIdleTime: time.Minute,
-		},
+		Pool:           redisclient.PoolSettings{ConnMaxLifetime: time.Hour, ConnMaxIdleTime: time.Minute},
 	})
 	require.NoError(t, err)
 
@@ -176,21 +176,6 @@ func TestConfigValidate(t *testing.T) {
 			key:  "sentinel_password",
 		},
 		{
-			name: "negative connect_timeout",
-			cfg:  valid(func(c *redisclient.Config) { c.ConnectTimeout = -time.Second }),
-			key:  "connect_timeout",
-		},
-		{
-			name: "negative read_timeout",
-			cfg:  valid(func(c *redisclient.Config) { c.ReadTimeout = -time.Second }),
-			key:  "read_timeout",
-		},
-		{
-			name: "negative write_timeout",
-			cfg:  valid(func(c *redisclient.Config) { c.WriteTimeout = -time.Second }),
-			key:  "write_timeout",
-		},
-		{
 			name: "negative max_conns",
 			cfg:  valid(func(c *redisclient.Config) { c.Pool.MaxConns = -1 }),
 			key:  "pool.max_conns",
@@ -204,16 +189,6 @@ func TestConfigValidate(t *testing.T) {
 			name: "negative max_idle_conns",
 			cfg:  valid(func(c *redisclient.Config) { c.Pool.MaxIdleConns = -1 }),
 			key:  "pool.max_idle_conns",
-		},
-		{
-			name: "negative conn_max_lifetime",
-			cfg:  valid(func(c *redisclient.Config) { c.Pool.ConnMaxLifetime = -time.Second }),
-			key:  "pool.conn_max_lifetime",
-		},
-		{
-			name: "negative conn_max_idle_time",
-			cfg:  valid(func(c *redisclient.Config) { c.Pool.ConnMaxIdleTime = -time.Second }),
-			key:  "pool.conn_max_idle_time",
 		},
 		{
 			name: "tls with a cert but no key",
@@ -253,15 +228,65 @@ func TestConfigValidate(t *testing.T) {
 func TestConfigReportsEveryProblemAtOnce(t *testing.T) {
 	t.Parallel()
 
-	cfg := redisclient.Config{ConnectTimeout: -time.Second, Pool: redisclient.PoolConfig{MaxConns: -1}}
+	cfg := redisclient.Config{Pool: redisclient.PoolConfig{MaxConns: -1}}
 
 	err := configvalidator.Validate(&cfg)
 
-	assert.ElementsMatch(t, []string{"addrs", "connect_timeout", "pool.max_conns"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"addrs", "pool.max_conns"}, keys(t, err))
 
-	_, err = redisclient.NewProvider(redisclient.ProviderParams{})(cfg)
+	_, err = redisclient.NewProvider(redisclient.ProviderParams{})(redisclient.Spec{Config: cfg})
 
-	assert.ElementsMatch(t, []string{"addrs", "connect_timeout", "pool.max_conns"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"addrs", "pool.max_conns"}, keys(t, err))
+}
+
+func TestSettingsAreChecked(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		settings redisclient.Settings
+		key      string
+	}{
+		{redisclient.Settings{ConnectTimeout: -time.Second}, "Settings.ConnectTimeout"},
+		{redisclient.Settings{ReloadInterval: -time.Second}, "Settings.ReloadInterval"},
+		{redisclient.Settings{ReadTimeout: -time.Second}, "Settings.ReadTimeout"},
+		{redisclient.Settings{WriteTimeout: -time.Second}, "Settings.WriteTimeout"},
+		{
+			redisclient.Settings{Pool: redisclient.PoolSettings{ConnMaxLifetime: -time.Second}},
+			"Settings.Pool.ConnMaxLifetime",
+		},
+		{
+			redisclient.Settings{Pool: redisclient.PoolSettings{ConnMaxIdleTime: -time.Second}},
+			"Settings.Pool.ConnMaxIdleTime",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := redisclient.NewProvider(redisclient.ProviderParams{})(redisclient.Spec{
+				Config:   redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"cache.internal:6379"}}},
+				Settings: tt.settings,
+			})
+
+			assert.Equal(t, []string{tt.key}, keys(t, err))
+			assert.ErrorContains(t, err, "validating settings: "+tt.key)
+		})
+	}
+}
+
+func TestTimeoutsAndLifetimesAreNotOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[redisclient.Config](), "")
+
+	for _, key := range []string{
+		"connect_timeout", "read_timeout", "write_timeout", "pool.conn_max_lifetime", "pool.conn_max_idle_time",
+	} {
+		assert.NotContains(t, keys, key)
+	}
+
+	assert.Contains(t, keys, "pool.max_conns", "the walk reaches the pool section")
 }
 
 func TestConfigReportsEveryCombinationAtOnce(t *testing.T) {
@@ -285,18 +310,20 @@ func TestConfigReportsEveryCombinationAtOnce(t *testing.T) {
 	assert.ElementsMatch(t, []string{"tls", "database", "sentinel_user", "sentinel_password"}, keys(t, err))
 }
 
-func TestConfigReportsAddressesAlongsideTheTags(t *testing.T) {
+func TestConfigReportsAddressesAlongsideTheSections(t *testing.T) {
 	t.Parallel()
 
-	cfg := redisclient.Config{ConnectTimeout: -time.Second}
+	var cfg redisclient.Config
+
 	cfg.Topology.Addrs = []string{":6379"}
 	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, Cert: fileURI[[]byte]("/etc/tls/client.crt")}
+	cfg.Pool.MaxIdleConns = -1
 
 	err := configvalidator.Validate(&cfg)
 
 	require.ErrorIs(t, err, redisclient.ErrInvalidAddress)
 	require.ErrorIs(t, err, tlsconfig.ErrIncompleteKeyPair)
-	assert.ElementsMatch(t, []string{"addrs[0]", "tls", "connect_timeout"}, keys(t, err))
+	assert.ElementsMatch(t, []string{"addrs[0]", "tls", "pool.max_idle_conns"}, keys(t, err))
 }
 
 func TestConfigRejectsMoreIdleConnsThanMaxConns(t *testing.T) {
@@ -321,19 +348,19 @@ func TestConfigRejectsMoreIdleConnsThanMaxConns(t *testing.T) {
 			cfg.Pool.MaxConns = tt.max
 			cfg.Pool.MinIdleConns = tt.min
 			cfg.Pool.MaxIdleConns = 20
-			cfg.ConnectTimeout = -time.Second
+			cfg.Topology.Database = -1
 
 			err := configvalidator.Validate(&cfg)
 
 			if !tt.fails {
-				assert.Equal(t, []string{"connect_timeout"}, keys(t, err))
+				assert.Equal(t, []string{"database"}, keys(t, err))
 
 				return
 			}
 
 			require.ErrorIs(t, err, redisclient.ErrMinIdleConnsAboveMaxConns)
-			assert.ElementsMatch(t, []string{"connect_timeout", "pool.min_idle_conns"}, keys(t, err),
-				"reported with the tags")
+			assert.ElementsMatch(t, []string{"database", "pool.min_idle_conns"}, keys(t, err),
+				"reported with the rest")
 		})
 	}
 }
@@ -405,16 +432,15 @@ func TestConfigTimeoutsFollowTheTopology(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			uo, err := redisclient.UniversalOptions(redisclient.Config{Topology: tt.topology})
+			uo, err := redisclient.UniversalOptions(redisclient.Spec{Config: redisclient.Config{Topology: tt.topology}})
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.want, uo.ReadTimeout)
 			assert.Equal(t, tt.want, uo.WriteTimeout)
 
-			uo, err = redisclient.UniversalOptions(redisclient.Config{
-				Topology:     tt.topology,
-				ReadTimeout:  2 * time.Minute,
-				WriteTimeout: 3 * time.Minute,
+			uo, err = redisclient.UniversalOptions(redisclient.Spec{
+				Config:      redisclient.Config{Topology: tt.topology},
+				ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute,
 			})
 			require.NoError(t, err)
 
@@ -428,9 +454,9 @@ func TestConfigConnectTimeoutBoundsTheDial(t *testing.T) {
 	t.Parallel()
 
 	uo, err := redisclient.UniversalOptions(
-		redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"a:6379"}}},
+		redisclient.Spec{Config: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"a:6379"}}}},
 	)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, uo.DialerRetries, "one attempt, so connect_timeout bounds opening a connection")
+	assert.Equal(t, 1, uo.DialerRetries, "one attempt, so the connect timeout bounds opening a connection")
 }

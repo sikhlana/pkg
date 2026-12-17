@@ -25,7 +25,8 @@ func TestTwoAppsExchangeAMessage(t *testing.T) {
 	got := make(chan order, 2)
 	failed := false
 
-	start(t, onMemory(&m, queue.Config{RetryDelay: 10 * time.Millisecond}, traced(spansB, metersB),
+	start(t, onMemory(&m, traced(spansB, metersB),
+		queue.WithSettings(queue.Settings{RetryDelay: 10 * time.Millisecond}),
 		handle("orders", func(_ context.Context, o order) error {
 			if !failed {
 				failed = true
@@ -38,7 +39,7 @@ func TestTwoAppsExchangeAMessage(t *testing.T) {
 			return nil
 		})))
 
-	a := start(t, onMemory(&m, queue.Config{}, traced(spansA, metersA)))
+	a := start(t, onMemory(&m, traced(spansA, metersA), queue.DeclareQueue("orders")))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}))
 

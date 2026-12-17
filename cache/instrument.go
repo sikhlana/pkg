@@ -23,7 +23,7 @@ const spanLoad = "cache.load"
 // name of a cache from [Caches], on the counters and its warn logs.
 const (
 	keyKey       = attribute.Key("cache.key")
-	storeKey     = attribute.Key("cache.store")
+	instanceKey  = attribute.Key("cache.instance")
 	operationKey = attribute.Key("operation")
 	outcomeKey   = attribute.Key("outcome")
 )
@@ -65,17 +65,17 @@ const (
 // instruments records the cache's span and counter. Built from no providers, it records nothing and never reads
 // OpenTelemetry's globals.
 type instruments struct {
-	// store is the cache's instance name as an attribute, or the zero, invalid attribute for a cache from [New].
-	store attribute.KeyValue
+	// instance is the cache's instance name as an attribute, or the zero, invalid attribute for a cache from [New].
+	instance attribute.KeyValue
 
 	tracer        trace.Tracer
 	operations    metric.Int64Counter
 	writeFailures metric.Int64Counter
 }
 
-// newInstruments returns the instruments, each absent provider replaced by a no-op, counting under store, the cache's
-// instance name, unless it's empty.
-func newInstruments(tp trace.TracerProvider, mp metric.MeterProvider, store string) (*instruments, error) {
+// newInstruments returns the instruments, each absent provider replaced by a no-op, counting under instance, the
+// cache's instance name, unless it's empty.
+func newInstruments(tp trace.TracerProvider, mp metric.MeterProvider, instance string) (*instruments, error) {
 	if tp == nil {
 		tp = tracenoop.NewTracerProvider()
 	}
@@ -100,14 +100,14 @@ func newInstruments(tp trace.TracerProvider, mp metric.MeterProvider, store stri
 		return nil, fmt.Errorf("creating metric instruments: %w", err)
 	}
 
-	var storeAttr attribute.KeyValue
+	var instanceAttr attribute.KeyValue
 
-	if store != "" {
-		storeAttr = storeKey.String(store)
+	if instance != "" {
+		instanceAttr = instanceKey.String(instance)
 	}
 
 	return &instruments{
-		store:         storeAttr,
+		instance:      instanceAttr,
 		tracer:        tp.Tracer(instrumentationName),
 		operations:    operations,
 		writeFailures: writeFailures,
@@ -118,8 +118,8 @@ func newInstruments(tp trace.TracerProvider, mp metric.MeterProvider, store stri
 func (i *instruments) count(ctx context.Context, op operation, o outcome) {
 	opAttr, outcomeAttr := operationKey.String(string(op)), outcomeKey.String(string(o))
 
-	if i.store.Valid() {
-		i.operations.Add(ctx, 1, metric.WithAttributes(i.store, opAttr, outcomeAttr))
+	if i.instance.Valid() {
+		i.operations.Add(ctx, 1, metric.WithAttributes(i.instance, opAttr, outcomeAttr))
 
 		return
 	}
@@ -131,8 +131,8 @@ func (i *instruments) count(ctx context.Context, op operation, o outcome) {
 func (i *instruments) writeFailed(ctx context.Context, op operation) {
 	opAttr := operationKey.String(string(op))
 
-	if i.store.Valid() {
-		i.writeFailures.Add(ctx, 1, metric.WithAttributes(i.store, opAttr))
+	if i.instance.Valid() {
+		i.writeFailures.Add(ctx, 1, metric.WithAttributes(i.instance, opAttr))
 
 		return
 	}

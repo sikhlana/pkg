@@ -27,7 +27,7 @@ type Running struct {
 // stops. Naming a server no ProvideServer provides fails startup with ErrUnknownServer, and an invalid name with
 // ErrInvalidName.
 func ProvideRunner(name string) fx.Option {
-	if err := checkName(name); err != nil {
+	if err := wiring.CheckName(name); err != nil {
 		return fx.Error(err)
 	}
 

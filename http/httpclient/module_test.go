@@ -52,7 +52,7 @@ func TestModuleFailsOnAnInvalidName(t *testing.T) {
 
 	helpers := map[string]func(name string) fx.Option{
 		"ProvideClient": func(name string) fx.Option {
-			return httpclient.ProvideClient(name, func() httpclient.Config { return httpclient.Config{} })
+			return httpclient.ProvideClient(name, func() httpclient.Spec { return httpclient.Spec{} })
 		},
 		"ProvideMiddleware": func(name string) fx.Option {
 			return httpclient.ProvideMiddleware(name, func() httpclient.Middleware { return nil })
@@ -60,7 +60,7 @@ func TestModuleFailsOnAnInvalidName(t *testing.T) {
 	}
 
 	for helper, option := range helpers {
-		for _, name := range []string{"", "billing:v2", `a"b`, "a b", "café"} {
+		for _, name := range []string{"", "billing:v2", `a"b`, "a b", "café", "Billing", "billing.v2"} {
 			t.Run(helper+"/"+name, func(t *testing.T) {
 				t.Parallel()
 
@@ -78,10 +78,10 @@ func TestModuleAcceptsValidNames(t *testing.T) {
 
 	var calls atomic.Int32
 
-	inject(t, shared(slog.New(slog.DiscardHandler), configs{"Billing_v2.internal-1": {}},
-		provide("Billing_v2.internal-1", &calls),
-		httpclient.ProvideMiddleware("Billing_v2.internal-1", func() httpclient.Middleware { return nil }),
-		fx.Invoke(fx.Annotate(func(*http.Client) {}, fx.ParamTags(httpclient.NameTag("Billing_v2.internal-1")))),
+	inject(t, shared(slog.New(slog.DiscardHandler), configs{"billing_v2-internal-1": {}},
+		provide("billing_v2-internal-1", &calls),
+		httpclient.ProvideMiddleware("billing_v2-internal-1", func() httpclient.Middleware { return nil }),
+		fx.Invoke(fx.Annotate(func(*http.Client) {}, fx.ParamTags(httpclient.NameTag("billing_v2-internal-1")))),
 	))
 
 	assert.Equal(t, int32(1), calls.Load())

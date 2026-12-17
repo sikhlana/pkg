@@ -25,22 +25,21 @@ type conns struct {
 	Orders *rabbitmq.Conn `name:"amqpclient:client:orders" optional:"true"`
 }
 
-// provide provides the connection orders from cfg, counting its constructor's calls in calls.
-func provide(cfg amqpclient.Config, calls *atomic.Int32) fx.Option {
-	return amqpclient.ProvideClient("orders", func() amqpclient.Config {
+// provide provides the connection orders from spec, counting its constructor's calls in calls.
+func provide(spec amqpclient.Spec, calls *atomic.Int32) fx.Option {
+	return amqpclient.ProvideClient("orders", func() amqpclient.Spec {
 		calls.Add(1)
 
-		return cfg
+		return spec
 	})
 }
 
-// unreachable returns a Config for a broker that isn't listening.
-func unreachable(t *testing.T) amqpclient.Config {
+// unreachable returns a Spec for a broker that isn't listening.
+func unreachable(t *testing.T) amqpclient.Spec {
 	t.Helper()
 
-	return amqpclient.Config{
-		Addrs:          []string{refusingAddr(t)},
-		User:           "orders",
+	return amqpclient.Spec{
+		Config:         amqpclient.Config{Addrs: []string{refusingAddr(t)}, User: "orders"},
 		ConnectTimeout: time.Second,
 	}
 }
@@ -61,17 +60,17 @@ func TestProvideClientBuildFailureNamesTheClient(t *testing.T) {
 
 	var calls atomic.Int32
 
-	cfg := unreachable(t)
+	spec := unreachable(t)
 	app := fx.New(
 		fx.NopLogger,
 		amqpclient.Module,
-		provide(cfg, &calls),
+		provide(spec, &calls),
 		fx.Invoke(func(conns) {}),
 	)
 
 	require.Error(t, app.Err())
 	assert.Contains(t, app.Err().Error(), `building client "orders"`)
-	assert.Contains(t, app.Err().Error(), cfg.Addrs[0])
+	assert.Contains(t, app.Err().Error(), spec.Config.Addrs[0])
 }
 
 func TestProvideClientTwiceFailsStartup(t *testing.T) {
@@ -93,16 +92,65 @@ func TestProvideClientTwiceFailsStartup(t *testing.T) {
 func TestProvideClientRejectsAnInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "orders queue", "orders:queue", "ordérs"} {
+	for _, name := range []string{"", "orders queue", "orders:queue", "ordérs", "Orders", "orders.events"} {
 		app := fx.New(
 			fx.NopLogger,
 			amqpclient.Module,
-			amqpclient.ProvideClient(name, func() amqpclient.Config { return amqpclient.Config{} }),
+			amqpclient.ProvideClient(name, func() amqpclient.Spec { return amqpclient.Spec{} }),
 		)
 
 		require.ErrorIs(t, app.Err(), amqpclient.ErrInvalidName, name)
 		assert.Contains(t, app.Err().Error(), name)
 	}
+}
+
+func TestProvideClientAcceptsAValidName(t *testing.T) {
+	t.Parallel()
+
+	var got struct {
+		fx.In
+
+		Conn *rabbitmq.Conn `name:"amqpclient:client:orders-2_eu"`
+	}
+
+	app := fxtest.New(t,
+		amqpclient.Module,
+		amqpclient.ProvideClient("orders-2_eu", func() amqpclient.Spec {
+			return amqpclient.Spec{Config: amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}}
+		}),
+		fx.Populate(&got),
+	)
+
+	app.RequireStart().RequireStop()
+	assert.True(t, got.Conn.IsClosed())
+}
+
+func TestProvideClientChecksTheSettings(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	spec := unreachable(t)
+	spec.ConnectTimeout = -time.Second
+
+	app := fx.New(fx.NopLogger, amqpclient.Module, provide(spec, &calls), fx.Invoke(func(conns) {}))
+
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), `building client "orders"`)
+	assert.Contains(t, app.Err().Error(), "Settings.ConnectTimeout")
+}
+
+func TestProvideClientRejectsAConstructorReturningTheConfig(t *testing.T) {
+	t.Parallel()
+
+	app := fx.New(
+		fx.NopLogger,
+		amqpclient.Module,
+		amqpclient.ProvideClient("orders", func() amqpclient.Config { return amqpclient.Config{} }),
+	)
+
+	require.ErrorIs(t, app.Err(), amqpclient.ErrInvalidBuild)
+	assert.Contains(t, app.Err().Error(), `"orders"`)
 }
 
 func TestProvideClientAcceptsAConstructorError(t *testing.T) {
@@ -111,8 +159,8 @@ func TestProvideClientAcceptsAConstructorError(t *testing.T) {
 	app := fx.New(
 		fx.NopLogger,
 		amqpclient.Module,
-		amqpclient.ProvideClient("orders", func() (amqpclient.Config, error) {
-			return amqpclient.Config{}, fs.ErrPermission
+		amqpclient.ProvideClient("orders", func() (amqpclient.Spec, error) {
+			return amqpclient.Spec{}, fs.ErrPermission
 		}),
 		fx.Invoke(func(conns) {}),
 	)
@@ -130,7 +178,7 @@ func TestProvideClientClosesOnStop(t *testing.T) {
 
 	app := fxtest.New(t,
 		amqpclient.Module,
-		provide(amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}, &calls),
+		provide(amqpclient.Spec{Config: amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}}, &calls),
 		fx.Populate(&got),
 	)
 
@@ -161,7 +209,7 @@ func TestProvideClientStopGivesUpWhenItsContextEnds(t *testing.T) {
 			})
 		}),
 		amqpclient.Module,
-		provide(amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}, &calls),
+		provide(amqpclient.Spec{Config: amqpclient.Config{Addrs: []string{fakeBroker(t)}, User: "orders"}}, &calls),
 		fx.Populate(&got),
 	)
 	require.NoError(t, app.Err())

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -21,7 +20,10 @@ const (
 	selectedBackend = `name:"queue:backend::selected"`
 )
 
-// localMode is the name the local backend is registered under.
+// backendKind is the kind Config.Mode chooses among, in its errors.
+const backendKind = "backend"
+
+// localMode is the name ProvideLocal registers the local backend under.
 const localMode = "local"
 
 // Backend carries queue messages to and from a broker. Its two halves open separately: the send half when the
@@ -145,8 +147,8 @@ type registrationParams struct {
 	Backend Backend `name:"queue:backend::built"`
 }
 
-// selectParams is the input of the selection Module runs.
-type selectParams struct {
+// backendsParams is the input of the mode resolution and the selection Module runs.
+type backendsParams struct {
 	fx.In
 
 	Config   Config
@@ -161,12 +163,11 @@ type selectParams struct {
 // what ProvideBackend sets, by converting or tagging the result, fails startup with fx's error. An invalid name
 // fails startup with ErrInvalidName, and a name registered twice with ErrDuplicateBackend.
 func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if !plain(name) {
-		return fx.Error(fmt.Errorf("%w: %q", ErrInvalidName, name))
+	if err := wiring.CheckName(name); err != nil {
+		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"queue",
+	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(
 			constructor,
 			append([]fx.Annotation{fx.As(new(Backend)), fx.ResultTags(builtBackend)}, anns...)...,
@@ -177,9 +178,17 @@ func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Opti
 	)
 }
 
-// selectBackend returns the backend registered under p.Config.Mode. It fails with ErrDuplicateBackend for the
-// first name, in sorted order, registered twice, and with ErrUnknownMode when no backend has the mode's name.
-func selectBackend(p selectParams) (Backend, error) {
+// ProvideLocal registers [Local] as the local backend, for an app that runs its queues in memory, within the process.
+// No backend is registered unless the app lists one.
+func ProvideLocal() fx.Option {
+	return ProvideBackend(localMode, func() Backend { return &Local{} })
+}
+
+// resolveMode returns p.Config with its Mode resolved among the registered backends: the one it names, or the only
+// one when it's unset. It fails with ErrDuplicateBackend for the first name, in sorted order, registered twice, and
+// with ErrNothingDeclared, ErrChoiceRequired or ErrUndeclared, naming the registered names, when the mode selects no
+// single backend.
+func resolveMode(p backendsParams) (Config, error) {
 	names := make([]string, 0, len(p.Backends))
 
 	for _, r := range p.Backends {
@@ -190,17 +199,27 @@ func selectBackend(p selectParams) (Backend, error) {
 
 	for i := 1; i < len(names); i++ {
 		if names[i] == names[i-1] {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
+			return Config{}, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
 		}
 	}
 
-	for _, r := range p.Backends {
-		if r.name == p.Config.Mode {
-			return r.backend, nil
-		}
+	mode, err := wiring.Choose(backendKind, "mode", p.Config.Mode, names)
+	if err != nil {
+		return Config{}, err
 	}
 
-	return nil, fmt.Errorf("%w: %q, registered: %s", ErrUnknownMode, p.Config.Mode, strings.Join(names, ", "))
+	cfg := p.Config
+	cfg.Mode = mode
+
+	return cfg, nil
+}
+
+// selectBackend returns the backend registered under p.Config.Mode, which resolveMode has resolved to a registered
+// name.
+func selectBackend(p backendsParams) Backend {
+	i := slices.IndexFunc(p.Backends, func(r registration) bool { return r.name == p.Config.Mode })
+
+	return p.Backends[i].backend
 }
 
 // checkQueue returns ErrInvalidQueue for a queue name that is empty or holds anything but lowercase ASCII letters,
@@ -220,21 +239,4 @@ func checkQueue(name string) error {
 	}
 
 	return nil
-}
-
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			return false
-		}
-	}
-
-	return true
 }

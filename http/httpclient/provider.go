@@ -14,16 +14,17 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 
-	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-// Provider builds a client from a Config. The Config is validated; with TLS enabled its CA and key pair, and with a
-// file-backed proxy URL that file, are read once, then re-read as they rotate. Material that can't be loaded, and an
-// invalid proxy URL, fail the build. The client's transport is cloned from http.DefaultTransport, so it negotiates
-// HTTP/2 over TLS, with the Config applied over it; it never reads the environment's proxy variables, and has no
-// middleware. opts set per-build settings, such as WithName and WithReloadInterval, and a nil Option is skipped.
-type Provider func(cfg Config, opts ...Option) (*http.Client, error)
+// Provider builds a client from a [Spec]. The Spec is checked, every problem with its Config and its Settings
+// reported together as one configvalidator.Errors, the Config's under their config keys and the Settings' under their
+// field paths, such as Settings.Timeout. With TLS enabled the CA and key pair, and with a file-backed proxy URL that
+// file, are read once, then re-read as they rotate, at most once per Settings.ReloadInterval. Material that can't be
+// loaded, and an invalid proxy URL, fail the build. The client's transport is cloned from http.DefaultTransport, so it
+// negotiates HTTP/2 over TLS, with the Spec applied over it; it never reads the environment's proxy variables, and has
+// no middleware. opts set per-build settings, such as [WithName], and a nil Option is skipped.
+type Provider func(spec Spec, opts ...Option) (*http.Client, error)
 
 // ProviderParams is NewProvider's input.
 type ProviderParams struct {
@@ -51,7 +52,7 @@ func NewProvider(p ProviderParams) Provider {
 		base = slog.New(slog.DiscardHandler)
 	}
 
-	return func(cfg Config, opts ...Option) (*http.Client, error) {
+	return func(spec Spec, opts ...Option) (*http.Client, error) {
 		o := buildOptions(opts)
 		logger := base
 
@@ -59,52 +60,54 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&cfg); err != nil {
-			return nil, fmt.Errorf("validating config: %w", err)
+		if err := spec.validate(); err != nil {
+			return nil, fmt.Errorf("validating spec: %w", err)
 		}
 
-		tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(o.reloadInterval))
+		cfg, s := spec.Config, spec.Settings
+
+		tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(s.ReloadInterval))
 		if err != nil {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}
 
-		proxy, err := openProxy(cfg.Proxy, logger, o.reloadInterval)
+		proxy, err := openProxy(cfg.Proxy, logger, s.ReloadInterval)
 		if err != nil {
 			return nil, fmt.Errorf("building proxy: %w", err)
 		}
 
 		return &http.Client{
-			Transport: instr.wrap(transport(cfg, tlsConfig, proxy), cfg.External),
-			Timeout:   cfg.timeout(),
+			Transport: instr.wrap(transport(s, tlsConfig, proxy), cfg.External),
+			Timeout:   s.timeout(),
 		}, nil
 	}
 }
 
-// transport returns baseTransport with cfg applied over it. Proxy is always replaced, so the clone's
+// transport returns baseTransport with s applied over it. Proxy is always replaced, so the clone's
 // http.ProxyFromEnvironment never survives.
-func transport(cfg Config, tlsConfig *tls.Config, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+func transport(s Settings, tlsConfig *tls.Config, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	t := baseTransport()
 
-	dialer := &net.Dialer{Timeout: cfg.dialTimeout(), KeepAlive: cfg.keepAlive()}
+	dialer := &net.Dialer{Timeout: s.dialTimeout(), KeepAlive: s.keepAlive()}
 
 	t.DialContext = dialer.DialContext
-	t.TLSHandshakeTimeout = cfg.tlsHandshakeTimeout()
-	t.ResponseHeaderTimeout = cfg.ResponseHeaderTimeout
-	t.IdleConnTimeout = cfg.idleConnTimeout()
+	t.TLSHandshakeTimeout = s.tlsHandshakeTimeout()
+	t.ResponseHeaderTimeout = s.ResponseHeaderTimeout
+	t.IdleConnTimeout = s.idleConnTimeout()
 	t.TLSClientConfig = tlsConfig
 	t.Proxy = proxy
 
 	// Zero keeps net/http's default, which for MaxIdleConns isn't the "no limit" a zero on the field would mean.
-	if cfg.MaxIdleConns > 0 {
-		t.MaxIdleConns = cfg.MaxIdleConns
+	if s.MaxIdleConns > 0 {
+		t.MaxIdleConns = s.MaxIdleConns
 	}
 
-	if cfg.MaxIdleConnsPerHost > 0 {
-		t.MaxIdleConnsPerHost = cfg.MaxIdleConnsPerHost
+	if s.MaxIdleConnsPerHost > 0 {
+		t.MaxIdleConnsPerHost = s.MaxIdleConnsPerHost
 	}
 
-	if cfg.MaxConnsPerHost > 0 {
-		t.MaxConnsPerHost = cfg.MaxConnsPerHost
+	if s.MaxConnsPerHost > 0 {
+		t.MaxConnsPerHost = s.MaxConnsPerHost
 	}
 
 	return t

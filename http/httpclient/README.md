@@ -1,29 +1,37 @@
 # http/httpclient
 
-Named outbound HTTP clients for an fx app. An app declares its clients once, and each is built only where it's injected, as a plain `*http.Client` with operator-tuned timeouts and connection pools, rotating TLS from [tls/tlsconfig](../../tls/tlsconfig/README.md), a proxy taken from config alone, and its own ordered middleware chain around the transport.
+Named outbound HTTP clients for an fx app. An app declares its clients once, and each is built only where it's injected, as a plain `*http.Client` with the developer's timeouts and connection pools, the operator's rotating TLS from [tls/tlsconfig](../../tls/tlsconfig/README.md) and a proxy taken from config alone, and its own ordered middleware chain around the transport.
 
 ## Configuration
 
-One Config per client. configloader validates it when it loads it; the Provider validates the Config it's handed too.
+One Config per client: where it connects through and whether its target is outside the system. configloader validates it when it loads it; the Provider validates the Config it's handed too.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| timeout | duration | Bounds a whole exchange, from sending the request to reading the end of the response body, redirects included. Zero means 30s. |
-| dial_timeout | duration | Bounds opening a connection. Zero means 30s. |
-| keep_alive | duration | The interval between TCP keep-alive probes on open connections. Zero means 30s. |
-| tls_handshake_timeout | duration | Bounds a TLS handshake. Zero means 10s. |
-| response_header_timeout | duration | Bounds the wait for a response's headers once the request is written. Zero leaves it bounded by timeout alone. |
-| idle_conn_timeout | duration | Bounds how long an idle connection stays in the pool. Zero means 90s. |
-| max_idle_conns | int | Limits the idle connections kept across every host. Zero means net/http's 100. |
-| max_idle_conns_per_host | int | Limits the idle connections kept per host. Zero means net/http's 2, which is low for a client that talks to one backend: raise it to the concurrency you expect. |
-| max_conns_per_host | int | Limits the connections per host, dialling, active and idle; a request over the limit waits for one to free up. Zero means no limit. |
 | tls | tlsconfig.ClientConfig | Sets the client's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
 | proxy | ProxyConfig | Chooses the proxy requests go through. See below. |
 | external | bool | Marks a client that calls hosts outside the system, such as third-party APIs. On an instrumented client its requests carry the trace context but not the caller's baggage. Does nothing on a client that isn't instrumented. See Instrumentation below. |
 
-A negative timeout or limit fails validation under its own key. Every problem is reported at once: a failing timeout or limit never hides the tls section's.
+The client's timeouts, connection pool limits and reload interval are the developer's, the same in every environment, so they're Settings in the client's Spec, beside its Config, with no mapstructure keys:
 
-**The timeout can't be turned off.** Zero means 30s, so every exchange is bounded. A caller that streams a long download sets a larger timeout, or a deadline on the request's context, which bounds the exchange too.
+| Field | Type | Description |
+|-------|------|-------------|
+| Timeout | time.Duration | Bounds a whole exchange, from sending the request to reading the end of the response body, redirects included. Zero means 30s. |
+| DialTimeout | time.Duration | Bounds opening a connection. Zero means 30s. |
+| KeepAlive | time.Duration | The interval between TCP keep-alive probes on open connections. Zero means 30s. |
+| TLSHandshakeTimeout | time.Duration | Bounds a TLS handshake. Zero means 10s. |
+| ResponseHeaderTimeout | time.Duration | Bounds the wait for a response's headers once the request is written. Zero leaves it bounded by Timeout alone. |
+| IdleConnTimeout | time.Duration | Bounds how long an idle connection stays in the pool. Zero means 90s. |
+| MaxIdleConns | int | Limits the idle connections kept across every host. Zero means net/http's 100. |
+| MaxIdleConnsPerHost | int | Limits the idle connections kept per host. Zero means net/http's 2, which is low for a client that talks to one backend: raise it to the concurrency you expect. |
+| MaxConnsPerHost | int | Limits the connections per host, dialling, active and idle; a request over the limit waits for one to free up. Zero means no limit. |
+| ReloadInterval | time.Duration | The least time between checks of the client's TLS files and proxy URL file for changes. Zero means 30s. |
+
+A negative setting fails the client's build, named by its field path, such as Settings.DialTimeout. Every problem with a spec is reported at once, as one configvalidator.Errors: a failing setting never hides another, or the tls section's.
+
+**The timeout can't be turned off.** Zero means 30s, so every exchange is bounded. A caller that streams a long download sets a larger Timeout, or a deadline on the request's context, which bounds the exchange too.
+
+Upgrading to 0.5.0: `timeout`, `dial_timeout`, `keep_alive`, `tls_handshake_timeout`, `response_header_timeout`, `idle_conn_timeout`, `max_idle_conns`, `max_idle_conns_per_host` and `max_conns_per_host` are no longer operator config: each is the Settings field of the same name in Go (`Settings.Timeout`, `Settings.DialTimeout`, `Settings.KeepAlive`, `Settings.TLSHandshakeTimeout`, `Settings.ResponseHeaderTimeout`, `Settings.IdleConnTimeout`, `Settings.MaxIdleConns`, `Settings.MaxIdleConnsPerHost`, `Settings.MaxConnsPerHost`), set in code in the client's Spec. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_BILLING_TIMEOUT`: a stale variable is ignored without a word, and the client falls back to its Settings or the defaults. A `ProvideClient` constructor returns an `httpclient.Spec` instead of an `httpclient.Config`, and one still returning a Config fails startup with ErrInvalidBuild; the Provider takes the Spec. `WithReloadInterval` is gone: set `Settings.ReloadInterval` per client instead of decorating the Provider. Client and middleware names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName.
 
 **HTTP/2.** The transport is cloned from net/http's default, so it negotiates HTTP/2 with servers that offer it over TLS, whether or not the tls section is enabled. Plaintext requests use HTTP/1.1.
 
@@ -49,27 +57,29 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | Name | Description |
 |------|-------------|
 | Module | Provides the Provider and checks at startup that every ProvideMiddleware names a provided client. Builds no client itself. Takes the app's *slog.Logger when there is one. |
-| ProvideClient | Provides a client under a name, built from the Config a constructor returns, optionally with an error. Builds it through the app's Provider with WithName, so its records carry the name and a decoration of the Provider at the app's root applies to it, then wraps its transport in that name's middleware. Nothing is built, and no file read, unless something injects the client. Every build failure names it. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
+| ProvideClient | Provides a client under a name, built from the Spec a constructor returns, optionally with an error. Builds it through the app's Provider with WithName, so its records carry the name and a decoration of the Provider at the app's root applies to it, then wraps its transport in that name's middleware. Nothing is built, and no file read, unless something injects the client. Every build failure names it. Fails startup with ErrInvalidName for an invalid name, when a name is provided twice, and in every command with ErrInvalidBuild for a constructor that doesn't return a Spec. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a client is provided under: name:"httpclient:client:NAME". |
 | ProvideMiddleware | Adds the middleware a constructor builds to the named client's chain. The constructor returns any type implementing Middleware and runs only when the client is built. A constructor returning a nil Middleware leaves it out. Fails startup with ErrUnknownClient for an unknown name and ErrInvalidName for an invalid one. Further fx annotations apply to the constructor after its own. |
 | MiddlewareGroup | Returns the group tag a client collects its middleware from, group:"httpclient:middleware:NAME", for injecting it elsewhere. Add to it with ProvideMiddleware: registering into the group directly skips the unknown-name check. |
-| Provider | Builds a *http.Client from a Config and any Options. Validates the Config, reads the TLS material and a file-backed proxy URL, which are then re-read as they rotate, and fails for material that can't be loaded or an invalid proxy URL. The transport has no middleware. Skips a nil Option. |
+| Provider | Builds a *http.Client from a Spec and any Options. Checks the Spec, reporting every problem with its Config and its Settings together, reads the TLS material and a file-backed proxy URL, which are then re-read as they rotate, and fails for material that can't be loaded or an invalid proxy URL. The transport has no middleware. Skips a nil Option. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the client: every record it logs, tlsconfig's and the proxy URL's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every client. |
-| WithReloadInterval | Sets the least time between checks of the client's TLS files and proxy URL file for changes. Zero means 30s. A negative interval fails the build of a client with TLS enabled or a proxy URL set. Developer wiring, not operator config: under fx, set it through a decoration of the Provider. |
 | ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the clients. |
 | ProviderParams.Logger | Receives the clients' records: tlsconfig's and the proxy URL's, as they load and rotate. Nil discards them. |
 | ProviderParams.TracerProvider | Starts a client span for every round trip when set. Under fx, the app's trace.TracerProvider, when there is one. |
 | ProviderParams.MeterProvider | Records the HTTP client metrics for every round trip when set. Under fx, the app's metric.MeterProvider, when there is one. |
 | ProviderParams.Propagator | Injects the trace context into every request when set. Under fx, the app's propagation.TextMapPropagator, when there is one. With any of the three set the clients are instrumented, each absent one a no-op, never OpenTelemetry's global; with none set they aren't. |
 | NewProvider | Returns a Provider whose clients log through ProviderParams.Logger and are instrumented through its providers. |
-| Config | A client's operator settings. Its timeouts and limits are checked by validate tags and its tls section by its own Validate, so every problem is reported together. |
+| Spec | What a client is built from: the operator's Config beside the developer's Settings. A ProvideClient constructor returns one, and the Provider takes one. |
+| Spec.Config | The client's operator config, as configloader loads it. |
+| Settings | A client's developer settings, embedded in its Spec: the timeouts, pool limits and reload interval described under Configuration. Each zero means its default; a negative one fails the build, named by its field path. |
+| Config | A client's operator config: its tls section, checked by its own Validate, its proxy and external. |
 | ProxyConfig | The proxy section: URL and NoProxy, the url and no_proxy keys above. |
-| DefaultTimeout | 30s, used when timeout is zero. |
-| DefaultDialTimeout | 30s, used when dial_timeout is zero. |
-| DefaultKeepAlive | 30s, used when keep_alive is zero. |
-| DefaultTLSHandshakeTimeout | 10s, used when tls_handshake_timeout is zero. |
-| DefaultIdleConnTimeout | 90s, used when idle_conn_timeout is zero. |
+| DefaultTimeout | 30s, used when Settings.Timeout is zero. |
+| DefaultDialTimeout | 30s, used when Settings.DialTimeout is zero. |
+| DefaultKeepAlive | 30s, used when Settings.KeepAlive is zero. |
+| DefaultTLSHandshakeTimeout | 10s, used when Settings.TLSHandshakeTimeout is zero. |
+| DefaultIdleConnTimeout | 90s, used when Settings.IdleConnTimeout is zero. |
 | Middleware | Handles a request on its way to the transport: RoundTrip(r, next). Calls next to pass it on, or returns a response to end it there. next is built once per position in the chain, the same for every request. |
 | OrderedMiddleware | A Middleware with Order() int. Lower orders run first, outermost. A Middleware without it counts as 0. Equal orders run in an unspecified relative order. |
 | MiddlewareFunc | Adapts a function to a Middleware. |
@@ -79,7 +89,8 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | Ordered | Returns a Middleware at a given order, replacing any order it declares. |
 | Chain | Wraps a round tripper in middleware, lowest order outermost, keeping the given order for ties, and calls each Decorator once. Passes CloseIdleConnections on to the transport, through any Decorator result that passes it on too. For clients built without fx. Leaves out a nil Middleware, a nil pointer, func, map, slice or channel behind one, and either wrapped by Ordered. |
 | ErrInvalidProxyURL | A proxy URL that doesn't parse, has a scheme other than http, https or socks5, or has no host. Never carries the URL. |
-| ErrInvalidName | A ProvideClient or ProvideMiddleware name that's empty or holds a character other than a letter, a digit, -, _ or the full stop. Carries the name. |
+| ErrInvalidName | A ProvideClient or ProvideMiddleware name that's empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. |
+| ErrInvalidBuild | A ProvideClient constructor that doesn't return a Spec, optionally followed by an error, such as one returning a bare Config. Fails startup in every command, naming the client and the types. |
 | ErrUnknownClient | A ProvideMiddleware naming no provided client. Carries the name. |
 
 ## Usage
@@ -91,7 +102,10 @@ Build a client through a Provider. `WithName` puts the name on its records, as `
 ```go
 p := httpclient.NewProvider(httpclient.ProviderParams{Logger: logger})
 
-c, err := p(httpclient.Config{Timeout: 5 * time.Second}, httpclient.WithName("billing"))
+c, err := p(httpclient.Spec{
+	Config:   cfg,
+	Settings: httpclient.Settings{Timeout: 5 * time.Second},
+}, httpclient.WithName("billing"))
 if err != nil {
 	return err
 }
@@ -103,19 +117,22 @@ The result is a plain `*http.Client`, for net/http and any SDK that takes one.
 
 ### With fx
 
-A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Config, usually embedded in the module's own:
+A module that calls a service owns its client. Its `Module` provides the client with `ProvideClient` and a constructor that returns the client's Spec: the client's Config, usually embedded in the module's own, beside the Settings the module's code relies on:
 
 ```go
 package billing
 
-// Config is the billing module's operator config: its client's settings.
+// Config is the billing module's operator config: its client's.
 type Config struct {
 	httpclient.Config `mapstructure:",squash"`
 }
 
 var Module = fx.Module("billing",
-	httpclient.ProvideClient("billing", func(c Config) httpclient.Config {
-		return c.Config
+	httpclient.ProvideClient("billing", func(c Config) httpclient.Spec {
+		return httpclient.Spec{
+			Config:   c.Config,
+			Settings: httpclient.Settings{Timeout: 10 * time.Second, MaxIdleConnsPerHost: 32},
+		}
 	}),
 	fx.Provide(fx.Annotate(NewService, fx.ParamTags(httpclient.NameTag("billing")))),
 )
@@ -128,10 +145,6 @@ func NewService(c *http.Client) *Service {
 The app lists `httpclient.Module` once. A command that never injects the client never builds it, never calls its middleware constructors and never reads its files:
 
 ```toml
-[billing]
-timeout = "10s"
-max_idle_conns_per_host = 32
-
 [billing.proxy]
 url = "file:///etc/billing/proxy-url"
 no_proxy = ["10.0.0.0/8", ".internal"]
@@ -170,12 +183,14 @@ external = true
 
 #### Decorating the Provider
 
-Every client `ProvideClient` provides is built through the Provider, so an `fx.Decorate` of the Provider at the app's root applies to every client. It's how fx-built clients get per-build options, such as a shorter reload interval:
+Every client `ProvideClient` provides is built through the Provider, so an `fx.Decorate` of the Provider at the app's root applies to every client. It sees each client's Spec and the per-build options, its name among them, so it can change something for every client at once, such as a test suite's shorter reload interval. A setting for one client belongs in that client's Spec instead:
 
 ```go
 fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
-	return func(cfg httpclient.Config, opts ...httpclient.Option) (*http.Client, error) {
-		return p(cfg, append(opts, httpclient.WithReloadInterval(10*time.Second))...)
+	return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+		spec.ReloadInterval = 10 * time.Millisecond
+
+		return p(spec, opts...)
 	}
 })
 ```

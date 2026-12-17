@@ -30,6 +30,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/http/httpserver/clientip"
 	"go.saifmahmud.name/pkg/kernelrun"
@@ -39,7 +40,7 @@ import (
 func TestBuiltServerIsNotListening(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, nil)
 
 	assert.Nil(t, s.Addr())
 	assert.NoError(t, s.Close())
@@ -48,7 +49,7 @@ func TestBuiltServerIsNotListening(t *testing.T) {
 func TestServeBeforeListen(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, nil)
 
 	require.ErrorIs(t, s.Serve(t.Context()), httpserver.ErrNotListening)
 	assert.Nil(t, s.Addr())
@@ -57,7 +58,7 @@ func TestServeBeforeListen(t *testing.T) {
 func TestListenTwice(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 
 	require.ErrorIs(t, s.Listen(t.Context()), httpserver.ErrAlreadyListening)
 
@@ -75,7 +76,7 @@ func TestListenTwice(t *testing.T) {
 func TestServeTwice(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -99,7 +100,7 @@ func TestServeTwice(t *testing.T) {
 func TestCloseReleasesAnUnservedListener(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 	addr := s.Addr().String()
 
 	require.NoError(t, s.Close())
@@ -118,8 +119,8 @@ func TestCloseReleasesAnUnservedListener(t *testing.T) {
 func TestListenOnATakenAddress(t *testing.T) {
 	t.Parallel()
 
-	taken := listening(t, httpserver.Config{}, ok)
-	s := build(t, hostPort(t, taken.Addr()), ok, nil)
+	taken := listening(t, httpserver.Spec{Handler: ok})
+	s := build(t, httpserver.Spec{Config: hostPort(t, taken.Addr()), Handler: ok}, nil)
 
 	err := s.Listen(t.Context())
 
@@ -147,7 +148,13 @@ func TestDrainFinishesInTime(t *testing.T) {
 
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, blocking(entered, release))
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:  httpserver.Config{ShutdownTimeout: 5 * time.Second},
+			Handler: blocking(entered, release),
+		},
+	)
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -196,7 +203,13 @@ func TestDrainRunsOutOfTime(t *testing.T) {
 
 	t.Cleanup(func() { close(release) })
 
-	s := listening(t, httpserver.Config{ShutdownTimeout: 50 * time.Millisecond}, blocking(entered, release))
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:  httpserver.Config{ShutdownTimeout: 50 * time.Millisecond},
+			Handler: blocking(entered, release),
+		},
+	)
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -232,7 +245,7 @@ func TestDrainRunsOutOfTime(t *testing.T) {
 func TestServeReturnsAListenerFailure(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 	done := serving(t.Context(), s)
 
 	status, _ := get(t, s.Addr())
@@ -246,23 +259,30 @@ func TestServeReturnsAListenerFailure(t *testing.T) {
 }
 
 // tlsServer builds and binds a TLS server for pair on 127.0.0.1:0, serving until the end of the test.
-func tlsServer(t *testing.T, pair keyPair, logger *slog.Logger, opts ...httpserver.Option) *httpserver.Server {
+func tlsServer(t *testing.T, pair keyPair, logger *slog.Logger, settings httpserver.Settings) *httpserver.Server {
 	t.Helper()
 
 	return serveTLS(t, httpserver.Config{
 		Host: "127.0.0.1",
 		TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(pair.CertFile), Key: fileURI(pair.KeyFile)},
-	}, logger, opts...)
+	}, logger, settings)
 }
 
-// serveTLS builds and binds a server for cfg, which enables TLS, serving the request's protocol until the end of the
-// test.
-func serveTLS(t *testing.T, cfg httpserver.Config, logger *slog.Logger, opts ...httpserver.Option) *httpserver.Server {
+// serveTLS builds and binds a server for cfg, which enables TLS, and settings, serving the request's protocol until the
+// end of the test.
+func serveTLS(
+	t *testing.T,
+	cfg httpserver.Config,
+	logger *slog.Logger,
+	settings httpserver.Settings,
+) *httpserver.Server {
 	t.Helper()
 
-	s := build(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, r.Proto)
-	}), logger, opts...)
+	s := build(t, httpserver.Spec{Config: cfg, Settings: settings, Handler: http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, r.Proto)
+		},
+	)}, logger)
 
 	require.NoError(t, s.Listen(t.Context()))
 
@@ -298,7 +318,7 @@ func TestTLSNegotiatesHTTP2(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), nil)
+	s := tlsServer(t, ca.issue(t, t.TempDir()), nil, httpserver.Settings{})
 
 	state := handshake(t, s.Addr(), ca.clientConfig("h2", "http/1.1"))
 
@@ -309,7 +329,7 @@ func TestTLSServesHTTP1(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), nil)
+	s := tlsServer(t, ca.issue(t, t.TempDir()), nil, httpserver.Settings{})
 
 	state := handshake(t, s.Addr(), ca.clientConfig("http/1.1"))
 	assert.Equal(t, "http/1.1", state.NegotiatedProtocol)
@@ -355,7 +375,7 @@ func TestTLSReloadInterval(t *testing.T) {
 
 		ca := newAuthority(t)
 		first := ca.issue(t, t.TempDir())
-		s := tlsServer(t, first, nil, httpserver.WithTLSReloadInterval(100*time.Millisecond))
+		s := tlsServer(t, first, nil, httpserver.Settings{TLSReloadInterval: 100 * time.Millisecond})
 
 		assert.Equal(t, first.Cert.SerialNumber, servedSerial(t, s.Addr(), ca))
 
@@ -371,7 +391,7 @@ func TestTLSReloadInterval(t *testing.T) {
 
 		ca := newAuthority(t)
 		first := ca.issue(t, t.TempDir())
-		s := tlsServer(t, first, nil)
+		s := tlsServer(t, first, nil, httpserver.Settings{})
 
 		rotate(t, ca.issue(t, t.TempDir()), first)
 
@@ -392,7 +412,7 @@ func TestTLSReloadInterval(t *testing.T) {
 		}
 
 		var (
-			calls  atomic.Int32
+			built  atomic.Int32
 			served []*big.Int
 		)
 
@@ -409,12 +429,8 @@ func TestTLSReloadInterval(t *testing.T) {
 
 		err := run(t,
 			shared(slog.New(slog.DiscardHandler), configs{"api": cfg},
-				provide("api", &calls),
-				fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-					return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-						return p(cfg, h, append(opts, httpserver.WithTLSReloadInterval(100*time.Millisecond))...)
-					}
-				}),
+				provideSettings("api", httpserver.Settings{TLSReloadInterval: 100 * time.Millisecond}),
+				passOn(&built),
 			),
 			httpserver.ProvideRunner("api"),
 			probe(func(ctx context.Context, s servers) error {
@@ -429,6 +445,7 @@ func TestTLSReloadInterval(t *testing.T) {
 			}),
 		)
 		require.NoError(t, err)
+		assert.Equal(t, int32(1), built.Load(), "the decoration built api")
 		assert.Equal(t, []*big.Int{first.Cert.SerialNumber, second.Cert.SerialNumber}, served)
 	})
 
@@ -437,21 +454,25 @@ func TestTLSReloadInterval(t *testing.T) {
 
 		pair := newAuthority(t).issue(t, t.TempDir())
 
-		_, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Config{
+		_, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Spec{Config: httpserver.Config{
 			TLS: tlsconfig.ServerConfig{
 				Enabled: true,
 				Cert:    fileURI(pair.CertFile),
 				Key:     fileURI(pair.KeyFile),
 			},
-		}, http.NotFoundHandler(), httpserver.WithTLSReloadInterval(-time.Second))
+		}, TLSReloadInterval: -time.Second, Handler: http.NotFoundHandler()})
 		require.ErrorIs(t, err, tlsconfig.ErrNegativeReloadInterval)
+
+		violation, found := errors.AsType[*configvalidator.Error](err)
+		require.True(t, found)
+		assert.Equal(t, "Settings.TLSReloadInterval", violation.Key)
 	})
 }
 
 func TestPlaintextServesHTTP1Only(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, answerProto)
+	s := listening(t, httpserver.Spec{Handler: answerProto})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -477,12 +498,16 @@ type protoServers struct {
 	API  *httpserver.Server `name:"httpserver:server:api"`
 }
 
-func TestSpecEnablesUnencryptedHTTP2ForItsServerAlone(t *testing.T) {
+func TestSettingsEnableUnencryptedHTTP2ForTheirServerAlone(t *testing.T) {
 	t.Parallel()
 
 	provideProto := func(name string, unencryptedHTTP2 bool) fx.Option {
 		return httpserver.ProvideServer(name, func(c configs) httpserver.Spec {
-			return httpserver.Spec{Config: c[name], Handler: answerProto, UnencryptedHTTP2: unencryptedHTTP2}
+			return httpserver.Spec{
+				Config:           c[name],
+				UnencryptedHTTP2: unencryptedHTTP2,
+				Handler:          answerProto,
+			}
 		})
 	}
 
@@ -523,7 +548,7 @@ func TestLogsTheLifecycle(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, slog.New(rec))
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, slog.New(rec))
 
 	require.NoError(t, s.Listen(t.Context()))
 
@@ -560,7 +585,7 @@ func TestLogsAFailedHandshakeAtDebug(t *testing.T) {
 
 	rec := newRecorder()
 	ca := newAuthority(t)
-	s := tlsServer(t, ca.issue(t, t.TempDir()), slog.New(rec))
+	s := tlsServer(t, ca.issue(t, t.TempDir()), slog.New(rec), httpserver.Settings{})
 
 	var d net.Dialer
 
@@ -592,10 +617,10 @@ func TestServeReleasesTheListenerWhenTLSFailsToStart(t *testing.T) {
 	ca := newAuthority(t)
 	pair := ca.issue(t, t.TempDir())
 
-	s := build(t, httpserver.Config{
+	s := build(t, httpserver.Spec{Config: httpserver.Config{
 		Host: "127.0.0.1",
 		TLS:  tlsconfig.ServerConfig{Enabled: true, Cert: fileURI(pair.CertFile), Key: fileURI(pair.KeyFile)},
-	}, ok, nil)
+	}, Handler: ok}, nil)
 
 	require.NoError(t, s.Listen(t.Context()))
 
@@ -622,19 +647,22 @@ func TestRequestContextsCarryServeValues(t *testing.T) {
 	cancelled := make(chan bool, 1)
 	release := make(chan struct{})
 
-	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, http.HandlerFunc(
-		func(w http.ResponseWriter, r *http.Request) {
-			seen <- r.Context().Value(valueKey{})
+	s := listening(
+		t,
+		httpserver.Spec{Config: httpserver.Config{ShutdownTimeout: 5 * time.Second}, Handler: http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				seen <- r.Context().Value(valueKey{})
 
-			entered <- struct{}{}
+				entered <- struct{}{}
 
-			<-release
+				<-release
 
-			cancelled <- r.Context().Err() != nil
+				cancelled <- r.Context().Err() != nil
 
-			_, _ = io.WriteString(w, "done")
-		},
-	))
+				_, _ = io.WriteString(w, "done")
+			},
+		)},
+	)
 
 	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), valueKey{}, "from serve"))
 	done := serving(ctx, s)
@@ -883,12 +911,15 @@ func (w *statusWriter) WriteHeader(status int) {
 // each response's status in tr, and passes the build's options on.
 func recording(tr *trail) fx.Option {
 	return fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-		return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-			return p(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+			h := spec.Handler
+			spec.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 				h.ServeHTTP(sw, r)
 				tr.add(strconv.Itoa(sw.status))
-			}), opts...)
+			})
+
+			return p(spec, opts...)
 		}
 	})
 }
@@ -1031,7 +1062,7 @@ const cloudflareEdge = "172.68.1.1:443"
 func TestServerResolvesTheClientIPBehindATrustedProxyChain(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, cloudflare, answerClientIP, nil)
+	s := build(t, httpserver.Spec{Config: cloudflare, Handler: answerClientIP}, nil)
 
 	assert.Equal(t, "203.0.113.7", through(t, s, cloudflareEdge, "6.6.6.6, 203.0.113.7, 172.68.1.1"))
 }
@@ -1073,13 +1104,17 @@ func TestServerResolvesTheClientIPFromTheOutermostMiddleware(t *testing.T) {
 func TestServerGivesAHandlerThatReplacedTheContextTheRemoteAddress(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, cloudflare, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		before := clientip.FromRequest(r)
-		replaced := r.WithContext(context.Background()) //nolint:usetesting // the replacement the scenario tests
-		after := clientip.FromRequest(replaced)
+	s := build(
+		t,
+		httpserver.Spec{Config: cloudflare, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			before := clientip.FromRequest(r)
+			replaced := r.WithContext(context.Background()) //nolint:usetesting // the replacement the scenario tests
+			after := clientip.FromRequest(replaced)
 
-		_, _ = io.WriteString(w, before+" "+after)
-	}), nil)
+			_, _ = io.WriteString(w, before+" "+after)
+		})},
+		nil,
+	)
 
 	assert.Equal(t, "203.0.113.7 172.68.1.1", through(t, s, cloudflareEdge, "203.0.113.7"))
 }
@@ -1113,7 +1148,13 @@ func TestServerTrustedProxiesApplyPerServer(t *testing.T) {
 func TestServerResolvesTheClientIPWhileServing(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{TrustedProxies: clientip.TrustedProxies{Loopback: true}}, answerClientIP)
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:  httpserver.Config{TrustedProxies: clientip.TrustedProxies{Loopback: true}},
+			Handler: answerClientIP,
+		},
+	)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -1142,7 +1183,7 @@ func TestDrainDelayKeepsAccepting(t *testing.T) {
 
 	const delay = 2 * time.Second
 
-	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(delay))
+	s := listening(t, httpserver.Spec{DrainDelay: delay, Handler: ok})
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1168,7 +1209,7 @@ func TestDrainDelayKeepsAccepting(t *testing.T) {
 func TestNoDrainDelayStopsAcceptingAtOnce(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1190,7 +1231,7 @@ func TestListenerFailureEndsTheDrainDelay(t *testing.T) {
 
 	const delay = 2 * time.Second
 
-	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(delay))
+	s := listening(t, httpserver.Spec{DrainDelay: delay, Handler: ok})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -1225,8 +1266,14 @@ func TestShutdownTimeoutStartsAfterTheDrainDelay(t *testing.T) {
 
 	t.Cleanup(func() { close(release) })
 
-	s := listening(t, httpserver.Config{ShutdownTimeout: timeout}, blocking(entered, release),
-		httpserver.WithDrainDelay(delay))
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:     httpserver.Config{ShutdownTimeout: timeout},
+			DrainDelay: delay,
+			Handler:    blocking(entered, release),
+		},
+	)
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1245,24 +1292,20 @@ func TestShutdownTimeoutStartsAfterTheDrainDelay(t *testing.T) {
 	assert.GreaterOrEqual(t, time.Since(stopped), delay+timeout, "the delay and the timeout add up")
 }
 
-func TestADecorationSetsTheDrainDelay(t *testing.T) {
+func TestADecorationPassesTheDrainDelayOn(t *testing.T) {
 	t.Parallel()
 
 	const delay = 300 * time.Millisecond
 
 	var (
-		calls    atomic.Int32
+		built    atomic.Int32
 		returned time.Time
 	)
 
 	err := run(t,
 		shared(slog.New(slog.DiscardHandler), configs{"api": plain()},
-			provide("api", &calls),
-			fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-				return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-					return p(cfg, h, append(opts, httpserver.WithDrainDelay(delay))...)
-				}
-			}),
+			provideSettings("api", httpserver.Settings{DrainDelay: delay}),
+			passOn(&built),
 		),
 		httpserver.ProvideRunner("api"),
 		probe(func(ctx context.Context, s servers) error {
@@ -1274,13 +1317,14 @@ func TestADecorationSetsTheDrainDelay(t *testing.T) {
 	)
 
 	require.NoError(t, err)
+	assert.Equal(t, int32(1), built.Load(), "the decoration built api")
 	assert.GreaterOrEqual(t, time.Since(returned), delay, "api kept accepting for the delay once the app stopped")
 }
 
 func TestReadyBeforeServing(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, nil)
 	require.ErrorIs(t, s.Ready(), httpserver.ErrNotServing, "built")
 
 	require.NoError(t, s.Listen(t.Context()))
@@ -1292,7 +1336,7 @@ func TestReadyBeforeServing(t *testing.T) {
 func TestReadyWhileServing(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -1317,8 +1361,14 @@ func TestReadyThroughTheDrain(t *testing.T) {
 
 	t.Cleanup(releaseOnce)
 
-	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, blocking(entered, release),
-		httpserver.WithDrainDelay(delay))
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:     httpserver.Config{ShutdownTimeout: 5 * time.Second},
+			DrainDelay: delay,
+			Handler:    blocking(entered, release),
+		},
+	)
 	addr := s.Addr()
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1359,7 +1409,7 @@ func TestReadyThroughTheDrain(t *testing.T) {
 func TestReadyAfterAListenerFailure(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 	done := serving(t.Context(), s)
 
 	require.Eventually(t, func() bool { return s.Ready() == nil }, 5*time.Second, time.Millisecond)
@@ -1381,7 +1431,7 @@ func isDone(s *httpserver.Server) bool {
 func TestDoneAfterADrain(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -1418,7 +1468,7 @@ func TestDoneAfterADrain(t *testing.T) {
 func TestDoneAfterCloseOfAnUnservedListener(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok)
+	s := listening(t, httpserver.Spec{Handler: ok})
 	require.False(t, isDone(s))
 
 	require.NoError(t, s.Close())
@@ -1428,7 +1478,7 @@ func TestDoneAfterCloseOfAnUnservedListener(t *testing.T) {
 func TestNotDoneWithinTheDrainDelay(t *testing.T) {
 	t.Parallel()
 
-	s := listening(t, httpserver.Config{}, ok, httpserver.WithDrainDelay(500*time.Millisecond))
+	s := listening(t, httpserver.Spec{DrainDelay: 500 * time.Millisecond, Handler: ok})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)
@@ -1448,7 +1498,7 @@ func TestNotDoneWithinTheDrainDelay(t *testing.T) {
 func TestNotDoneWhenNeverBound(t *testing.T) {
 	t.Parallel()
 
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, nil)
+	s := build(t, httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, Handler: ok}, nil)
 
 	require.NoError(t, s.Close())
 	assert.False(t, isDone(s))
@@ -1472,7 +1522,11 @@ func TestLogsDrainingWhenTheContextEnds(t *testing.T) {
 	const delay = 2 * time.Second
 
 	rec := newRecorder()
-	s := build(t, httpserver.Config{Host: "127.0.0.1"}, ok, slog.New(rec), httpserver.WithDrainDelay(delay))
+	s := build(
+		t,
+		httpserver.Spec{Config: httpserver.Config{Host: "127.0.0.1"}, DrainDelay: delay, Handler: ok},
+		slog.New(rec),
+	)
 
 	require.NoError(t, s.Listen(t.Context()))
 	t.Cleanup(func() { _ = s.Close() })
@@ -1504,7 +1558,11 @@ func TestHandlerIncludesTheTelemetry(t *testing.T) {
 	t.Parallel()
 
 	rec := newTelemetryRecorder(t)
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(plain(), ok)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp},
+	)(
+		httpserver.Spec{Config: plain(), Handler: ok},
+	)
 	require.NoError(t, err)
 
 	s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
@@ -1518,7 +1576,7 @@ func TestHandlerWithoutTelemetryIsTheGivenHandler(t *testing.T) {
 	t.Parallel()
 
 	h := &capture{}
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), h)
+	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(httpserver.Spec{Config: plain(), Handler: h})
 	require.NoError(t, err)
 
 	assert.Same(t, h, s.Handler())
@@ -1531,7 +1589,11 @@ func TestHandlerCarriesNoResolver(t *testing.T) {
 	cfg := plain()
 	cfg.TrustedProxies = clientip.TrustedProxies{Private: true}
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{TracerProvider: rec.tp})(cfg, ok)
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{TracerProvider: rec.tp},
+	)(
+		httpserver.Spec{Config: cfg, Handler: ok},
+	)
 	require.NoError(t, err)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -1550,11 +1612,15 @@ func TestHandlerCarriesNoShutdownSignal(t *testing.T) {
 
 	var signal <-chan struct{} = make(chan struct{})
 
-	s, err := httpserver.NewProvider(httpserver.ProviderParams{})(plain(), http.HandlerFunc(
-		func(_ http.ResponseWriter, r *http.Request) {
-			signal = httpserver.ShuttingDown(r.Context())
-		},
-	))
+	s, err := httpserver.NewProvider(
+		httpserver.ProviderParams{},
+	)(
+		httpserver.Spec{Config: plain(), Handler: http.HandlerFunc(
+			func(_ http.ResponseWriter, r *http.Request) {
+				signal = httpserver.ShuttingDown(r.Context())
+			},
+		)},
+	)
 	require.NoError(t, err)
 
 	s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
@@ -1580,19 +1646,26 @@ func TestRequestsSeeTheirServerShutDown(t *testing.T) {
 	signals := make(chan (<-chan struct{}), 1)
 	firedAt := make(chan time.Time, 1)
 
-	s := listening(t, httpserver.Config{ShutdownTimeout: 5 * time.Second}, http.HandlerFunc(
-		func(w http.ResponseWriter, r *http.Request) {
-			signal := httpserver.ShuttingDown(r.Context())
+	s := listening(
+		t,
+		httpserver.Spec{
+			Config:     httpserver.Config{ShutdownTimeout: 5 * time.Second},
+			DrainDelay: delay,
+			Handler: http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					signal := httpserver.ShuttingDown(r.Context())
 
-			signals <- signal
+					signals <- signal
 
-			<-signal
+					<-signal
 
-			firedAt <- time.Now()
+					firedAt <- time.Now()
 
-			_, _ = io.WriteString(w, "done")
+					_, _ = io.WriteString(w, "done")
+				},
+			),
 		},
-	), httpserver.WithDrainDelay(delay))
+	)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := serving(ctx, s)

@@ -1,13 +1,13 @@
-// Package password hashes passwords with argon2id under operator-tuned parameters, verifies them, and reports when a
-// hash should be redone under the current parameters.
+// Package password hashes passwords with argon2id under the operator's memory and the developer's iterations and
+// lanes, verifies them, and reports when a hash should be redone under the current parameters.
 package password
 
 import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"fmt"
 
-	"go.uber.org/fx"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -23,7 +23,7 @@ const (
 // deriveFunc derives an argon2id key, as [argon2.IDKey] does.
 type deriveFunc func(password, salt []byte, iterations, memoryKiB uint32, lanes uint8, keyLen uint32) []byte
 
-// Hasher hashes passwords with argon2id under its [Config]'s parameters and verifies them against stored hashes. At
+// Hasher hashes passwords with argon2id under its [Config] and [Settings] and verifies them against stored hashes. At
 // most [Config.MaxConcurrent] hashes and verifications run at once; further calls wait. Safe for concurrent use.
 type Hasher struct {
 	memoryKiB  uint32
@@ -33,26 +33,23 @@ type Hasher struct {
 	derive     deriveFunc
 }
 
-// Params is the input of [New].
-type Params struct {
-	fx.In
-
-	// Config is the cost parameters and the concurrency cap, trusted as given. It must pass its validate tags; tests
-	// may go below the memory floor for speed while keeping at least 8 KiB per lane, under which [Hasher.Verify]
-	// refuses the hashes made.
-	Config Config
-}
-
-// New returns a [Hasher] over p.Config's parameters, each zero resolved to its default. It trusts p.Config, which must
-// pass its validate tags: a Config the validator never saw can make Hash panic or write hashes Verify refuses.
-func New(p Params) *Hasher {
-	return &Hasher{
-		memoryKiB:  p.Config.memoryKiB(),
-		iterations: p.Config.iterations(),
-		lanes:      p.Config.parallelism(),
-		slots:      make(chan struct{}, p.Config.maxConcurrent()),
-		derive:     argon2.IDKey,
+// New returns a [Hasher] over cfg's memory and concurrency cap and s's iterations and lanes, each zero resolved to its
+// default. It checks s, failing with an error naming the field path of each problem, such as Settings.Parallelism,
+// but trusts cfg, which must pass its validate tags: a Config the validator never saw can make Hash panic or write
+// hashes Verify refuses. Tests may go below memory's floor for speed while keeping at least 8 KiB per lane, under which
+// [Hasher.Verify] refuses the hashes made.
+func New(cfg Config, s Settings) (*Hasher, error) {
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("validating settings: %w", err)
 	}
+
+	return &Hasher{
+		memoryKiB:  cfg.memoryKiB(),
+		iterations: s.iterations(),
+		lanes:      s.parallelism(),
+		slots:      make(chan struct{}, cfg.maxConcurrent()),
+		derive:     argon2.IDKey,
+	}, nil
 }
 
 // Result is what [Hasher.Verify] reports.

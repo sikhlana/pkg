@@ -1,27 +1,25 @@
 # password
 
-Hashes passwords with argon2id into PHC strings that carry their own parameters, verifies them, and reports when a hash should be redone under the parameters the operator now configures, so the cost of cracking rises with hardware without forcing resets.
+Hashes passwords with argon2id into PHC strings that carry their own parameters, verifies them, and reports when a hash should be redone under the current parameters, so the cost of cracking rises with hardware without forcing resets.
 
 ## Configuration
 
-The Config holds the cost parameters and the concurrency cap. configloader validates it when it loads it. Each unset field means its default.
+The Config holds the memory each hash uses and the concurrency cap, which follow the replica's memory limit. configloader validates it when it loads it. Each unset field means its default.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | memory | configsize.Bytes | Memory each hash uses, a size such as 64MiB or 67108864, where MB is 10^6 bytes and MiB 2^20, rounded down to whole KiB: 8 MiB to 1 GiB. Defaults to 64 MiB. |
-| iterations | int | Passes over memory, up to 16. Defaults to 3. |
-| parallelism | int | Lanes, up to 255. Defaults to 4. |
 | max_concurrent | int | Hashes and verifications running at once; further calls wait. Defaults to GOMAXPROCS at startup, which follows CPUs, not memory: on a large node, or without a CPU limit, set it against the memory limit (see below). |
 
-The defaults are RFC 9106's recommendation for when memory is constrained. Memory outside 8 MiB to 1 GiB (8MB, 8,000,000 bytes, is too little), more than 16 iterations, more than 255 lanes, or a negative value of any field fails startup, reported under its key.
+The iterations and lanes are the developer's Settings, the same in every environment, since raising them is a code change that spreads by rehashing at sign-in. Unset, they're 3 iterations and 4 lanes. The defaults are RFC 9106's recommendation for when memory is constrained. Memory outside 8 MiB to 1 GiB (8MB, 8,000,000 bytes, is too little), or a negative memory or max_concurrent, fails startup, reported under its key; more than 16 iterations, more than 255 lanes, or a negative value of either fails building the Hasher, naming its field path, such as Settings.Parallelism.
 
 ```yaml
 password:
   memory: 64MiB
-  iterations: 3
-  parallelism: 4
   max_concurrent: 8
 ```
+
+Upgrading to 0.3.0: `iterations` and `parallelism` are no longer operator config. Set them in code, in `password.Settings` through `password.WithSettings`, or leave them unset for the defaults. Remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_PASSWORD_ITERATIONS`: a stale variable is ignored without a word. New now takes the Config and the Settings and returns an error, in place of Params.
 
 Upgrading to 0.2.0: `memory_bytes` is now `memory`, and takes a size such as 64MiB as well as a number of bytes. Rename the key in the config file, where the old one fails startup unless the app allows unknown keys, and its environment variable, such as `MY_SVC_PASSWORD_MEMORY_BYTES` to `MY_SVC_PASSWORD_MEMORY`: a stale variable is ignored without a word, so memory reverts to 64 MiB and hashes made under another value report that they need rehashing.
 
@@ -37,15 +35,18 @@ Raising a parameter doesn't invalidate stored hashes: each hash carries the para
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the app's *Hasher from its Config. List it once; the app supplies or provides the Config from its own config. |
-| Config | The cost parameters and concurrency cap, described under Configuration. |
+| Module | Provides the app's *Hasher from its Config and the Settings WithSettings or AsSettings give, or the defaults without them. List it once; the app supplies or provides the Config from its own config. |
+| Config | The memory and concurrency cap, described under Configuration. |
+| Settings | The developer's cost parameters. Each unset field means its default. |
+| Settings.Iterations | Passes over memory, up to 16. Unset means DefaultIterations. |
+| Settings.Parallelism | Lanes, up to 255. Unset means DefaultParallelism. |
+| WithSettings | Supplies the app's Settings to Module. |
+| AsSettings | Annotates a Settings value for fx.Supply, or a constructor returning one first for fx.Provide, to provide the app's Settings. Panics on anything else, such as a constructor returning a pointer. |
 | DefaultMemory | The memory each hash uses when memory is unset: 64 MiB, a configsize.Bytes. |
-| DefaultIterations | The passes over memory when iterations is unset: 3. |
-| DefaultParallelism | The lanes when parallelism is unset: 4. |
-| Hasher | Hashes and verifies passwords under its Config's parameters, with at most max_concurrent calls running at once. Safe for concurrent use. |
-| New | Returns a Hasher over Params.Config, each unset field resolved to its default. It trusts the Config as given. |
-| Params | New's input. |
-| Params.Config | The cost parameters and concurrency cap. |
+| DefaultIterations | The passes over memory when Settings.Iterations is unset: 3. |
+| DefaultParallelism | The lanes when Settings.Parallelism is unset: 4. |
+| Hasher | Hashes and verifies passwords under its Config and Settings, with at most max_concurrent calls running at once. Safe for concurrent use. |
+| New | Returns a Hasher over a Config and Settings, each unset field resolved to its default. It checks the Settings, failing with an error naming each problem's field path, and trusts the Config as given. |
 | Hasher.Hash | Returns a password's argon2id PHC string under the configured parameters, with a random 16-byte salt and a 32-byte key, so two hashes of one password differ. Fails with ErrTooLong for a password over 1024 bytes, and with the context's error when it ends while waiting for a slot, hashing nothing. |
 | Hasher.Verify | Reports whether a password matches a stored hash, under the hash's own parameters, comparing in constant time. A wrong password is a non-match with a nil error. Fails with ErrTooLong for a password over 1024 bytes, with ErrInvalidHash for a hash that isn't a well-formed argon2id PHC string of version 19 or is out of bounds, and with the context's error when it ends while waiting for a slot, deriving nothing. |
 | Result | What Hasher.Verify reports. |
@@ -60,7 +61,7 @@ Passwords are hashed as the bytes given: the module doesn't normalise Unicode, s
 
 ### Standalone
 
-New trusts its Config and checks nothing, so validate a hand-built Config first: one the validator never saw, such as 256 lanes, can make Hash panic or write hashes Verify refuses.
+New checks its Settings but trusts its Config, so validate a hand-built Config first: one the validator never saw, such as 2 GiB of memory, can make Hash panic or write hashes Verify refuses.
 
 ```go
 cfg := password.Config{Memory: 32 * configsize.MiB}
@@ -68,7 +69,10 @@ if err := configvalidator.Validate(&cfg); err != nil {
 	return err
 }
 
-hasher := password.New(password.Params{Config: cfg})
+hasher, err := password.New(cfg, password.Settings{Iterations: 4})
+if err != nil {
+	return err
+}
 
 hash, err := hasher.Hash(ctx, plaintext)
 if err != nil {
@@ -88,9 +92,7 @@ if !res.Match {
 Tests configure small parameters so the suite stays fast, below memory's 8 MiB floor, so they skip the validator. Keep them inside the bounds Verify accepts, at least 8 KiB of memory per lane, or Verify refuses the hashes they make: 64 KiB, 1 iteration and 1 lane is enough.
 
 ```go
-hasher := password.New(password.Params{
-	Config: password.Config{Memory: 64 << 10, Iterations: 1, Parallelism: 1},
-})
+hasher, err := password.New(password.Config{Memory: 64 << 10}, password.Settings{Iterations: 1, Parallelism: 1})
 ```
 
 ### With fx
@@ -99,6 +101,7 @@ hasher := password.New(password.Params{
 app := fx.New(
 	password.Module,
 	fx.Provide(func(c AppConfig) password.Config { return c.Password }),
+	password.WithSettings(password.Settings{Iterations: 4}),
 	fx.Provide(NewAccounts),
 	fx.Invoke(register),
 )

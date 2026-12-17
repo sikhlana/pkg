@@ -2,6 +2,7 @@ package lock_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,19 +19,57 @@ var _ lock.Store = (*lock.Local)(nil)
 func TestStoreUnknownMode(t *testing.T) {
 	t.Parallel()
 
-	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "etcd"})).Err()
+	err := fx.New(fx.NopLogger, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{Mode: "etcd"})).Err()
 
-	require.ErrorIs(t, err, lock.ErrUnknownMode)
+	require.ErrorIs(t, err, lock.ErrUndeclared)
 	assert.Contains(t, err.Error(), `"etcd"`)
-	assert.Contains(t, err.Error(), "registered: local")
+	assert.Contains(t, err.Error(), "declared: local")
 }
 
-func TestStoreEmptyMode(t *testing.T) {
+func TestStoreOnlyRegisteredNeedsNoMode(t *testing.T) {
 	t.Parallel()
 
-	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{})).Err()
+	var locker *lock.Locker
 
-	require.ErrorIs(t, err, lock.ErrUnknownMode)
+	app := fxtest.New(t, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{}), fx.Populate(&locker))
+
+	app.RequireStart()
+	defer app.RequireStop()
+
+	ok, err := locker.Lock("nightly", time.Minute).TryAcquire(t.Context())
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	ok, err = locker.Lock("nightly", time.Minute).TryAcquire(t.Context())
+	require.NoError(t, err)
+	assert.False(t, ok, "the local store keeps the first lease")
+}
+
+func TestStoreSeveralAndNoMode(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t))
+
+	err := fx.New(fx.NopLogger, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{}),
+		lock.ProvideStore("redis", func() lock.Store { return store })).Err()
+
+	require.ErrorIs(t, err, lock.ErrChoiceRequired)
+	assert.Contains(t, err.Error(), "declared: local, redis")
+}
+
+func TestStoreNoneRegistered(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range map[string]lock.Config{"mode local": {Mode: "local"}, "no mode": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := fx.New(fx.NopLogger, lock.Module, fx.Supply(cfg)).Err()
+
+			require.ErrorIs(t, err, lock.ErrNothingDeclared)
+			assert.Contains(t, err.Error(), "lock")
+		})
+	}
 }
 
 func TestStoreDuplicateName(t *testing.T) {
@@ -38,7 +77,7 @@ func TestStoreDuplicateName(t *testing.T) {
 
 	store := NewMockStore(gomock.NewController(t))
 
-	err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "local"}),
+	err := fx.New(fx.NopLogger, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{Mode: "local"}),
 		lock.ProvideStore("local", func() lock.Store { return store })).Err()
 
 	require.ErrorIs(t, err, lock.ErrDuplicateStore)
@@ -48,13 +87,13 @@ func TestStoreDuplicateName(t *testing.T) {
 func TestStoreInvalidName(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", "a:b", "a b", "ä"} {
+	for _, name := range []string{"", "a:b", "a b", "ä", "Redis", "redis.eu"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			store := NewMockStore(gomock.NewController(t))
 
-			err := fx.New(fx.NopLogger, lock.Module, fx.Supply(lock.Config{Mode: "local"}),
+			err := fx.New(fx.NopLogger, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{Mode: "local"}),
 				lock.ProvideStore(name, func() lock.Store { return store })).Err()
 
 			require.ErrorIs(t, err, lock.ErrInvalidName)
@@ -75,6 +114,7 @@ func TestStoreUnselectedStaysDormant(t *testing.T) {
 
 	app := fxtest.New(t,
 		lock.Module,
+		lock.ProvideLocal(),
 		fx.Supply(lock.Config{Mode: "local"}, dormantConfig{}),
 		lock.ProvideStore("dormant", func(dormantConfig) lock.Store {
 			built = true

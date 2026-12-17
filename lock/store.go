@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -23,8 +22,8 @@ const (
 	selectedStore = `name:"lock:store::selected"`
 )
 
-// localMode is the name the local store is registered under.
-const localMode = "local"
+// storeKind is the kind of name a store is registered under, which [Config.Mode] chooses among.
+const storeKind = "store"
 
 // Store keeps leases on names: three atomic, owner-checked operations, opened by [Store.Open] and closed by
 // [Store.Close]. Building a [Store] opens nothing: clients are built and connections dialled in [Store.Open], so a
@@ -83,15 +82,15 @@ type selectParams struct {
 // work in [Store.Open] and [Store.Close], never in lifecycle hooks, which would run for stores the mode doesn't select
 // too. anns are applied to constructor after [ProvideStore]'s own [fx.As] and result tag, for its inputs:
 // [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that repeats what [ProvideStore] sets, by converting or
-// tagging the result, fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], and a name
-// registered twice with [ErrDuplicateStore].
+// tagging the result, fails startup with fx's error. A name that's empty or holds a character other than a lowercase
+// letter, a digit, "-" or "_" fails startup with [ErrInvalidName], and a name registered twice with
+// [ErrDuplicateStore].
 func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if !plain(name) {
-		return fx.Error(fmt.Errorf("%w: %q", ErrInvalidName, name))
+	if err := wiring.CheckName(name); err != nil {
+		return fx.Error(err)
 	}
 
-	return fx.Module(
-		"lock",
+	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(
 			constructor,
 			append([]fx.Annotation{fx.As(new(Store)), fx.ResultTags(builtStore)}, anns...)...,
@@ -102,8 +101,10 @@ func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option
 	)
 }
 
-// selectStore returns the store registered under p.Config.Mode. It fails with [ErrDuplicateStore] for the first name,
-// in sorted order, registered twice, and with [ErrUnknownMode] when no store has the mode's name.
+// selectStore returns the store [Config.Mode] chooses among the registered ones, or the only one when it's unset. It
+// fails with [ErrDuplicateStore] for the first name, in sorted order, registered twice, and otherwise as
+// [fxwiring.Wiring.Choose] does: [ErrNothingDeclared], [ErrChoiceRequired] or [ErrUndeclared], naming the registered
+// stores.
 func selectStore(p selectParams) (Store, error) {
 	names := make([]string, 0, len(p.Stores))
 
@@ -119,28 +120,14 @@ func selectStore(p selectParams) (Store, error) {
 		}
 	}
 
-	for _, r := range p.Stores {
-		if r.name == p.Config.Mode {
-			return r.store, nil
-		}
+	mode, err := wiring.Choose(storeKind, "mode", p.Config.Mode, names)
+	if err != nil {
+		return nil, err
 	}
 
-	return nil, fmt.Errorf("%w: %q, registered: %s", ErrUnknownMode, p.Config.Mode, strings.Join(names, ", "))
-}
+	i := slices.IndexFunc(p.Stores, func(r registration) bool { return r.name == mode })
 
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		if !plainRune(r) {
-			return false
-		}
-	}
-
-	return true
+	return p.Stores[i].store, nil
 }
 
 // plainRune reports whether r is an ASCII letter, a digit, "-", "_" or ".".

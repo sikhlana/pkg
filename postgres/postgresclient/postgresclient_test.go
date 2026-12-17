@@ -47,6 +47,11 @@ func (s server) config() postgresclient.Config {
 	}
 }
 
+// spec returns a Spec for the server's admin connection, with the default settings.
+func (s server) spec() postgresclient.Spec {
+	return postgresclient.Spec{Config: s.config()}
+}
+
 // startServer starts a Postgres container with opts, skipping under -short, and terminates it at the end of the test.
 func startServer(t *testing.T, opts ...testcontainers.ContainerCustomizer) server {
 	t.Helper()
@@ -105,7 +110,10 @@ func TestPostgres(t *testing.T) {
 		cfg.User = "rotating"
 		cfg.Password = fileURI[string](writeFile(t, dir, "password", "first\n"))
 
-		pool := build(t, postgresclient.ProviderParams{}, cfg, postgresclient.WithReloadInterval(time.Millisecond))
+		pool := buildSpec(t, postgresclient.ProviderParams{}, postgresclient.Spec{
+			Config:         cfg,
+			ReloadInterval: time.Millisecond,
+		})
 
 		held, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
@@ -135,7 +143,10 @@ func TestPostgres(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			postgresclient.Module,
-			postgresclient.ProvideClient("orders", func() postgresclient.Config { return cfg }),
+			postgresclient.ProvideClient(
+				"orders",
+				func() postgresclient.Spec { return postgresclient.Spec{Config: cfg} },
+			),
 			fx.Populate(&got),
 		)
 
@@ -162,10 +173,10 @@ func TestPostgres(t *testing.T) {
 		t.Setenv("PGSSLMODE", "verify-full")
 		t.Setenv("PGSSLROOTCERT", missing)
 
-		cfg := srv.config()
-		cfg.Params = map[string]string{"application_name": "orders-test"}
-
-		pool := build(t, postgresclient.ProviderParams{}, cfg)
+		pool := buildSpec(t, postgresclient.ProviderParams{}, postgresclient.Spec{
+			Config: srv.config(),
+			Params: map[string]string{"application_name": "orders-test"},
+		})
 
 		var user, appName, searchPath string
 
@@ -230,7 +241,7 @@ func TestPostgres(t *testing.T) {
 				})
 			}),
 			postgresclient.Module,
-			postgresclient.ProvideClient("orders", srv.config),
+			postgresclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		require.NoError(t, app.Start(t.Context()))
@@ -276,7 +287,7 @@ func TestPostgres(t *testing.T) {
 
 		app := fxtest.New(t,
 			postgresclient.Module,
-			postgresclient.ProvideClient("orders", srv.config),
+			postgresclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()
@@ -313,7 +324,7 @@ func TestPostgres(t *testing.T) {
 		app := fxtest.New(t,
 			postgresclient.Module,
 			fx.Supply(fx.Annotate(rec.mp, fx.As(new(metric.MeterProvider)))),
-			postgresclient.ProvideClient("orders", srv.config),
+			postgresclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()

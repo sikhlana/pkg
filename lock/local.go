@@ -6,9 +6,19 @@ import (
 	"time"
 
 	"github.com/maypok86/otter/v2"
+	"go.uber.org/fx"
 )
 
-// Local is the store [Module] registers as local: leases in the process's memory, honouring the whole [Store]
+// localName is the name [ProvideLocal] registers the local store under.
+const localName = "local"
+
+// ProvideLocal registers a [Local] as the store named local, for [Config.Mode] to select. [Module] registers no store
+// itself, so an app that locks within one process lists it; with no other store registered, an unset mode selects it.
+func ProvideLocal() fx.Option {
+	return ProvideStore(localName, func() Store { return &Local{} })
+}
+
+// Local is the store [ProvideLocal] registers as local: leases in the process's memory, honouring the whole [Store]
 // contract within the process and excluding nothing across processes. It's for tests, development and
 // single-process tools. Its zero value is ready, opening it does nothing, and it's safe for concurrent use. Expired
 // names are cleared by later acquires, so they don't accumulate in a long-lived process.

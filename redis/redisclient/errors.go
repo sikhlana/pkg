@@ -1,6 +1,10 @@
 package redisclient
 
-import "errors"
+import (
+	"errors"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
+)
 
 var (
 	// ErrMinIdleConnsAboveMaxConns fails validation, under pool.min_idle_conns, for more idle connections to keep than
@@ -13,8 +17,13 @@ var (
 	ErrMinIdleConnsAboveMaxIdleConns = errors.New("min_idle_conns above max_idle_conns")
 
 	// ErrInvalidName fails startup for a ProvideClient given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid client name")
+	// lowercase letter, a digit, "-" or "_". The error names the module and the name. It's fxwiring's ErrInvalidName.
+	ErrInvalidName = fxwiring.ErrInvalidName
+
+	// ErrInvalidBuild fails startup for a ProvideClient constructor that isn't a func returning a [Spec], optionally
+	// followed by an error, such as one returning the Config alone. The error names the client and the types. It's
+	// fxwiring's ErrInvalidBuild.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
 
 	// ErrInvalidAddress fails validation, under addrs[i], for an address that isn't a non-empty host, a host name or an
 	// IP address with an IPv6 one in brackets, followed by a colon and a port from 1 to 65535.

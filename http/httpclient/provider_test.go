@@ -29,14 +29,23 @@ var ok = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 })
 
-// withProxy returns a Config whose proxy URL is the literal rawURL.
-func withProxy(rawURL string, noProxy ...string) httpclient.Config {
-	return httpclient.Config{Proxy: httpclient.ProxyConfig{URL: configvalue.Literal(rawURL), NoProxy: noProxy}}
+// withProxy returns a Spec whose proxy URL is the literal rawURL.
+func withProxy(rawURL string, noProxy ...string) httpclient.Spec {
+	return httpclient.Spec{
+		Config: httpclient.Config{Proxy: httpclient.ProxyConfig{URL: configvalue.Literal(rawURL), NoProxy: noProxy}},
+	}
 }
 
-// withProxyFile returns a Config whose proxy URL is read from path.
-func withProxyFile(path string) httpclient.Config {
-	return httpclient.Config{Proxy: httpclient.ProxyConfig{URL: fileURI[string](path)}}
+// withProxyFile returns a Spec whose proxy URL is read from path.
+func withProxyFile(path string) httpclient.Spec {
+	return httpclient.Spec{Config: httpclient.Config{Proxy: httpclient.ProxyConfig{URL: fileURI[string](path)}}}
+}
+
+// reloading returns spec with a 10ms reload interval, so a test sees a rotated file 20ms later.
+func reloading(spec httpclient.Spec) httpclient.Spec {
+	spec.ReloadInterval = 10 * time.Millisecond
+
+	return spec
 }
 
 func TestProviderTimeoutBoundsASlowResponse(t *testing.T) {
@@ -49,7 +58,7 @@ func TestProviderTimeoutBoundsASlowResponse(t *testing.T) {
 		}
 	}))
 
-	c := build(t, httpclient.Config{Timeout: 100 * time.Millisecond}, nil)
+	c := build(t, httpclient.Spec{Timeout: 100 * time.Millisecond}, nil)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
@@ -83,7 +92,7 @@ func TestProviderTimeoutBoundsASlowBody(t *testing.T) {
 		}
 	}))
 
-	c := build(t, httpclient.Config{Timeout: 100 * time.Millisecond}, nil)
+	c := build(t, httpclient.Spec{Timeout: 100 * time.Millisecond}, nil)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
@@ -203,7 +212,7 @@ func TestProviderIdleConnsPerHost(t *testing.T) {
 
 			g := newGate(16)
 			srv := server(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { g.wait() }))
-			c := build(t, httpclient.Config{MaxIdleConnsPerHost: tt.perHost}, nil)
+			c := build(t, httpclient.Spec{MaxIdleConnsPerHost: tt.perHost}, nil)
 
 			assert.Zero(t, batch(t, c, srv.URL, 16), "the first batch dials")
 			assert.Equal(t, tt.reused, batch(t, c, srv.URL, 16))
@@ -221,7 +230,7 @@ func TestProviderMaxConnsPerHostSerialisesRequests(t *testing.T) {
 
 		<-release
 	}))
-	c := build(t, httpclient.Config{MaxConnsPerHost: 1}, nil)
+	c := build(t, httpclient.Spec{MaxConnsPerHost: 1}, nil)
 
 	errs := make(chan error, 2)
 
@@ -244,13 +253,13 @@ func TestProviderMaxConnsPerHostSerialisesRequests(t *testing.T) {
 	}
 }
 
-// tlsClient returns a Config trusting a's CA, verifying servers as 127.0.0.1.
-func tlsClient(a authority) httpclient.Config {
-	return httpclient.Config{TLS: tlsconfig.ClientConfig{
+// tlsClient returns a Spec trusting a's CA, verifying servers as 127.0.0.1.
+func tlsClient(a authority) httpclient.Spec {
+	return httpclient.Spec{Config: httpclient.Config{TLS: tlsconfig.ClientConfig{
 		Enabled:    true,
 		CA:         configvalue.Literal(a.pem),
 		ServerName: "127.0.0.1",
-	}}
+	}}}
 }
 
 func TestProviderTrustsAPrivateCA(t *testing.T) {
@@ -281,12 +290,12 @@ func TestProviderNegotiatesHTTP2WithCustomTLS(t *testing.T) {
 func TestProviderFailsOnAnUnreadableCA(t *testing.T) {
 	t.Parallel()
 
-	cfg := httpclient.Config{TLS: tlsconfig.ClientConfig{
+	spec := httpclient.Spec{Config: httpclient.Config{TLS: tlsconfig.ClientConfig{
 		Enabled: true,
 		CA:      fileURI[[]byte](t.TempDir() + "/missing.pem"),
-	}}
+	}}}
 
-	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(cfg)
+	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(spec)
 
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
@@ -299,7 +308,7 @@ func TestProviderIgnoresTheEnvironmentsProxy(t *testing.T) {
 	t.Setenv("http_proxy", p.url(nil))
 	t.Setenv("https_proxy", p.url(nil))
 
-	c := build(t, httpclient.Config{}, nil)
+	c := build(t, httpclient.Spec{}, nil)
 
 	assert.Nil(t, chooseProxy(t, c, "http://example.test/"))
 	assert.Nil(t, chooseProxy(t, c, "https://example.test/"))
@@ -379,7 +388,7 @@ func TestProviderPicksUpNewProxyCredentials(t *testing.T) {
 	p := newProxy(t, "a")
 	dir := t.TempDir()
 	path := writeProxyFile(t, dir, p.url(url.UserPassword("alice", "0ld"))+"\n")
-	c := build(t, withProxyFile(path), nil, httpclient.WithReloadInterval(10*time.Millisecond))
+	c := build(t, reloading(withProxyFile(path)), nil)
 
 	get(t, c, "http://example.test/")
 	writeProxyFile(t, dir, p.url(url.UserPassword("alice", "n3w"))+"\n")
@@ -398,7 +407,7 @@ func TestProviderKeepsTheLastProxyOnABrokenRotation(t *testing.T) {
 	rec := newRecorder()
 	dir := t.TempDir()
 	path := writeProxyFile(t, dir, p.url(nil))
-	c := build(t, withProxyFile(path), slog.New(rec), httpclient.WithReloadInterval(10*time.Millisecond))
+	c := build(t, reloading(withProxyFile(path)), slog.New(rec))
 
 	writeProxyFile(t, dir, "not a url")
 	time.Sleep(20 * time.Millisecond)
@@ -438,7 +447,7 @@ func TestProviderKeepsProxyCredentialsOutOfRecords(t *testing.T) {
 	rec := newRecorder()
 	dir := t.TempDir()
 	path := writeProxyFile(t, dir, p.url(url.UserPassword("alice", "s3cret")))
-	c := build(t, withProxyFile(path), slog.New(rec), httpclient.WithReloadInterval(10*time.Millisecond))
+	c := build(t, reloading(withProxyFile(path)), slog.New(rec))
 
 	for _, contents := range []string{p.url(url.UserPassword("alice", "n3wpass")), "ftp://alice:wr0ng@proxy.test"} {
 		writeProxyFile(t, dir, contents)
@@ -474,8 +483,7 @@ func TestProviderRecordsCarryTheClientName(t *testing.T) {
 	rec := newRecorder()
 	dir := t.TempDir()
 	path := writeProxyFile(t, dir, p.url(nil))
-	c := build(t, withProxyFile(path), slog.New(rec),
-		httpclient.WithName("billing"), httpclient.WithReloadInterval(10*time.Millisecond))
+	c := build(t, reloading(withProxyFile(path)), slog.New(rec), httpclient.WithName("billing"))
 
 	writeProxyFile(t, dir, newProxy(t, "b").url(nil))
 	time.Sleep(20 * time.Millisecond)
@@ -491,7 +499,7 @@ func TestProviderLogsNoRequests(t *testing.T) {
 
 	rec := newRecorder()
 	srv := server(t, ok)
-	c := build(t, httpclient.Config{}, slog.New(rec), httpclient.WithName("billing"))
+	c := build(t, httpclient.Spec{}, slog.New(rec), httpclient.WithName("billing"))
 
 	get(t, c, srv.URL)
 
@@ -504,7 +512,7 @@ func TestProviderReloadIntervalRotatesToASecondProxy(t *testing.T) {
 	first, second := newProxy(t, "a"), newProxy(t, "b")
 	dir := t.TempDir()
 	path := writeProxyFile(t, dir, first.url(nil))
-	c := build(t, withProxyFile(path), nil, httpclient.WithReloadInterval(10*time.Millisecond))
+	c := build(t, reloading(withProxyFile(path)), nil)
 
 	_, body := get(t, c, "http://example.test/")
 	assert.Equal(t, "via a", body)
@@ -521,16 +529,19 @@ func TestProviderFailsOnANegativeReloadInterval(t *testing.T) {
 
 	path := writeProxyFile(t, t.TempDir(), "http://proxy.test:3128")
 
-	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(withProxyFile(path),
-		httpclient.WithReloadInterval(-time.Second))
+	spec := withProxyFile(path)
+	spec.ReloadInterval = -time.Second
 
-	require.ErrorIs(t, err, configvalue.ErrNegativeInterval)
+	_, err := httpclient.NewProvider(httpclient.ProviderParams{})(spec)
+
+	require.Error(t, err)
+	assert.Equal(t, []string{"Settings.ReloadInterval"}, keys(t, err))
 }
 
 func TestProviderSkipsANilOption(t *testing.T) {
 	t.Parallel()
 
-	c, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Config{}, nil, httpclient.WithName("x"))
+	c, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Spec{}, nil, httpclient.WithName("x"))
 
 	require.NoError(t, err)
 	assert.NotNil(t, c)
@@ -547,7 +558,7 @@ func TestProviderBuildsWhenDefaultTransportIsReplaced(t *testing.T) {
 	})
 
 	srv := server(t, ok)
-	c := build(t, httpclient.Config{}, nil)
+	c := build(t, httpclient.Spec{}, nil)
 
 	transport, isTransport := c.Transport.(*http.Transport)
 	require.True(t, isTransport)

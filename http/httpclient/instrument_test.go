@@ -211,7 +211,7 @@ func TestMeterProviderInstrumentsClients(t *testing.T) {
 	rec := newTelemetryRecorder(t)
 	srv := server(t, ok)
 
-	c, err := httpclient.NewProvider(httpclient.ProviderParams{MeterProvider: rec.mp})(httpclient.Config{})
+	c, err := httpclient.NewProvider(httpclient.ProviderParams{MeterProvider: rec.mp})(httpclient.Spec{})
 	require.NoError(t, err)
 
 	require.NoError(t, fetch(t.Context(), c, srv.URL))
@@ -231,7 +231,7 @@ func TestNothingGivenLeavesClientsUninstrumented(t *testing.T) { //nolint:parall
 	h := &traceparents{}
 	srv := server(t, h)
 
-	c, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Config{})
+	c, err := httpclient.NewProvider(httpclient.ProviderParams{})(httpclient.Spec{})
 	require.NoError(t, err)
 
 	ctx, _ := newTelemetryRecorder(t).parent(t)
@@ -282,7 +282,7 @@ func TestEveryRedirectHopGetsAClientSpan(t *testing.T) {
 	mux.Handle("/to", ok)
 	srv := server(t, mux)
 
-	c, err := httpclient.NewProvider(httpclient.ProviderParams{TracerProvider: rec.tp})(httpclient.Config{})
+	c, err := httpclient.NewProvider(httpclient.ProviderParams{TracerProvider: rec.tp})(httpclient.Spec{})
 	require.NoError(t, err)
 
 	require.NoError(t, fetch(t.Context(), c, srv.URL+"/from"))
@@ -297,7 +297,7 @@ func TestInstrumentedClientClosesIdleConnections(t *testing.T) {
 
 	c, err := httpclient.NewProvider(httpclient.ProviderParams{
 		TracerProvider: newTelemetryRecorder(t).tp,
-	})(httpclient.Config{})
+	})(httpclient.Spec{})
 	require.NoError(t, err)
 
 	assert.False(t, reusesConnection(t, c, srv.URL), "the first request dials")
@@ -329,7 +329,7 @@ func TestExternalClientSendsNoBaggage(t *testing.T) {
 			srv := server(t, h)
 
 			c, err := httpclient.NewProvider(httpclient.ProviderParams{TracerProvider: rec.tp, Propagator: w3c()})(
-				httpclient.Config{External: tt.external},
+				httpclient.Spec{Config: httpclient.Config{External: tt.external}},
 			)
 			require.NoError(t, err)
 
@@ -352,11 +352,16 @@ func TestExternalIsPerClient(t *testing.T) {
 
 	var calls atomic.Int32
 
-	got := inject(t, shared(slog.New(slog.DiscardHandler), configs{"billing": {External: true}, "search": {}},
-		provide("billing", &calls),
-		provide("search", &calls),
-		telemetryOf(rec.tp),
-	))
+	got := inject(
+		t,
+		shared(
+			slog.New(slog.DiscardHandler),
+			configs{"billing": {Config: httpclient.Config{External: true}}, "search": {}},
+			provide("billing", &calls),
+			provide("search", &calls),
+			telemetryOf(rec.tp),
+		),
+	)
 
 	ctx, _ := rec.parent(t)
 	ctx = withBaggage(ctx, t)

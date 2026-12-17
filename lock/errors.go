@@ -1,18 +1,30 @@
 package lock
 
-import "errors"
+import (
+	"errors"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
+)
 
 var (
-	// ErrUnknownMode fails startup when [Config.Mode] names no registered store, or is empty. The error carries the
-	// mode and the registered names.
-	ErrUnknownMode = errors.New("unknown lock mode")
+	// ErrNothingDeclared fails startup when no store is registered, whatever [Config.Mode] says, such as an app that
+	// doesn't list [ProvideLocal]. The error names the module.
+	ErrNothingDeclared = fxwiring.ErrNothingDeclared
+
+	// ErrChoiceRequired fails startup when [Config.Mode] is unset and several stores are registered. The error names
+	// the registered stores.
+	ErrChoiceRequired = fxwiring.ErrChoiceRequired
+
+	// ErrUndeclared fails startup when [Config.Mode] names no registered store. The error carries the mode and the
+	// registered stores.
+	ErrUndeclared = fxwiring.ErrUndeclared
 
 	// ErrDuplicateStore fails startup when two stores are registered under one name. The error carries the name.
 	ErrDuplicateStore = errors.New("duplicate store name")
 
 	// ErrInvalidName fails startup for a [ProvideStore] given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid store name")
+	// lowercase letter, a digit, "-" or "_". The error carries the name.
+	ErrInvalidName = fxwiring.ErrInvalidName
 
 	// ErrInvalidLockName is returned by every operation on a lock whose name is empty, longer than 200 bytes, or holds
 	// a character other than a letter, a digit, "-", "_", "." or ":". The store isn't called. The error carries the

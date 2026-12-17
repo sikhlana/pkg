@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx/fxtest"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httpauth"
 	"go.saifmahmud.name/pkg/http/httpauth/jwt"
 	"go.saifmahmud.name/pkg/http/httpproblem"
@@ -285,14 +287,36 @@ type app struct {
 	logs      *logs
 }
 
-// newApp returns verifiers over issuers, fetching through client when it isn't nil, that haven't started.
+// newApp returns verifiers over issuers, each declared with no leeway, fetching through client when it isn't nil,
+// that haven't started.
 func newApp(t *testing.T, issuers map[string]jwt.IssuerConfig, ti jwt.Timings, client *http.Client) *app {
+	t.Helper()
+
+	declared := make(map[string]jwt.IssuerSettings, len(issuers))
+
+	for name := range issuers {
+		declared[name] = jwt.IssuerSettings{}
+	}
+
+	return newDeclaredApp(t, issuers, declared, ti, client)
+}
+
+// newDeclaredApp returns verifiers over issuers and the issuers declared, fetching through client when it isn't nil,
+// that haven't started.
+func newDeclaredApp(
+	t *testing.T,
+	issuers map[string]jwt.IssuerConfig,
+	declared map[string]jwt.IssuerSettings,
+	ti jwt.Timings,
+	client *http.Client,
+) *app {
 	t.Helper()
 
 	a := &app{lc: fxtest.NewLifecycle(t), logs: &logs{}}
 	a.verifiers = jwt.NewWithTimings(jwt.Params{
 		Lifecycle:  a.lc,
 		Config:     jwt.Config{Issuers: issuers},
+		Declared:   declared,
 		Logger:     a.logs.logger(),
 		HTTPClient: client,
 	}, ti)
@@ -439,6 +463,45 @@ func (l *logs) String() string {
 	defer l.mu.Unlock()
 
 	return l.buf.String()
+}
+
+// configKeys returns every key t's fields decode from, as configvalidator names them, beneath prefix, with * for a map
+// entry's name.
+func configKeys(t reflect.Type, prefix string) []string {
+	var keys []string
+
+	for f := range t.Fields() {
+		segment, ok := configvalidator.KeySegment(f)
+
+		if !ok {
+			continue
+		}
+
+		key := prefix
+
+		if segment != "" {
+			key = strings.TrimPrefix(prefix+"."+segment, ".")
+		}
+
+		keys = append(keys, valueKeys(f.Type, key)...)
+	}
+
+	return keys
+}
+
+// valueKeys returns the keys a value of type t at key decodes from: key itself for a single value, and the keys
+// beneath it for a struct or a map's entries.
+func valueKeys(t reflect.Type, key string) []string {
+	switch {
+	case configvalidator.DecodesText(t):
+		return []string{key}
+	case t.Kind() == reflect.Struct:
+		return configKeys(t, key)
+	case t.Kind() == reflect.Map:
+		return valueKeys(t.Elem(), key+".*")
+	default:
+		return []string{key}
+	}
 }
 
 // logger returns a text logger writing to l at every level.

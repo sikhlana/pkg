@@ -44,7 +44,7 @@ func TestNoSubscriberForTheTopic(t *testing.T) {
 	var other collector[string]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict", "other")))
 
 	start(t, receiving(h, broadcast.Config{}, other.subscribe("other")))
 
@@ -64,7 +64,7 @@ func TestFailingSubscriberDoesntStopTheOthers(t *testing.T) {
 	h := &hub{}
 	logs := &recorder{}
 	m := newMeter(t)
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	start(t, receiving(h, broadcast.Config{},
 		failing.subscribe("cache.evict"),
@@ -89,7 +89,7 @@ func TestReceiverThatWasntRunning(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", "before"))
 
@@ -128,7 +128,7 @@ func TestTopicMessagesAreHandledInOrder(t *testing.T) {
 	}
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}))
+	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
 
 	start(t, receiving(h, broadcast.Config{},
 		broadcast.ProvideSubscriber[string]("cache.evict", record("x")),
@@ -194,7 +194,7 @@ func TestFullTopicQueueDropsTheNewest(t *testing.T) {
 
 	var fast collector[string]
 
-	r := start(t, receiving(&hub{}, broadcast.Config{QueueSize: 2},
+	r := start(t, receiving(&hub{}, broadcast.Config{}, broadcast.WithSettings(broadcast.Settings{QueueSize: 2}),
 		broadcast.ProvideSubscriber[string]("a", func() func(context.Context, string) error {
 			return func(context.Context, string) error {
 				select {
@@ -498,7 +498,7 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 
 	h := &hub{}
 	cfg := broadcast.Config{Mode: fakeMode}
-	receiver, err := broadcast.NewReceiver(broadcast.ReceiverParams{
+	receiver, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
 		Config:      cfg,
 		Backend:     h.backend(),
 		Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict", got.handle)},
@@ -591,13 +591,9 @@ func TestLocalCopyWhileNotServingIsCounted(t *testing.T) {
 	r := start(t, on(&hub{}, broadcast.Config{}, got.subscribe("cache.evict"), m.option()))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
-	require.NoError(t, r.Sender.Broadcast(t.Context(), "unsubscribed", "b"))
 	assert.Equal(t, int64(1), m.sum(t, "broadcast.dropped.messages",
 		attribute.String("messaging.destination.name", "cache.evict"),
 		attribute.String("broadcast.drop.reason", "not_serving"),
 	))
-	assert.Zero(t, m.sum(t, "broadcast.dropped.messages",
-		attribute.String("messaging.destination.name", "unsubscribed"),
-	), "a topic with no subscriber has no copy to drop")
 	assert.Empty(t, got.values())
 }

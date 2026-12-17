@@ -2,6 +2,7 @@ package queue_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -12,108 +13,92 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-func TestConfigDefaults(t *testing.T) {
+func TestPolicyDefaults(t *testing.T) {
 	t.Parallel()
 
-	got := queue.Resolve(queue.Config{Mode: "local"}, "orders", 0)
+	got := queue.Resolve(queue.Settings{}, queue.Policy{})
 
 	assert.Equal(t, queue.Policy{
 		HandlerTimeout: queue.DefaultHandlerTimeout,
-		Concurrency:    queue.DefaultConcurrency,
 		MaxAttempts:    queue.DefaultMaxAttempts,
 		RetryDelay:     queue.DefaultRetryDelay,
 		RetryMaxDelay:  queue.DefaultRetryMaxDelay,
-		OnExhausted:    "dead_letter",
+		OnExhausted:    queue.OnExhaustedDeadLetter,
 	}, got)
 	assert.Equal(t, 30*time.Second, got.HandlerTimeout)
-	assert.Equal(t, 1, got.Concurrency)
 	assert.Equal(t, 5, got.MaxAttempts)
 	assert.Equal(t, time.Second, got.RetryDelay)
 	assert.Equal(t, 5*time.Minute, got.RetryMaxDelay)
+	assert.Equal(t, 1, queue.Concurrency(queue.Config{}, "orders"))
 	assert.Equal(t, 5*time.Second, queue.SettleTimeout)
 }
 
-func TestConfigGlobalPolicyWins(t *testing.T) {
+func TestPolicySettingsWin(t *testing.T) {
 	t.Parallel()
 
 	global := queue.Policy{
 		HandlerTimeout: time.Minute,
-		Concurrency:    2,
 		MaxAttempts:    3,
 		RetryDelay:     2 * time.Second,
 		RetryMaxDelay:  time.Minute,
-		OnExhausted:    "drop",
+		OnExhausted:    queue.OnExhaustedDrop,
 	}
 
-	assert.Equal(t, global, queue.Resolve(queue.Config{Mode: "local", Policy: global}, "orders", 0))
+	assert.Equal(t, global, queue.Resolve(queue.Settings{Policy: global}, queue.Policy{}))
 }
 
-func TestConfigQueueEntryWins(t *testing.T) {
+func TestPolicyHandlersOwnWins(t *testing.T) {
 	t.Parallel()
 
-	entry := queue.Policy{
-		HandlerTimeout: 6 * time.Hour,
-		Concurrency:    4,
+	own := queue.Policy{
+		HandlerTimeout: 4 * time.Hour,
 		MaxAttempts:    10,
 		RetryDelay:     3 * time.Second,
 		RetryMaxDelay:  time.Hour,
-		OnExhausted:    "dead_letter",
+		OnExhausted:    queue.OnExhaustedDeadLetter,
 	}
-	cfg := queue.Config{
-		Mode:           "local",
-		HandlerTimeout: time.Minute,
-		Concurrency:    2,
+	s := queue.Settings{
+		HandlerTimeout: 2 * time.Minute,
 		MaxAttempts:    5,
 		RetryDelay:     time.Second,
 		RetryMaxDelay:  time.Minute,
-		OnExhausted:    "drop",
-		Queues:         map[string]queue.Policy{"orders": entry},
+		OnExhausted:    queue.OnExhaustedDrop,
 	}
 
-	assert.Equal(t, entry, queue.Resolve(cfg, "orders", 4*time.Hour))
-	assert.Equal(t, 5, queue.Resolve(cfg, "invoices", 0).MaxAttempts, "another queue keeps the global policy")
+	assert.Equal(t, own, queue.Resolve(s, own))
+	assert.Equal(t, 5, queue.Resolve(s, queue.Policy{}).MaxAttempts, "a handler without a policy keeps the global one")
 }
 
-func TestConfigUnsetEntryFieldsFallThrough(t *testing.T) {
+func TestPolicyUnsetFieldsFallThrough(t *testing.T) {
 	t.Parallel()
 
-	cfg := queue.Config{
-		Mode:        "local",
-		MaxAttempts: 5,
-		Queues:      map[string]queue.Policy{"orders": {Concurrency: 4}},
-	}
-	got := queue.Resolve(cfg, "orders", 0)
+	got := queue.Resolve(queue.Settings{RetryDelay: 2 * time.Second}, queue.Policy{MaxAttempts: 10})
 
-	assert.Equal(t, 4, got.Concurrency)
-	assert.Equal(t, 5, got.MaxAttempts)
-	assert.Equal(t, queue.DefaultRetryDelay, got.RetryDelay)
+	assert.Equal(t, 10, got.MaxAttempts)
+	assert.Equal(t, 2*time.Second, got.RetryDelay, "a field the handler's policy leaves unset comes from the settings")
+	assert.Equal(t, queue.DefaultHandlerTimeout, got.HandlerTimeout, "a field neither sets is the default")
 }
 
-func TestConfigHandlerTimeoutOrder(t *testing.T) {
+func TestPolicyHandlerTimeoutOrder(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		cfg     queue.Config
-		timeout time.Duration
-		want    time.Duration
+		name     string
+		settings queue.Settings
+		own      queue.Policy
+		want     time.Duration
 	}{
-		{name: "default", want: queue.DefaultHandlerTimeout},
-		{name: "global", cfg: queue.Config{Policy: queue.Policy{HandlerTimeout: time.Minute}}, want: time.Minute},
+		{name: "default", want: 30 * time.Second},
 		{
-			name:    "the handler's over the global",
-			cfg:     queue.Config{Policy: queue.Policy{HandlerTimeout: time.Minute}},
-			timeout: 4 * time.Hour,
-			want:    4 * time.Hour,
+			name:     "global",
+			settings: queue.Settings{Policy: queue.Policy{HandlerTimeout: 2 * time.Minute}},
+			want:     2 * time.Minute,
 		},
 		{
-			name: "the queue's entry over the handler's",
-			cfg: queue.Config{
-				Policy: queue.Policy{HandlerTimeout: time.Minute},
-				Queues: map[string]queue.Policy{"renders": {HandlerTimeout: 6 * time.Hour}},
-			},
-			timeout: 4 * time.Hour,
-			want:    6 * time.Hour,
+			name:     "the handler's over the global",
+			settings: queue.Settings{Policy: queue.Policy{HandlerTimeout: 2 * time.Minute}},
+			own:      queue.Policy{HandlerTimeout: 4 * time.Hour},
+			want:     4 * time.Hour,
 		},
 	}
 
@@ -121,9 +106,19 @@ func TestConfigHandlerTimeoutOrder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, queue.Resolve(tt.cfg, "renders", tt.timeout).HandlerTimeout)
+			assert.Equal(t, tt.want, queue.Resolve(tt.settings, tt.own).HandlerTimeout)
 		})
 	}
+}
+
+func TestConfigConcurrencyOrder(t *testing.T) {
+	t.Parallel()
+
+	cfg := queue.Config{Concurrency: 2, Queues: map[string]queue.Limits{"orders": {Concurrency: 4}}}
+
+	assert.Equal(t, 4, queue.Concurrency(cfg, "orders"), "the queue's entry")
+	assert.Equal(t, 2, queue.Concurrency(cfg, "invoices"), "the global key")
+	assert.Equal(t, queue.DefaultConcurrency, queue.Concurrency(queue.Config{}, "orders"), "the default")
 }
 
 func TestConfigValidate(t *testing.T) {
@@ -134,46 +129,11 @@ func TestConfigValidate(t *testing.T) {
 		cfg  queue.Config
 		key  string
 	}{
-		{name: "mode unset", cfg: queue.Config{}, key: "mode"},
+		{name: "negative concurrency", cfg: queue.Config{Concurrency: -1}, key: "concurrency"},
 		{
-			name: "negative handler_timeout",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{HandlerTimeout: -time.Second}},
-			key:  "handler_timeout",
-		},
-		{
-			name: "negative concurrency",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{Concurrency: -1}},
-			key:  "concurrency",
-		},
-		{
-			name: "negative max_attempts",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{MaxAttempts: -1}},
-			key:  "max_attempts",
-		},
-		{
-			name: "negative retry_delay",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{RetryDelay: -time.Second}},
-			key:  "retry_delay",
-		},
-		{
-			name: "negative retry_max_delay",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{RetryMaxDelay: -time.Second}},
-			key:  "retry_max_delay",
-		},
-		{
-			name: "unknown on_exhausted",
-			cfg:  queue.Config{Mode: "local", Policy: queue.Policy{OnExhausted: "requeue"}},
-			key:  "on_exhausted",
-		},
-		{
-			name: "negative max_attempts in a queue entry",
-			cfg:  queue.Config{Mode: "local", Queues: map[string]queue.Policy{"orders": {MaxAttempts: -1}}},
-			key:  "queues.orders.max_attempts",
-		},
-		{
-			name: "unknown on_exhausted in a queue entry",
-			cfg:  queue.Config{Mode: "local", Queues: map[string]queue.Policy{"orders": {OnExhausted: "requeue"}}},
-			key:  "queues.orders.on_exhausted",
+			name: "negative concurrency in a queue entry",
+			cfg:  queue.Config{Queues: map[string]queue.Limits{"orders": {Concurrency: -1}}},
+			key:  "queues.orders.concurrency",
 		},
 	}
 
@@ -192,9 +152,20 @@ func TestConfigValidate(t *testing.T) {
 		})
 	}
 
+	require.NoError(t, configvalidator.Validate(&queue.Config{}), "mode may be unset")
 	require.NoError(t, configvalidator.Validate(&queue.Config{
 		Mode:        "local",
-		OnExhausted: "drop",
-		Queues:      map[string]queue.Policy{"orders": {OnExhausted: "dead_letter", Concurrency: 4}},
+		Concurrency: 2,
+		Queues:      map[string]queue.Limits{"orders": {Concurrency: 4}},
 	}))
+}
+
+func TestPolicyIsNotOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	keys := configKeys(reflect.TypeFor[queue.Config](), "")
+
+	assert.ElementsMatch(t, []string{"mode", "concurrency", "queues"}, keys)
+	assert.ElementsMatch(t, []string{"concurrency"}, configKeys(reflect.TypeFor[queue.Limits](), ""),
+		"a queue's entry holds only its concurrency")
 }

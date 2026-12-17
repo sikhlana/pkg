@@ -22,8 +22,8 @@ type Memory struct {
 	dead   map[string][]Message
 }
 
-// Local is the backend Module registers as local, over a Memory of its own: a process's messages reach only its own
-// handlers, with the same policy as any other backend. A send succeeds only for a queue the process's runner
+// Local is the backend [ProvideLocal] registers as local, over a Memory of its own: a process's messages reach only
+// its own handlers, with the same policy as any other backend. A send succeeds only for a queue the process's runner
 // receives, so in a single binary the receiving side starts before the first send.
 type Local struct {
 	Memory

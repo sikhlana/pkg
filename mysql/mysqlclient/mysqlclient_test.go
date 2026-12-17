@@ -45,6 +45,11 @@ func (s server) config() mysqlclient.Config {
 	}
 }
 
+// spec returns a Spec for the server as root, with the default settings.
+func (s server) spec() mysqlclient.Spec {
+	return mysqlclient.Spec{Config: s.config()}
+}
+
 // startServer starts a MySQL container with opts, skipping under -short, and terminates it at the end of the test.
 func startServer(t *testing.T, opts ...testcontainers.ContainerCustomizer) server {
 	t.Helper()
@@ -111,14 +116,17 @@ func TestMySQL(t *testing.T) {
 	t.Run("session variables", func(t *testing.T) {
 		t.Parallel()
 
-		cfg := srv.config()
-		cfg.Params = map[string]string{"time_zone": "'+02:00'"}
+		db := buildSpec(t, mysqlclient.ProviderParams{}, mysqlclient.Spec{
+			Config: srv.config(),
+			Params: map[string]string{"time_zone": "'+02:00'", "sql_mode": "'ANSI_QUOTES'"},
+		})
 
-		var got string
+		var zone, mode string
 
-		require.NoError(t, build(t, mysqlclient.ProviderParams{}, cfg).
-			QueryRowContext(t.Context(), "SELECT @@session.time_zone").Scan(&got))
-		assert.Equal(t, "+02:00", got)
+		require.NoError(t, db.QueryRowContext(t.Context(), "SELECT @@session.time_zone, @@session.sql_mode").
+			Scan(&zone, &mode))
+		assert.Equal(t, "+02:00", zone)
+		assert.Equal(t, "ANSI_QUOTES", mode)
 	})
 
 	t.Run("rotated password", func(t *testing.T) {
@@ -133,7 +141,10 @@ func TestMySQL(t *testing.T) {
 		cfg.Database = ""
 		cfg.Password = fileURI[string](writeFile(t, dir, "password", "first\n"))
 
-		db := build(t, mysqlclient.ProviderParams{}, cfg, mysqlclient.WithReloadInterval(time.Millisecond))
+		db := buildSpec(t, mysqlclient.ProviderParams{}, mysqlclient.Spec{
+			Config:         cfg,
+			ReloadInterval: time.Millisecond,
+		})
 
 		held, err := db.Conn(t.Context())
 		require.NoError(t, err)
@@ -179,7 +190,7 @@ func TestMySQL(t *testing.T) {
 		app := fx.New(
 			fx.NopLogger,
 			mysqlclient.Module,
-			mysqlclient.ProvideClient("orders", func() mysqlclient.Config { return cfg }),
+			mysqlclient.ProvideClient("orders", func() mysqlclient.Spec { return mysqlclient.Spec{Config: cfg} }),
 			fx.Populate(&got),
 		)
 
@@ -233,7 +244,7 @@ func TestMySQL(t *testing.T) {
 
 		var got pools
 
-		app := fx.New(fx.NopLogger, mysqlclient.Module, mysqlclient.ProvideClient("orders", srv.config),
+		app := fx.New(fx.NopLogger, mysqlclient.Module, mysqlclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got))
 		require.NoError(t, app.Start(t.Context()))
 
@@ -309,7 +320,7 @@ func TestMySQL(t *testing.T) {
 
 		app := fxtest.New(t,
 			mysqlclient.Module,
-			mysqlclient.ProvideClient("orders", srv.config),
+			mysqlclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()
@@ -345,7 +356,7 @@ func TestMySQL(t *testing.T) {
 		app := fxtest.New(t,
 			mysqlclient.Module,
 			fx.Supply(fx.Annotate(rec.mp, fx.As(new(metric.MeterProvider)))),
-			mysqlclient.ProvideClient("orders", srv.config),
+			mysqlclient.ProvideClient("orders", srv.spec),
 			fx.Populate(&got),
 		)
 		app.RequireStart()
@@ -428,12 +439,11 @@ func TestMySQLTimestampsOnANonUTCServer(t *testing.T) {
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []time.Time{time.Unix(1765100000, 0).UTC(), time.Unix(1765200000, 0).UTC()}, got)
 
-	cfg := srv.config()
-	cfg.Params = map[string]string{"time_zone": "'+02:00'"}
-
 	var zone string
 
-	require.NoError(t, build(t, mysqlclient.ProviderParams{}, cfg).
-		QueryRowContext(t.Context(), "SELECT @@session.time_zone").Scan(&zone))
-	assert.Equal(t, "+02:00", zone, "params.time_zone overrides the default")
+	require.NoError(t, buildSpec(t, mysqlclient.ProviderParams{}, mysqlclient.Spec{
+		Config: srv.config(),
+		Params: map[string]string{"time_zone": "'+02:00'"},
+	}).QueryRowContext(t.Context(), "SELECT @@session.time_zone").Scan(&zone))
+	assert.Equal(t, "+02:00", zone, "Settings.Params' time_zone overrides the default")
 }

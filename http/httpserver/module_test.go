@@ -76,13 +76,14 @@ func TestInvalidNamesFailStartup(t *testing.T) {
 	}
 
 	for helper, option := range helpers {
-		for _, name := range []string{"", `a"b`, "a b", "a:b", "café"} {
+		for _, name := range []string{"", `a"b`, "a b", "a:b", "café", "API", "api.v1", "Admin"} {
 			t.Run(helper+"/"+name, func(t *testing.T) {
 				t.Parallel()
 
 				err := run(t, shared(slog.New(slog.DiscardHandler), configs{}, option(name)), idle)
 
 				require.ErrorIs(t, err, httpserver.ErrInvalidName)
+				require.NotErrorIs(t, err, httpserver.ErrUnknownServer)
 				assert.Contains(t, err.Error(), fmt.Sprintf("%q", name))
 			})
 		}
@@ -95,10 +96,10 @@ func TestValidNamesAreAccepted(t *testing.T) {
 	var calls atomic.Int32
 
 	require.NoError(t, run(t,
-		shared(slog.New(slog.DiscardHandler), configs{"API_v2.internal-1": plain()},
-			provide("API_v2.internal-1", &calls),
+		shared(slog.New(slog.DiscardHandler), configs{"api_v2-internal-1": plain()},
+			provide("api_v2-internal-1", &calls),
 		),
-		httpserver.ProvideRunner("API_v2.internal-1"),
+		httpserver.ProvideRunner("api_v2-internal-1"),
 		probe(func(context.Context, servers) error { return nil }),
 	))
 }
@@ -129,4 +130,29 @@ func TestProvideServerAndMiddlewareForwardAnnotations(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tagged"}, tr.all())
+}
+
+func TestConstructorReturningAnythingButASpecFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	constructors := map[string]any{
+		"the config":        func(c configs) httpserver.Config { return c["api"] },
+		"a pointer to spec": func(c configs) *httpserver.Spec { return &httpserver.Spec{Config: c["api"], Handler: ok} },
+	}
+
+	for name, constructor := range constructors {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := run(t,
+				shared(slog.New(slog.DiscardHandler), configs{"api": plain()},
+					httpserver.ProvideServer("api", constructor),
+				),
+				httpserver.ProvideRunner("api"),
+			)
+
+			require.ErrorIs(t, err, httpserver.ErrInvalidBuild)
+			assert.Contains(t, err.Error(), `"api"`)
+		})
+	}
 }

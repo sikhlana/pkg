@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
-	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -17,27 +16,12 @@ import (
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
-const (
-	// DefaultVhost is the virtual host a connection opens when Vhost is empty.
-	DefaultVhost = "/"
-
-	// DefaultConnectTimeout bounds each attempt to connect to an address, the TLS and AMQP handshakes included, when
-	// ConnectTimeout is zero.
-	DefaultConnectTimeout = 10 * time.Second
-
-	// DefaultHeartbeat is the heartbeat interval a connection asks the broker for when Heartbeat is zero.
-	DefaultHeartbeat = 10 * time.Second
-
-	// DefaultReconnectInterval is the wait before the first reconnect attempt when ReconnectInterval is zero.
-	DefaultReconnectInterval = 5 * time.Second
-)
-
-// minHeartbeat is the shortest heartbeat amqp091 can send: it negotiates in whole seconds, and reads zero as "use the
-// broker's interval".
-const minHeartbeat = time.Second
+// DefaultVhost is the virtual host a connection opens when Vhost is empty.
+const DefaultVhost = "/"
 
 // Config is a connection's operator settings, as separate fields rather than a URL, so a file-backed password can
-// rotate. Its fields carry no validate tags, so Validate always runs and reports every problem at once, each under its
+// rotate. Its timeouts, heartbeat and reconnect interval are the developer's, in the [Settings] beside it in a
+// [Spec]. Its fields carry no validate tags, so Validate always runs and reports every problem at once, each under its
 // key.
 type Config struct {
 	// Addrs are the brokers' host:port addresses, an IPv6 host in brackets, tried in turn on every connect and reconnect
@@ -57,23 +41,11 @@ type Config struct {
 	// TLS sets the connection's TLS settings when enabled, re-reading the CA and key pair as they rotate. Each broker is
 	// verified under the host it's dialled at unless server_name is set. Its problems are reported under tls.
 	TLS tlsconfig.ClientConfig `mapstructure:"tls"`
-
-	// ConnectTimeout bounds each attempt to connect to an address, the TLS and AMQP handshakes included. Zero means
-	// DefaultConnectTimeout.
-	ConnectTimeout time.Duration `mapstructure:"connect_timeout"`
-
-	// Heartbeat is the heartbeat interval the connection asks the broker for, 1s or more; the shorter of it and the
-	// broker's applies. Zero means DefaultHeartbeat. Heartbeats can't be turned off.
-	Heartbeat time.Duration `mapstructure:"heartbeat"`
-
-	// ReconnectInterval is the wait before the first reconnect attempt after the connection drops. Repeated failures
-	// back off up to 16 times it, with jitter. Zero means DefaultReconnectInterval.
-	ReconnectInterval time.Duration `mapstructure:"reconnect_interval"`
 }
 
 // Validate returns every problem, joined, each under its key: no addresses or no user, as the required tag reports
-// it; an invalid address with ErrInvalidAddress; a negative duration, as the gte tag reports it; a heartbeat above zero
-// and under 1s, as the min tag reports it; ErrServerNameRequired; and the TLS settings' own errors. It reads no files.
+// it; an invalid address with ErrInvalidAddress; ErrServerNameRequired; and the TLS settings' own errors. It reads no
+// files.
 func (c Config) Validate() error {
 	var errs []error
 
@@ -85,24 +57,6 @@ func (c Config) Validate() error {
 
 	if c.User == "" {
 		errs = append(errs, &configvalidator.Error{Key: "user", Err: required})
-	}
-
-	durations := []struct {
-		key   string
-		value time.Duration
-	}{
-		{"connect_timeout", c.ConnectTimeout},
-		{"heartbeat", c.Heartbeat},
-		{"reconnect_interval", c.ReconnectInterval},
-	}
-
-	for _, d := range durations {
-		if d.value < 0 {
-			errs = append(
-				errs,
-				&configvalidator.Error{Key: d.key, Err: &configvalidator.RuleError{Tag: "gte", Param: "0"}},
-			)
-		}
 	}
 
 	ipAddr := false
@@ -119,13 +73,6 @@ func (c Config) Validate() error {
 		if _, err := netip.ParseAddr(host); err == nil {
 			ipAddr = true
 		}
-	}
-
-	if c.Heartbeat > 0 && c.Heartbeat < minHeartbeat {
-		errs = append(errs, &configvalidator.Error{
-			Key: "heartbeat",
-			Err: &configvalidator.RuleError{Tag: "min", Param: minHeartbeat.String()},
-		})
 	}
 
 	verifiesWithCA := c.TLS.Enabled && c.TLS.CA.IsSet() && !c.TLS.InsecureSkipVerify
@@ -165,16 +112,4 @@ func splitAddress(addr string) (string, bool) {
 
 func (c Config) vhost() string {
 	return cmp.Or(c.Vhost, DefaultVhost)
-}
-
-func (c Config) connectTimeout() time.Duration {
-	return cmp.Or(c.ConnectTimeout, DefaultConnectTimeout)
-}
-
-func (c Config) heartbeat() time.Duration {
-	return cmp.Or(c.Heartbeat, DefaultHeartbeat)
-}
-
-func (c Config) reconnectInterval() time.Duration {
-	return cmp.Or(c.ReconnectInterval, DefaultReconnectInterval)
 }

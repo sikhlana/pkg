@@ -185,16 +185,51 @@ context: |
      accounts, hosts, queues). Suffix Provider, never Factory. Not for
      middleware or decorator shapes (func(http.Handler) http.Handler);
      those are named for what they wrap.
-  3. Mode-dispatching constructor: Config.Mode picks one of several
-     implementations of an interface. The implementations stay
-     exported and directly constructible.
+  3. Mode-dispatching constructor: Config.Mode picks one of the
+     implementations the developer declared (see the mode rule
+     below). The implementations stay exported and directly
+     constructible.
   4. Plain function: stateless helpers, no fx involvement.
 
   Config vs developer-time wiring:
-  - If an operator could change a value by editing config and
-    restarting, it's a Config field; otherwise it's developer wiring.
-    Borderline knobs start as wiring: promoting one to Config later is
-    cheap, demoting is not.
+  - A value's home is decided by the first of these that applies:
+    1. It differs between development, staging and production: a
+       Config field.
+    2. It follows from infrastructure the operator runs (pod size,
+       grace period, replicas, ingress, broker or database
+       capacity): a Config field.
+    3. Code or a client relies on it for correctness (a context key,
+       a cookie name, the methods an API allows, whether a call is
+       safe to retry): developer wiring.
+    4. Anything else is tuning that's the same everywhere: developer
+       wiring with a module default.
+    Borderline knobs start as wiring: promoting one to Config later
+    is cheap, demoting is not. Timeouts on calls to a dependency are
+    relaxed developer defaults, since request deadlines already fail
+    fast on hot paths; one becomes Config only when a real deployment
+    needs it.
+  - Code declares what exists: backends, named instances, jobs,
+    queues and limiters. Every name code relies on is declared at
+    wiring time, including one it looks up at runtime. Operator
+    config configures and chooses among declared names only, and a
+    name it gives that nothing declared fails startup, naming the
+    declared ones.
+  - No module registers a backend, store or instance implicitly. A
+    local or in-memory one is wiring the developer opts into, like
+    any other.
+  - A mode key picks one of the declared backends. Unset, it
+    resolves to the only one declared; with several declared it's
+    required, and with none startup fails.
+  - Developer settings travel as one typed struct per module or per
+    instance, whose zero fields mean the module's defaults. A helper
+    that builds named instances takes them in the Spec its
+    constructor returns, beside the operator's Config
+    (httpopenapi.Spec); a singleton module takes a Settings struct
+    through WithSettings and AsSettings, and New takes it beside the
+    Config for construction without fx. A single piece of wiring (a
+    logger, an HTTP client, a callback) is a typed fx value with a
+    pair of helpers: AsX annotates a value or a constructor,
+    WithX(v) wraps fx.Supply(AsX(v)). Ship both halves.
   - Config fields carry mapstructure snake_case tags. config.go holds
     only operator config, never structural values like component name
     or version.
@@ -218,13 +253,9 @@ context: |
     the environment itself, but one checks it: postgresclient refuses
     to build while PGSERVICE or PGSERVICEFILE is set, because pgx would
     read the service file they name whatever its config says.
-  - Developer wiring (loggers, HTTP clients, callbacks, component
-    names) is a typed fx value with a pair of helpers: AsX annotates a
-    value or a constructor, WithX(v) wraps fx.Supply(AsX(v)). Ship both
-    halves.
   - Where zero means "unset", pair an exported Default* constant with
-    an unexported resolver method on Config. Don't where zero is a
-    legitimate value.
+    an unexported resolver method on the Config, Spec or Settings
+    that holds it. Don't where zero is a legitimate value.
   - Validate tags check value shape and presence (required, url,
     oneof). A mode-dispatching Config marks each mode-specific field
     validate:"-", so the tag pass never reaches a dormant struct, and

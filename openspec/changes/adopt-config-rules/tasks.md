@@ -1,0 +1,162 @@
+# Tasks
+
+Each module's implementation task follows design.md (Decisions 2 to 8 and the tables) and the module's delta spec, adds `go.saifmahmud.name/pkg/fx/fxwiring v0.1.0` to its requires where it wires through fxwiring, keeps every moved key's default, and lands tests for each changed scenario, run with `-run <Test> -v` so they're seen to run. "Verify" means the constitution's chain on that module: `make -C <module> fix`, `make -C <module> lint` (the no-fix run), `make -C <module> test` (go test -race ./...) and `make -C <module> vulncheck`, all passing. Each tier is its own pull request; tiers 2 and 3 start only once the previous tier's releases are tagged and served by proxy.golang.org.
+
+## 1. Tier 1: confirm the tier
+
+- [ ] 1.1 Confirm from each tier 1 module's go.mod requires that none needs another tier 1 module's new API (design.md Decision 1), and record any module moved down a tier in design.md
+
+## 2. Tier 1: http/httpserver
+
+- [ ] 2.1 Wire ProvideServer through fxwiring.Instance with a Spec (Config, an embedded Settings holding read_timeout, read_header_timeout, write_timeout, idle_timeout and, from today's Options and Spec field, DrainDelay, TLSReloadInterval and UnencryptedHTTP2, and the Handler), make the Provider take the Spec, keep public_endpoint in Config, re-export the sentinels design.md Decision 5 lists for it, check names through fxwiring and keep ErrUnknownServer; verify with tests for the delta spec's scenarios, including a name with a capital or a dot failing with ErrInvalidName
+- [ ] 2.2 Update README.md: Configuration without the moved keys, Exported Members (Spec, Settings, sentinels), Usage, and an upgrade note listing each moved key and where it went; verify every table row has the header's column count and no backticks in cells
+- [ ] 2.3 Bump VERSION minor, 0.10.0 to 0.11.0
+- [ ] 2.4 Verify http/httpserver
+
+## 3. Tier 1: http/httpclient
+
+- [ ] 3.1 Wire ProvideClient through fxwiring.Instance with a Spec (Config plus Settings holding every timeout and connection limit and, from today's WithReloadInterval, ReloadInterval), make the Provider take the Spec, keep external in Config, re-export the sentinels Decision 5 lists for it, check names through fxwiring and keep ErrUnknownClient; verify with tests for the delta spec's scenarios
+- [ ] 3.2 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 3.3 Bump VERSION minor, 0.4.0 to 0.5.0
+- [ ] 3.4 Verify http/httpclient
+
+## 4. Tier 1: data clients
+
+- [ ] 4.1 redis/redisclient: Spec with Settings holding connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval (today's WithReloadInterval); Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 4.2 postgres/postgresclient: Spec with Settings holding params, connect_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time, pool.health_check_period and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 4.3 mysql/mysqlclient: Spec with Settings holding params, connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 4.4 amqp/amqpclient: Spec with Settings holding connect_timeout, heartbeat, reconnect_interval and ReloadInterval; Provider takes the Spec; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 4.5 Update the four READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 4.6 Bump VERSION minor: redisclient 0.2.0 to 0.3.0, postgresclient 0.2.0 to 0.3.0, mysqlclient 0.2.0 to 0.3.0, amqpclient 0.1.1 to 0.2.0
+- [ ] 4.7 Verify redis/redisclient, postgres/postgresclient, mysql/mysqlclient and amqp/amqpclient
+
+## 5. Tier 1: lock
+
+- [ ] 5.1 Stop Module registering the local store, add ProvideLocal(), resolve mode by Choose over the stores registered in its group (design.md Decision 5), re-export Decision 5's sentinels in place of ErrUnknownMode, check store names through fxwiring; verify with tests for the delta spec's scenarios (unset mode with one store, several stores and no mode, no store at all, an undeclared mode)
+- [ ] 5.2 Run `make -C lock generate` if the mocked Store interface changed, and verify the mock compiles
+- [ ] 5.3 Update README.md (Configuration, Exported Members, Usage, upgrade note naming ProvideLocal); verify the tables as in 2.2
+- [ ] 5.4 Bump VERSION minor, 0.3.0 to 0.4.0
+- [ ] 5.5 Verify lock
+
+## 6. Tier 1: broadcast
+
+- [ ] 6.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, move queue_size and the heartbeats into Settings through wiring.Singleton (design.md Decision 3), make Broadcast refuse a topic no subscriber in the app subscribes to with ErrUndeclared while topics keep their rule; verify with tests for the delta spec's scenarios
+- [ ] 6.2 Run `make -C broadcast generate` if a generated input changed, and verify the generated files are unchanged otherwise
+- [ ] 6.3 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 6.4 Bump VERSION minor, 0.4.0 to 0.5.0
+- [ ] 6.5 Verify broadcast
+
+## 7. Tier 1: queue
+
+- [ ] 7.1 Stop Module registering the local backend, add ProvideLocal(), declare backends, resolve mode by Choose, re-export Decision 5's sentinels in place of ErrUnknownMode and ErrUnknownQueue; verify with tests for the mode scenarios
+- [ ] 7.2 Move the global policy keys into Settings through wiring.Singleton, add the per-handler Policy through WithPolicy replacing WithTimeout, keep concurrency (global and per queue) as operator config under its own type, make on_exhausted a typed developer value; verify with tests that a handler's Policy overrides the globals field by field and that the defaults are unchanged
+- [ ] 7.3 Declare queues from ProvideHandler and DeclareQueue, make Send refuse an undeclared queue with ErrUndeclared, and fail building the app for a queues entry naming no handled queue; verify with tests for both, and that a handled queue needs no DeclareQueue
+- [ ] 7.4 Run `make -C queue generate` if a mocked interface changed, and verify the mock compiles
+- [ ] 7.5 Update README.md (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 7.6 Bump VERSION minor, 0.3.0 to 0.4.0
+- [ ] 7.7 Verify queue
+
+## 8. Tier 1: cache
+
+- [ ] 8.1 Prove that mapstructure and configloader decode an instance config with the app's struct squashed into a generic field (design.md Decision 7) with a test loading YAML through configloader into cache.Config[S]; if they can't, switch to the embedded non-generic InstanceConfig fallback and record it in design.md
+- [ ] 8.2 Add cache.Config[S], ProvideInstance with PinStore, ProvideConfig, ProvideStore and ProvidePinnedStore as store-factory registrations, and DefaultInstance holding the default's instance name and store, which a double can replace without declaring an instance (design.md Decision 7); stop Module registering memory and discard, add ProvideMemory() and ProvideDiscard(); resolve each instance's store by Choose, check the keys under cache against declared instances by CheckNames, check the app's store-sections struct against the registered stores, and build every instance's store at startup; add ErrDuplicateInstance and ErrPinnedStore; verify with tests for the delta spec's scenarios (unknown instance key, instance with no entry, unset store with one and with several stores, pinned stores, unchosen section ignored, unknown store section failing at load, a sections field naming no store or of the wrong type, an instance declared twice, a replaced DefaultInstance with one declared instance and no default set)
+- [ ] 8.3 Rename cache's log and metric label cache.store to cache.instance; verify with the instrumentation tests
+- [ ] 8.4 Move default into Settings, resolved like a mode; re-export Decision 5's sentinels in place of ErrUnknownName; verify with tests for one instance, several instances with and without Default, and an undeclared Default
+- [ ] 8.5 Run `make -C cache generate` if the mocked Store or Layered interface changed, and verify the mock compiles
+- [ ] 8.6 Update README.md (Configuration by instance with a YAML example, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 8.7 Bump VERSION minor, 0.5.0 to 0.6.0
+- [ ] 8.8 Verify cache
+
+## 9. Tier 1: password and http/httpauth
+
+- [ ] 9.1 password: move iterations and parallelism into Settings through wiring.Singleton, WithSettings and AsSettings, with New taking Settings beside Config; verify with tests that zero Settings keep the defaults and that memory and max_concurrent stay operator config
+- [ ] 9.2 http/httpauth (jwt): add DeclareIssuer with IssuerSettings (leeway), check issuers against declared names by CheckNames, make Verifier refuse an undeclared name with ErrUndeclared, match names exactly, fail startup for a declared issuer with no entry under its own sentinel, remove ErrUnknownIssuer; verify with tests for the delta spec's scenarios
+- [ ] 9.3 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 9.4 Bump VERSION minor: password 0.2.0 to 0.3.0, httpauth 0.1.0 to 0.2.0
+- [ ] 9.5 Verify password and http/httpauth
+
+## 10. Tier 1: sweep
+
+- [ ] 10.1 Run `make sweep` (go test -short across every module in go.work), which is expected to fail only in the tier 2 and tier 3 modules that call a changed tier 1 API; repeat the touched modules' verification and the sweep until everything else passes
+
+## 11. Tier 2: confirm the tier and take tier 1's releases
+
+- [ ] 11.1 Waits for tier 1's releases. Confirm each tier 2 module's tier from its go.mod requires (design.md Decision 1), record any module moved, and require the tier 1 releases each one uses
+- [ ] 11.2 Prove the composite pattern (design.md Decision 2) on httprestclient over httpclient before the other composites: a wrong consumer constructor fails with ErrInvalidBuild, an invalid name with ErrInvalidName, and the client is injectable under both modules' tags with httpclient's middleware applied; verify with those tests, and record any deviation in design.md
+
+## 12. Tier 2: http/httprouter and grpc/grpcserver
+
+- [ ] 12.1 httprouter: Spec whose Settings embeds httpserver.Settings and holds body_limit, context_timeout and the CORS and CSRF contract keys the design moves; operator Config keeps cors.enabled, cors.allow_origins, csrf.cookie_domain, csrf.cookie_secure and csrf.trusted_origins; ProvideServer composing httpserver's by 11.2's pattern, its handler group as today; Provider takes the Spec; Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 12.2 grpcserver: Spec whose Settings embeds httpserver.Settings and holds max_message_size and max_call_duration, reflection staying operator config; ProvideServer composing httpserver's by 11.2's pattern, its service group as today; Decision 5's sentinels, ErrUnknownServer kept; verify with tests for the delta spec's scenarios
+- [ ] 12.3 Run `make -C grpc/grpcserver generate` if a mocked interface changed, and verify the mock compiles
+- [ ] 12.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 12.5 Bump VERSION minor: httprouter 0.14.0 to 0.15.0, grpcserver 0.2.0 to 0.3.0
+- [ ] 12.6 Verify http/httprouter and grpc/grpcserver
+
+## 13. Tier 2: http/httprestclient and llm/llmclient
+
+- [ ] 13.1 httprestclient: Spec whose Settings embeds httpclient.Settings and holds the retry keys, base_url staying operator config; composes httpclient's Spec by 11.2's pattern; fxwiring wiring and Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 13.2 llmclient: Spec with Settings holding timeout, max_retries, max_output_tokens and an HTTP httpclient.Settings; the vendor Provider takes the Spec; providers declared by ProvideProvider and each client's provider resolved by Choose, removing ErrUnknownProvider; composes httpclient's Spec by 11.2's pattern; Decision 5's sentinels; verify with tests for the delta spec's scenarios, including an unset provider with one and with several providers wired
+- [ ] 13.3 Run `make -C llm/llmclient generate` if a mocked interface changed, and verify the mock compiles
+- [ ] 13.4 Update both READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 13.5 Bump VERSION minor: httprestclient 0.5.0 to 0.6.0, llmclient 0.2.0 to 0.3.0
+- [ ] 13.6 Verify http/httprestclient and llm/llmclient
+
+## 14. Tier 2: httphealth, the backends and stores
+
+- [ ] 14.1 httphealth: build the health server from an httpserver Spec with default Settings, its Config keeping httpserver's operator keys; names through fxwiring; verify with tests that httpserver's developer keys are no longer accepted and its checks keep working
+- [ ] 14.2 httpbroadcast: Settings holding publish.retry_attempts, publish.retry_max_delay and subscribe.body_limit, its client and server built at their modules' default developer settings; verify with tests for the delta spec's scenarios
+- [ ] 14.3 amqpqueue: Settings holding retry_tiers, its client built from an amqpclient Spec with default Settings; verify with tests for the delta spec's scenarios
+- [ ] 14.4 redislock and redisbroadcast: build their clients from a redisclient Spec with default Settings and register under the declared-backend rules; verify with tests for their delta specs' scenarios and their conformance suites
+- [ ] 14.5 Update the five READMEs (Configuration, Exported Members, Usage, upgrade note), including httphealth's example that decorates httpserver's Provider with WithDrainDelay, which becomes the server's Settings; verify the tables as in 2.2
+- [ ] 14.6 Bump VERSION minor: httphealth 0.3.0 to 0.4.0, httpbroadcast 0.3.0 to 0.4.0, amqpqueue 0.2.0 to 0.3.0, redislock 0.2.0 to 0.3.0, redisbroadcast 0.2.0 to 0.3.0
+- [ ] 14.7 Verify http/httphealth, http/httpbroadcast, amqp/amqpqueue, redis/redislock and redis/redisbroadcast
+
+## 15. Tier 2: testing doubles
+
+- [ ] 15.1 testing/cachetest, broadcasttest, queuetest and httpclienttest: move each to its core's new API (local backends listed, Specs, Settings, declared names, cachetest's fake on a pinned store and DefaultInstance) and to its delta spec; verify with each double's own tests and the conformance suites it runs
+- [ ] 15.2 testing/locktest: run its tests against lock's tier 1 release in workspace mode; it uses only lock.Store, lock.ProvideStore and lock.Config.Mode, so change it, and bump its VERSION minor (0.2.0 to 0.3.0), only if that release requires it, and record the outcome in design.md
+- [ ] 15.3 Update the doubles' READMEs where their exports or usage changed, say in queuetest's and broadcasttest's that their spies accept undeclared queues and unsubscribed topics, which only the real cores refuse, and say in cachetest's that the fake covers only the default cache, so with several stores listed a test's config still sets each declared instance's store, and every section in the app's store-sections struct still needs its store's module listed; verify the tables as in 2.2
+- [ ] 15.4 Bump VERSION minor: cachetest 0.3.0 to 0.4.0, broadcasttest 0.2.0 to 0.3.0, queuetest 0.2.0 to 0.3.0, httpclienttest 0.2.0 to 0.3.0
+- [ ] 15.5 Verify the four doubles, and locktest if it changed
+
+## 16. Tier 2: sweep
+
+- [ ] 16.1 Run `make sweep`, which is expected to fail only in the tier 3 modules that call a changed tier 1 or tier 2 API; repeat the touched modules' verification and the sweep until everything else passes
+
+## 17. Tier 3: confirm the tier and take tier 2's releases
+
+- [ ] 17.1 Waits for tier 2's releases. Confirm each tier 3 module's tier from its go.mod requires, record any module moved, and require the tier 1 and tier 2 releases each one uses
+
+## 18. Tier 3: the cache stores and httpratelimit
+
+- [ ] 18.1 rediscache: register the redis store as a factory building one store per instance whose store resolves to redis, from that instance's section, removing its own section and ProvideStores use; keep its key-prefix uniqueness check across instances; verify with tests for the delta spec's scenarios and cachetest's conformance suite
+- [ ] 18.2 cachetiered: register the tiered store with ProvidePinnedStore and add cachetiered.ProvideInstance(name, InstanceSettings{Under, MaxTTL}) declaring an instance pinned to it, max_size read from the instance's tiered section; label its drop counts and logs cache.instance; verify with tests for the delta spec's scenarios, including a store other than tiered given for a tiered instance (ErrPinnedStore) and a tiered instance over a tiered one (ErrLayeredUnder)
+- [ ] 18.3 httpratelimit: add DeclareLimiter, check limiters against declared names by CheckNames, make Limiter refuse an undeclared name, match names exactly, move store into Settings naming a declared cache instance; verify with tests for the delta spec's scenarios
+- [ ] 18.4 Update the three READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 18.5 Bump VERSION minor: rediscache 0.3.0 to 0.4.0, cachetiered 0.4.0 to 0.5.0, httpratelimit 0.2.0 to 0.3.0
+- [ ] 18.6 Verify redis/rediscache, cache/cachetiered and http/httpratelimit
+
+## 19. Tier 3: httpopenapi and the remaining doubles
+
+- [ ] 19.1 httpopenapi: ProvideServer's first constructor returns an httprouter.Spec, composed by 11.2's pattern; its doc Spec's developer fields move into an embedded httpopenapi.Settings (design.md Decision 2); Decision 5's sentinels; verify with tests for the delta spec's scenarios
+- [ ] 19.2 testing/httproutertest: move to httprouter's and httpserver's new API; verify with its own tests
+- [ ] 19.3 testing/llmclienttest: run its tests against httpclienttest's tier 2 release in workspace mode; change it only if that release requires it, bumping VERSION minor (0.1.0 to 0.2.0) only then, and record the outcome in design.md
+- [ ] 19.4 Update the READMEs of httpopenapi and httproutertest (Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [ ] 19.5 Bump VERSION minor: httpopenapi 0.2.0 to 0.3.0, httproutertest 0.2.0 to 0.3.0
+- [ ] 19.6 Verify http/httpopenapi and testing/httproutertest, and testing/llmclienttest if it changed
+
+## 20. Tier 3: sweep
+
+- [ ] 20.1 Run `make sweep`; if it fails, fix and repeat the touched modules' verification and the sweep until it passes
+
+## 21. The skill, the constitution and the docs
+
+- [ ] 21.1 Waits for tier 3's releases. Update skills/create-go-project/SKILL.md to the new releases and shapes (Specs returned by constructors, developer keys out of the generated config, the drain delay set in each API server's Settings instead of by decorating httpserver's Provider, local backends listed, declared names); verify by scaffolding each variant and layout it offers into .scratch/ from SKILL.md alone and running the scaffold's own gates until a run from the final text passes
+- [ ] 21.2 Edit openspec/config.yaml as design.md Decision 9 says; verify with `openspec validate --specs --strict` and by searching the file for "family's config change", which must match nothing
+- [ ] 21.3 Rewrite the rationale this change makes false: docs/cache.md (per-driver maps, built-in memory and discard, a required default, names ignoring case), docs/queue.md (the retry tiers and policy as operator config), docs/password.md (iterations and lanes from operator config), docs/data-clients.md (the operator raising read_timeout), docs/config.md (body_limit as an operator size key), docs/llm.md (a Provider as a function of a client's Config) and docs/http.md (WithDrainDelay closing the gap, and httproutertest's root decoration justified by httphealth's README decorating the Provider for a drain delay); verify by rereading each named passage against design.md and by searching docs/ for "ErrUnknownMode", "ErrUnknownName" and "cache.store", which must match nothing
+- [ ] 21.4 Edit the Purpose of openspec/specs/cache, httpratelimit, password, httpclient, httprestclient, httpauth, httpserver, redisclient, postgresclient, mysqlclient and amqpclient, which deltas can't change, so none says the operator declares cache instances, names the limiter's cache, tunes every cost parameter, configures timeouts, connection lifetimes or retry policy, or names the identity providers; verify with `openspec validate --specs --strict`
+
+## Workflow follow-up
+
+- Archive the change on the final pull request's branch after its review, rolling design.md's flagged rationale into each topic's doc (design.md, Migration Plan), and record what happened in design.md.

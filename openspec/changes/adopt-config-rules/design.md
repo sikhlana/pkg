@@ -1,0 +1,241 @@
+# Design
+
+## Context
+
+See proposal.md for why. The constitution (openspec/config.yaml, "Config vs developer-time wiring" and fx integration) already holds the target rules, with two transitional sentences that keep every module on its old config and wiring until "its family's config change". fx/fxwiring v0.1.0 is released and offers what the modules need: `For`, `CheckName`, `NameTag`, `InstanceGroupTag`, `Instance`, `Singleton`, `Settings[S]`, `AsSettings[S]`, `Declare`, `CheckNames`, `Choose` and five sentinels (fx/fxwiring/README.md, docs/wiring.md). The proof ports in `.scratch/2026-12-17-add-fxwiring-proof/` moved redisclient (instance shape) and password (singleton shape) onto it without changing its API.
+
+The shapes this change meets, on origin/main today:
+
+- Named-instance helpers provide a consumer constructor's Config privately and build from it: `ProvideClient`/`ProvideServer(name, constructor, anns...)` in httpserver, httpclient, httprestclient, llmclient, redisclient, postgresclient, mysqlclient, amqpclient; `ProvideServer(name, config, handlers/services...)` in httprouter and grpcserver; httpopenapi wraps httprouter's with a second, developer `Spec` constructor. Each also has a standalone `Provider func(cfg Config, ...)`.
+- Composite configs squash an inner module's Config: httprouter and grpcserver over httpserver, httprestclient over httpclient, httpbroadcast's publish and subscribe sections over httpclient and httpserver; llmclient holds an `http` httpclient section; amqpqueue, redislock, rediscache and redisbroadcast hold a `client` section.
+- Cores register their local backend inside `Module` (`lock/module.go:15`, `queue/module.go:18`, `broadcast/module.go:14`, `cache/module.go:14-15`), and `mode`/`default` is required config that must name a registered one.
+- cache's operator config declares instances, by listing them under a driver's section (`memory`, `redis`, `tiered`); code looks them up with `Caches.Cache(name)`. httpratelimit and jwt look limiters and issuers up by name, matched ignoring case, from operator maps.
+- amqpqueue publishes without the mandatory flag, so a send to a queue that doesn't exist is confirmed and dropped (`amqp/amqpqueue/sender.go:80`).
+- Names are checked per module, allowing capitals and dots; tags already have fxwiring's format, `<module>:<purpose>:<name>`.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Every module that has named instances, singleton developer settings or a declared set wires it through fxwiring, under the four rules, the declared-set rules and the mode rule, so the constitution's transitional sentences can go.
+- One breaking minor release per module, in three dependency tiers.
+
+**Non-Goals:**
+
+- No new operator keys beyond the instance-keyed cache shape, and no new capability. A key moves; it isn't redesigned.
+- Modules whose config the four rules leave where it is (telemetry, tlsconfig, crypt, configloader, kernel, kernelrun and the rest) aren't touched.
+- Runners keep `fx.ParamTags` (the constitution's exception); configloader's own `ErrInvalidName` checks the app's name, a different rule, and stays.
+- Modules that build another module's client or server for themselves (redislock, rediscache, redisbroadcast, amqpqueue, httpbroadcast, and httphealth's health server) build it with that module's default developer settings; none gains a field to tune them. Promoting one later is cheap.
+- amqpqueue doesn't check at startup that declared queues exist on the broker, and broadcast gets no `DeclareTopic`; both are follow-ups for when a real app needs them.
+
+## Decisions
+
+### 1. One change, three tiers, one release per module
+
+Modules move in dependency order, each tier a pull request merged and released before the next starts, since CI builds each module with `GOWORK=off` against its siblings' published versions:
+
+- **Tier 1** (needs only fxwiring v0.1.0): httpserver, httpclient, redisclient, postgresclient, mysqlclient, amqpclient, lock, broadcast, queue, cache, password, httpauth.
+- **Tier 2**: httprouter, grpcserver, httprestclient, llmclient, httphealth, httpbroadcast, amqpqueue, redislock, redisbroadcast, and the doubles testing/locktest, cachetest, broadcasttest, queuetest, httpclienttest.
+- **Tier 3**: httpopenapi, httpratelimit, cachetiered, rediscache, testing/llmclienttest, testing/httproutertest.
+- **Then**: the create-go-project skill, against the tier 3 releases, and the constitution's transitional sentences go in that pull request.
+
+A fresh implementer takes each tier from the ticked tasks, since thirty modules in one context would overflow it, and first confirms the tier from each module's go.mod requires: a module that needs a same-tier sibling's new API moves down a tier. queue requires broadcast only for a test of broadcast's frame descriptor, which this change leaves alone, so queue stays in tier 1; redislock runs testing/locktest's conformance suite, and the lock names locktest uses keep their signatures, so redislock can build against locktest's current release in tier 2; if it can't, redislock moves to tier 3 and rediscache, which builds redislock's locks, to a fourth. Until a module's dependants are released, a service mixing old and new minors can fail to compile (an old redislock calling a new redisclient Provider), so services upgrade after tier 3.
+
+Alternatives: the family-by-family changes would release each module once but upgrade a service four times; moving the wiring first and the config later would release every module twice. Either way the reviewed design would be split across several changes that share most of their decisions.
+
+### 2. A named instance's Spec is its Config plus its Settings
+
+```go
+type Settings struct { // developer settings; zero fields mean the defaults
+	ConnectTimeout time.Duration
+	// ...
+}
+
+type Spec struct {
+	Config Config
+	Settings
+}
+
+redisclient.ProvideClient("cache", func(c AppConfig) redisclient.Spec {
+	return redisclient.Spec{Config: c.Redis, Settings: redisclient.Settings{ConnectTimeout: 2 * time.Second}}
+})
+```
+
+- `ProvideX(name, spec, ...)` wires through `fxwiring.Instance(name, spec, build, ...)`; the consumer's constructor returns the Spec, and the standalone Provider takes the Spec in place of the Config, its other parameters unchanged (httpserver's handler moves into its Spec, which already carries it).
+- Per-instance developer settings that are Options or Spec fields today join the Settings, since the constitution allows one struct per instance: httpserver's `WithDrainDelay`, `WithTLSReloadInterval` and `UnencryptedHTTP2` become `Settings.DrainDelay`, `TLSReloadInterval` and `UnencryptedHTTP2`, and the `WithReloadInterval` of httpclient, redisclient, postgresclient, mysqlclient and amqpclient becomes `Settings.ReloadInterval`. Under fx they were set by decorating the Provider, for every instance at once; in Settings they're per instance. `WithName` stays an Option: it's the instance's identity, which the helper passes itself. httpserver's Spec is `Spec{Config, Settings, Handler}`. grpcserver turns on unencrypted HTTP/2 for its server whatever its embedded httpserver Settings say, as it does today, since plaintext gRPC needs it; the field is documented as ignored on gRPC servers.
+- Settings fields carry no `mapstructure` tags, since nothing decodes them; an error about one names its Go field path (`Settings.Pool.ConnMaxLifetime`), never a key that no longer exists.
+- `Config` stays a named field, so the operator part is still the struct configloader fills and validates. The developer fields form an exported `Settings` struct embedded in the Spec, so a composite embeds its inner module's Settings as its Config already embeds the inner Config: `httprouter.Settings` embeds `httpserver.Settings`, `grpcserver.Settings` embeds `httpserver.Settings`, `httprestclient.Settings` embeds `httpclient.Settings`, and `llmclient.Settings` has an `HTTP httpclient.Settings` beside its `HTTP httpclient.Config`.
+- A moved field keeps its Go name and its sub-struct (`Settings.Pool.ConnMaxLifetime`), and its `Default*` constant and resolver method move with it, so the defaults don't change.
+- httpopenapi keeps its call shape, `ProvideServer(name, spec, docSpec, handlers...)`: `spec` returns an `httprouter.Spec`, and `docSpec` returns httpopenapi's own Spec, whose developer fields move into an embedded `httpopenapi.Settings` beside its Config, so it has the shape the constitution states.
+- A composite wires the consumer's constructor through `Instance` once, with a build that returns the checked Spec under a per-instance action tag (`name:"httprestclient:spec::built:<name>"`), so the consumer still gets `ErrInvalidBuild`, the name check and the declared set. The inner `ProvideX` takes it through its anns (`fx.ParamTags(builtTag)`) and converts it to the inner Spec, and the composite's own build is a plain constructor taking that tag and the inner instance's tag by `fx.ParamTags`, the constitution's exception for constructors fxwiring doesn't wire. This is today's private-config pattern (`http/httprestclient/client.go:35-62`, `http/httprouter/server.go:24-44`) with the config replaced by the checked Spec; it needs no change to fxwiring, and tier 2 proves it on httprestclient before the other composites (httprouter, grpcserver, llmclient, httpopenapi) follow it.
+- Operator config is still checked when it loads. Developer settings, and checks that span both (CORS `*` with credentials, CSRF SameSite `none` without Secure), are checked where the instance is built (the Provider, `New`, or the build behind ProvideX), failing with an error naming the setting; the checks themselves don't change. Under fx, a command that never builds the instance doesn't report them, as a developer value can't differ between environments.
+
+Alternative: developer fields directly in the Spec (`Spec{Config: c.Redis, ConnectTimeout: ...}`), as first sketched. It reads one level shorter, but a composite can't embed its inner module's developer fields without also embedding a second Config, which it would have to ignore or overwrite.
+
+### 3. A singleton's settings go through Singleton
+
+password, broadcast, queue, amqpqueue, httpbroadcast, httpratelimit and cache take a `Settings` struct through `WithSettings`/`AsSettings`, built on `fxwiring.Settings[S]`/`AsSettings[S]`, and `New` takes it beside the Config. A module whose `Module` provides several constructors from the same settings (broadcast's Broadcaster and Receiver, queue's Producer and Worker) builds `Module` with `wiring.Singleton` over a function taking `Settings` and returning a private resolved-settings value, which its constructors take from the graph. That needs no change to fxwiring.
+
+### 4. What moves where
+
+The four rules, applied as settled during exploration. Keys are as written today; "Settings" is the module's Settings, in the Spec for an instance module.
+
+| Module | Stays operator config | Moves to developer wiring |
+|---|---|---|
+| httpserver | host, port, tls, shutdown_timeout, trusted_proxies, public_endpoint | Settings: read_timeout, read_header_timeout, write_timeout, idle_timeout |
+| httpclient | tls, proxy, external | Settings: timeout, dial_timeout, keep_alive, tls_handshake_timeout, response_header_timeout, idle_conn_timeout, max_idle_conns, max_idle_conns_per_host, max_conns_per_host |
+| httprouter | httpserver's, cors.enabled, cors.allow_origins, csrf.cookie_domain, csrf.cookie_secure, csrf.trusted_origins | Settings: httpserver's, body_limit, context_timeout, cors.allow_methods, cors.allow_headers, cors.allow_credentials, cors.expose_headers, cors.max_age, csrf.enabled, csrf.token_length, csrf.token_lookup, csrf.context_key, csrf.cookie_name, csrf.cookie_path, csrf.cookie_max_age, csrf.cookie_http_only, csrf.cookie_same_site |
+| grpcserver | httpserver's, reflection | Settings: httpserver's, max_message_size, max_call_duration |
+| httprestclient | httpclient's, base_url | Settings: httpclient's, retry_count, retry_wait_time, retry_max_wait_time, retry_allow_non_idempotent |
+| llmclient | provider, model, options, base_url, api_key, requests_per_minute, http (httpclient's) | Settings: timeout, max_retries, max_output_tokens, http (httpclient's) |
+| redisclient | addrs, user, password, tls, master_name, cluster, sentinel_user, sentinel_password, database, pool.max_conns, pool.min_idle_conns, pool.max_idle_conns | Settings: connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time |
+| postgresclient | host, port, user, password, database, tls, pool.max_conns, pool.min_idle_conns | Settings: params, connect_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time, pool.health_check_period |
+| mysqlclient | host, port, user, password, database, tls, pool.max_conns, pool.max_idle_conns | Settings: params, connect_timeout, read_timeout, write_timeout, pool.conn_max_lifetime, pool.conn_max_idle_time |
+| amqpclient | addrs, user, password, vhost, tls | Settings: connect_timeout, heartbeat, reconnect_interval |
+| password | memory, max_concurrent | Settings: iterations, parallelism |
+| broadcast | mode | Settings: queue_size, heartbeat_interval, heartbeat_timeout |
+| queue | mode, concurrency, queues.\<name\>.concurrency | Settings: handler_timeout, max_attempts, retry_delay, retry_max_delay, on_exhausted (global defaults); per handler, a Policy (Decision 8) |
+| lock | mode | nothing |
+| cache | cache.\<name\>.store, cache.\<name\>.memory.max_size | Settings: default |
+| cachetiered | cache.\<name\>.tiered.max_size | the instance's InstanceSettings: under, max_ttl |
+| rediscache | cache.\<name\>.redis.key_prefix, cache.\<name\>.redis.client (redisclient's) | nothing |
+| redislock, redisbroadcast | key_prefix or channel_prefix, client (redisclient's) | nothing |
+| amqpqueue | client (amqpclient's) | Settings: retry_tiers |
+| httpbroadcast | publish.service, publish.port, publish.pre_shared_keys, httpclient's under publish, httpserver's under subscribe, subscribe.pre_shared_keys, subscribe.peer_name | Settings: publish.retry_attempts, publish.retry_max_delay, subscribe.body_limit |
+| httpratelimit | default, limiters.\<name\>.every, limiters.\<name\>.burst | Settings: store |
+| httpauth (jwt) | issuers.\<name\>.jwks_url, issuer, audiences | per issuer, IssuerSettings: leeway |
+| httphealth | httpserver's | httpserver's developer keys, at httpserver's defaults |
+
+httpopenapi keeps its operator keys (`server_urls`). `public_endpoint` and `external` stay operator config (Saif, at proposal review): whether a server faces outside traffic follows the operator's ingress, and whether a client's target is outside the system follows its `base_url`, so rule 2 applies before rule 3, as docs/telemetry.md argues. `params` stays developer wiring (Saif): the code relies on values such as `time_zone`, and environments are separated by the operator's `database`, not by schema.
+
+### 5. Declared sets, choices and the name rule
+
+Each module keeps `var wiring = fxwiring.For("<module>")` and re-exports exactly the fxwiring sentinels its errors can carry:
+
+- named-instance modules (httpserver, httpclient, httprouter, grpcserver, httprestclient, the four data clients, httpopenapi): `ErrInvalidName`, `ErrInvalidBuild`;
+- lock, broadcast, queue: `ErrInvalidName`, `ErrUndeclared`, `ErrChoiceRequired`, `ErrNothingDeclared`;
+- cache and llmclient: all five;
+- httpratelimit, httpauth: `ErrInvalidName`, `ErrUndeclared`;
+- httphealth: `ErrInvalidName`.
+
+fxwiring's declared groups are its own, and `Choose` takes the declared names as an argument, so each module also keeps the set it reads at runtime or passes to `Choose` in its own registry, fed by the same helpers that call `wiring.Declare`; `wiring.Declare` is there for `CheckNames`. lock, broadcast and queue read their backends from their registration groups, as today, and need no `wiring.Declare` for them.
+
+| Module | Kind | Declared by | Checked or chosen by operator config |
+|---|---|---|---|
+| lock | store | ProvideStore, ProvideLocal | mode, by Choose |
+| broadcast | backend | ProvideBackend, ProvideLocal | mode, by Choose |
+| queue | backend | ProvideBackend, ProvideLocal | mode, by Choose |
+| queue | handler | ProvideHandler | queues, by CheckNames: an entry must name a queue handled here |
+| queue | queue | ProvideHandler, DeclareQueue | Send refuses others |
+| cache | store | ProvideStore, ProvideMemory, ProvideDiscard | cache.\<name\>.store, by Choose per instance |
+| cache | instance | ProvideInstance, cachetiered.ProvideInstance | the keys under cache, by CheckNames; Settings.Default, by Choose |
+| llmclient | provider | ProvideProvider | each client's provider, by Choose |
+| httpratelimit | limiter | DeclareLimiter | limiters, by CheckNames; Limiter refuses others |
+| httpauth | issuer | DeclareIssuer | issuers, by CheckNames; Verifier refuses others; a declared issuer with no entry fails startup |
+| named-instance modules | instance | ProvideX | nothing (instances aren't named in operator config) |
+
+- `ErrUnknownMode`, `ErrUnknownName`, `ErrUnknownQueue`, `ErrUnknownProvider` and `ErrUnknownIssuer` are removed; their cases fail with the fxwiring sentinels, naming the config key and the declared names. `ErrUnknownClient` (httpclient) and `ErrUnknownServer` (httpserver, grpcserver) stay: they catch code naming code, such as middleware for a client nobody provided.
+- httpauth adds a sentinel for a declared issuer with no config entry, since its `jwks_url`, `issuer` and `audiences` have no defaults.
+- Duplicate registrations keep their module sentinels (`ErrDuplicateStore`, the duplicate-backend errors, `ErrDuplicateHandler`, `ErrDuplicateProvider`), since fxwiring's `Declare` collapses a repeated name rather than refusing it. cache, whose stores and instances become separate, adds `ErrDuplicateInstance` for an instance declared twice and `ErrPinnedStore` for a pinned instance given another store; a layer over a layer keeps `ErrLayeredUnder`.
+- A lookup checks a name's form before its declaration, everywhere: `Caches.Cache`, `Limiter` and `Verifier` refuse a name with a capital or a dot with `ErrInvalidName`, as queue's `Send` and `Broadcast` refuse a malformed name before an undeclared one. llmclient's providers are declared under their own kind, not wired as instances, so a client named after its provider (`anthropic`) doesn't collide with it.
+- queue's `DeclareQueue` checks its name with `ErrInvalidQueue`, as handlers and `Send` do. A `queues` entry naming a queue with no handler in the app fails with `ErrUndeclared`, naming `queues.<name>`, even for a queue the app sends to.
+- `Broadcast` checks a topic's form (`ErrInvalidTopic`, `ErrReservedTopic`) before checking that it's subscribed, and a refused broadcast sends nothing. A subscriber that skips its own process's messages still counts, and so does every subscriber in a graph whose receiver isn't run.
+- Limiter and issuer names match exactly; configloader already lowercases map keys, and declared names are lowercase.
+- Instance and declared names follow fxwiring's rule (lowercase letters, digits, `-`, `_`). queue's `ErrInvalidQueue` keeps its rule, which is already that one, because backends also return it.
+- broadcast topics aren't an fxwiring declared set: the set is the topics the app's subscribers subscribe to, and `Broadcast` refuses any other with `ErrUndeclared`. Topics keep broadcast's rule (letters, digits, `-`, `_`, `.`, with `broadcast.` reserved), because they never reach operator config, which is what fxwiring's lowercase rule protects. broadcast and queue cost one lookup in a set fixed at startup per send.
+
+Alternative for queues only sent to: leave them undeclared and rely on the broker. amqpqueue can't tell a missing queue from a present one, so a misspelt name loses messages without an error; only the memory backend reports `ErrNoRoute`.
+
+### 6. Local backends are options the developer lists
+
+`lock.ProvideLocal()`, `queue.ProvideLocal()`, `broadcast.ProvideLocal()`, `cache.ProvideMemory()` and `cache.ProvideDiscard()` register what each core's `Module` used to register itself. They're functions returning an `fx.Option`, like `queue.ProvideRunner()`, because the names `Local`, `Memory` and `Discard` already belong to the exported types they register; an app upgrading without one fails startup with `ErrNothingDeclared`, naming the module.
+
+### 7. cache's config is keyed by instance
+
+```yaml
+cache:
+  sessions:
+    store: redis
+    redis:
+      key_prefix: app
+      client:
+        addrs: [redis:6379]
+  limiter:            # store is required here: memory and redis are both wired
+    store: memory
+    memory:
+      max_size: 64MiB
+  hot:                # declared in code as tiered over sessions
+    tiered:
+      max_size: 16MiB
+```
+
+```go
+type CacheStores struct {
+	Redis  rediscache.Config  `mapstructure:"redis"  validate:"-"`
+	Tiered cachetiered.Config `mapstructure:"tiered" validate:"-"`
+}
+
+type AppConfig struct {
+	Cache cache.Config[CacheStores] `mapstructure:"cache"`
+}
+
+fx.Options(
+	cache.Module, cache.ProvideMemory(), rediscache.Module, cachetiered.Module, redisclient.Module,
+	cache.ProvideInstance("sessions"),
+	cache.ProvideInstance("limiter"),
+	cachetiered.ProvideInstance("hot", cachetiered.InstanceSettings{Under: "sessions", MaxTTL: time.Minute}),
+	cache.WithSettings(cache.Settings{Default: "sessions"}),
+	cache.ProvideConfig(func(c AppConfig) cache.Config[CacheStores] { return c.Cache }),
+)
+```
+
+- `cache.Config[S]` maps instance names to an instance config holding `store`, cache's own `memory` section and the app's `S`, squashed. cache can't import its stores, since they import cache, so the struct naming them is the app's, as today's `CacheConfig` is. configvalidator already treats `,squash` on an exported named field as flattening (`config/configvalidator/keys.go:35`), and tier 1's first cache task proves mapstructure and configloader decode it; if they can't, the app embeds a non-generic `cache.InstanceConfig` in its own struct instead, and the rest stands.
+- A section for a store the app's `S` doesn't name is an unknown key at load. Store sections carry `validate:"-"` and the chosen store validates its own, as rediscache does today, so an unchosen, incomplete section fails nothing. An instance may keep sections for wired stores it doesn't choose, so environments can differ by `store` alone.
+- `cache.ProvideConfig` hands each store its instances' sections, keyed by the `mapstructure` tag of `S`'s fields, in one reflection pass at startup, so the app needs one line, not one projection per store. A field of `S` whose tag names no registered store fails startup with `ErrUndeclared`, naming the field and the registered stores; a field whose type isn't the section type its store takes fails startup with `ErrInvalidBuild`, naming both types; a registered store with no field in `S` is fine, and its instances get zero sections.
+- A store registers by name with a constructor returning a factory that builds one instance's Store from the instance's name and its section, absent sections being zero. Every instance's factory runs at startup, building but not opening it, so a check across a store's instances (rediscache's unique key prefixes) fails startup. rediscache and cachetiered stop building one store per entry of their own section (`ProvideStores` goes) and build one per instance that resolves to them.
+- `cache.ProvideStore(name, constructor)` registers a store instances may choose; `cache.ProvidePinnedStore(name, constructor)` registers one that serves only instances pinned to it, such as tiered and cachetest's fake, so registering it doesn't make every plain instance name its store. `cache.ProvideInstance(name, cache.PinStore(store))` declares an instance pinned to a store; `cachetiered.ProvideInstance(name, cachetiered.InstanceSettings{Under, MaxTTL})` is that plus the instance's settings.
+- cache provides the resolved default as an exported `cache.DefaultInstance` value, holding the default's instance name and its store, from which the default `*cache.Cache` is built. cachetest's fake keeps backing the default cache without the app's config or settings changing, and without adding to the declared instances, which would change how an unset `Default` resolves: it registers a pinned store and decorates `cache.DefaultInstance` to an instance of its own on that store, as it decorates `cache.Config.Default` today. That instance isn't declared, so asking for it by name fails like any undeclared name.
+- cache's logs and metrics label a cache with `cache.instance`, renamed from `cache.store` in this release (Saif, at proposal review), since `store` now names the backend; cachetiered's drop counts and logs follow.
+- An instance's `store` resolves among the wired stores by `Choose`, at startup for every declared instance whether or not something uses it; a declared instance with no entry resolves the same way with its store's defaults, so an app with only `cache.ProvideMemory()` needs no cache config. Only the chosen store's section waits until the instance opens.
+- A tiered instance is declared in code with its store pinned, `under` and `max_ttl` in its InstanceSettings, because they set the staleness bound; its `store`, when given, must be `tiered`, and anything else fails startup. The tiered store serves only instances pinned to it and isn't among a plain instance's choices, so wiring cachetiered doesn't make every plain instance name its store.
+- `Settings.Default` resolves like a mode: unset, the only declared instance; with several declared, required; with none declared, startup fails with `ErrNothingDeclared`.
+- httpratelimit's `Settings.Store` names a declared instance; unset means the default, as today.
+
+Alternative: one `instances:` map with a `driver` key per instance, or the per-driver sections of today with instance names checked. Keying by instance matches code declaring instances, and makes `store` a per-instance choice resolved like `mode`.
+
+### 8. queue's policy is the handler's
+
+`queue.Settings` holds the global policy defaults; `ProvideHandler[T](queue, constructor, queue.WithPolicy(queue.Policy{...}))` sets one handler's, field by field over the globals, and replaces `WithTimeout`. The operator's per-queue config keeps only `concurrency`, under a type of its own, since `Policy` becomes the developer's. `on_exhausted` becomes a typed developer value with the same two choices.
+
+### 9. The constitution
+
+In the final pull request, openspec/config.yaml:
+
+- drops the bullet "A module moves to the rules above in its family's config change; until then it keeps its current config and wiring, and an unrelated change to it doesn't move it.";
+- drops the sentence "A module moves to fxwiring, and to the name rule above, in its family's config change; until then it keeps its own wiring." from the fxwiring bullet;
+- in the developer-settings bullet, replaces "takes them in the Spec its constructor returns, beside the operator's Config (httpopenapi.Spec)" with "takes a constructor returning the instance's Spec: the operator's Config in its Config field, beside the module's Settings embedded in it, which a composite module's Settings embeds as its Config embeds the inner Config";
+- in "Choosing how to expose a type", item 2, replaces "takes a Config" with "takes a Config, or the Spec holding one";
+- in the instance-names bullet, replaces "every name a module declares" with "every name operator config can give", and adds "Names that never reach operator config, such as broadcast topics, keep their module's own rule.";
+- in the validation bullet, replaces "fx-wired constructors trust their input." with "fx-wired constructors trust the Config, which was validated where it was loaded, and check the Settings, which nothing else checks."
+
+The tier 1 and tier 2 pull requests leave the transitional sentences in place, so the constitution stays true of what's merged.
+
+## Risks / Trade-offs
+
+- [The proposal and its review are large: about thirty modules, each with a spec delta] → the design is three patterns, one table of keys and one table of declared sets; most deltas apply them mechanically, and review attention goes to Decisions 2, 5, 7 and 8.
+- [Tier 1 finds a shape fxwiring can't wire] → an fxwiring minor goes first as its own pull request, and tier 1 waits for its release.
+- [A key moves and a service's environment variable for it is ignored silently, while the same key in a file fails at load] → every touched README gets an upgrade note listing the keys it moved and where they went.
+- [A service upgrades without listing a local backend, or with a name holding a capital or a dot] → both fail startup loudly, naming the module and the name; the upgrade notes say so.
+- [Tuning operators set on a store's client today, such as `lock.redis.client.read_timeout`, has no new home] → the defaults are relaxed (the constitution's timeout rule), and a store gains a client Settings field when a real deployment needs one.
+- [Modules release one tier at a time, so for a few days some are on the new rules and some on the old] → a service upgrades once tier 3 is out; the README upgrade notes and the module versions say which release moved.
+- [Every Send and Broadcast pays a set lookup] → one map lookup on a set fixed at startup, beside an encode and a network write.
+- [An app whose commands build different graphs from one shared config file fails a command whose graph lacks a declaration the shared config names (a sending-only command with `queues.<name>.concurrency`, a cache instance only another command declares, an admin command that broadcasts without listing the subscribers)] → the create-go-project scaffold builds one graph for every command and picks the runners to run (kernelrun), so every command declares the same set; an app that splits its graph declares, in each graph, what the shared config names. The README upgrade notes say so.
+- [Checks on settings that used to fail at load now fail only when the instance is built, and an instance is built only where it's injected] → a developer value is the same in every environment, so the app's own tests that build the instance catch it before deployment.
+
+## Migration Plan
+
+1. Tier 1 merges and releases; tier 2 starts on the published versions; then tier 3; then the skill and the constitution edit.
+2. A service upgrades every touched module together, then: moves its constructors to return Specs and its developer keys into Settings; lists its local backends; declares its cache instances, sent-to queues, limiters and issuers; reshapes its cache config by instance; renames any name with a capital or a dot; and drops the moved keys from its config files and environment.
+3. Rollback is pinning the previous minor of every touched module; no data or wire format changes.
+
+Durable rationale to roll into docs at archive, each into its topic's doc: why cache config is keyed by instance and resolves `store` per instance, with pinned stores (docs/cache.md); why sent-to queues are declared and policy is the handler's (docs/queue.md); why broadcast topics come from subscribers and keep their own rule (docs/broadcast.md); why a Spec embeds Settings and how a composite re-exposes its checked Spec (docs/wiring.md).

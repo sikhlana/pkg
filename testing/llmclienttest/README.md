@@ -33,10 +33,10 @@ Every error answer, AnthropicStreamError's included, carries x-should-retry: fal
 
 ## Usage
 
-The client under test needs two settings in its llmclient Config for the fake to answer it:
+The client under test needs two values in its llmclient Spec for the fake to answer it:
 
-- **base_url** empty, or a host with no path for anthropic and with /v1 for openai: the patterns match the paths each provider's default base URL produces, /v1/chat/completions, /v1/embeddings and /v1/messages, on any host.
-- **max_retries** 0: an unscripted request gets the fake's transport error with no response, which openai-go retries as a connection error, so without it every stray repeats with backoff waits. Script a retry with httpclienttest.Sequence instead.
+- **base_url**, in its Config, empty, or a host with no path for anthropic and with /v1 for openai: the patterns match the paths each provider's default base URL produces, /v1/chat/completions, /v1/embeddings and /v1/messages, on any host.
+- **MaxRetries** 0, in its Settings: an unscripted request gets the fake's transport error with no response, which openai-go retries as a connection error, so without it every stray repeats with backoff waits. Script a retry with httpclienttest.Sequence instead.
 
 ### Standalone
 
@@ -51,16 +51,22 @@ func TestSummarise(t *testing.T) {
 	hc := &http.Client{Transport: fake.Transport(nil)}
 
 	gpt, err := llmclient.New(llmclient.Params{
-		Name:       "gpt",
-		Config:     llmclient.Config{Provider: "openai", Model: "gpt-5", MaxRetries: new(0)},
+		Name: "gpt",
+		Spec: llmclient.Spec{
+			Config:   llmclient.Config{Provider: "openai", Model: "gpt-5"},
+			Settings: llmclient.Settings{MaxRetries: new(0)},
+		},
 		Provider:   openai.New,
 		HTTPClient: hc,
 	})
 	require.NoError(t, err)
 
 	claude, err := llmclient.New(llmclient.Params{
-		Name:       "claude",
-		Config:     llmclient.Config{Provider: "anthropic", Model: "claude-opus-4-5", MaxRetries: new(0)},
+		Name: "claude",
+		Spec: llmclient.Spec{
+			Config:   llmclient.Config{Provider: "anthropic", Model: "claude-opus-4-5"},
+			Settings: llmclient.Settings{MaxRetries: new(0)},
+		},
 		Provider:   anthropic.New,
 		HTTPClient: hc,
 	})
@@ -102,8 +108,11 @@ func TestAnswerer(t *testing.T) {
 
 	app := fxtest.New(t,
 		httpclient.Module, llmclient.Module, anthropic.Module,
-		llmclient.ProvideClient("chat", func() llmclient.Config {
-			return llmclient.Config{Provider: "anthropic", Model: "claude-opus-4-5", MaxRetries: new(0)}
+		llmclient.ProvideClient("chat", func() llmclient.Spec {
+			return llmclient.Spec{
+				Config:   llmclient.Config{Provider: "anthropic", Model: "claude-opus-4-5"},
+				Settings: llmclient.Settings{MaxRetries: new(0)},
+			}
 		}),
 		fake.Option(),
 		fx.Populate(&chat),

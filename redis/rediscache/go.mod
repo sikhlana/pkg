@@ -7,12 +7,13 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
-	go.saifmahmud.name/pkg/cache v0.3.0
+	go.saifmahmud.name/pkg/cache v0.6.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/redis/redisclient v0.2.0
-	go.saifmahmud.name/pkg/redis/redislock v0.2.0
-	go.saifmahmud.name/pkg/testing/cachetest v0.3.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/redis/redisclient v0.3.0
+	go.saifmahmud.name/pkg/redis/redislock v0.3.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.4.0
 	go.uber.org/fx v1.24.0
 )
 
@@ -30,6 +31,7 @@ require (
 	github.com/distribution/reference v0.6.0 // indirect
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
@@ -71,14 +73,15 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
+	go.saifmahmud.name/pkg/config/configsize v0.1.0 // indirect
 	go.saifmahmud.name/pkg/faults v0.1.0 // indirect
-	go.saifmahmud.name/pkg/lock v0.3.0 // indirect
+	go.saifmahmud.name/pkg/lock v0.4.0 // indirect
 	go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 // indirect
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
-	go.uber.org/multierr v1.10.0 // indirect
-	go.uber.org/zap v1.26.0 // indirect
+	go.uber.org/multierr v1.11.0 // indirect
+	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

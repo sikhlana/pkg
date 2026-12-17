@@ -89,7 +89,9 @@ func TestHandlerLeavesOutWhatOpenAPICantRepresent(t *testing.T) {
 func TestHandlerLeavesOutItsOwnRoutes(t *testing.T) {
 	t.Parallel()
 
-	e := router(t, httpopenapi.Params{Spec: httpopenapi.Spec{Path: "/meta/openapi.json"}},
+	e := router(
+		t,
+		httpopenapi.Params{Spec: httpopenapi.Spec{Settings: httpopenapi.Settings{Path: "/meta/openapi.json"}}},
 		plain(func(g *echo.Group) {
 			g.POST("/meta/openapi.json", ok)
 		}),
@@ -218,7 +220,10 @@ func TestHandlerSameShapeSameNamesIsOnePath(t *testing.T) {
 func TestHandlerPathWithTrailingSlash(t *testing.T) {
 	t.Parallel()
 
-	e := router(t, httpopenapi.Params{Spec: httpopenapi.Spec{Path: "/meta/openapi.json/"}})
+	e := router(
+		t,
+		httpopenapi.Params{Spec: httpopenapi.Spec{Settings: httpopenapi.Settings{Path: "/meta/openapi.json/"}}},
+	)
 
 	doc := load(t, e, "/meta/openapi.json")
 

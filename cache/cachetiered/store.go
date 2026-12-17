@@ -44,11 +44,14 @@ const deadlineSize = 8
 // store by hand fills it.
 type Params struct {
 	// Name is the instance name the store is declared under, which its failed-drop count and warn log carry as
-	// cache.store. Required: letters, digits, "-", "_" and "." only.
+	// cache.instance. Required, by cache's rule for an instance name: lowercase letters, digits, "-" and "_" only.
 	Name string
 
-	// Config is the store's section.
+	// Config is the store's section, the operator's.
 	Config Config
+
+	// Settings is the instance's developer settings: the instance beneath and the cap on a copy's lifetime.
+	Settings InstanceSettings
 
 	// Sender broadcasts drops to the service's other replicas. broadcast's Module provides it.
 	Sender broadcast.Sender
@@ -68,6 +71,7 @@ type Params struct {
 type Store struct {
 	name         string
 	cfg          Config
+	settings     InstanceSettings
 	sender       broadcast.Sender
 	logger       *slog.Logger
 	dropFailures metric.Int64Counter
@@ -126,10 +130,11 @@ type layer struct {
 }
 
 // New returns a [Store] over p. It fails with [cache.ErrInvalidName] for an empty name or one holding a character other
-// than a letter, a digit, "-", "_" or ".", and when the failed-drop counter can't be created.
+// than a lowercase letter, a digit, "-" or "_", as cache refuses for an instance, and when the failed-drop counter
+// can't be created.
 func New(p Params) (*Store, error) {
-	if !plain(p.Name) {
-		return nil, fmt.Errorf("%w: %q", cache.ErrInvalidName, p.Name)
+	if err := wiring.CheckName(p.Name); err != nil {
+		return nil, err //nolint:wrapcheck // fxwiring's error names cachetiered and the name.
 	}
 
 	mp := p.MeterProvider
@@ -156,6 +161,7 @@ func New(p Params) (*Store, error) {
 	return &Store{
 		name:         p.Name,
 		cfg:          p.Config,
+		settings:     p.Settings,
 		sender:       p.Sender,
 		logger:       logger,
 		dropFailures: dropFailures,
@@ -163,9 +169,9 @@ func New(p Params) (*Store, error) {
 	}, nil
 }
 
-// Under returns [Config].Under, the name of the instance beneath.
+// Under returns [InstanceSettings].Under, the name of the instance beneath.
 func (s *Store) Under() string {
-	return s.cfg.Under
+	return s.settings.Under
 }
 
 // Open fails with [ErrOpenedAlone]: cache opens a [cache.Layered] store with [Store.OpenOver].
@@ -181,7 +187,7 @@ func (s *Store) OpenOver(_ context.Context, under cache.Store) error {
 		store:  s,
 		l1:     cache.NewMemory(cache.MemoryConfig{MaxSize: s.cfg.MaxSize}),
 		l2:     under,
-		maxTTL: s.cfg.maxTTL(),
+		maxTTL: s.settings.maxTTL(),
 		start:  time.Now(),
 		seed:   maphash.MakeSeed(),
 	}
@@ -348,7 +354,7 @@ func (r *relay) siblings(ctx context.Context, l *layer, d drop) {
 	defer r.mu.RUnlock()
 
 	for _, o := range r.layers {
-		if o != l && strings.EqualFold(o.store.cfg.Under, l.store.cfg.Under) {
+		if o != l && strings.EqualFold(o.store.settings.Under, l.store.settings.Under) {
 			o.dropLocal(ctx, d)
 		}
 	}
@@ -361,7 +367,7 @@ func (r *relay) drop(ctx context.Context, d drop) {
 	defer r.mu.RUnlock()
 
 	for _, l := range r.layers {
-		if d.Under == "" || strings.EqualFold(l.store.cfg.Under, d.Under) {
+		if d.Under == "" || strings.EqualFold(l.store.settings.Under, d.Under) {
 			l.dropLocal(ctx, d)
 		}
 	}
@@ -381,11 +387,11 @@ func (s *Store) broadcast(ctx context.Context, d drop) {
 		return
 	}
 
-	s.dropFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("cache.store", s.name)))
+	s.dropFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("cache.instance", s.name)))
 
 	if !s.failing.Swap(true) {
 		s.logger.LogAttrs(ctx, slog.LevelWarn, "broadcasting cache drop",
-			slog.String("cache.store", s.name), slog.String("error", err.Error()))
+			slog.String("cache.instance", s.name), slog.String("error", err.Error()))
 	}
 }
 
@@ -605,7 +611,7 @@ func (l *layer) dropped(ctx context.Context, write bool, key string) {
 // can't end, so a caller leaving after L2 accepted the change can't leave a stale copy. Once Close has begun, the drop
 // is sent before changed returns.
 func (l *layer) changed(ctx context.Context, d drop) {
-	d.Under = l.store.cfg.Under
+	d.Under = l.store.settings.Under
 
 	l.dropLocal(context.WithoutCancel(ctx), d)
 	l.store.relay.siblings(context.WithoutCancel(ctx), l, d)
@@ -697,22 +703,4 @@ func (l *layer) putUnder(ctx context.Context, values map[string][]byte, ttl time
 	}
 
 	return nil
-}
-
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".", as cache requires of an
-// instance name.
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			return false
-		}
-	}
-
-	return true
 }

@@ -63,6 +63,14 @@ A `Value` holds a string, bytes, an int, a float64 or anything that decodes itse
 
 `configloader` is the one module without a `Module` variable: its provider is generic over the app's config type, and a variable can't be.
 
+## Operator config and developer wiring
+
+A value is operator config when the operator is the one who knows it: it differs between development, staging and production (addresses, credentials, allowed origins, a cheaper model in development, relaxed rate limits on staging), or it follows from infrastructure the operator runs (the pod memory behind a cache budget, the grace period behind a shutdown timeout). A value code or a client relies on for correctness is developer wiring even when it's a string: the key a handler reads the CSRF token under, the header a frontend sends it in, whether a call is safe to retry. The old test, "could an operator change it by editing config and restarting?", let exactly those through, because almost anything passes it. Tuning that's the same everywhere is wiring with a module default; dependency timeouts stay generous everywhere, because a request's deadline is what fails fast on a hot path, and every client here honours it.
+
+Code declares what exists, and operator config configures and chooses only among it. Implicit local backends were the sharpest case: an operator could set lock's mode to local on a deployment of several replicas, and mutual exclusion would vanish without an error. With every backend, instance, job, queue and limiter declared at wiring time, a name the operator gives that nothing declared fails startup, and mode can resolve to the only declared backend, since forgetting it no longer means silently using memory.
+
+Developer settings arrive as one struct rather than a helper per knob: a router alone would have grown about sixteen pairs of helpers. Named instances carry them in the Spec their constructor already returns, beside the operator's Config, so settings can't name the wrong instance; singletons take a Settings struct through WithSettings.
+
 ## Byte sizes
 
 An operator writes a byte size the way they'd say it: `64MiB`, `64MB`, or a number of bytes. Every operator-facing size is a [config/configsize](../config/configsize) `Bytes`, so the same text works for every module's key, and the key names what it measures (`max_size`, `memory`, `body_limit`) rather than ending in `_bytes`, since the unit now travels in the value.

@@ -230,6 +230,9 @@ context: |
     logger, an HTTP client, a callback) is a typed fx value with a
     pair of helpers: AsX annotates a value or a constructor,
     WithX(v) wraps fx.Supply(AsX(v)). Ship both halves.
+  - A module moves to the rules above in its family's config change;
+    until then it keeps its current config and wiring, and an
+    unrelated change to it doesn't move it.
   - Config fields carry mapstructure snake_case tags. config.go holds
     only operator config, never structural values like component name
     or version.

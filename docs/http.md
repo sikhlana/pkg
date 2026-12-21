@@ -68,7 +68,7 @@ Each server builds a client IP resolver from its `trusted_proxies` and puts it o
 
 [http/httprouter/README.md](../http/httprouter/README.md) says how to declare a router server. The full discussion is in the archived [add-httprouter](../openspec/changes/archive/2026-12-02-add-httprouter/design.md) change.
 
-`httprouter.ProvideServer(name, config, handlers...)` builds the router and registers it through `httpserver.ProvideServer(name, ...)`, so the server is httpserver's in every respect but its handler: it runs through `httpserver.ProvideRunner`, takes middleware through `httpserver.ProvideMiddleware` and is injected under `httpserver.NameTag`. The constitution says a module doesn't import a sibling just to integrate with it, but httprouter isn't integrating with httpserver: sitting on it is its only job, as telemetry/trace sits on telemetry, and the constitution names that exception. The import-free shapes, a named handler the app's own httpserver constructor takes or a Provider every server's constructor calls, both put the same server in two declarations, with its name in three places.
+`httprouter.ProvideServer(name, spec, handlers...)` builds the router and registers it through `httpserver.ProvideServer(name, ...)`, so the server is httpserver's in every respect but its handler: it runs through `httpserver.ProvideRunner`, takes middleware through `httpserver.ProvideMiddleware` and is injected under `httpserver.NameTag`. The constitution says a module doesn't import a sibling just to integrate with it, but httprouter isn't integrating with httpserver: sitting on it is its only job, as telemetry/trace sits on telemetry, and the constitution names that exception. The import-free shapes, a named handler the app's own httpserver constructor takes or a Provider every server's constructor calls, both put the same server in two declarations, with its name in three places.
 
 ### Handlers are private to their server
 
@@ -78,7 +78,7 @@ Dig shuffles groups, so the order handlers register in is unspecified, and nothi
 
 ### Why groups don't register not-found routes
 
-Echo's `Group.Use` normally registers not-found routes for the group's prefix, so the group's middleware runs on unknown paths under it. Every handler's group has the empty prefix, so the first handler to call `Use` would claim every unknown path on the server, which handler's middleware ran would depend on dig's order, and auth on one handler's group would answer 401 for any path nobody routes. The Provider sets `NoGroupAutoRegister404Routes`, so a group's middleware runs only on the routes registered through it. An unknown path gets the router's 404 every time. That stops per-group CORS answering preflights on unmatched paths, which is why CORS is router-wide, in the Config's `cors` block.
+Echo's `Group.Use` normally registers not-found routes for the group's prefix, so the group's middleware runs on unknown paths under it. Every handler's group has the empty prefix, so the first handler to call `Use` would claim every unknown path on the server, which handler's middleware ran would depend on dig's order, and auth on one handler's group would answer 401 for any path nobody routes. The Provider sets `NoGroupAutoRegister404Routes`, so a group's middleware runs only on the routes registered through it. An unknown path gets the router's 404 every time. That stops per-group CORS answering preflights on unmatched paths, which is why CORS is router-wide, in the Config's `cors` block and the Settings' `CORS`.
 
 ### Where decorated middleware lands
 
@@ -96,7 +96,7 @@ Echo sets `c.Path()` even when no route matched: to the node's template for a 40
 
 ### Drain is httpserver's
 
-A server stopped accepting connections the moment its runner's context ended, so a load balancer still routing to a terminating instance got refused connections until the endpoint change reached it. `WithDrainDelay` closes the gap inside the server: once its context ends it moves to a draining state, keeps accepting for the delay, then drains as before, with the shutdown timeout starting after the delay. A listener failure during the delay ends it, so a broken server doesn't sit it out.
+A server stopped accepting connections the moment its runner's context ended, so a load balancer still routing to a terminating instance got refused connections until the endpoint change reached it. A drain delay, the server's `Settings.DrainDelay`, closes the gap inside the server: once its context ends it moves to a draining state, keeps accepting for the delay, then drains as before, with the shutdown timeout starting after the delay. A listener failure during the delay ends it, so a broken server doesn't sit it out.
 
 Two other places were rejected. A grace period in kernelrun, firing a stopping signal and cancelling runners only later, would touch every runner, and a queue consumer has no reason to wait for HTTP endpoints to propagate. Flipping readiness in an OnStop hook is too late: kernelrun runs OnStop only after every runner has returned, by which time the servers have stopped accepting. A `preStop` sleep in the pod spec works on Kubernetes, but readiness can't report it and every deployment repeats it.
 
@@ -148,29 +148,29 @@ net/http has no base URL, and rewriting relative URLs in the transport breaks `h
 
 ### Every config problem at once
 
-configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` that checks timeouts and delegates to TLS is hidden by any failing tag. httpclient's Config has no `Validate`: its timeouts and limits are `gte=0` tags, and tlsconfig's own `Validate` runs on its branch whatever its siblings' tags say. A layer that embeds the Config keeps that only if it stays tag-only too, or calls `configvalidator.ValidateField` for the embedded Config from its own `Validate`.
+configvalidator skips a Validator when a tag beneath it fails, so a `Config.Validate` that checks timeouts and delegates to TLS is hidden by any failing tag. httpclient's Config has no `Validate`, so tlsconfig's own `Validate` runs on its branch whatever its siblings' tags say. The timeouts and limits are the developer's Settings, `gte=0` tags checked when the client is built, and the Provider joins the Config's problems and the Settings' into one error, so a failing setting never hides a config problem. A layer that embeds the Config keeps that only if it stays tag-only too, or calls `configvalidator.ValidateField` for the embedded Config from its own `Validate`.
 
 ## httprestclient is a layer over httpclient
 
 [http/httprestclient/README.md](../http/httprestclient/README.md) says how to declare a REST client. The full discussion is in the archived [add-httprestclient](../openspec/changes/archive/2026-12-03-add-httprestclient/design.md) change.
 
-`httprestclient.ProvideClient(name, config)` registers `httpclient.ProvideClient(name, ...)` from the Config's embedded httpclient Config, then wraps the client that builds in a `*resty.Client` under its own name tag. It's the same relationship httprouter has with httpserver, for the same reason: one declaration, one name, and the base module's machinery (transport, TLS, proxy, RoundTripper middleware, name checks) applies unchanged. `resty.NewWithClient` keeps the `*http.Client` as it is, and httprestclient calls none of resty's setters that would change it, so the client injected through httpclient is exactly the one the REST client sends through.
+`httprestclient.ProvideClient(name, spec)` registers `httpclient.ProvideClient(name, ...)` from the Spec's embedded httpclient Config and Settings, then wraps the client that builds in a `*resty.Client` under its own name tag. It's the same relationship httprouter has with httpserver, for the same reason: one declaration, one name, and the base module's machinery (transport, TLS, proxy, RoundTripper middleware, name checks) applies unchanged. `resty.NewWithClient` keeps the `*http.Client` as it is, and httprestclient calls none of resty's setters that would change it, so the client injected through httpclient is exactly the one the REST client sends through.
 
 ### One block, tag-only validation
 
-The Config embeds httpclient's, squashed, so an operator writes `base_url`, `retry_count` and `timeout` side by side. It has no `Validate` of its own, as httpclient's doesn't: configvalidator calls only the outermost Validator in a branch and skips one when a tag beneath it fails, so a `Validate` here would hide tlsconfig's and be hidden by any failing tag. Under fx the httpclient client is built first and checks only its own keys, so the adapter that hands it the embedded Config validates the whole REST Config first, and every problem fails on one start whichever client a command injects.
+The Config embeds httpclient's, squashed, so an operator writes `base_url` beside httpclient's `tls`, `proxy` and `external`, and the Settings embed httpclient's, so the retry fields sit beside its `Timeout`. The Config has no `Validate` of its own, as httpclient's doesn't: configvalidator calls only the outermost Validator in a branch and skips one when a tag beneath it fails, so a `Validate` here would hide tlsconfig's and be hidden by any failing tag. Under fx the httpclient client is built first and checks only its own Spec, so the build that hands it the embedded Config and Settings checks the whole REST Spec first, and every problem fails on one start whichever client a command injects.
 
-The two retry waits resolve against each other, because resty's backoff raises any delay below the wait to the wait: a zero maximum resolves to 2s or the wait, whichever is larger, and a zero wait to 100ms or the maximum, whichever is smaller. Either default alone would let a configured value turn the jittered backoff into a fixed wait.
+The two retry waits resolve against each other, because resty's backoff raises any delay below the wait to the wait: a zero maximum resolves to 2s or the wait, whichever is larger, and a zero wait to 100ms or the maximum, whichever is smaller. Either default alone would let a set value turn the jittered backoff into a fixed wait.
 
 ### What a retry retries
 
-resty's default condition retries only errors that report themselves temporary, mostly timeouts, so a retry count alone does almost nothing against a backend answering 503. With retry on, httprestclient adds resty's 429 and 5xx conditions (5xx skips 501) and its own for refused and reset connections, the shape of a backend restarting. Idempotency gates all of them; `retry_allow_non_idempotent` is the operator's switch for POST and PATCH.
+resty's default condition retries only errors that report themselves temporary, mostly timeouts, so a retry count alone does almost nothing against a backend answering 503. With retry on, httprestclient adds resty's 429 and 5xx conditions (5xx skips 501) and its own for refused and reset connections, the shape of a backend restarting. Idempotency gates all of them; `Settings.RetryAllowNonIdempotent` is the developer's switch for POST and PATCH, since whether a call is safe to retry is the code's to say.
 
 Two limits come from resty and are documented, not worked around. `Retry-After` on a 429 or 503 is honoured before the backoff, so the maximum wait doesn't cap it and only the request's context bounds it. And a timeout while the body is read isn't retried, since resty reads the body after its retry decision; without `SetResult` it reads lazily and drops the read error altogether.
 
 ### Timeouts stay per attempt
 
-resty calls `hc.Do` once per attempt, so httpclient's `timeout` bounds each attempt, not the request. resty's own `SetTimeout` is per attempt too, so it stays unset rather than become a second key that could disagree. The request's context is what bounds the whole call, retries and waits included.
+resty calls `hc.Do` once per attempt, so httpclient's `Settings.Timeout` bounds each attempt, not the request. resty's own `SetTimeout` is per attempt too, so it stays unset rather than become a second setting that could disagree. The request's context is what bounds the whole call, retries and waits included.
 
 ## httpnegotiation: one codec set for the whole app
 
@@ -316,7 +316,7 @@ Rebuilding the boundary per handler constructor fixes the plug-in set inside the
 
 ### The test's options sit in a module of their own
 
-fx allows one decoration of a type per scope, and httphealth's README has apps decorate `httpserver.Provider` at the root for a drain delay. The harness keeps its Provider decoration at the root and puts the test's options, with its capture of the server and the codec group, in a module of its own, so the app's decoration stacks on the harness's and a decorated codec group reaches the router and the harness alike. The cost is that fx's top-level-only options, such as `fx.StopTimeout`, can't be passed.
+fx allows one decoration of a type per scope, and an app may decorate `httpserver.Provider` at its root, as httpserver's README shows for metrics around every server. The harness keeps its Provider decoration at the root and puts the test's options, with its capture of the server and the codec group, in a module of its own, so the app's decoration stacks on the harness's and a decorated codec group reaches the router and the harness alike. The cost is that fx's top-level-only options, such as `fx.StopTimeout`, can't be passed.
 
 ### The harness requires nothing it doesn't name
 

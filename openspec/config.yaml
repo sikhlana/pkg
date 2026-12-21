@@ -175,26 +175,29 @@ context: |
     instance name. A private tag with both an action and an instance
     name puts the name last: "<module>:<purpose>::<action>:<name>"
     (group:"httprouter:handler::provided:<name>").
-  - Instance names (a named server) and every name a module declares
-    are non-empty and limited to lowercase letters, digits, "-" and
-    "_", so operator config can reach them as map keys and they read
-    cleanly in tags, runner names and logs. Modules check them through
-    fx/fxwiring, and an invalid one fails startup through fx.Error with
-    the module's re-export of fxwiring's ErrInvalidName.
+  - Instance names (a named server) and every name operator config can
+    give are non-empty and limited to lowercase letters, digits, "-"
+    and "_", so operator config can reach them as map keys and they
+    read cleanly in tags, runner names and logs. Modules check them
+    through fx/fxwiring, and an invalid one fails startup through
+    fx.Error with the module's re-export of fxwiring's ErrInvalidName.
+    Queue names follow the same rule but fail with queue's own
+    ErrInvalidQueue, which its backends also return. Names that never
+    reach operator config, such as broadcast topics, keep their
+    module's own rule.
   - Modules wire names, tags, instances, settings and declared sets
     through fx/fxwiring, which consumers never import. A module
     re-exports every fxwiring sentinel its errors can carry, and keeps
-    the helpers consumers call (NameTag, WithSettings) as its own. A
-    module moves to fxwiring, and to the name rule above, in its
-    family's config change; until then it keeps its own wiring.
+    the helpers consumers call (NameTag, WithSettings) as its own.
 
   Choosing how to expose a type (one shape per type):
   1. Singleton: fx.Provide(New) when one instance per app suffices.
-  2. Provider: a function type that takes a Config and returns a
-     client, for the same kind of client built per config (several
-     accounts, hosts, queues). Suffix Provider, never Factory. Not for
-     middleware or decorator shapes (func(http.Handler) http.Handler);
-     those are named for what they wrap.
+  2. Provider: a function type that takes a Config, or the Spec
+     holding one, and returns a client, for the same kind of client
+     built per config (several accounts, hosts, queues). Suffix
+     Provider, never Factory. Not for middleware or decorator shapes
+     (func(http.Handler) http.Handler); those are named for what they
+     wrap.
   3. Mode-dispatching constructor: Config.Mode picks one of the
      implementations the developer declared (see the mode rule
      below). The implementations stay exported and directly
@@ -232,17 +235,19 @@ context: |
     required, and with none startup fails.
   - Developer settings travel as one typed struct per module or per
     instance, whose zero fields mean the module's defaults. A helper
-    that builds named instances takes them in the Spec its
-    constructor returns, beside the operator's Config
-    (httpopenapi.Spec); a singleton module takes a Settings struct
-    through WithSettings and AsSettings, and New takes it beside the
-    Config for construction without fx. A single piece of wiring (a
-    logger, an HTTP client, a callback) is a typed fx value with a
-    pair of helpers: AsX annotates a value or a constructor,
-    WithX(v) wraps fx.Supply(AsX(v)). Ship both halves.
-  - A module moves to the rules above in its family's config change;
-    until then it keeps its current config and wiring, and an
-    unrelated change to it doesn't move it.
+    that builds named instances takes a constructor returning the
+    instance's Spec: the operator's Config in its Config field,
+    beside the module's Settings embedded in it, which a composite
+    module's Settings embeds as its Config embeds the inner Config. A
+    helper that declares a name, rather than building a client or
+    server from operator config, takes the name's settings as a value
+    (jwt.DeclareIssuer, cachetiered.ProvideInstance). A singleton
+    module takes a Settings struct through WithSettings and
+    AsSettings, and New takes it beside the Config for construction
+    without fx. A single piece of wiring (a logger, an HTTP client, a
+    callback) is a typed fx value with a pair of helpers: AsX
+    annotates a value or a constructor, WithX(v) wraps
+    fx.Supply(AsX(v)). Ship both halves.
   - Config fields carry mapstructure snake_case tags. config.go holds
     only operator config, never structural values like component name
     or version.
@@ -277,7 +282,8 @@ context: |
     joined. Cross-field invariants go in Validate() too, returning
     exported sentinels. Config is validated once where it's loaded;
     Provider closures validate the Config they're handed; fx-wired
-    constructors trust their input.
+    constructors trust the Config, which was validated where it was
+    loaded, and check the Settings, which nothing else checks.
 
   Run loops and cross-module integration:
   - A long-running loop (server, receiver, poller) is split: Module

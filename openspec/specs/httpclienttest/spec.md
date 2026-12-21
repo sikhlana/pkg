@@ -200,7 +200,7 @@ A sequence SHALL answer the requests matching its pattern with its answers in or
 
 ### Requirement: Under fx every named client sends through the fake
 
-Wired into an fx app, a fake SHALL decorate httpclient's Provider so every client it builds, named httpclient clients and the REST clients over them included, sends through the fake. The real Provider SHALL still build each client, so an invalid config fails as in production. Each client's middleware SHALL run around the fake on every attempt. The fake SHALL use the app's codec group, decorations included.
+Wired into an fx app, a fake SHALL decorate httpclient's Provider so every client it builds, named httpclient clients and the REST clients over them included, sends through the fake. The real Provider SHALL still build each client from its spec, so an invalid config or invalid settings fail as in production. Each client's middleware SHALL run around the fake on every attempt. The fake SHALL use the app's codec group, decorations included.
 
 #### Scenario: Middleware runs around the fake
 
@@ -216,8 +216,8 @@ Wired into an fx app, a fake SHALL decorate httpclient's Provider so every clien
 
 #### Scenario: Invalid config still fails
 
-- **WHEN** a named client is provided with a negative timeout in an app wired with a fake
-- **THEN** startup fails with httpclient's validation error
+- **WHEN** a named client is provided with a spec whose settings set a negative timeout, in an app wired with a fake
+- **THEN** startup fails with httpclient's error naming `Settings.Timeout`, as it would without the fake
 
 ### Requirement: Without fx a fake wraps a transport
 

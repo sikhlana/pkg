@@ -26,6 +26,14 @@ An instance's build needs inputs whose tags only exist at wiring time (its name,
 
 Constructors wired through fxwiring take those wiring-time inputs positionally, before an optional Params. Writing them as Params fields would mean hand-written tag literals in every module, plus a test per module pinning that they match the tags fxwiring builds. The older exception stays for constructors fxwiring doesn't wire whose tags depend on an instance name, such as runners.
 
+## A Spec holds the Config and embeds the Settings
+
+A named instance's constructor returns a Spec: the operator's Config in a field of its own, so it stays the struct configloader fills and validates, and the module's Settings embedded beside it. A composite embeds its inner module's Settings as its Config already embeds the inner Config, so `httprouter.Settings` carries httpserver's and `httprestclient.Settings` carries httpclient's. Developer fields placed directly in the Spec read one level shorter, but a composite couldn't then embed its inner module's without a second Config it would have to ignore or overwrite. Settings carry no `mapstructure` tags, since nothing decodes them, so an error about one names its Go field path (`Settings.Pool.ConnMaxLifetime`), never a key that no longer exists.
+
+## A composite re-exposes the checked Spec
+
+`Instance` gives the spec to its own build only, but a composite has to hand it to the inner module's helper as well. So the composite wires the consumer's constructor through `Instance` once, with a build that returns the checked Spec under a per-instance action tag (`name:"httprestclient:spec::built:<name>"`). The inner `ProvideX` takes it through its anns, and the composite's own build is a plain constructor taking that tag and the inner instance's, under the Params rule's older exception. The consumer still gets `ErrInvalidBuild`, the name check and the declared set, and fxwiring needs nothing new. A module that provides the very instance it wraps, as httpopenapi provides httprouter's server, passes the constructor straight through instead, and the wrapped module's `Instance` checks it ([adopt-config-rules](../openspec/changes/archive/2026-12-21-adopt-config-rules/design.md)).
+
 ## Settings bound to the module's own type
 
 dig keys a value by its type and tag, and a singleton's Settings input is optional, so Settings of the wrong type (a pointer, another package's struct named Settings) would never reach the build, and it would quietly run on its defaults. `fxwiring.Settings[S]` and `fxwiring.AsSettings[S]` are bound to the module's exact type: a wrong value doesn't compile, and a wrong constructor panics at wiring. One gap stays, because fx can't tell an unused value under a tag from one never given: a constructor wrapped in `fx.Supply` instead of `fx.Provide` supplies the function itself, so the pairing is a stated rule.

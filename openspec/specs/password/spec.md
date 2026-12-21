@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Lets a service store passwords as argon2id hashes under parameters the operator tunes, verify them, and know when a
-hash should be redone, so the cost of cracking rises with hardware without forcing resets.
+Lets a service store passwords as argon2id hashes, under a memory cost the operator sets and iterations and lanes the
+developer sets, verify them, and know when a hash should be redone, so the cost of cracking rises with hardware without
+forcing resets.
 
 ## Requirements
 
@@ -11,7 +12,8 @@ hash should be redone, so the cost of cracking rises with hardware without forci
 
 Hashing a password SHALL produce an argon2id PHC string carrying the algorithm, version, memory, iterations,
 parallelism, a random salt and the key, so hashing one password twice gives different strings, and SHALL use the
-parameters the operator configured.
+configured parameters: the memory from the operator's config and the iterations and parallelism from the developer's
+settings.
 
 #### Scenario: Two hashes of one password differ
 
@@ -37,7 +39,7 @@ string that isn't a well-formed argon2id PHC hash of the supported version SHALL
 #### Scenario: A hash under older parameters
 
 - **GIVEN** a hash made with 32 MiB of memory and 2 iterations
-- **WHEN** the operator raises the parameters and the password is verified
+- **WHEN** the memory and iterations are raised and the password is verified
 - **THEN** it matches
 
 #### Scenario: Not an argon2id hash
@@ -81,7 +83,7 @@ spreads without resets.
 
 #### Scenario: Raised parameters
 
-- **GIVEN** a hash made with 2 iterations and the operator now configuring 3
+- **GIVEN** a hash made with 2 iterations and the developer's settings now giving 3
 - **WHEN** the right password is verified
 - **THEN** it matches and needs rehashing
 
@@ -96,15 +98,17 @@ spreads without resets.
 - **WHEN** the right password is verified against a hash made with the configured parameters
 - **THEN** it matches and doesn't need rehashing
 
-### Requirement: The operator tunes the cost
+### Requirement: The operator and the developer tune the cost
 
-The memory, iterations and parallelism SHALL come from operator config, each unset value meaning its default: 64 MiB,
-3 iterations and 4 lanes. Memory below 8 MiB or above 1 GiB, iterations above 16, parallelism above 255, or a
-negative value of any field, `max_concurrent` included, SHALL fail startup, reported under its key.
+The memory SHALL come from operator config, and the iterations and parallelism from the developer's settings, which
+operator config SHALL NOT hold; each unset value means its default: 64 MiB, 3 iterations and 4 lanes. Memory below
+8 MiB or above 1 GiB, or a negative memory or `max_concurrent`, SHALL fail startup, reported under its key; iterations
+above 16, parallelism above 255, or a negative value of either SHALL fail building the hasher, naming its field path,
+such as `Settings.Parallelism`.
 
 #### Scenario: Defaults
 
-- **WHEN** the config sets none of the parameters
+- **WHEN** the config sets no memory and the app gives no settings
 - **THEN** hashes carry 64 MiB of memory, 3 iterations and 4 lanes
 
 #### Scenario: Too little memory
@@ -114,13 +118,23 @@ negative value of any field, `max_concurrent` included, SHALL fail startup, repo
 
 #### Scenario: Too many lanes
 
-- **WHEN** the config sets parallelism to 300
-- **THEN** startup fails, reported under the parallelism key
+- **WHEN** the developer's settings give parallelism 300
+- **THEN** building the hasher fails with an error naming `Settings.Parallelism`
 
 #### Scenario: A negative concurrency cap
 
 - **WHEN** the config sets `max_concurrent` to -1
 - **THEN** startup fails, reported under the `max_concurrent` key
+
+#### Scenario: Settings given
+
+- **WHEN** the app gives settings of 2 iterations and 1 lane
+- **THEN** hashes carry 2 iterations and 1 lane, with the configured memory
+
+#### Scenario: Iterations aren't operator config
+
+- **WHEN** an operator's config file sets `iterations` beside `memory`
+- **THEN** loading the file fails, naming the unknown key
 
 ### Requirement: Concurrent hashes are capped
 

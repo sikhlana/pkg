@@ -61,7 +61,7 @@ func router(t *testing.T, files *protoregistry.Files, register func(g *httpopena
 // whose one handler registers its routes through register.
 func build(files *protoregistry.Files, register func(g *httpopenapi.Group)) (*echo.Echo, error) {
 	doc := httpopenapi.New(httpopenapi.Params{
-		Spec:    httpopenapi.Spec{Title: "api"},
+		Spec:    httpopenapi.Spec{Settings: httpopenapi.Settings{Title: "api"}},
 		Codecs:  allCodecs(),
 		Sources: []httpopenapi.SchemaSource{protobuf.NewSource(protobuf.Params{Descriptors: files})},
 	})
@@ -69,7 +69,7 @@ func build(files *protoregistry.Files, register func(g *httpopenapi.Group)) (*ec
 	h := httprouter.RegisterFunc(func(g *echo.Group) { register(doc.On(g)) })
 
 	return httprouter.NewProvider(httprouter.ProviderParams{Codecs: allCodecs()})(
-		httprouter.Config{},
+		httprouter.Spec{},
 		[]httprouter.Handler{doc, h},
 	)
 }

@@ -35,6 +35,29 @@ func TestNewHandlerServesOneHandler(t *testing.T) {
 	assert.Equal(t, []string{"a.test"}, sites)
 }
 
+func TestNewHandlerBuildsItsServerFromAZeroSpec(t *testing.T) {
+	t.Parallel()
+
+	var specs []httpserver.Spec
+
+	httproutertest.NewHandler(t, inspect,
+		httpserver.Module,
+		httprouter.Module,
+		httpnegotiation.Module,
+		fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
+			return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+				specs = append(specs, spec)
+
+				return p(spec, opts...)
+			}
+		}),
+	)
+
+	require.Len(t, specs, 1)
+	assert.Zero(t, specs[0].Config, "an empty config")
+	assert.Zero(t, specs[0].Settings, "the default settings")
+}
+
 func TestNewHandlerFailsOnADuplicateServer(t *testing.T) {
 	t.Parallel()
 
@@ -46,12 +69,12 @@ func TestNewHandlerFailsOnADuplicateServer(t *testing.T) {
 			httprouter.Module,
 			httprouter.ProvideServer(
 				"httproutertest",
-				func() httprouter.Config { return httprouter.Config{} },
+				func() httprouter.Spec { return httprouter.Spec{} },
 				inspect,
 			),
 		)
 	})
 
-	assert.Contains(t, msg, `*httpserver.Server[name="httpserver:server:httproutertest"]`)
+	assert.Contains(t, msg, `instance::wired:httproutertest"]`, "the name is wired twice")
 	assert.Contains(t, msg, "already provided")
 }

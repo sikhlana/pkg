@@ -40,7 +40,7 @@ type Document struct {
 
 // Params is New's input.
 type Params struct {
-	// Spec is the document's settings.
+	// Spec is what the document is built from: the operator's [Config] and the developer's [Settings].
 	Spec Spec
 
 	// Codecs are the codecs the router binds and answers through, which the bodies' media types come from: the

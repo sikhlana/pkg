@@ -7,8 +7,9 @@ import (
 	"go.saifmahmud.name/pkg/redis/redisclient"
 )
 
-// Config is one redis instance's section of the app's cache config, under the key redis.<name>. The store validates
-// it when it opens, reporting each problem under redis.<name>., so the app's section marks its map validate:"-".
+// Config is one instance's redis section of the app's cache config, under the key redis in the instance's entry,
+// cache.<name>.redis. The store validates it when it opens, reporting each problem under cache.<name>.redis., so the
+// app's store sections mark it validate:"-".
 type Config struct {
 	// KeyPrefix namespaces the service's values: each lives under the key named by the prefix, "/cache/" and the cache
 	// key. Required, and limited to letters, digits, "-", "_" and ".", so no prefix and key can make another's key. A
@@ -16,7 +17,8 @@ type Config struct {
 	// share a key even under the same prefix.
 	KeyPrefix string `mapstructure:"key_prefix"`
 
-	// Client is the Redis client the store keeps its values through.
+	// Client is the Redis client the store keeps its values through, built at redisclient's default developer
+	// settings.
 	Client redisclient.Config `mapstructure:"client"`
 }
 
@@ -58,55 +60,18 @@ func plain(s string) bool {
 	return true
 }
 
-// Configs is the app's redis section: one [Config] per instance, by instance name. The app provides it from its cache
-// config, under the key redis, marked validate:"-".
-type Configs map[string]Config
-
-// section holds one instance's Config under its key in cache's config, so problems are reported as an operator writes
-// them.
+// section holds one instance's Config where an operator writes it, so its problems are keyed
+// cache.<name>.redis.<key>.
 type section struct {
-	Redis map[string]Config `mapstructure:"redis" validate:"dive"`
+	Cache map[string]instanceEntry `mapstructure:"cache" validate:"dive"`
 }
 
-// validate returns every problem with the instance name's cfg, each under redis.<name>. A failed validate tag in the
-// client's settings, such as a negative timeout, stops the walk reaching [Config.Validate], so the prefix's problem is
-// added here too, once, and one report lists them all.
+// instanceEntry is an instance's entry in the cache section, holding its redis section.
+type instanceEntry struct {
+	Redis Config `mapstructure:"redis"`
+}
+
+// validate returns every problem with the instance name's cfg, each under cache.<name>.redis.
 func validate(name string, cfg Config) error {
-	err := configvalidator.Validate(&section{Redis: map[string]Config{name: cfg}})
-
-	p, ok := prefixProblem(cfg.KeyPrefix).(*configvalidator.Error) //nolint:errorlint // prefixProblem returns one.
-
-	if !ok {
-		return err
-	}
-
-	keyed := &configvalidator.Error{Key: "redis." + name + "." + p.Key, Err: p.Err}
-
-	for _, e := range leaves(err) {
-		if e.Error() == keyed.Error() {
-			return err
-		}
-	}
-
-	return errors.Join(err, keyed)
-}
-
-// leaves returns every *configvalidator.Error in err's tree.
-func leaves(err error) []*configvalidator.Error {
-	if e, ok := err.(*configvalidator.Error); ok { //nolint:errorlint // Leaves match exactly; the walk unwraps.
-		return []*configvalidator.Error{e}
-	}
-
-	var out []*configvalidator.Error
-
-	switch u := err.(type) { //nolint:errorlint // Unwrapping one level at a time is the walk.
-	case interface{ Unwrap() []error }:
-		for _, child := range u.Unwrap() {
-			out = append(out, leaves(child)...)
-		}
-	case interface{ Unwrap() error }:
-		out = append(out, leaves(u.Unwrap())...)
-	}
-
-	return out
+	return configvalidator.Validate(&section{Cache: map[string]instanceEntry{name: {Redis: cfg}}})
 }

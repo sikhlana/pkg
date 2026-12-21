@@ -19,7 +19,9 @@ func TestNewStandalone(t *testing.T) {
 	t.Parallel()
 
 	codecs := []httpnegotiation.Codec{httpnegotiation.JSON{}}
-	doc := httpopenapi.New(httpopenapi.Params{Spec: httpopenapi.Spec{Title: "Sites"}, Codecs: codecs})
+	doc := httpopenapi.New(
+		httpopenapi.Params{Spec: httpopenapi.Spec{Settings: httpopenapi.Settings{Title: "Sites"}}, Codecs: codecs},
+	)
 
 	sitesHandler := httprouter.RegisterFunc(func(g *echo.Group) {
 		doc.On(g).GET("/sites/:id", ok, httpopenapi.Responds[site](http.StatusOK))
@@ -28,7 +30,7 @@ func TestNewStandalone(t *testing.T) {
 	e, err := httprouter.NewProvider(
 		httprouter.ProviderParams{Codecs: codecs},
 	)(
-		httprouter.Config{},
+		httprouter.Spec{},
 		[]httprouter.Handler{doc, sitesHandler},
 	)
 	require.NoError(t, err)

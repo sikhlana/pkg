@@ -215,6 +215,7 @@ type recorder struct {
 	builds atomic.Int32
 
 	mu       sync.Mutex
+	specs    []redisclient.Spec
 	clients  []goredis.UniversalClient
 	commands [][]any
 }
@@ -231,10 +232,14 @@ func newRecorderWith(p redisclient.ProviderParams) *recorder {
 
 // provider returns the recorder as a redisclient.Provider.
 func (r *recorder) provider() redisclient.Provider {
-	return func(cfg redisclient.Config, opts ...redisclient.Option) (goredis.UniversalClient, error) {
+	return func(spec redisclient.Spec, opts ...redisclient.Option) (goredis.UniversalClient, error) {
 		r.builds.Add(1)
 
-		c, err := r.next(cfg, opts...)
+		r.mu.Lock()
+		r.specs = append(r.specs, spec)
+		r.mu.Unlock()
+
+		c, err := r.next(spec, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -346,24 +351,63 @@ func open(t *testing.T, cfg rediscache.Config, rec *recorder) *rediscache.Store 
 // instance is the name the test apps declare their redis instance under.
 const instance = "app"
 
-// app is a test app with cache's default naming def, rediscache with cfg as the instance named instance, and rec's
-// Provider.
-func app(t *testing.T, def string, cfg rediscache.Config, rec *recorder, opts ...fx.Option) *fx.App {
+// sections is the test apps' store sections: the redis section alone.
+type sections struct {
+	Redis rediscache.Config `mapstructure:"redis" validate:"-"`
+}
+
+// entries gives cache each instance's entry in cfgs, by instance name.
+func entries(cfgs map[string]cache.InstanceConfig[sections]) fx.Option {
+	return cache.ProvideConfig(func() cache.Config[sections] { return cfgs })
+}
+
+// redisEntry returns an instance's entry holding cfg as its redis section and store as its store.
+func redisEntry(store string, cfg rediscache.Config) cache.InstanceConfig[sections] {
+	return cache.InstanceConfig[sections]{Store: store, Stores: sections{Redis: cfg}}
+}
+
+// onRedis returns the entries of the one instance named instance, leaving its store to resolve to redis, with cfg as
+// its redis section.
+func onRedis(cfg rediscache.Config) map[string]cache.InstanceConfig[sections] {
+	return map[string]cache.InstanceConfig[sections]{instance: redisEntry("", cfg)}
+}
+
+// declared declares each instance cfgs holds an entry for and gives cache the entries.
+func declared(cfgs map[string]cache.InstanceConfig[sections]) fx.Option {
+	opts := []fx.Option{entries(cfgs)}
+
+	for name := range cfgs {
+		opts = append(opts, cache.ProvideInstance(name))
+	}
+
+	return fx.Options(opts...)
+}
+
+// app is a test app with rediscache, the instance named instance, the default, on redis with cfg as its section,
+// rec's Provider, and opts.
+func app(t *testing.T, cfg rediscache.Config, rec *recorder, opts ...fx.Option) *fx.App {
 	t.Helper()
 
 	return fx.New(
 		fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Default: def}, rediscache.Configs{instance: cfg}, rec.provider()),
 		rediscache.Module,
+		fx.Supply(rec.provider()),
+		declared(onRedis(cfg)),
 		fx.Options(opts...),
 		fx.Invoke(func(*cache.Cache) {}),
 	)
 }
 
-// started builds and starts an app with def, cfg and rec, as app does, populating the Cache, and stops it when the test
-// ends.
-func started(t *testing.T, def string, cfg rediscache.Config, rec *recorder) *cache.Cache {
+// started builds and starts an app with rediscache, whose default cache is the instance def names, with an instance
+// declared for each entry of cfgs, rec's Provider and opts, populating the Cache, and stops it when the test ends.
+func started(
+	t *testing.T,
+	def string,
+	cfgs map[string]cache.InstanceConfig[sections],
+	rec *recorder,
+	opts ...fx.Option,
+) *cache.Cache {
 	t.Helper()
 
 	var c *cache.Cache
@@ -371,8 +415,11 @@ func started(t *testing.T, def string, cfg rediscache.Config, rec *recorder) *ca
 	a := fxtest.New(t,
 		fx.NopLogger,
 		cache.Module,
-		fx.Supply(cache.Config{Default: def}, rediscache.Configs{instance: cfg}, rec.provider()),
 		rediscache.Module,
+		fx.Supply(rec.provider()),
+		cache.WithSettings(cache.Settings{Default: def}),
+		declared(cfgs),
+		fx.Options(opts...),
 		fx.Populate(&c),
 	)
 

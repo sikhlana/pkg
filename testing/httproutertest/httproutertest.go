@@ -7,7 +7,6 @@
 package httproutertest
 
 import (
-	"net/http"
 	"slices"
 	"testing"
 
@@ -49,10 +48,9 @@ func New(t testing.TB, name string, opts ...fx.Option) *Env {
 		codecs []httpnegotiation.Codec
 	)
 
-	// The test's options go in a module of their own, so a decoration of the Provider among them, such as the drain
-	// delay httphealth has an app add, stacks on the harness's root decoration rather than clashing with it. The server
-	// and the codecs are read inside that module, where a decoration of the codec group applies as it does to the
-	// router.
+	// The test's options go in a module of their own, so a decoration of the Provider among them stacks on the
+	// harness's root decoration rather than clashing with it. The server and the codecs are read inside that module,
+	// where a decoration of the codec group applies as it does to the router.
 	capture := fx.Invoke(fx.Annotate(
 		func(s *httpserver.Server, cs []httpnegotiation.Codec) {
 			server, codecs = s, cs
@@ -63,10 +61,10 @@ func New(t testing.TB, name string, opts ...fx.Option) *Env {
 	app := fxtest.New(t,
 		fx.Module("httproutertest", append(slices.Clone(opts), capture)...),
 		fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-			return func(cfg httpserver.Config, h http.Handler, o ...httpserver.Option) (*httpserver.Server, error) {
-				s, err := p(cfg, h, o...)
+			return func(spec httpserver.Spec, o ...httpserver.Option) (*httpserver.Server, error) {
+				s, err := p(spec, o...)
 				if err == nil {
-					built[s] = cfg
+					built[s] = spec.Config
 				}
 
 				return s, err

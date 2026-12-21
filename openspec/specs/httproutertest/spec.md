@@ -44,7 +44,7 @@ Given a server's name and the fx options a test passes, the harness SHALL serve 
 - **THEN** the recorded server span's `client.address` is `198.51.100.4`, not the first entry otelhttp would take unchecked
 
 ### Requirement: One handler can be served without its module
-The harness SHALL serve a single handler constructor on a server of its own, built from a zero router config and the fx options the test passes, so a handler can be tested without its package's module.
+The harness SHALL serve a single handler constructor on a server of its own, built from a zero router spec, an empty config with default settings, and the fx options the test passes, so a handler can be tested without its package's module.
 
 #### Scenario: Single handler
 - **WHEN** a test serves one handler constructor with its fake dependency and httpserver's, httprouter's and httpnegotiation's modules, and sends a request to its route

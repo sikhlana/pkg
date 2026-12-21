@@ -4,15 +4,15 @@
 
 ## One shape, one set of keys
 
-The three clients have the same exposure as `http/httpclient`: a `Provider` that builds a client from a Config, for clients built by hand such as one pool per tenant, and `ProvideClient(name, ...)` for named clients an app declares once. A key means the same thing in all three wherever the library has the knob, so `pool.max_conns` is pgxpool's `MaxConns`, `database/sql`'s `MaxOpenConns` and go-redis's `PoolSize`. A key a library has no knob for is left out of that client rather than ignored.
+The three clients have the same exposure as `http/httpclient`: a `Provider` that builds a client from a Spec, the operator's Config beside the developer's Settings, for clients built by hand such as one pool per tenant, and `ProvideClient(name, ...)` for named clients an app declares once. A key means the same thing in all three wherever the library has the knob, so `pool.max_conns` is pgxpool's `MaxConns`, `database/sql`'s `MaxOpenConns` and go-redis's `PoolSize`. A key a library has no knob for is left out of that client rather than ignored.
 
 The defaults are flat and the same everywhere: 10 connections, no idle minimum, 10 idle connections kept (for MySQL and Redis; pgxpool has no such limit), a 30-minute lifetime, a 5-minute idle time and a 10-second connect timeout. The libraries' own defaults differ: pgxpool and go-redis size the pool from the CPU count, `database/sql` opens connections without limit, and go-redis cuts off a read after 5 seconds. A default that changes with the machine a pod lands on can't be read off a config file, and a flat 10 is a number an operator raises per service on purpose.
 
 There are no read or write timeouts by default. Each query or command is bounded by its own context, as every call in the repo is. For Redis that means the context's deadline: go-redis reads only the deadline for its socket timeouts, so cancelling a context that has none doesn't interrupt a blocking read. For Redis that takes two settings: an unset timeout becomes go-redis's "none", since its zero means 5 seconds, and `ContextTimeoutEnabled` is always on, since go-redis otherwise ignores a context's deadline on socket reads.
 
-Redis clusters and Sentinel setups are the exception, which Saif chose: their read and write timeouts default to 30s. go-redis does work of its own on those topologies, reloading the cluster's slots after a MOVED reply or asking the Sentinels for the primary, on a context with no deadline. With no socket timeout either, a half-open connection would hang that work for good, and the cluster map would stop refreshing. A single node has no such work, so it keeps no timeout. An operator running long blocking commands on a cluster raises read_timeout.
+Redis clusters and Sentinel setups are the exception, which Saif chose: their read and write timeouts default to 30s. go-redis does work of its own on those topologies, reloading the cluster's slots after a MOVED reply or asking the Sentinels for the primary, on a context with no deadline. With no socket timeout either, a half-open connection would hang that work for good, and the cluster map would stop refreshing. A single node has no such work, so it keeps no timeout. An app running long blocking commands on a cluster raises `Settings.ReadTimeout` in the client's Spec: timeouts on calls to a dependency are relaxed developer defaults, the same in every environment, not operator config.
 
-connect_timeout bounds opening a connection. go-redis would otherwise try a failed dial five times, each with the full timeout, so the Redis client dials once.
+`Settings.ConnectTimeout` bounds opening a connection. go-redis would otherwise try a failed dial five times, each with the full timeout, so the Redis client dials once.
 
 ## No DSN or URL
 
@@ -59,7 +59,7 @@ Each README's health check wires `httphealth.ProvideCheck` with the client's own
 
 Credentials rotate through go-rabbitmq's `Resolver`, asked for broker URLs on every connect and reconnect. Ours builds `amqp://` URLs from the separate fields and the password as it is now. URLs carry the password, so validation runs amqp091's own parser on them, since an unparsable URL comes back inside an error. The logger adapter masks URLs in string and error arguments, and errors name the address, never the URL.
 
-TLS happens in the dial rather than through amqp091, because amqp091 writes the first host into a shared server name, so a second broker would be verified under the first broker's name. Each dial clones the TLS settings with the dialled host as the server name. The connect timeout's deadline stays on through the AMQP handshake, so a broker that accepts TCP and then stalls fails within `connect_timeout`.
+TLS happens in the dial rather than through amqp091, because amqp091 writes the first host into a shared server name, so a second broker would be verified under the first broker's name. Each dial clones the TLS settings with the dialled host as the server name. The connect timeout's deadline stays on through the AMQP handshake, so a broker that accepts TCP and then stalls fails within the connect timeout.
 
 go-rabbitmq dials while building, so a named connection connects when something injects it, and an unreachable broker fails building the app rather than starting it. Closing waits on the lock a reconnect holds through a dial, so stop is bounded by its context and returns an error naming the client when a dial outlasts it.
 

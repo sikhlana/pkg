@@ -10,9 +10,9 @@ Passwords are hashed with argon2id, the first choice of RFC 9106 and OWASP: memo
 
 A hash carries its own parameters, and `Verify` derives with them, so a stored hash decides how much memory and time a verification takes. Every field is checked first: iterations 1 to 16, lanes 1 to 255, memory from 8 KiB a lane up to 1 GiB, a salt of 8 to 64 bytes, a key of 16 to 64 bytes, and the whole string under 512 bytes. The ceilings are fixed, not tied to the configuration, so lowering the parameters still verifies older hashes, while a corrupt or hostile row can't make one verification take gigabytes or minutes. The floors matter as much: x/crypto panics on zero iterations or lanes, and a hash truncated by a narrow column could leave a key short enough for wrong passwords to match.
 
-## The operator raises the cost, sign-ins spread it
+## Raising the cost, spread over sign-ins
 
-Memory, iterations and lanes come from operator config, defaulting to RFC 9106's option for constrained memory: 64 MiB, 3 iterations, 4 lanes. When they change, existing hashes still verify under their own parameters, and `Verify` reports `NeedsRehash` on a match whose hash differs from the current settings, so the caller hashes the password again and stores it. The cost rises with hardware as users sign in, without a migration or a forced reset. A wrong password is a non-match, never an error, so a typo isn't mistaken for a fault.
+Memory comes from operator config, since it follows the replica's memory limit, while iterations and lanes are the developer's `Settings.Iterations` and `Settings.Parallelism`, the same in every environment, since raising them is a code change that spreads by rehashing at sign-in. All three default to RFC 9106's option for constrained memory: 64 MiB, 3 iterations, 4 lanes. When they change, existing hashes still verify under their own parameters, and `Verify` reports `NeedsRehash` on a match whose hash differs from the current settings, so the caller hashes the password again and stores it. The cost rises with hardware as users sign in, without a migration or a forced reset. A wrong password is a non-match, never an error, so a typo isn't mistaken for a fault.
 
 ## Memory is bounded, not just rate
 

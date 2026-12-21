@@ -1,10 +1,12 @@
 # Queue
 
-[queue/README.md](../queue/README.md) says how to send, handle, configure the policy and write a backend; [amqp/amqpqueue/README.md](../amqp/amqpqueue/README.md) says how to configure and provision the RabbitMQ backend, and [testing/queuetest/README.md](../testing/queuetest/README.md) how to test code that sends or handles. This page says why the module is shaped the way it is. The full discussion, with every review fix, is in the [add-queue](../openspec/changes/archive/2026-12-08-add-queue/design.md) change. For fan-out to every replica of a service, rather than one consumer per message, see [broadcast](./broadcast.md).
+[queue/README.md](../queue/README.md) says how to send, handle, set the policy and write a backend; [amqp/amqpqueue/README.md](../amqp/amqpqueue/README.md) says how to configure and provision the RabbitMQ backend, and [testing/queuetest/README.md](../testing/queuetest/README.md) how to test code that sends or handles. This page says why the module is shaped the way it is. The full discussion, with every review fix, is in the [add-queue](../openspec/changes/archive/2026-12-08-add-queue/design.md) change. For fan-out to every replica of a service, rather than one consumer per message, see [broadcast](./broadcast.md).
 
 ## The core owns the policy; backends own mechanics
 
 What a handler's error means, how many attempts a message gets, how long between them and what happens at the end are decided once, in the core, the same whatever carries the messages. go-modules' messaging, the prior art, left "transient" to each backend: Storage Queue let a visibility timeout lapse, Service Bus abandoned, and AMQP nacked with requeue, which redelivers at once, so a failing handler spun. An app couldn't change mode without changing its failure behaviour.
+
+The policy is the developer's, not the operator's: global defaults in `queue.Settings`, and a handler's own, field by field over them, in the `queue.Policy` it's provided with. A handler's timeout and attempts follow from what the handler does, the same in every environment, so the operator keeps only what follows from the infrastructure: which backend carries messages and how many attempts a process runs at once.
 
 The brokers a backend has to fit agree on very little:
 
@@ -20,9 +22,15 @@ So a backend implements the verbs every broker can, fetch, acknowledge, retry af
 
 Messages travel as broker messages, not opaque frames as broadcast's do: queues cross service boundaries, and a dead letter readable in the broker's console, or a queue a consumer in another language reads, needs the broker's own properties. The exported frame is only for brokers with none (Storage Queue) or too few (SQS). Its `.proto` sits at a package-shaped path, for the reason [broadcast's](./broadcast.md#backends-carry-opaque-frames) does.
 
+## Queues are declared, even ones only sent to
+
+Code declares every queue it relies on: a handler declares its own, and `queue.DeclareQueue` declares one the app only sends to, handled by another service. `Send` refuses any other name with `ErrUndeclared` before it reaches the broker. Without that, a misspelt queue name loses messages silently on amqpqueue, which publishes without the mandatory flag, so the broker confirms a message for a queue that doesn't exist and drops it (see [below](#amqpqueue-provisioned-queues-tiered-retries-a-consumer-timeout)); only the memory backend can report `ErrNoRoute`. The check is one lookup per send in a set fixed at startup.
+
+A `queues.<name>` entry sets a queue's concurrency, which only means something where the queue is handled, so an entry naming a queue with no handler in the app fails while the app is built, even one the app sends to. `ProvideHandler`'s handlers sit in a group only the Worker reads, so a command that only sends never builds them. A handler provided straight into `HandlerGroup` counts as handled too, and is therefore built in every command; Saif chose that over building every handler everywhere ([adopt-config-rules](../openspec/changes/archive/2026-12-21-adopt-config-rules/design.md)).
+
 ## Receiving is pull
 
-The core's workers call Receive; the backend doesn't call the core. The core owns concurrency, so a queue's concurrency is a policy key like any other, and stopping is just not calling Receive again. A push client adapts with a channel, as amqpqueue does over go-rabbitmq's consumer. A backend fetches no more than its concurrency ahead, because a fetched message's lock or consumer timeout runs while it waits.
+The core's workers call Receive; the backend doesn't call the core. The core owns concurrency, so a queue's concurrency is the core's to apply, like its policy, and stopping is just not calling Receive again. A push client adapts with a channel, as amqpqueue does over go-rabbitmq's consumer. A backend fetches no more than its concurrency ahead, because a fetched message's lock or consumer timeout runs while it waits.
 
 ## The core renews the lease
 
@@ -34,7 +42,7 @@ A deploy shouldn't use up a long job's attempts, or leave its message locked unt
 
 ## amqpqueue: provisioned queues, tiered retries, a consumer timeout
 
-RabbitMQ has no "retry later". A per-message TTL on one delay queue doesn't work either: RabbitMQ only expires a message at a queue's head, so a short delay would wait behind a long one. amqpqueue republishes a retried message to one retry queue per delay tier, whose message lifetime returns it to its queue, rounding the delay up to the shortest tier at or above it. The tiers are operator config (powers of two from 1s to 512s by default), which bounds the number of retry queues whatever delays handlers ask for; a delay beyond the longest tier waits on it, logged once per queue.
+RabbitMQ has no "retry later". A per-message TTL on one delay queue doesn't work either: RabbitMQ only expires a message at a queue's head, so a short delay would wait behind a long one. amqpqueue republishes a retried message to one retry queue per delay tier, whose message lifetime returns it to its queue, rounding the delay up to the shortest tier at or above it. The tiers are the developer's `Settings.RetryTiers` (powers of two from 1s to 512s by default), each a retry queue the operator provisions, which bounds the number of retry queues whatever delays handlers ask for; a delay beyond the longest tier waits on it, logged once per queue.
 
 amqpqueue declares nothing, and a send to a queue that doesn't exist is confirmed and dropped. go-rabbitmq hands out no channel: it declares a queue only as it starts consuming it, so it can't declare a dead-letter or retry queue, which must have no consumer; and its return handler runs on its own goroutine, so a send can see its confirm before the broker's return for the same message is handled. Saif chose operator provisioning and dropping the no-route guarantee over changing amqpclient to hand out a raw amqp091 connection, an extra module change and pull request. The README gives the definitions to import.
 
@@ -52,6 +60,6 @@ A backend's tests live in its own module and check it against the doc comments o
 
 The interface is shaped so Service Bus, Storage Queue and SQS backends, which stay in upstream projects, each fit:
 
-- Service Bus: Retry schedules a copy carrying the attempt count and completes the original; Release abandons; DeadLetter is native; the lock is a Lease, renewed by the core; a MaxDeliveryCount below max_attempts fails OpenReceiver with ErrPolicyUnsupported; a deterministic WithID lets duplicate detection drop a re-send.
+- Service Bus: Retry schedules a copy carrying the attempt count and completes the original; Release abandons; DeadLetter is native; the lock is a Lease, renewed by the core; a MaxDeliveryCount below the policy's MaxAttempts fails OpenReceiver with ErrPolicyUnsupported; a deterministic WithID lets duplicate detection drop a re-send.
 - Storage Queue: Retry and Release update the message's visibility; DeadLetter copies to a poison queue and deletes; the visibility timeout is a Lease; the message travels in the exported frame, since the queue has no properties.
-- SQS: Retry and Release change the message's visibility; DeadLetter sends to the DLQ and deletes; a handler timeout beyond 12 hours, or a redrive maxReceiveCount below max_attempts, fails OpenReceiver; metadata beyond 10 attributes goes in the frame.
+- SQS: Retry and Release change the message's visibility; DeadLetter sends to the DLQ and deletes; a handler timeout beyond 12 hours, or a redrive maxReceiveCount below the policy's MaxAttempts, fails OpenReceiver; metadata beyond 10 attributes goes in the frame.

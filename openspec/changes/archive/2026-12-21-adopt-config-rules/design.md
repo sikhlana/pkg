@@ -335,3 +335,13 @@ Durable rationale to roll into docs at archive, each into its topic's doc: why c
 - rediscache: the store's open test asserts the client is built from a redisclient Spec whose Settings are zero, as the README's "redisclient's default developer settings" says.
 - httpopenapi: the package doc and Register's godoc say the Settings' path and middleware, as the README does, and the README's upgrade note points to httprouter 0.15.0's for the router keys that leave a documented server's config.
 - Noted, not acted on: httpratelimit still opens the default instance when Settings.Store names another, as recorded above; rediscache gives no way to set its redis client's developer settings, by the non-goal that stores build their clients at their module's defaults; and an unused tiered instance with a bad Under passes startup, as recorded above, since cache checks a layer's instance beneath only when a cache uses it.
+
+### Final review
+
+- Constitution wording added at the final review, beyond Decision 9's edits. The instance-names bullet says queue names follow the same rule but fail with queue's own ErrInvalidQueue, which its backends also return, matching Decision 5, which keeps queue's sentinel. The developer-settings bullet says a helper that declares a name, rather than building a client or server from operator config, takes the name's settings as a value, as the shipped jwt.DeclareIssuer and cachetiered.ProvideInstance do.
+
+### Archive
+
+- The change shipped in four pull requests: tier 1 (#154), tier 2 (#155), tier 3 (#156), and the skill, constitution, docs and this archive in the last.
+- The rationale the Migration Plan flags went to each topic's doc: docs/cache.md already carried instance-keyed config and pinned stores after task 21.3; docs/queue.md gained why queues are declared, even ones only sent to; docs/broadcast.md why topics come from subscribers and keep their own rule; docs/wiring.md why a Spec holds the Config and embeds the Settings, and how a composite re-exposes its checked Spec.
+- Follow-ups left out on purpose: amqpqueue's passive check that declared queues exist on the broker, broadcast's DeclareTopic for apps that broadcast without subscribers, and a client Settings field on the stores that build their own clients (redislock, rediscache, redisbroadcast, amqpqueue, httpbroadcast); each waits for a real app that needs it.

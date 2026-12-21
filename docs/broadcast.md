@@ -16,6 +16,12 @@ Anything needing more, durable delivery, acknowledgement, replay to a replica th
 
 The Redis backend delivers a sender's message back to it; the HTTP backend does whenever the sender's own address is in the service's DNS answer; a third party's may or may not. If whether a sender's subscribers ran depended on that, an app's behaviour would change with its mode. So the core decides: after the backend accepts a broadcast, it hands the sender's subscribers a local copy, and it drops every frame carrying its own origin that comes back through the backend. A subscriber whose process already acted before broadcasting opts out with SkipSelf.
 
+## Topics come from subscribers
+
+broadcast reaches only the service's own replicas, so a topic nothing in the app subscribes to is a typo or dead code: no other service is listening. Subscribers already name their topics at wiring time, so that set is the declared one, and `Broadcast` refuses any other topic with `ErrUndeclared`, traced and counted under a fixed destination. A misspelt topic then shows up on a dashboard instead of reaching every replica and being dropped unread.
+
+Topics keep broadcast's own naming rule, letters, digits, `-`, `_` and `.`, with `broadcast.` reserved, rather than fxwiring's lowercase one. That rule exists because configloader lowercases map keys and reads a dot as nesting, and topics never reach operator config, so `orders.created` stays a valid topic. An app that broadcasts without receiving, such as an admin command evicting caches across replicas, still lists the subscribers in its graph; a `DeclareTopic` waits for an app that can't ([adopt-config-rules](../openspec/changes/archive/2026-12-21-adopt-config-rules/design.md)).
+
 ## Backends carry opaque frames
 
 Every message travels as one protobuf frame, holding the topic, the sender's origin, the content type, metadata such as trace context, and the body, and the core frames and unframes it. A backend only moves bytes beside a topic. That keeps the delivery contract in one place: ordering, queues, codecs, the echo drop and telemetry are the same whatever carries the bytes, a third party's backend included, and a backend is a few dozen lines.

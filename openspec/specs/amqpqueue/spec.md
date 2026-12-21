@@ -28,10 +28,10 @@ Neither half SHALL declare a queue: the operator provisions each queue, its dead
 
 ### Requirement: Retry delays come from the configured tiers
 
-The backend SHALL take its retry tiers, a list of delays, from its config, defaulting to the powers of two from 1s to 512s. A retry delay, whether the policy's backoff or one a handler asks for, beyond the longest tier SHALL use the longest tier, logged once per queue.
+The backend SHALL take its retry tiers, a list of delays, from the module's developer settings, not operator config, defaulting to the powers of two from 1s to 512s. A retry delay, whether the policy's backoff or one a handler asks for, beyond the longest tier SHALL use the longest tier, logged once per queue.
 
 #### Scenario: The default tiers
-- **WHEN** `retry_tiers` is unset and a message is retried after the default 5m `retry_max_delay`
+- **WHEN** the developer's settings give no retry tiers and a message is retried after the queue policy's default 5m maximum retry delay
 - **THEN** it waits on the 512s tier
 
 #### Scenario: A backoff beyond the tiers
@@ -95,7 +95,7 @@ The backend SHALL validate its config section only when one of its halves opens,
 - **THEN** startup fails reporting `amqp.client.addrs`
 
 #### Scenario: Not selected
-- **WHEN** `mode` is `local` and the `amqp` section is empty
+- **WHEN** the app also lists queue's local backend, `mode` is `local` and the `amqp` section is empty
 - **THEN** startup succeeds and no connection is made
 
 ### Requirement: A delivery settled after its receiver closed fails as lease-lost
@@ -105,3 +105,11 @@ Settling a delivery after its queue's receiving has closed SHALL fail with an er
 #### Scenario: A handler settles after the worker gave up on it
 - **WHEN** a receiver holding an unsettled delivery closes and the delivery is then acknowledged, retried, released or dead-lettered
 - **THEN** the settlement fails with the lease-lost error, the dead-letter queue stays empty, and the next receiver on the queue receives the message as its next attempt
+
+### Requirement: Each half connects at amqpclient's default developer settings
+
+Each half SHALL build its RabbitMQ connection from the `amqp.client` section, which holds only amqpclient's operator config, at amqpclient's default developer settings, so its connect timeout, heartbeat and reconnect interval are amqpclient's defaults.
+
+#### Scenario: A half opens
+- **WHEN** the backend's send half opens
+- **THEN** its connection uses amqpclient's default connect timeout, heartbeat and reconnect interval

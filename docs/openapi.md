@@ -20,7 +20,7 @@ Recording a route builds its types' schemas there and then, inside `Register`. A
 
 ## One Spec per server
 
-A server's settings arrive as one `Spec`, returned by the constructor `ProvideServer` takes as `docConfig`, as `httpserver.ProvideServer` takes one returning an `httpserver.Spec`. The operator's part, the public server URLs, is a Config inside it; the path, middleware, title, version and description are the developer's. Per-name helpers such as `WithPath(name, ...)` were the first design, and were dropped: fx can't list which name-tagged values were supplied, so a setting naming an undocumented server couldn't be caught. A setting given through the server's own `ProvideServer` call can't name another server.
+A server's document settings arrive as one `Spec`, returned by the constructor `ProvideServer` takes as `docSpec`, as `httpserver.ProvideServer` takes one returning an `httpserver.Spec`. The operator's part, the public server URLs, is its Config; the path, middleware, title, version and description are the developer's, in the `Settings` embedded beside it, the shape every named instance's Spec has. Per-name helpers such as `WithPath(name, ...)` were the first design, and were dropped: fx can't list which name-tagged values were supplied, so a setting naming an undocumented server couldn't be caught. A setting given through the server's own `ProvideServer` call can't name another server.
 
 ## Proto messages plug in, and fail loudly without the plug
 

@@ -66,7 +66,7 @@ func TestRefusedRequest(t *testing.T) {
 	a := newApp(t)
 	login := limiter(t, a.limiters(t, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: 12 * time.Second, Burst: 1},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -106,7 +106,7 @@ func TestRefusalReturnedByAHandler(t *testing.T) {
 	a := newApp(t)
 	login := limiter(t, a.limiters(t, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -157,7 +157,7 @@ func TestMiddlewareLeavesRetryAfterToTheError(t *testing.T) {
 	a := newApp(t)
 	login := limiter(t, a.limiters(t, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: 12 * time.Second, Burst: 1},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -189,7 +189,7 @@ func TestAllowedRequestCarriesTheHeaders(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 5}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 5}}, "login"),
 		"login",
 	)
 
@@ -210,7 +210,7 @@ func TestStackedLimitersSendTheInnermostHeaders(t *testing.T) {
 	l := a.limiters(t, httpratelimit.Config{Limiters: map[string]httpratelimit.LimitConfig{
 		"per-ip":   {Every: time.Minute, Burst: 5},
 		"per-user": {Every: time.Minute, Burst: 2},
-	}})
+	}}, "per-ip", "per-user")
 	perIP, perUser := limiter(t, l, "per-ip"), limiter(t, l, "per-user")
 
 	a.start(t)
@@ -235,7 +235,7 @@ func TestInnerLimiterDecidingNothingKeepsTheOuterHeaders(t *testing.T) {
 	l := a.limiters(t, httpratelimit.Config{Limiters: map[string]httpratelimit.LimitConfig{
 		"per-ip":   {Every: time.Minute, Burst: 5},
 		"per-user": {Every: time.Minute, Burst: 2},
-	}})
+	}}, "per-ip", "per-user")
 	perIP, perUser := limiter(t, l, "per-ip"), limiter(t, l, "per-user")
 
 	a.start(t)
@@ -255,7 +255,7 @@ func TestEmptyKeyIsNotLimited(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}, "login"),
 		"login",
 	)
 
@@ -280,7 +280,7 @@ func TestOneIPv6BlockSharesABucket(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}, "login"),
 		"login",
 	)
 
@@ -298,7 +298,7 @@ func TestIPv4MappedClientsAreCountedApart(t *testing.T) {
 	a := newApp(t)
 	login := limiter(
 		t,
-		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}),
+		a.limiters(t, httpratelimit.Config{Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 1}}, "login"),
 		"login",
 	)
 
@@ -333,10 +333,9 @@ func TestCacheFailureLetsTheRequestThrough(t *testing.T) {
 
 	fake := cachetest.New(t)
 	a := newApp(t, cache.NamedStore{Name: "flaky", Store: fake})
-	login := limiter(t, a.limiters(t, httpratelimit.Config{
-		Store:   "flaky",
+	login := limiter(t, a.limitersWith(t, httpratelimit.Settings{Store: "flaky"}, httpratelimit.Config{
 		Default: httpratelimit.LimitConfig{Every: time.Minute, Burst: 2},
-	}), "login")
+	}, "login"), "login")
 
 	a.start(t)
 
@@ -369,7 +368,7 @@ func TestEndedRequestIsNotLetThrough(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t)
-	login := limiter(t, a.limiters(t, httpratelimit.Config{}), "login")
+	login := limiter(t, a.limiters(t, httpratelimit.Config{}, "login"), "login")
 
 	a.start(t)
 

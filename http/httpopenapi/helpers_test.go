@@ -58,7 +58,7 @@ func standalone(p httpopenapi.Params, handlers ...handler) (*echo.Echo, *httpope
 		hs = append(hs, h(d))
 	}
 
-	e, err := httprouter.NewProvider(httprouter.ProviderParams{Codecs: p.Codecs})(httprouter.Config{}, hs)
+	e, err := httprouter.NewProvider(httprouter.ProviderParams{Codecs: p.Codecs})(httprouter.Spec{}, hs)
 
 	return e, d, err
 }

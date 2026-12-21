@@ -1,13 +1,13 @@
 package httpratelimit
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	mathrand "math/rand/v2"
 	"slices"
 	"strings"
@@ -30,12 +30,32 @@ const (
 	minJitter = time.Millisecond
 	maxJitter = 4 * time.Millisecond
 
-	// keyPrefix starts every bucket's cache key, followed by the limiter's lowercased name, a colon and the hashed key.
+	// keyPrefix starts every bucket's cache key, followed by the limiter's name, a colon and the hashed key.
 	keyPrefix = "ratelimit:"
 
 	// hashedKeyLength is the hex characters of the key's SHA-256 a bucket's cache key keeps.
 	hashedKeyLength = 32
 )
+
+// limiterKind is the kind limiters are declared under, which [Config.Limiters] is checked against.
+const limiterKind = "limiter"
+
+// declaredLimiter is the group of limiter names [DeclareLimiter] declares, which [Params.Declared] takes.
+const declaredLimiter = `group:"httpratelimit:limiter::supplied"`
+
+// DeclareLimiter declares the limiter name, so [Config.Limiters] may hold an entry for it and handlers may ask
+// [Limiters] for it. An empty name, or one holding anything but lowercase letters, digits, "-" and "_", fails startup
+// with [ErrInvalidName]. A name declared twice counts once.
+func DeclareLimiter(name string) fx.Option {
+	if err := wiring.CheckName(name); err != nil {
+		return fx.Error(err)
+	}
+
+	return wiring.Module(
+		wiring.Declare(limiterKind, name),
+		fx.Supply(fx.Annotate(name, fx.ResultTags(declaredLimiter))),
+	)
+}
 
 // Params is [New]'s input.
 type Params struct {
@@ -44,14 +64,20 @@ type Params struct {
 	// Lifecycle runs the check, when the app starts, for limiters the config sets that no handler asked for.
 	Lifecycle fx.Lifecycle
 
-	// Config is the operator's limits and the cache instance the buckets live in.
+	// Config is the operator's limits.
 	Config Config
 
-	// Caches hands out the cache over the instance Config.Store names.
+	// Declared are the limiters handlers may ask for: under fx, those [DeclareLimiter] declares. A name given twice
+	// counts once.
+	Declared []string `group:"httpratelimit:limiter::supplied"`
+
+	// Caches hands out the cache over the instance [Settings.Store] names. Required when it's set.
 	Caches *cache.Caches
 
-	// CacheConfig names the default instance, used when Config.Store is empty.
-	CacheConfig cache.Config
+	// Cache is the app's default cache, which the buckets live in when [Settings.Store] is empty: under fx, the one
+	// cache.Module provides, so a test double replacing it is honoured; without fx, caches.Cache(name) for the
+	// instance meant. Required when Settings.Store is empty.
+	Cache *cache.Cache
 
 	// Logger logs, at info, each limiter a handler asks for that has no entry, at warn, each entry no handler asked
 	// for, and a cache failure, once per run of failures. Nil logs nothing.
@@ -61,12 +87,15 @@ type Params struct {
 	MeterProvider metric.MeterProvider `optional:"true"`
 }
 
-// Limiters hands out a [*Limiter] per name, with the limit the operator set for it. It's safe for concurrent use.
+// Limiters hands out a [*Limiter] per declared name, with the limit the operator set for it. It's safe for concurrent
+// use.
 type Limiters struct {
+	declared []string
 	limits   map[string]LimitConfig
 	fallback LimitConfig
 	store    string
 	caches   *cache.Caches
+	cache    *cache.Cache
 	logger   *slog.Logger
 	instr    *instruments
 
@@ -74,10 +103,10 @@ type Limiters struct {
 	limiters map[string]*Limiter
 }
 
-// New returns the [Limiters] over p.Config, keeping their buckets in the cache instance p.Config.Store names, or
-// p.CacheConfig.Default when it's empty. When the app starts it logs, at warn, each entry of p.Config.Limiters no
-// handler asked for.
-func New(p Params) (*Limiters, error) {
+// New returns the [Limiters] of p.Declared over p.Config, keeping their buckets in the cache instance s.Store names,
+// or in p.Cache when it's empty. When the app starts it logs, at warn, each entry of p.Config.Limiters no handler
+// asked for.
+func New(s Settings, p Params) (*Limiters, error) {
 	instr, err := newInstruments(p.MeterProvider)
 	if err != nil {
 		return nil, err
@@ -89,17 +118,13 @@ func New(p Params) (*Limiters, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	limits := make(map[string]LimitConfig, len(p.Config.Limiters))
-
-	for name, limit := range p.Config.Limiters {
-		limits[strings.ToLower(name)] = limit
-	}
-
 	l := &Limiters{
-		limits:   limits,
+		declared: slices.Compact(slices.Sorted(slices.Values(p.Declared))),
+		limits:   maps.Clone(p.Config.Limiters),
 		fallback: p.Config.Default,
-		store:    cmp.Or(p.Config.Store, p.CacheConfig.Default),
+		store:    s.Store,
 		caches:   p.Caches,
+		cache:    p.Cache,
 		logger:   logger,
 		instr:    instr,
 		limiters: map[string]*Limiter{},
@@ -110,52 +135,72 @@ func New(p Params) (*Limiters, error) {
 	return l, nil
 }
 
-// Limiter returns the limiter named name, ignoring case, the same one for every call with the name. Ask for it in a
-// handler's constructor, while the graph is built, so the cache instance opens when the app starts. A name with no
-// entry in [Config.Limiters] uses [Config.Default], logged at info the first time it's asked for. It fails with
-// [ErrInvalidName] for a name that is empty or holds a character other than a letter, a digit, "-", "_" or ".", and
-// with the cache's errors for the instance: [cache.ErrUnknownName] when no instance has the name, and
-// [cache.ErrStarted] for a limiter first asked for while the app runs over an instance no cache was asked for before.
+// Limiter returns the limiter declared as name, matched exactly, the same one for every call with the name. Ask for it
+// in a handler's constructor, while the graph is built, so the cache instance opens when the app starts. A name with no
+// entry in [Config.Limiters] uses [Config.Default], logged at info the first time it's asked for. It checks the name's
+// form first, failing with [ErrInvalidName] for a name that is empty or holds a character other than a lowercase
+// letter, a digit, "-" or "_"; then it fails with [ErrUndeclared] for a name no limiter was declared under, naming the
+// declared ones, and with the cache's errors for the instance [Settings.Store] names: ErrUndeclared when no instance
+// is declared under it, and cache.ErrStarted for a limiter first asked for while the app runs over an instance no
+// cache was asked for before.
 func (l *Limiters) Limiter(name string) (*Limiter, error) {
-	if !plain(name) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidName, name)
+	if err := wiring.CheckName(name); err != nil {
+		return nil, err //nolint:wrapcheck // fxwiring's error names httpratelimit and the name.
 	}
 
-	key := strings.ToLower(name)
+	if _, found := slices.BinarySearch(l.declared, name); !found {
+		return nil, l.undeclared(name)
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if limiter, ok := l.limiters[key]; ok {
+	if limiter, ok := l.limiters[name]; ok {
 		return limiter, nil
 	}
 
-	c, err := l.caches.Cache(l.store)
-	if err != nil {
-		return nil, fmt.Errorf("getting the cache of limiter %s: %w", key, err)
+	c := l.cache
+
+	if l.store != "" {
+		var err error
+
+		if c, err = l.caches.Cache(l.store); err != nil {
+			return nil, fmt.Errorf("getting the cache Settings.Store names for limiter %s: %w", name, err)
+		}
 	}
 
-	limit, ok := l.limits[key]
+	limit, ok := l.limits[name]
 
 	if !ok {
 		limit = l.fallback
 
-		l.logger.Info("rate limiter has no entry, using the default", slog.String("limiter", key))
+		l.logger.Info("rate limiter has no entry, using the default", slog.String("limiter", name))
 	}
 
 	limiter := &Limiter{
-		name:    key,
+		name:    name,
 		every:   limit.every(),
 		burst:   limit.burst(),
-		prefix:  keyPrefix + key + ":",
+		prefix:  keyPrefix + name + ":",
 		cache:   c,
 		logger:  l.logger,
-		counter: l.instr.forLimiter(key),
+		counter: l.instr.forLimiter(name),
 	}
 
-	l.limiters[key] = limiter
+	l.limiters[name] = limiter
 
 	return limiter, nil
+}
+
+// undeclared returns the [ErrUndeclared] error of a limiter asked for under name, naming the declared limiters.
+func (l *Limiters) undeclared(name string) error {
+	declared := "none declared"
+
+	if len(l.declared) > 0 {
+		declared = "declared: " + strings.Join(l.declared, ", ")
+	}
+
+	return fmt.Errorf("%w: httpratelimit: no limiter %q is declared; %s", ErrUndeclared, name, declared)
 }
 
 // warnUnused logs, at warn, each limiter the config sets that no handler asked for, so a misspelt entry is caught.
@@ -300,21 +345,4 @@ func wait(ctx context.Context) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-// plain reports whether s is non-empty and holds only ASCII letters, digits, "-", "_" and ".".
-func plain(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-		default:
-			return false
-		}
-	}
-
-	return true
 }

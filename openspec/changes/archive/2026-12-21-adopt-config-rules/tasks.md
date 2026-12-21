@@ -184,36 +184,48 @@ Each module's implementation task follows design.md (Decisions 2 to 8 and the ta
 
 ## 17. Tier 3: confirm the tier and take tier 2's releases
 
-- [ ] 17.1 Waits for tier 2's releases. Confirm each tier 3 module's tier from its go.mod requires, record any module moved, and require the tier 1 and tier 2 releases each one uses
+- [x] 17.1 Waits for tier 2's releases. Confirm each tier 3 module's tier from its go.mod requires, record any module moved, and require the tier 1 and tier 2 releases each one uses
 
 ## 18. Tier 3: the cache stores and httpratelimit
 
-- [ ] 18.1 rediscache: register the redis store as a factory building one store per instance whose store resolves to redis, from that instance's section, removing its own section and ProvideStores use; keep its key-prefix uniqueness check across instances; verify with tests for the delta spec's scenarios and cachetest's conformance suite
-- [ ] 18.2 cachetiered: register the tiered store with ProvidePinnedStore and add cachetiered.ProvideInstance(name, InstanceSettings{Under, MaxTTL}) declaring an instance pinned to it, max_size read from the instance's tiered section; label its drop counts and logs cache.instance; verify with tests for the delta spec's scenarios, including a store other than tiered given for a tiered instance (ErrPinnedStore) and a tiered instance over a tiered one (ErrLayeredUnder)
-- [ ] 18.3 httpratelimit: add DeclareLimiter, check limiters against declared names by CheckNames, make Limiter refuse an undeclared name, match names exactly, move store into Settings naming a declared cache instance; take the default *cache.Cache beside Caches for an unset store (Module provides it under fx; a standalone app passes caches.Cache(name)), in place of today's cache.Config default (design.md, What happened); verify with tests for the delta spec's scenarios
-- [ ] 18.4 Update the three READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 18.5 Bump VERSION minor: rediscache 0.3.0 to 0.4.0, cachetiered 0.4.0 to 0.5.0, httpratelimit 0.2.0 to 0.3.0
-- [ ] 18.6 Verify redis/rediscache, cache/cachetiered and http/httpratelimit
+- [x] 18.1 rediscache: register the redis store as a factory building one store per instance whose store resolves to redis, from that instance's section, removing its own section and ProvideStores use; keep its key-prefix uniqueness check across instances; verify with tests for the delta spec's scenarios and cachetest's conformance suite
+- [x] 18.2 cachetiered: register the tiered store with ProvidePinnedStore and add cachetiered.ProvideInstance(name, InstanceSettings{Under, MaxTTL}) declaring an instance pinned to it, max_size read from the instance's tiered section; label its drop counts and logs cache.instance; verify with tests for the delta spec's scenarios, including a store other than tiered given for a tiered instance (ErrPinnedStore) and a tiered instance over a tiered one (ErrLayeredUnder)
+- [x] 18.3 httpratelimit: add DeclareLimiter, check limiters against declared names by CheckNames, make Limiter refuse an undeclared name, match names exactly, move store into Settings naming a declared cache instance; take the default *cache.Cache beside Caches for an unset store (Module provides it under fx; a standalone app passes caches.Cache(name)), in place of today's cache.Config default (design.md, What happened); verify with tests for the delta spec's scenarios
+- [x] 18.4 Update the three READMEs (Configuration, Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 18.5 Bump VERSION minor: rediscache 0.3.0 to 0.4.0, cachetiered 0.4.0 to 0.5.0, httpratelimit 0.2.0 to 0.3.0
+- [x] 18.6 Verify redis/rediscache, cache/cachetiered and http/httpratelimit
 
 ## 19. Tier 3: httpopenapi and the remaining doubles
 
-- [ ] 19.1 httpopenapi: ProvideServer's first constructor returns an httprouter.Spec, composed by 11.2's pattern; its doc Spec's developer fields move into an embedded httpopenapi.Settings (design.md Decision 2); Decision 5's sentinels; verify with tests for the delta spec's scenarios
-- [ ] 19.2 testing/httproutertest: move to httprouter's and httpserver's new API; verify with its own tests
-- [ ] 19.3 testing/llmclienttest: run its tests against httpclienttest's tier 2 release in workspace mode; change it only if that release requires it, bumping VERSION minor (0.1.0 to 0.2.0) only then, and record the outcome in design.md
-- [ ] 19.4 Update the READMEs of httpopenapi and httproutertest (Exported Members, Usage, upgrade note); verify the tables as in 2.2
-- [ ] 19.5 Bump VERSION minor: httpopenapi 0.2.0 to 0.3.0, httproutertest 0.2.0 to 0.3.0
-- [ ] 19.6 Verify http/httpopenapi and testing/httproutertest, and testing/llmclienttest if it changed
+- [x] 19.1 httpopenapi: ProvideServer's first constructor returns an httprouter.Spec, passed to httprouter.ProvideServer as it is, so httprouter's own Instance checks the name and the build (design.md, What happened, Tier 3); its doc Spec's developer fields move into an embedded httpopenapi.Settings (design.md Decision 2); Decision 5's sentinels, re-exported from httprouter; verify with tests for the delta spec's scenarios
+- [x] 19.2 testing/httproutertest: move to httprouter's and httpserver's new API; verify with its own tests
+- [x] 19.3 testing/llmclienttest: run its tests against httpclienttest's tier 2 release in workspace mode; change its code only if that release requires it, bumping VERSION minor (0.1.0 to 0.2.0) only then; move its README examples, which llmclient 0.3.0 made stale, to Spec-returning constructors and Settings.MaxRetries as a docs-only patch, VERSION 0.1.0 to 0.1.1; record the outcome in design.md; verify testing/llmclienttest
+- [x] 19.4 Update the READMEs of httpopenapi and httproutertest (Exported Members, Usage, upgrade note); verify the tables as in 2.2
+- [x] 19.5 Bump VERSION minor: httpopenapi 0.2.0 to 0.3.0, httproutertest 0.2.0 to 0.3.0
+- [x] 19.6 Verify http/httpopenapi and testing/httproutertest, and testing/llmclienttest if it changed
+
+## 19b. Tier 3: review fixes, round 1
+
+- [x] 19b.1 httpratelimit: check a set Settings.Store against cache's declared instances while the app is built, failing with ErrUndeclared; verify with a test that has no rate-limited handler
+- [x] 19b.2 cachetiered: the README's fx example lists a broadcast backend (redisbroadcast's Module), and its lead-in and the subscriber note say one must be listed
+- [x] 19b.3 cachetiered: the factory fails startup for an instance pinned to tiered without cachetiered.ProvideInstance, naming it; verify with a test
+- [x] 19b.4 cachetiered: InstanceSettings.Under's godoc and the README say drops match the instance beneath ignoring case
+- [x] 19b.5 cachetiered and rediscache: New checks the name by cache's rule, failing with cache.ErrInvalidName; update the Params godoc and README rows; verify with a test each
+- [x] 19b.6 rediscache: assert in the store's open test that the client's redisclient.Spec has zero Settings
+- [x] 19b.7 httpopenapi: the package doc and Register's godoc say the Settings' path and middleware; the README's upgrade note points to httprouter 0.15.0's
+- [x] 19b.8 Verify http/httpratelimit, cache/cachetiered, redis/rediscache and http/httpopenapi, then make sweep
 
 ## 20. Tier 3: sweep
 
-- [ ] 20.1 Run `make sweep`; if it fails, fix and repeat the touched modules' verification and the sweep until it passes
+- [x] 20.1 Run `make sweep`; if it fails, fix and repeat the touched modules' verification and the sweep until it passes
 
 ## 21. The skill, the constitution and the docs
 
-- [ ] 21.1 Waits for tier 3's releases. Update skills/create-go-project/SKILL.md to the new releases and shapes (Specs returned by constructors, developer keys out of the generated config, the drain delay set in each API server's Settings instead of by decorating httpserver's Provider, local backends listed, declared names); verify by scaffolding each variant and layout it offers into .scratch/ from SKILL.md alone and running the scaffold's own gates until a run from the final text passes
-- [ ] 21.2 Edit openspec/config.yaml as design.md Decision 9 says; verify with `openspec validate --specs --strict` and by searching the file for "family's config change", which must match nothing
-- [ ] 21.3 Rewrite the rationale this change makes false: docs/cache.md (per-driver maps, built-in memory and discard, a required default, names ignoring case), docs/queue.md (the retry tiers and policy as operator config), docs/password.md (iterations and lanes from operator config), docs/data-clients.md (the operator raising read_timeout), docs/config.md (body_limit as an operator size key), docs/llm.md (a Provider as a function of a client's Config) and docs/http.md (WithDrainDelay closing the gap, and httproutertest's root decoration justified by httphealth's README decorating the Provider for a drain delay); verify by rereading each named passage against design.md and by searching docs/ for "ErrUnknownMode", "ErrUnknownName" and "cache.store", which must match nothing
-- [ ] 21.4 Edit the Purpose of openspec/specs/cache, httpratelimit, password, httpclient, httprestclient, httpauth, httpserver, redisclient, postgresclient, mysqlclient and amqpclient, which deltas can't change, so none says the operator declares cache instances, names the limiter's cache, tunes every cost parameter, configures timeouts, connection lifetimes or retry policy, or names the identity providers; verify with `openspec validate --specs --strict`
+- [x] 21.1 Waits for tier 3's releases. Update skills/create-go-project/SKILL.md to the new releases and shapes (Specs returned by constructors, developer keys out of the generated config, the drain delay set in each API server's Settings instead of by decorating httpserver's Provider, local backends listed, declared names); verify by scaffolding each variant and layout it offers into .scratch/ from SKILL.md alone and running the scaffold's own gates until a run from the final text passes
+- [x] 21.2 Edit openspec/config.yaml as design.md Decision 9 says; verify with `openspec validate --specs --strict` and by searching the file for "family's config change", which must match nothing
+- [x] 21.3 Rewrite the rationale this change makes false: docs/cache.md (per-driver maps, built-in memory and discard, a required default, names ignoring case), docs/queue.md (the retry tiers and policy as operator config), docs/password.md (iterations and lanes from operator config), docs/data-clients.md (the operator raising read_timeout), docs/config.md (body_limit as an operator size key), docs/llm.md (a Provider as a function of a client's Config), docs/openapi.md (its docConfig description and developer fields directly on Spec) and docs/http.md (WithDrainDelay closing the gap, and httproutertest's root decoration justified by httphealth's README decorating the Provider for a drain delay); verify by rereading each named passage against design.md and by searching docs/ for "ErrUnknownMode", "ErrUnknownName" and "cache.store", which must match nothing
+- [x] 21.4 Edit the Purpose of openspec/specs/cache, httpratelimit, password, httpclient, httprestclient, httpauth, httpserver, redisclient, postgresclient, mysqlclient and amqpclient, which deltas can't change, so none says the operator declares cache instances, names the limiter's cache, tunes every cost parameter, configures timeouts, connection lifetimes or retry policy, or names the identity providers; verify with `openspec validate --specs --strict`
+- [x] 21.5 Rewrite the rationale this change makes false outside 21.3's list: docs/rate-limiting.md (limiters declared with DeclareLimiter, an entry naming no declared limiter failing startup with ErrUndeclared, names matched exactly) and docs/grpc.md (the call cap as the developer's Settings.MaxCallDuration, not an operator cap), and any other passage in docs/ that still describes a moved key as operator config or a local or in-memory backend as registered implicitly; verify by searching docs/ once more and with `openspec validate --specs --strict` and `openspec validate adopt-config-rules --strict`
 
 ## Workflow follow-up
 

@@ -7,10 +7,16 @@ import (
 )
 
 var (
-	// ErrInvalidName fails startup for a ProvideServer given an empty name, or one with a character other than a
-	// letter, a digit, "-", "_" or ".". It's httprouter.ErrInvalidName, which ProvideServer's httprouter server checks.
-	// The error carries the name.
+	// ErrInvalidName fails startup for a [ProvideServer] given an empty name, or one with a character other than a
+	// lowercase letter, a digit, "-" or "_". It's httprouter.ErrInvalidName, which ProvideServer's httprouter server
+	// checks. The error carries the name.
 	ErrInvalidName = httprouter.ErrInvalidName
+
+	// ErrInvalidBuild fails startup, in every command, for a [ProvideServer] spec constructor that isn't a func
+	// returning an httprouter.Spec, optionally followed by an error, such as one returning the router's Config. It's
+	// httprouter.ErrInvalidBuild, which ProvideServer's httprouter server checks. The error names the server and the
+	// types.
+	ErrInvalidBuild = httprouter.ErrInvalidBuild
 
 	// ErrUnrepresentableRoute is a route recorded through a Group that OpenAPI has no place for: a method other than
 	// GET, PUT, POST, DELETE, OPTIONS, HEAD, PATCH and TRACE, or a path with a match-any "*". It fails the router's

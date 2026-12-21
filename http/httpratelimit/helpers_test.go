@@ -28,7 +28,7 @@ type app struct {
 	meter  *sdkmetric.MeterProvider
 }
 
-// newApp returns an app over stores, plus the built-in memory instance named memory, that hasn't started.
+// newApp returns an app over stores, plus a memory instance named memory, the default cache's, that hasn't started.
 func newApp(t *testing.T, stores ...cache.NamedStore) *app {
 	t.Helper()
 
@@ -47,15 +47,32 @@ func newApp(t *testing.T, stores ...cache.NamedStore) *app {
 	return &app{lc: lc, caches: caches, logs: &logs{}, reader: reader, meter: meter}
 }
 
-// limiters returns Limiters over cfg, with the memory instance as the default cache instance.
-func (a *app) limiters(t *testing.T, cfg httpratelimit.Config) *httpratelimit.Limiters {
+// limiters returns Limiters over cfg declaring names, with the memory instance's cache as the default cache.
+func (a *app) limiters(t *testing.T, cfg httpratelimit.Config, names ...string) *httpratelimit.Limiters {
 	t.Helper()
 
-	l, err := httpratelimit.New(httpratelimit.Params{
+	return a.limitersWith(t, httpratelimit.Settings{}, cfg, names...)
+}
+
+// limitersWith returns Limiters with s over cfg declaring names, with the memory instance's cache as the default
+// cache.
+func (a *app) limitersWith(
+	t *testing.T,
+	s httpratelimit.Settings,
+	cfg httpratelimit.Config,
+	names ...string,
+) *httpratelimit.Limiters {
+	t.Helper()
+
+	def, err := a.caches.Cache("memory")
+	require.NoError(t, err)
+
+	l, err := httpratelimit.New(s, httpratelimit.Params{
 		Lifecycle:     a.lc,
 		Config:        cfg,
+		Declared:      names,
 		Caches:        a.caches,
-		CacheConfig:   cache.Config{Default: "memory"},
+		Cache:         def,
 		Logger:        a.logs.logger(),
 		MeterProvider: a.meter,
 	})

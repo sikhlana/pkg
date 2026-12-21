@@ -23,11 +23,12 @@ GitHub, the tool releases mise installs, and the Go vulnerability database.
 The shape, in one breath: `main.go` hands `cli.Main` the command tree; `cmd/` is wiring only (each command picks
 the runners its app runs); `internal/app` builds the one `kernel.App` whose shared graph has three tiers, each its own
 function (`InfrastructureModules`, `DomainModules`, `ServiceModules`); each server lives in a package of its own
-(`internal/public`, `internal/private`) that declares it with `httprouter.ProvideServer`, listing every handler it
-serves; probes come from `httphealth`, which follows the servers a command runs; `Config` holds only operator-tunable values, loaded and validated by `configloader` at startup; every named
-constructor provided to fx takes one `Params` struct embedding `fx.In`, while inline adapters (hello's one-line
-`Greeter` binding) are exempt; run loops are opt-in per command; tests are white-box through `export_test.go`, assert
-with testify, mock with gomock.
+(`internal/public`, `internal/private`) that declares it with `httprouter.ProvideServer`, from a Spec holding its
+operator Config beside its developer Settings (the drain delay among them), listing every handler it serves; probes
+come from `httphealth`, which follows the servers a command runs; `Config` holds only operator-tunable values, loaded
+and validated by `configloader` at startup; every named constructor provided to fx takes one `Params` struct
+embedding `fx.In`, while inline adapters (hello's one-line `Greeter` binding) are exempt; run loops are opt-in per
+command; tests are white-box through `export_test.go`, assert with testify, mock with gomock.
 
 ## Step 1: Gather inputs
 
@@ -66,7 +67,7 @@ git ls-remote --tags --refs https://github.com/sikhlana/pkg | sed 's#.*refs/tags
 curl -fsSL https://raw.githubusercontent.com/sikhlana/pkg/main/.go-version
 ```
 
-A tag `http/httprouter/v0.11.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.11.0`. The templates were
+A tag `http/httprouter/v0.15.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.15.0`. The templates were
 last verified with these; anything newer from the commands above wins, and when a minor version moved, skim that
 module's README (Step 7) before writing:
 
@@ -78,12 +79,12 @@ module's README (Step 7) before writing:
 | go.saifmahmud.name/pkg/config/configloader | v0.5.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/config/configvalidator | v0.4.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/log | v0.4.0 | yes | yes |
-| go.saifmahmud.name/pkg/http/httpserver | v0.9.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httprouter | v0.11.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httphealth | v0.3.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httpserver | v0.11.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httprouter | v0.15.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httphealth | v0.4.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpnegotiation | v0.5.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpvalidation | v0.4.0 | yes | no |
-| go.saifmahmud.name/pkg/telemetry | v0.7.0 | yes | yes |
+| go.saifmahmud.name/pkg/telemetry | v0.8.0 | yes | yes |
 | github.com/labstack/echo/v5 | v5.4.7 | yes | no |
 | go.uber.org/mock (mockgen tool) | v0.6.0 | yes | yes |
 | golang.org/x/vuln (govulncheck tool) | v1.10.0 | yes | yes |
@@ -138,7 +139,7 @@ TODO: what {{NAME}} is, in one or two sentences.
 |------|------|
 | internal/app/app.go | The fx graph: the modules every command shares, one function per tier |
 | internal/config | The operator config: every value an operator can set, its defaults and its validation |
-| internal/public, internal/private | One server each: its name, config, default port, middleware and the handlers it serves |
+| internal/public, internal/private | One server each: its name, config, settings, default port, middleware and the handlers it serves |
 | .golangci.yml | Lint and format rules, including the "use X, not Y" bans |
 
 ## Build, test, run
@@ -625,10 +626,10 @@ Resulting tree (http-service; the cli-tool has `cmd/` `root.go hello.go export_t
 AGENTS.md  CLAUDE.md -> AGENTS.md  .editorconfig  .gitattributes  .gitignore  .dockerignore
 go.mod  main.go
 cmd/                root.go  serve.go  export_test.go  serve_test.go
-internal/app/       app.go                   one kernel.App, a function per tier, probes and drain delay
+internal/app/       app.go                   one kernel.App, a function per tier, and the probes
 internal/config/    config.go  defaults.go  errors.go  module.go  config_test.go  configtest/configtest.go
-internal/public/    the public server and its routes: module.go + tests
-internal/private/   the private server and its routes: module.go + tests
+internal/public/    the public server, its settings and its routes: module.go + tests
+internal/private/   the private server, its settings and its routes: module.go + tests
 internal/greeting/  domain example (no HTTP), with a readiness check
 internal/hello/     service example: a handler the public server lists, consumes greeting through an interface
 ```
@@ -1279,7 +1280,7 @@ func TestServeDrains(t *testing.T) {
 
 		return rec.Code == http.StatusServiceUnavailable &&
 			strings.Contains(rec.Body.String(), "httpserver:"+public.Name)
-	}, app.DrainDelay, 20*time.Millisecond, "readiness never answered 503 for the public server")
+	}, public.DrainDelay, 20*time.Millisecond, "readiness never answered 503 for the public server")
 
 	// A new connection: the listener still accepts through the drain delay, and the router answers.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -1436,9 +1437,6 @@ func TestHelloGraph(t *testing.T) {
 package app
 
 import (
-	"net/http"
-	"time"
-
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/cli"
@@ -1460,15 +1458,8 @@ import (
 	"{{MODULE}}/internal/public"
 )
 
-const (
-	// Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
-	Name = "{{NAME}}"
-
-	// DrainDelay is how long the API servers keep accepting once told to stop, while readiness fails, so the
-	// orchestrator stops routing to them before they drain. With httpserver's default 10s shutdown timeout it stays
-	// under Kubernetes' 30s grace period.
-	DrainDelay = 5 * time.Second
-)
+// Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
+const Name = "{{NAME}}"
 
 // New returns the program's kernel. Its Command and Run are the one way every command runs an app.
 func New() kernel.App {
@@ -1505,7 +1496,6 @@ func InfrastructureModules() fx.Option {
 		telemetry.WithServiceVersion(version),
 		log.WithMiddleware(telemetry.LogMiddleware{}),
 		httpserver.Module,
-		fx.Decorate(withDrainDelay),
 		httprouter.Module,
 		httpnegotiation.Module,
 		httpvalidation.Module,
@@ -1533,14 +1523,6 @@ func ServiceModules() fx.Option {
 		private.Module,
 		hello.Module,
 	)
-}
-
-// withDrainDelay gives every API server DrainDelay. It doesn't reach the health server, which answers until the API
-// servers have drained and needs none.
-func withDrainDelay(p httpserver.Provider) httpserver.Provider {
-	return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-		return p(cfg, h, append(opts, httpserver.WithDrainDelay(DrainDelay))...)
-	}
 }
 ```
 
@@ -1616,12 +1598,14 @@ func ServiceModules() fx.Option {
 ### Operator config (http-service)
 
 `Config` embeds `fx.Out`, so each section reaches its module as that module's own `Config` type with no adapter
-functions. Only operator-tunable values go here; developer wiring (service name, version, text handler, drain delay)
-is a typed value supplied with a `WithX` helper or a decoration, as `internal/app` does. Defaults are a `Config`
-value, so they can't name a key that doesn't exist; env names bind automatically for every leaf
-(`{{ENV}}_PUBLIC_PORT`). A value an operator may give as a file, such as a secret, is a `config/configvalue` field: its
-text is a literal or a `file:` URI, such as `{{ENV}}_DB_PASSWORD=file:///run/secrets/db`, and the module that uses it
-opens the file and keeps it current as it rotates.
+functions. Only operator-tunable values go here. Developer wiring is code: the service name, version and text handler
+are typed values supplied with a `WithX` helper, as `internal/app` does, and a server's settings (its drain delay,
+timeouts, body limit, CORS methods and CSRF) are the Settings in the Spec its package's `ProvideServer` constructor
+returns, so none of them is a config key. Defaults are a `Config` value, so they can't name a key that doesn't
+exist; env names bind automatically for every leaf (`{{ENV}}_PUBLIC_PORT`). A value an operator may give as a file,
+such as a secret, is a `config/configvalue` field: its text is a literal or a `file:` URI, such as
+`{{ENV}}_DB_PASSWORD=file:///run/secrets/db`, and the module that uses it opens the file and keeps it current as it
+rotates.
 
 No `validate:"required"` on anything a mode might leave dormant: put presence and cross-field rules in a
 `Validate() error` returning exported sentinels. configvalidator calls only the outermost `Validate` in each branch,
@@ -1917,9 +1901,11 @@ func TestProvideRejects(t *testing.T) {
 
 Each server lives in a package of its own, as the modules' READMEs show a module that serves HTTP owning its server:
 the package holds the server's name, its `Config` (its own section of `internal/config.Config`), its default port,
-its `httprouter.ProvideServer` call listing every handler it serves, and its tests. httpserver instruments every
-server from the app's telemetry, so a server package wires no tracing of its own. Public
-and private traffic are separate listeners, not path rules. The scaffold's two are `internal/public` (server
+its drain delay, its `httprouter.ProvideServer` call listing every handler it serves, and its tests. The call's
+constructor returns the server's `httprouter.Spec`: the operator's `Config` beside the developer's `Settings`, where
+each API server sets its drain delay; the health server, which drains last, needs none. httpserver instruments every
+server from the app's telemetry, so a server package wires no tracing of its own. Public and private traffic are
+separate listeners, not path rules. The scaffold's two are `internal/public` (server
 `public`, port 8080) and `internal/private` (server `private`, port 8090); rename either to what it serves, such as
 `internal/admin`, keeping its server name, config key and env names in step, and never name one `internal/internal`.
 
@@ -1937,9 +1923,12 @@ with `httpnegotiation.Respond`, through the modules `internal/app` lists.
 package public
 
 import (
+	"time"
+
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
 
 	"{{MODULE}}/internal/hello"
 )
@@ -1950,6 +1939,11 @@ const (
 
 	// DefaultPort is the public server's port.
 	DefaultPort = 8080
+
+	// DrainDelay is how long the public server keeps accepting once told to stop, while readiness fails, so the
+	// orchestrator stops routing to it before it drains. With httpserver's default 10s shutdown timeout it stays
+	// under Kubernetes' 30s grace period.
+	DrainDelay = 5 * time.Second
 )
 
 // Config is the public server's operator config: its router's settings, its listener's among them. A type of its
@@ -1958,9 +1952,16 @@ type Config struct {
 	httprouter.Config `mapstructure:",squash"`
 }
 
-// Module declares the public server, built only in the commands that run or inject it.
+// Module declares the public server, built only in the commands that run or inject it, from the operator's Config
+// and its developer Settings.
 var Module = fx.Module("public",
-	httprouter.ProvideServer(Name, func(c Config) httprouter.Config { return c.Config },
+	httprouter.ProvideServer(Name,
+		func(c Config) httprouter.Spec {
+			return httprouter.Spec{
+				Config:   c.Config,
+				Settings: httprouter.Settings{Settings: httpserver.Settings{DrainDelay: DrainDelay}},
+			}
+		},
 		hello.NewHandler,
 	),
 )
@@ -2107,9 +2108,12 @@ func TestServerAnswersProblems(t *testing.T) {
 package private
 
 import (
+	"time"
+
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 const (
@@ -2118,6 +2122,11 @@ const (
 
 	// DefaultPort is the private server's port.
 	DefaultPort = 8090
+
+	// DrainDelay is how long the private server keeps accepting once told to stop, while readiness fails, so the
+	// orchestrator stops routing to it before it drains. With httpserver's default 10s shutdown timeout it stays
+	// under Kubernetes' 30s grace period.
+	DrainDelay = 5 * time.Second
 )
 
 // Config is the private server's operator config: its router's settings, its listener's among them. A type of its
@@ -2126,9 +2135,17 @@ type Config struct {
 	httprouter.Config `mapstructure:",squash"`
 }
 
-// Module declares the private server, built only in the commands that run or inject it.
+// Module declares the private server, built only in the commands that run or inject it, from the operator's Config
+// and its developer Settings.
 var Module = fx.Module("private",
-	httprouter.ProvideServer(Name, func(c Config) httprouter.Config { return c.Config }),
+	httprouter.ProvideServer(Name,
+		func(c Config) httprouter.Spec {
+			return httprouter.Spec{
+				Config:   c.Config,
+				Settings: httprouter.Settings{Settings: httpserver.Settings{DrainDelay: DrainDelay}},
+			}
+		},
+	),
 )
 ```
 
@@ -2396,7 +2413,7 @@ func TestHello(t *testing.T) {
 	})
 
 	e, err := provider(
-		httprouter.Config{},
+		httprouter.Spec{},
 		[]httprouter.Handler{hello.NewHandler(hello.HandlerParams{Greeter: greeter})},
 	)
 	require.NoError(t, err)
@@ -2561,14 +2578,14 @@ untrusted config) yourself either: if mise reports `mise.toml` untrusted, tell t
    go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.6.0 go.saifmahmud.name/pkg/log@v0.4.0 \
      go.saifmahmud.name/pkg/config/configloader@v0.5.0 go.saifmahmud.name/pkg/config/configvalidator@v0.4.0 \
-     go.saifmahmud.name/pkg/http/httpserver@v0.9.0 go.saifmahmud.name/pkg/http/httprouter@v0.11.0 \
-     go.saifmahmud.name/pkg/http/httphealth@v0.3.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.5.0 \
-     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.7.0 \
+     go.saifmahmud.name/pkg/http/httpserver@v0.11.0 go.saifmahmud.name/pkg/http/httprouter@v0.15.0 \
+     go.saifmahmud.name/pkg/http/httphealth@v0.4.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.5.0 \
+     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.8.0 \
      github.com/labstack/echo/v5@v5.4.7
    # cli-tool
    go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.6.0 go.saifmahmud.name/pkg/log@v0.4.0 \
-     go.saifmahmud.name/pkg/telemetry@v0.7.0
+     go.saifmahmud.name/pkg/telemetry@v0.8.0
    # both
    go get -tool go.uber.org/mock/mockgen@v0.6.0
    go get -tool golang.org/x/vuln/cmd/govulncheck@v1.10.0
@@ -2616,12 +2633,17 @@ path after `go.saifmahmud.name/pkg/`, before using an export not in the template
   `httprouter.ProvideServer` call of the server package that serves it (`internal/public/module.go` for the public
   server), and list the handler package's own `Module` (its bindings) in `ServiceModules()`. Bind with `c.Bind`,
   validate with `c.Validate` and answer with `httpnegotiation.Respond`.
-- **A server**: a package of its own, as `internal/public` is: a `Name` and `DefaultPort` constant, a `Config`
-  embedding `httprouter.Config` (squashed) as a field of `internal/config.Config`, with a default in `defaults.go`,
-  its key in `Config.Validate`'s `ValidateField` list and its port in the shared-port check, its
-  `httprouter.ProvideServer` call, and its tests; set `PublicEndpoint: true` in its default when it faces clients
-  you don't control. List its `Module` in `ServiceModules()` and its
-  `httpserver.ProvideRunner(Name)` in the commands that serve it.
+- **A server**: a package of its own, as `internal/public` is: a `Name`, `DefaultPort` and `DrainDelay` constant, a
+  `Config` embedding `httprouter.Config` (squashed) as a field of `internal/config.Config`, with a default in
+  `defaults.go`, its key in `Config.Validate`'s `ValidateField` list and its port in the shared-port check, its
+  `httprouter.ProvideServer` call with a constructor returning its `httprouter.Spec` (the Config beside the Settings
+  that carry its drain delay), and its tests; set `PublicEndpoint: true` in its default when it faces clients you
+  don't control. List its `Module` in `ServiceModules()` and its `httpserver.ProvideRunner(Name)` in the commands that
+  serve it.
+- **A server's developer settings**: its timeouts, body limit and context timeout are fields of the Settings in its
+  Spec (`httprouter.Settings`, which embeds `httpserver.Settings`), set in code and the same in every environment,
+  never keys of its `Config`. Each module's README lists which of its values are operator config and which are
+  Settings.
 - **Server middleware**: `httpserver.ProvideMiddleware(public.Name, constructor)` in the server's package (or
   `private.Name` in `internal/private`) for middleware that wraps the whole router, such as auth that must see a CORS
   preflight, returning an `httpserver.Middleware`, wrapped in `httpserver.Ordered` when its place matters (lower runs
@@ -2639,8 +2661,18 @@ path after `go.saifmahmud.name/pkg/`, before using an export not in the template
 - **Exit codes**: return `cli.Exit(code, err)` from a runner or `RunE`; never `os.Exit`.
 - **Operator config for a cli-tool**: copy the http-service's `internal/config` pattern (with only the sections the
   tool needs) and set `kernel.Options.Config`.
-- **CORS or CSRF on a server**: operators enable `<server>.cors` or `<server>.csrf`, such as `public.cors`
-  (httprouter's Config).
+- **CORS or CSRF on a server**: operators enable `<server>.cors` and list its `allow_origins`, such as `public.cors`
+  (httprouter's Config); the allowed methods, headers and credentials are `Settings.CORS` in the server's Spec. CSRF
+  is the code's: turn it on with `Settings.CSRF.Enabled` in the Spec, leaving operators `<server>.csrf`'s
+  `cookie_domain`, `cookie_secure` and `trusted_origins`.
+- **Backends, instances and other declared names**: no module registers a backend implicitly, so list the local or
+  in-memory one you want, such as `lock.ProvideLocal()`, `queue.ProvideLocal()`, `broadcast.ProvideLocal()` or
+  `cache.ProvideMemory()`, and `mode`, or a cache instance's `store`, resolves to it when it's the only one listed.
+  Every name operator config can give is declared in code (`cache.ProvideInstance`, `httpratelimit.DeclareLimiter`,
+  `jwt.DeclareIssuer`), and a config entry naming nothing declared fails startup. A queue's `queues.<name>` entry
+  accepts only a queue with a handler in the app; `queue.DeclareQueue` declares a queue the app only sends to, as a
+  send target, not as a config key. Declare them in the shared tiers of `internal/app`, so every command's graph
+  declares what the one config file names. Names are lowercase letters, digits, `-` and `_`.
 - **TLS on a listener**: operators enable `<server>.tls` or `health.tls` (httpserver's
   `tlsconfig.ServerConfig`); key pairs rotate without a restart.
 - **gRPC export**: both exporter packages are named `otlpgrpc`, so alias them and list each `ProvideExporter()` in

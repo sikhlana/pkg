@@ -405,6 +405,12 @@ func TestOpenBuildsANamedClientAndPings(t *testing.T) {
 	assert.Contains(t, logs.String(), "client=cache.app", "the client is named cache.<name>")
 	assert.Contains(t, rec.names(), "ping", "open proves Redis answers")
 
+	rec.mu.Lock()
+	require.Len(t, rec.specs, 1)
+	assert.Equal(t, cfg.Client, rec.specs[0].Config, "the client is built from the section's client config")
+	assert.Zero(t, rec.specs[0].Settings, "the client runs at redisclient's default timeouts and connection lifetimes")
+	rec.mu.Unlock()
+
 	require.NoError(t, s.Close(t.Context()))
 	require.ErrorContains(
 		t,
@@ -518,7 +524,7 @@ func TestUnreachableRedisFailsStartupWithinTheStartTimeout(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	a := app(t, instance, rediscache.Config{
+	a := app(t, rediscache.Config{
 		KeyPrefix: "billing",
 		Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{silent(t)}}},
 	}, rec)

@@ -27,7 +27,7 @@ The spy SHALL stand in for an app's broadcaster wherever the app injects the bro
 Apps registering the in-memory backend on one shared hub SHALL behave as replicas of one service: a broadcast from one SHALL reach every app on the hub whose receiver runs, the sender's own included as an echo the core drops, through the core's frame, under the core's delivery rules.
 
 #### Scenario: Two apps
-- **WHEN** apps A and B share a hub, both run their receivers, and A broadcasts on a topic B subscribes to
+- **WHEN** apps A and B share a hub, both run their receivers with a subscriber on `cache.evict`, and A broadcasts on `cache.evict`
 - **THEN** B's subscriber is called once
 
 #### Scenario: Separate hubs

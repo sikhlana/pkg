@@ -13,15 +13,14 @@ const (
 	DefaultBurst = 60
 )
 
-// Config is httpratelimit's operator config.
+// Config is httpratelimit's operator config: the limits. The cache instance the buckets live in is the developer's,
+// in [Settings].
 type Config struct {
-	// Store names the cache instance the buckets live in. Empty means the instance cache.Config.Default names.
-	Store string `mapstructure:"store"`
-
-	// Default is the limit of a limiter a handler asks for that has no entry in Limiters.
+	// Default is the limit of a declared limiter a handler asks for that has no entry in Limiters.
 	Default LimitConfig `mapstructure:"default"`
 
-	// Limiters sets each limiter by name, matched ignoring case.
+	// Limiters sets each limiter [DeclareLimiter] declares, by its name, matched exactly. Under fx, an entry naming no
+	// declared limiter fails startup with [ErrUndeclared].
 	Limiters map[string]LimitConfig `mapstructure:"limiters" validate:"dive"`
 }
 

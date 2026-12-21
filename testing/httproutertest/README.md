@@ -6,12 +6,14 @@ Serves an fx app's [http/httprouter](../../http/httprouter/README.md) servers in
 
 None. The harness takes no settings of its own: the server's Config is whatever the test supplies to the server's module, as the app's config loader would.
 
+Upgrading to 0.3.0: the harness runs on httprouter 0.15.0 and httpserver 0.11.0, whose ProvideServer constructors return a Spec rather than a Config, and whose Provider takes the Spec. NewHandler's server is built from a zero httprouter.Spec, an empty Config with default Settings, and a server of the same name among its options fails startup on fx's error that the name is already wired.
+
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| New | Builds and starts an fx app from the test's options, which must be ones fx accepts in a module (fx.StartTimeout, fx.StopTimeout, fx.RecoverFromPanics, fx.Logger and fx.WithLogger are top-level only and fail startup), and returns an Env serving the named httpserver server's Server.Handler: its router wrapped in its httpserver middleware and, when the app has a tracer provider, meter provider or propagator, the server's telemetry, as the server serves it, with each request carrying the client IP resolver its TrustedProxies build and, when its Config enables TLS, a completed TLS connection state. Adds no module of its own, binds no socket, and builds only the named server and its dependencies. Do and Decode use the codec group as the router gets it, decorations included. The app stops when the test ends. The test's options sit in a module beneath the harness's decoration of httpserver.Provider, so the app's own decorations of it, such as a drain delay, stack on it. A build or start failure, or a name no server is provided under, fails the test with fx's error; a server whose module replaced httpserver.Provider without calling it fails the test, naming the server. |
-| NewHandler | Serves one handler constructor on a server of its own, named httproutertest, with a zero httprouter.Config and no server middleware, wrapped, when the app has a tracer provider, meter provider or propagator, in the server's telemetry, from the test's options, which must be ones fx accepts in a module, as for New. A server of the same name among them fails startup with fx's error that the server's name tag is already provided. |
+| New | Builds and starts an fx app from the test's options, which must be ones fx accepts in a module (fx.StartTimeout, fx.StopTimeout, fx.RecoverFromPanics, fx.Logger and fx.WithLogger are top-level only and fail startup), and returns an Env serving the named httpserver server's Server.Handler: its router wrapped in its httpserver middleware and, when the app has a tracer provider, meter provider or propagator, the server's telemetry, as the server serves it, with each request carrying the client IP resolver its TrustedProxies build and, when its Config enables TLS, a completed TLS connection state. Adds no module of its own, binds no socket, and builds only the named server and its dependencies. Do and Decode use the codec group as the router gets it, decorations included. The app stops when the test ends. The test's options sit in a module beneath the harness's decoration of httpserver.Provider, so the app's own decorations of it stack on it. A build or start failure, or a name no server is provided under, fails the test with fx's error; a server whose module replaced httpserver.Provider without calling it fails the test, naming the server. |
+| NewHandler | Serves one handler constructor on a server of its own, named httproutertest, built from a zero httprouter.Spec, an empty Config with default Settings, with no server middleware, wrapped, when the app has a tracer provider, meter provider or propagator, in the server's telemetry, from the test's options, which must be ones fx accepts in a module, as for New. A server of the same name among them fails startup with fx's error that the name is already wired. |
 | Env | Serves one server's production handler in-process. One Env serves every subtest of the test that built it. |
 | Env.Do | Sends a request and returns its httptest.ResponseRecorder. The request carries the calling test's context values, without its cancellation so a request from t.Cleanup arrives live, and the server's client IP resolver. It arrives over TLS only when the server's Config enables it, whatever the target's scheme, with the host, minus any port, as the TLS server name, or none for an IP address. A nil body sends none, with no Content-Type. A string, []byte or io.Reader body is sent unchanged, under the content type WithContentType sets, if any; a *bytes.Buffer's, *bytes.Reader's or *strings.Reader's length is sent, and any other reader's is left unknown. Any other body is encoded by the first app codec, in chain order, that can encode it, under its content type, or by the first claiming the content type WithContentType sets; a body no codec can encode fails the test, naming its type. An encoded body is set after the options run, so no option can change it. Accept stays unset unless WithAccept sets it. |
 | Env.Decode | Decodes a response's body into a target through the first app codec claiming its content type that can decode into the target, leaving the body unread. A missing or unclaimed content type, claiming codecs that can't decode into the target, and a decode error each fail the test, showing the status and the body. |
@@ -39,7 +41,9 @@ A service's server package declares its module, as main lists it:
 ```go
 // package public
 var Module = fx.Options(
-	httprouter.ProvideServer("public", func(cfg Config) httprouter.Config { return cfg.Router }, NewSites),
+	httprouter.ProvideServer("public", func(cfg Config) httprouter.Spec {
+		return httprouter.Spec{Config: cfg.Router, Settings: httprouter.Settings{BodyLimit: 64 * configsize.KiB}}
+	}, NewSites),
 	httpserver.ProvideMiddleware("public", NewAuthMiddleware),
 )
 ```
@@ -67,7 +71,7 @@ func TestCreateSite(t *testing.T) {
 
 Auth isn't built in: supply or decorate the service's own fake gate, as the last option above does, or leave the auth middleware's module out.
 
-A handler can be served on its own, without its package's module, with a zero router config:
+A handler can be served on its own, without its package's module, on a server built from a zero router spec:
 
 ```go
 env := httproutertest.NewHandler(t, sites.NewHandler,

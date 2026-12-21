@@ -60,17 +60,19 @@ end
 return redis.call("INCRBY", KEYS[1], ARGV[1])`
 )
 
-// Params is [New]'s input, a plain struct: [Module] builds one store per declared instance, and a caller building a
-// store by hand fills it.
+// Params is [New]'s input, a plain struct: [Module] builds one store per instance resolving to redis, and a caller
+// building a store by hand fills it.
 type Params struct {
 	// Name is the instance name the store is declared under, which names its client and keys its section's problems
-	// redis.<name>.<key>. Required: letters, digits, "-", "_" and "." only.
+	// cache.<name>.redis.<key>. Required, by cache's rule for an instance name: lowercase letters, digits, "-" and "_"
+	// only.
 	Name string
 
 	// Config is the store's section. It's validated when the store opens, never when it's built.
 	Config Config
 
-	// Provider builds the store's client from [Config].Client when the store opens.
+	// Provider builds the store's client from [Config].Client, at redisclient's default developer settings, when the
+	// store opens.
 	Provider redisclient.Provider
 }
 
@@ -92,10 +94,10 @@ type Store struct {
 }
 
 // New returns a [Store] over p. It fails with [cache.ErrInvalidName] for an empty name or one holding a character other
-// than a letter, a digit, "-", "_" or ".".
+// than a lowercase letter, a digit, "-" or "_", as cache refuses for an instance.
 func New(p Params) (*Store, error) {
-	if p.Name == "" || !plain(p.Name) {
-		return nil, fmt.Errorf("%w: %q", cache.ErrInvalidName, p.Name)
+	if err := wiring.CheckName(p.Name); err != nil {
+		return nil, err //nolint:wrapcheck // fxwiring's error names rediscache and the name.
 	}
 
 	return &Store{
@@ -109,19 +111,20 @@ func New(p Params) (*Store, error) {
 	}, nil
 }
 
-// Open validates the [Config], builds the client, named cache.<name>, and pings Redis within ctx, closing the client
-// and failing when Redis doesn't answer or ctx ends first, with an error matching ctx's, since the client connects
-// lazily. Opening again after [Store.Close] builds a fresh client. The store's calls run on their own contexts, never
-// on ctx, and each returns once its context ends, even while Redis doesn't answer, as on a single node, where by
-// default the client has no socket timeout, with an error matching the context's: at the deadline when the context has
-// one, even if it's cancelled earlier, and on cancellation when it has none. An error reply Redis sent comes back as it
-// is. A write abandoned on cancellation may still reach Redis afterwards. The same holds for ctx and the ping.
+// Open validates the [Config], builds the client, named cache.<name>, at redisclient's default developer settings,
+// and pings Redis within ctx, closing the client and failing when Redis doesn't answer or ctx ends first, with an
+// error matching ctx's, since the client connects lazily. Opening again after [Store.Close] builds a fresh client. The
+// store's calls run on their own contexts, never on ctx, and each returns once its context ends, even while Redis
+// doesn't answer, as on a single node, where by default the client has no socket timeout, with an error matching the
+// context's: at the deadline when the context has one, even if it's cancelled earlier, and on cancellation when it has
+// none. An error reply Redis sent comes back as it is. A write abandoned on cancellation may still reach Redis
+// afterwards. The same holds for ctx and the ping.
 func (s *Store) Open(ctx context.Context) error {
 	if err := validate(s.name, s.cfg); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
 
-	client, err := s.provider(s.cfg.Client, redisclient.WithName(clientPrefix+s.name))
+	client, err := s.provider(redisclient.Spec{Config: s.cfg.Client}, redisclient.WithName(clientPrefix+s.name))
 	if err != nil {
 		return fmt.Errorf("building client: %w", err)
 	}

@@ -1,9 +1,7 @@
 package rediscache_test
 
 import (
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +43,7 @@ func TestInvalidPrefixFailsStartup(t *testing.T) {
 			t.Parallel()
 
 			rec := newRecorder()
-			a := app(t, instance, rediscache.Config{
+			a := app(t, rediscache.Config{
 				KeyPrefix: prefix,
 				Client:    redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"127.0.0.1:6379"}}},
 			}, rec)
@@ -55,7 +53,7 @@ func TestInvalidPrefixFailsStartup(t *testing.T) {
 			err := a.Start(t.Context())
 
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "redis.app.key_prefix")
+			assert.Contains(t, err.Error(), "cache.app.redis.key_prefix")
 
 			if prefix == "" {
 				assert.Contains(t, err.Error(), "required")
@@ -72,14 +70,14 @@ func TestInvalidClientSectionFailsStartup(t *testing.T) {
 	t.Parallel()
 
 	rec := newRecorder()
-	a := app(t, instance, rediscache.Config{KeyPrefix: "billing"}, rec)
+	a := app(t, rediscache.Config{KeyPrefix: "billing"}, rec)
 
 	require.NoError(t, a.Err())
 
 	err := a.Start(t.Context())
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "redis.app.client.addrs")
+	assert.Contains(t, err.Error(), "cache.app.redis.client.addrs")
 	assert.Zero(t, rec.builds.Load(), "no client is built for an invalid section")
 }
 
@@ -89,36 +87,22 @@ func TestClientProblemsAreReportedWithAMissingPrefix(t *testing.T) {
 	err := newStore(t, rediscache.Params{Name: instance, Provider: newRecorder().provider()}).Open(t.Context())
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "redis.app.key_prefix")
-	assert.Contains(t, err.Error(), "redis.app.client.addrs")
+	assert.Contains(t, err.Error(), "cache.app.redis.key_prefix")
+	assert.Contains(t, err.Error(), "cache.app.redis.client.addrs")
 }
 
-func TestClientTagFailureDoesntHideThePrefix(t *testing.T) {
+func TestNewRequiresAnInstanceName(t *testing.T) {
 	t.Parallel()
 
-	err := newStore(t, rediscache.Params{
-		Name: instance,
-		Config: rediscache.Config{
-			KeyPrefix: "billing:prod",
-			Client: redisclient.Config{
-				Topology:       redisclient.Topology{Addrs: []string{"127.0.0.1:6379"}},
-				ConnectTimeout: -time.Second,
-			},
-		},
-		Provider: newRecorder().provider(),
-	}).Open(t.Context())
-
-	require.ErrorIs(t, err, rediscache.ErrInvalidKeyPrefix)
-	assert.Contains(t, err.Error(), "redis.app.client.connect_timeout")
-	assert.Equal(t, 1, strings.Count(err.Error(), "redis.app.key_prefix"), "reported once")
-}
-
-func TestNewRequiresAPlainName(t *testing.T) {
-	t.Parallel()
-
-	for _, name := range []string{"", "a:b", "a b"} {
+	for _, name := range []string{"", "a:b", "a b", "App", "app.v2"} {
 		_, err := rediscache.New(rediscache.Params{Name: name, Provider: newRecorder().provider()})
 
 		require.ErrorIs(t, err, cache.ErrInvalidName, "%q", name)
+	}
+
+	for _, name := range []string{"app", "app-2", "app_2"} {
+		_, err := rediscache.New(rediscache.Params{Name: name, Provider: newRecorder().provider()})
+
+		require.NoError(t, err, "%q", name)
 	}
 }

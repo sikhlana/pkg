@@ -260,7 +260,12 @@ type apiConfig struct {
 // apiModule is the api server's module, as a service's server package would declare it: the sites and inspect
 // handlers, and an httpserver middleware setting X-Served-By.
 var apiModule = fx.Options(
-	httprouter.ProvideServer("api", func(cfg apiConfig) httprouter.Config { return cfg.API }, newSites, inspect),
+	httprouter.ProvideServer(
+		"api",
+		func(cfg apiConfig) httprouter.Spec { return httprouter.Spec{Config: cfg.API} },
+		newSites,
+		inspect,
+	),
 	httpserver.ProvideMiddleware("api", func() httpserver.Middleware {
 		return httpserver.MiddlewareFunc(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 			w.Header().Set("X-Served-By", "api")

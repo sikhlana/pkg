@@ -2,6 +2,7 @@ package cachetiered_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/cache"
@@ -22,7 +24,7 @@ func TestAnL2HitIsServedFromL1NextTime(t *testing.T) {
 	t.Parallel()
 
 	backing := backed()
-	c := tiered(t, backing, cachetiered.Config{Under: backingMode})
+	c := tiered(t, backing, cachetiered.InstanceSettings{Under: backingMode})
 
 	put(t, backing, "hello", time.Minute)
 
@@ -41,7 +43,8 @@ func TestL1sBudgetIsASize(t *testing.T) {
 	require.NoError(t, budget.UnmarshalText([]byte("1KiB")))
 
 	backing := backed()
-	c := tiered(t, backing, cachetiered.Config{Under: backingMode, MaxSize: budget})
+	c := tiered(t, backing, cachetiered.InstanceSettings{Under: backingMode},
+		tieredSections(map[string]cachetiered.Config{tieredName: {MaxSize: budget}}))
 
 	first, changed := strings.Repeat("a", 100), strings.Repeat("b", 100)
 	keys := make([]string, 100)
@@ -81,7 +84,7 @@ func TestWritesReachL2AndDropL1Copies(t *testing.T) {
 	t.Parallel()
 
 	backing := backed()
-	c := tiered(t, backing, cachetiered.Config{Under: backingMode})
+	c := tiered(t, backing, cachetiered.InstanceSettings{Under: backingMode})
 
 	put(t, backing, "old", time.Minute)
 
@@ -107,9 +110,9 @@ func TestL2MustBeADeclaredPlainInstance(t *testing.T) {
 		under string
 		want  error
 	}{
-		"unset":   {"", cache.ErrUnknownName},
-		"unknown": {"nowhere", cache.ErrUnknownName},
-		"tiered":  {"tiered", cache.ErrLayeredUnder},
+		"unset":   {"", cache.ErrUndeclared},
+		"unknown": {"nowhere", cache.ErrUndeclared},
+		"tiered":  {"over", cache.ErrLayeredUnder},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -117,11 +120,11 @@ func TestL2MustBeADeclaredPlainInstance(t *testing.T) {
 			app := fx.New(
 				fx.NopLogger,
 				cache.Module,
-				fx.Supply(
-					cache.Config{Default: tieredName},
-					cachetiered.Configs{tieredName: {Under: tc.under}},
-					fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender))),
-				),
+				cache.WithSettings(cache.Settings{Default: tieredName}),
+				fx.Supply(fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender)))),
+				instanceOn(backingMode, backed()),
+				cachetiered.ProvideInstance(tieredName, cachetiered.InstanceSettings{Under: tc.under}),
+				cachetiered.ProvideInstance("over", cachetiered.InstanceSettings{Under: backingMode}),
 				cachetiered.Module,
 				fx.Invoke(func(*cache.Cache) {}),
 			)
@@ -138,9 +141,10 @@ func TestAnUnusedInstanceOpensAndDropsNothing(t *testing.T) {
 	shared := backed()
 	idleBacking := &opened{Store: backed()}
 
-	idle := replica(t, hub, idleBacking, "memory", cachetiered.Config{Under: backingMode})
-	writer := replica(t, hub, shared, tieredName, cachetiered.Config{Under: backingMode})
-	observer := replica(t, hub, shared, tieredName, cachetiered.Config{Under: backingMode})
+	idle := replica(t, hub, idleBacking, "plain", cachetiered.InstanceSettings{Under: backingMode},
+		cache.ProvideMemory(), cache.ProvideInstance("plain", cache.PinStore("memory")))
+	writer := replica(t, hub, shared, tieredName, cachetiered.InstanceSettings{Under: backingMode})
+	observer := replica(t, hub, shared, tieredName, cachetiered.InstanceSettings{Under: backingMode})
 
 	require.NoError(t, idle.Put(t.Context(), key, "idle", time.Minute))
 
@@ -161,7 +165,7 @@ func TestACopyOfANearlyExpiredValueExpiresWithIt(t *testing.T) {
 	t.Parallel()
 
 	backing := backed()
-	c := tiered(t, backing, cachetiered.Config{Under: backingMode, MaxTTL: 30 * time.Second})
+	c := tiered(t, backing, cachetiered.InstanceSettings{Under: backingMode, MaxTTL: 30 * time.Second})
 
 	put(t, backing, "hello", 100*time.Millisecond)
 
@@ -178,7 +182,7 @@ func TestCopiesLapseAtTheCap(t *testing.T) {
 	t.Parallel()
 
 	backing := backed()
-	c := tiered(t, backing, cachetiered.Config{Under: backingMode, MaxTTL: 300 * time.Millisecond})
+	c := tiered(t, backing, cachetiered.InstanceSettings{Under: backingMode, MaxTTL: 300 * time.Millisecond})
 
 	put(t, backing, "hello", time.Minute)
 
@@ -217,8 +221,8 @@ func TestAWriteOnOneReplicaDropsAnothersCopy(t *testing.T) {
 
 			hub := broadcasttest.NewHub()
 			backing := backed()
-			a := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
-			b := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
+			a := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
+			b := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
 
 			put(t, backing, "old", time.Minute)
 
@@ -242,8 +246,8 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	a := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
-	b := replica(t, hub, backing, tieredName, cachetiered.Config{Under: backingMode})
+	a := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
+	b := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
 
 	_, err := a.IncrementOrAdd(t.Context(), "hits", 0, time.Minute)
 	require.NoError(t, err)
@@ -296,12 +300,16 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 	assert.Equal(t, "100", string(got), "the increments ran on L2")
 }
 
-// sharedAndFast registers backing memories as the instances shared and fast.
-func sharedAndFast(shared, fast cache.Store) fx.Option {
-	return fx.Options(
-		cache.ProvideStore("shared", func() cache.Store { return shared }),
-		cache.ProvideStore("fast", func() cache.Store { return fast }),
-	)
+// sharedAndFast declares the instances shared and fast on the backing memories given, and the tiered instances
+// layers names, each over the instance it maps to.
+func sharedAndFast(shared, fast cache.Store, layers map[string]string) fx.Option {
+	opts := []fx.Option{instanceOn("shared", shared), instanceOn("fast", fast)}
+
+	for name, under := range layers {
+		opts = append(opts, cachetiered.ProvideInstance(name, cachetiered.InstanceSettings{Under: under}))
+	}
+
+	return fx.Options(opts...)
 }
 
 func TestTwoLayersOverOneInstanceStayInStep(t *testing.T) {
@@ -309,10 +317,10 @@ func TestTwoLayersOverOneInstanceStayInStep(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	shared, fast := backed(), backed()
-	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "sessions": {Under: "Shared"}}
+	layers := map[string]string{"app": "shared", "sessions": "shared"}
 
-	appA, a := replicaOf(t, hub, "app", cfgs, []string{"sessions"}, sharedAndFast(shared, fast))
-	appB, b := replicaOf(t, hub, "app", cfgs, []string{"sessions"}, sharedAndFast(shared, fast))
+	appA, a := replicaOf(t, hub, "app", []string{"sessions"}, sharedAndFast(shared, fast, layers))
+	appB, b := replicaOf(t, hub, "app", []string{"sessions"}, sharedAndFast(shared, fast, layers))
 
 	put(t, shared, "old", time.Minute)
 
@@ -334,10 +342,10 @@ func TestADropSparesLayersOverAnotherInstance(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	shared, fast := backed(), backed()
-	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "local": {Under: "fast"}}
+	layers := map[string]string{"app": "shared", "local": "fast"}
 
-	appA, a := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
-	appB, b := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
+	appA, a := replicaOf(t, hub, "app", []string{"local"}, sharedAndFast(shared, fast, layers))
+	appB, b := replicaOf(t, hub, "app", []string{"local"}, sharedAndFast(shared, fast, layers))
 
 	put(t, shared, "old", time.Minute)
 	put(t, fast, "old", time.Minute)
@@ -363,9 +371,9 @@ func TestADropNamingNoInstanceReachesEveryLayer(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	shared, fast := backed(), backed()
-	cfgs := cachetiered.Configs{"app": {Under: "shared"}, "local": {Under: "fast"}}
+	layers := map[string]string{"app": "shared", "local": "fast"}
 
-	app, named := replicaOf(t, hub, "app", cfgs, []string{"local"}, sharedAndFast(shared, fast))
+	app, named := replicaOf(t, hub, "app", []string{"local"}, sharedAndFast(shared, fast, layers))
 
 	put(t, shared, "old", time.Minute)
 	put(t, fast, "old", time.Minute)
@@ -382,4 +390,102 @@ func TestADropNamingNoInstanceReachesEveryLayer(t *testing.T) {
 	for name, c := range map[string]*cache.Cache{"app": app, "local": named["local"]} {
 		assert.Eventually(t, func() bool { return read(t, c) == "new" }, 5*time.Second, time.Millisecond, name)
 	}
+}
+
+func TestATieredInstanceNeedsNoStoreKey(t *testing.T) {
+	t.Parallel()
+
+	backing := backed()
+
+	// sessions' store and memory are both listed, so a plain instance with no store key would need a choice.
+	c, _ := replicaOf(t, broadcasttest.NewHub(), "hot", nil,
+		cache.ProvideMemory(),
+		instanceOn("sessions", backing),
+		cachetiered.ProvideInstance("hot", cachetiered.InstanceSettings{Under: "sessions"}),
+		tieredSections(map[string]cachetiered.Config{"hot": {}}),
+	)
+
+	put(t, backing, "hello", time.Minute)
+
+	require.Equal(t, "hello", read(t, c), "read from sessions")
+
+	put(t, backing, "changed", time.Minute)
+
+	assert.Equal(t, "hello", read(t, c), "served from hot's L1 over sessions")
+}
+
+func TestAnotherStoreForATieredInstanceFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	err := fx.New(
+		fx.NopLogger,
+		cache.Module,
+		cache.ProvideMemory(),
+		cache.WithSettings(cache.Settings{Default: "sessions"}),
+		fx.Supply(fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender)))),
+		cache.ProvideInstance("sessions"),
+		cachetiered.ProvideInstance("hot", cachetiered.InstanceSettings{Under: "sessions"}),
+		cache.ProvideConfig(func() cache.Config[sections] {
+			return cache.Config[sections]{"hot": {Store: "memory"}}
+		}),
+		cachetiered.Module,
+	).Err()
+
+	require.ErrorIs(t, err, cache.ErrPinnedStore)
+	assert.Contains(t, err.Error(), `instance "hot": cache.hot.store is "memory", and it's pinned to "tiered"`)
+}
+
+func TestAnInstancePinnedWithoutProvideInstanceFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	err := fx.New(
+		fx.NopLogger,
+		cache.Module,
+		cache.WithSettings(cache.Settings{Default: backingMode}),
+		fx.Supply(fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender)))),
+		instanceOn(backingMode, backed()),
+		cache.ProvideInstance("hot", cache.PinStore("tiered")),
+		cachetiered.Module,
+	).Err()
+
+	require.ErrorIs(t, err, cache.ErrUndeclared, "failed though no cache uses hot")
+	assert.Contains(t, err.Error(), `instance "hot" is pinned to the tiered store with no settings; `+
+		"declare it with cachetiered.ProvideInstance")
+}
+
+func TestListingTheTieredStoreLeavesOtherInstancesChoicesAlone(t *testing.T) {
+	t.Parallel()
+
+	var caches *cache.Caches
+
+	app := fxtest.New(t,
+		fx.NopLogger,
+		cache.Module,
+		cache.ProvideMemory(),
+		fx.Supply(fx.Annotate(&broadcasttest.Spy{}, fx.As(new(broadcast.Sender)))),
+		cache.ProvideInstance("limiter"),
+		cachetiered.Module,
+		fx.Populate(&caches),
+	)
+
+	limiter, err := caches.Cache("limiter")
+	require.NoError(t, err, "limiter resolves to memory, the only store a plain instance may choose")
+
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	require.NoError(t, limiter.Put(t.Context(), key, "hello", time.Minute))
+	assert.Equal(t, "hello", read(t, limiter))
+}
+
+func TestTheL2IsntOperatorConfig(t *testing.T) {
+	t.Parallel()
+
+	var keys []string
+
+	for f := range reflect.TypeFor[cachetiered.Config]().Fields() {
+		keys = append(keys, f.Tag.Get("mapstructure"))
+	}
+
+	assert.Equal(t, []string{"max_size"}, keys, "under and max_ttl in a tiered section fail at load as unknown keys")
 }

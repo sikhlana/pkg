@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 var (
@@ -15,9 +17,16 @@ var (
 	// empty, is longer than a time.Duration holds, about 292 years.
 	ErrLimitTooLong = errors.New("rate limit refill time too long")
 
-	// ErrInvalidName is returned by [Limiters.Limiter] for a name that is empty or holds a character other than a
-	// letter, a digit, "-", "_" or ".". The error carries the name.
-	ErrInvalidName = errors.New("invalid limiter name")
+	// ErrInvalidName fails startup for a limiter [DeclareLimiter] is given, and is what [Limiters.Limiter] returns for
+	// a name asked for, that's empty or holds a character other than a lowercase letter, a digit, "-" or "_". The
+	// error carries the name. It's fxwiring's, so it also matches another module's invalid name.
+	ErrInvalidName = fxwiring.ErrInvalidName
+
+	// ErrUndeclared fails startup for an entry in [Config.Limiters] naming no limiter [DeclareLimiter] declared,
+	// naming its key and the declared limiters, and is what [Limiters.Limiter] returns for a name no limiter was
+	// declared under, naming the declared ones. It's fxwiring's, so it also matches another module's undeclared name,
+	// such as the cache instance a [Settings.Store] naming no declared instance gets from cache.
+	ErrUndeclared = fxwiring.ErrUndeclared
 )
 
 // LimitedError is the error a limiter's middleware returns for a request over its limit. It matches [ErrLimited] and

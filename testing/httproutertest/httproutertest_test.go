@@ -149,7 +149,7 @@ func TestNewServesTheNamedServerAmongOthers(t *testing.T) {
 	t.Parallel()
 
 	env := httproutertest.New(t, "api", apiApp(apiConfig{}),
-		httprouter.ProvideServer("admin", func() httprouter.Config { return httprouter.Config{} }, inspect),
+		httprouter.ProvideServer("admin", func() httprouter.Spec { return httprouter.Spec{} }, inspect),
 		fx.Invoke(fx.Annotate(func(*httpserver.Server) {}, fx.ParamTags(httpserver.NameTag("admin")))),
 	)
 
@@ -164,12 +164,13 @@ func TestNewComposesWithTheAppsProviderDecoration(t *testing.T) {
 	var drainDelays []time.Duration
 
 	env := httproutertest.New(t, "api", apiApp(apiConfig{}),
-		// As httphealth's README has an app add its drain delay, at the root.
+		// An app's own decoration at the root, here setting every server's drain delay.
 		fx.Decorate(func(p httpserver.Provider) httpserver.Provider {
-			return func(cfg httpserver.Config, h http.Handler, opts ...httpserver.Option) (*httpserver.Server, error) {
-				drainDelays = append(drainDelays, time.Second)
+			return func(spec httpserver.Spec, opts ...httpserver.Option) (*httpserver.Server, error) {
+				spec.DrainDelay = time.Second
+				drainDelays = append(drainDelays, spec.DrainDelay)
 
-				return p(cfg, h, append(opts, httpserver.WithDrainDelay(time.Second))...)
+				return p(spec, opts...)
 			}
 		}),
 	)

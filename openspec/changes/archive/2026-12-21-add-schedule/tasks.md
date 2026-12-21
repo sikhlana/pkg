@@ -7,7 +7,7 @@ go generate task either.
 
 ## 1. Scaffolding
 
-- [ ] 1.1 Create `schedule/` with:
+- [x] 1.1 Create `schedule/` with:
   - a `go.mod` for `go.saifmahmud.name/pkg/schedule`, with the go directive from `.go-version`, requiring at their
     published versions:
     - lock 0.4.0, kernelrun 0.6.0, fx/fxwiring 0.1.0 and config/configvalidator 0.4.0;
@@ -27,7 +27,7 @@ go generate task either.
 
 ## 2. Schedule and entry checks
 
-- [ ] 2.1 `validate.go`, `source.go`, `errors.go` (design Decision 4): the schedule check, `Entry` with
+- [x] 2.1 `validate.go`, `source.go`, `errors.go` (design Decision 4): the schedule check, `Entry` with
   `Entry.Validate` (value receiver), `ErrInvalidSchedule` and `ErrInvalidEntryKey`.
   - Refuse a `TZ=` or `CRON_TZ=` prefix before parsing.
   - Parse with `cron.ParseStandard`, and refuse a `ConstantDelaySchedule`.
@@ -51,7 +51,7 @@ go generate task either.
 
 ## 3. Jobs, sources, settings and the Scheduler
 
-- [ ] 3.1 `job.go`, `source.go`, `settings.go`, `scheduler.go`, `module.go`, `errors.go` (design Decisions 1, 7, 8
+- [x] 3.1 `job.go`, `source.go`, `settings.go`, `scheduler.go`, `module.go`, `errors.go` (design Decisions 1, 7, 8
   and 10):
   - `job.go`: `Job`, `NewJob`, `NewSourceJob`, `JobOption`, `AllowOverlap`, `WithTimezone`, `ProvideJob`,
     `ProvideSource` and `JobGroup`;
@@ -77,7 +77,7 @@ go generate task either.
 
 ## 4. The loop, claims, runs and the runner
 
-- [ ] 4.1 `loop.go`, `run.go`, `instrument.go`, `runner.go` (design Decisions 3, 5, 6, 9 and 11):
+- [x] 4.1 `loop.go`, `run.go`, `instrument.go`, `runner.go` (design Decisions 3, 5, 6, 9 and 11):
   - the timer loop over jobs, giving each run the latest tick at or before the present;
   - the claim named for the tick's zone hash (UTC hashed too) and clock time, with its TTL of the gap, 5 minutes and
     the offset at the tick minus the offset one hour after it, when positive;
@@ -125,7 +125,7 @@ go generate task either.
 
 ## 5. Sources
 
-- [ ] 5.1 `source.go`, `loop.go`, `scheduler.go` (design Decision 8):
+- [x] 5.1 `source.go`, `loop.go`, `scheduler.go` (design Decision 8):
   - one reader per source, reading at start, each refresh interval and on `Refresh`, through a one-slot channel;
   - the reader checks only new or changed entries, through a zone cache of its own, recovers a panic in `Entries` as a
     failed read wrapping `ErrPanicked`, and hands its read to the loop selecting on the stop;
@@ -165,7 +165,7 @@ go generate task either.
 
 ## 6. Docs check
 
-- [ ] 6.1 Read `schedule/README.md` against the constitution's README layout:
+- [x] 6.1 Read `schedule/README.md` against the constitution's README layout:
   - title, overview and Configuration;
   - Exported Members, with every exported symbol and method;
   - Usage, with Standalone (`New` with a hand-filled `Params`, a `lock.Local` Locker and an `fxtest.NewLifecycle`) and
@@ -177,9 +177,136 @@ go generate task either.
 
 ## 7. Verification
 
-- [ ] 7.1 Verification on `schedule`: `make -C schedule fix`, `make -C schedule lint`, `make -C schedule test` (race)
+- [x] 7.1 Verification on `schedule`: `make -C schedule fix`, `make -C schedule lint`, `make -C schedule test` (race)
   and `make -C schedule vulncheck`. Done when all four pass.
-- [ ] 7.2 `make sweep` across every module. If it fails, fix it and repeat 7.1 and 7.2 until it passes.
+- [x] 7.2 `make sweep` across every module. If it fails, fix it and repeat 7.1 and 7.2 until it passes.
+
+## 8. Review fixes, round 1
+
+- [x] 8.1 Export `Scheduler.Serve` (today's serve) and `Scheduler.Stop` (today's wait), which `ProvideRunner` calls; add
+  their README rows; make the Standalone section run the Scheduler (start the lifecycle, Serve until a context ends,
+  Stop); test the standalone flow; record the addition in design.md Decisions 1 and 9. Done when the test runs and
+  passes and the README examples compile.
+- [x] 8.2 Finding 1: `New` refuses a job with a nil function or a source with a nil `Source` with a new exported
+  `ErrNothingToRun` (errors.go, README row), naming the job and joined with its other problems; job versus source
+  decided by `sourced` everywhere. Tests through the fx path, the reviewer's kernelrun repro, and direct `New`, for both
+  kinds.
+- [x] 8.3 Finding 2: the `stopped` outcome for a run, a claim or a run-lock acquire cut off by the run's own context
+  ending, logged at info, counted, its duration recorded when the function started, its span not marked failed; design
+  Decisions 9 and 11 and the spec scenario "A run cut off by the stop isn't a failure". Tests for a run returning its
+  context's error, with and without overlap, and for a claim and a run lock the stop cuts off.
+- [x] 8.4 Finding 3: only `lock.ErrLeaseLost` turns a nil return into `failed`; a failed release alone leaves the
+  outcome; design Decision 9. Test through a store whose run-lock releases fail.
+- [x] 8.5 Finding 4: compare a repeated key's copies regardless of order. Test with copies listed in alternating order,
+  one warning per copy in total.
+- [x] 8.6 Finding 5 and the pushback: record in design.md why errors are logged with `slog.Any`, the min-heap as noted,
+  not acted on, and the round's fixes in a review record.
+- [x] 8.7 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 9. Review fixes, round 2
+
+- [x] 9.1 Finding 1: `ErrNothingToRun` also for a `Source` that's a nil pointer, func, map, slice or channel inside the
+  interface; godoc and README say typed nils are caught. Tests through `ProvideSource` (the reviewer's kernelrun repro)
+  and `NewSourceJob`.
+- [x] 9.2 Finding 2: `Stop` warns of abandoned runs only when a run is still in flight at its deadline. Test calling
+  `Stop` with an already-ended context and no runs, asserting no warning.
+- [x] 9.3 Record round 2 in design.md's Review record.
+- [x] 9.4 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 10. Review fixes, round 3
+
+- [x] 10.1 Finding 1: `Serve` returns once the loop has, without waiting for a reader still inside `Entries`; `Stop`
+  waits for runs and readers alike. Update design Decision 9's stopping steps and `Serve`'s and `Stop`'s godoc and
+  README rows. The reviewer's repro as a real test: a hand-built Scheduler whose source's `Entries` ignores its
+  context.
+- [x] 10.2 Finding 2: `Stop` stops waiting `stopReserve` (1s) before its context's deadline, or when it ends without
+  one, then logs the runs and reads still going at warn. Godoc says what it leaves; tests with a deadline, a deadline
+  under a second away and no deadline, each with a run ignoring cancellation; design Decision 9.
+- [x] 10.3 Finding 3: rewrap `ProvideSource`'s godoc at 120.
+- [x] 10.4 Record round 3, and the four points noted, not acted on, in design.md's Review record.
+- [x] 10.5 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 11. Review fixes, round 4
+
+- [x] 11.1 Finding 1: `ProvideJob` checks the name and the cron syntax that needs no zone when called, and
+  `ProvideSource` the name; the timezone and the never-fires check move to `New`. Update design Decisions 1 and 4, the
+  godoc and the README so the `time/tzdata` advice holds. Tests: a zone that doesn't load builds without a call-time
+  error and fails startup with `ErrInvalidSchedule` naming the job, for both helpers; a malformed name, `@every`, a
+  prefix and a malformed expression still fail when the helper is called.
+- [x] 11.2 Finding 2: the claim looks two hours ahead for a fall-back, through an unexported constant; correct design
+  Decision 5. Test: an hourly job through Antarctica/Troll's two-hour fall-back.
+- [x] 11.3 Record round 4, and the three points noted, not acted on, in design.md's Review record.
+- [x] 11.4 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 12. Review fixes, round 5
+
+- [x] 12.1 Finding 1: the claim's context carries a deadline at the run's following tick; a claim cut off by it doesn't
+  run the tick and counts as `lock_failed` (or `stopped` when the run's own context ended). Record in design Decision
+  5. Test with a store whose claim acquire blocks until its context ends: no run, and `lock_failed` once the following
+  tick passes.
+- [x] 12.2 Finding 2: check keys before counting repeats, so an invalid key is skipped with `ErrInvalidEntryKey`
+  whether or not it repeats. Test with two empty keys.
+- [x] 12.3 Finding 3: a function that exits through `runtime.Goexit` fails with a new exported `ErrExited` (errors.go,
+  README row), logged and counted. Test under the run lock and allowing overlap.
+- [x] 12.4 Record round 5, and `latest`'s walk as noted, not acted on, in design.md's Review record.
+- [x] 12.5 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 13. Review fixes, round 6
+
+- [x] 13.1 Finding 1: name the claim by the UTC instant of the tick's clock time's first occurrence, dropping the zone
+  hash, with the TTL rule as it is; update design Decision 5 and the READMEs. Test: a job moved from UTC to
+  Europe/London in winter, one replica on each zone, runs the 10:00 tick once; the DST, Troll and timezone-change tests
+  still pass.
+- [x] 13.2 Finding 2: inside the run lock's callback, check the following tick before calling the function; a late run
+  lock counts as `lock_failed` (or `stopped` when the run's own context ended). Record in design Decision 6. Test with
+  a store whose first run-lock acquire stalls until after the following tick.
+- [x] 13.3 Record round 6, and the two points raised again, in design.md's Review record.
+- [x] 13.4 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 14. Review fixes, round 7
+
+- [x] 14.1 Finding 1, go.mod: require `github.com/alitto/pond/v2` v2.7.3.
+- [x] 14.2 Finding 1, config.go: `Config{Concurrency int}` (`mapstructure:"concurrency"`, `validate:"gte=0"`),
+  `DefaultConcurrency = 100` with an unexported resolver; `New(cfg Config, s Settings, p Params)`, the Module taking
+  Config from the graph.
+- [x] 14.3 Finding 1, the cap: one pond pool per `Serve`, sized by the resolved concurrency, with an unbounded queue;
+  every handed-over tick in flight for `Stop` until it ends; a tick getting a slot after the stop is `stopped` without
+  claiming or logging; one starting at or after its following tick, or taking its run lock only then, is the new
+  outcome `late`, logged at warn and counted. Tests: concurrency 2 with three jobs due together; the default of 100;
+  a tick still waiting at its following tick is late; waiting ticks at the stop are stopped; the validate tag refuses
+  a negative value.
+- [x] 14.4 Finding 1, docs: the README's Configuration table, Config and DefaultConcurrency rows, both Usage examples;
+  the spec requirement "Runs are capped per replica"; the proposal's What Changes and Impact; design's Context,
+  Non-Goals, Decisions 1, 3, 6, 9, 11 and the new 13, and Risks.
+- [x] 14.5 Finding 2: narrow the root README row's timezone-change promise to the same instant.
+- [x] 14.6 Finding 3: describe `claimed_elsewhere` as the tick's claim already held, in godoc, span doc and README.
+- [x] 14.7 Finding 4: covered by 14.3's clock check before claiming.
+- [x] 14.8 Finding 5: consult the current read's results too, so identical copies of a bad entry log once. Test it.
+- [x] 14.9 Record round 7, and the two points noted, not acted on, in design.md's Review record.
+- [x] 14.10 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 15. Review fixes, round 8
+
+- [x] 15.1 Finding 1: cap each of the loop's waits at a minute and re-read the clock on every wake; record in design
+  Decision 3. Test that a job whose next tick is a day away has the loop waking once a minute and firing nothing
+  early.
+- [x] 15.2 Finding 2: a claim the following tick cuts off with `context.DeadlineExceeded` is `late`, not
+  `lock_failed`. Test with a slot freed just before the following tick and a slow claim; the round 5 stalled-claim test
+  now expects `late` too.
+- [x] 15.3 Finding 3: build the pool without pond's panic recovery; recover around the attempt into `panicked`, and
+  around the whole run into an error log with the stack. Test with a store that panics in `Acquire`.
+- [x] 15.4 Finding 4: an exported `ErrLate` (errors.go, README row), wrapped in every late path and matched in the
+  tests.
+- [x] 15.5 Finding 5: fix the proposal's claim wording, and drop round notes from the proposal and design's Decisions,
+  leaving the history in the Review record.
+- [x] 15.6 Record round 8, and the point raised again, in design.md's Review record.
+- [x] 15.7 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
+
+## 16. Review fixes, round 9
+
+- [x] 16.1 Log an entry's `lock_failed` and `late` ticks at debug, as its overlapped ones are, keeping a job's at error
+  and warn; note it in design Decision 9 and the README. Test both outcomes for an entry.
+- [x] 16.2 Re-run 7.1 on `schedule` and 7.2's sweep. Done when both pass.
 
 ## Workflow follow-up
 

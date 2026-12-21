@@ -12,14 +12,18 @@ behaving the same way.
 ## What Changes
 
 - New module `schedule` at 0.1.0: named cron jobs run by one runner, each tick on at most one replica.
-  - **Jobs in code:** a job is registered by name with its cron expression and an optional timezone; there is no
+  - **Jobs in code:** a job is registered by name with its cron expression and an optional timezone; neither is
     operator config.
+  - **Capped runs:** each replica has at most a configured number of runs in progress at once, 100
+    by default, through operator config's one key, `concurrency`; a tick waiting for a slot past its following tick
+    is skipped as late.
   - **Jobs from data:** a source the app implements lists keyed entries (cron, timezone) and runs one by key. The
     scheduler reconciles each source when the runner starts, on an interval, and whenever the app asks it to refresh,
     such as from a broadcast handler.
   - **Once per tick:** each tick is claimed on lock under a name for that tick, never released, so a replica whose
-    clock runs late finds it taken. The claim is keyed by the tick's local clock time and zone, so a clock time that
-    daylight saving repeats runs once. A run can read its tick, to build idempotent work such as a queue message ID.
+    clock runs late finds it taken. The claim is keyed by the UTC instant its clock time first occurs in its zone, so
+    a clock time that daylight saving repeats runs once, and a timezone change that keeps a tick on the same instant
+    doesn't run it twice. A run can read its tick, to build idempotent work such as a queue message ID.
   - **No overlap by default:** a tick whose job is still running from an earlier tick is skipped and counted, through a
     per-job lock kept alive while the job runs; a job can opt in to overlapping runs.
   - **Timezones:** a job or entry names an IANA timezone, UTC when empty, never the host's zone. A clock time that
@@ -49,12 +53,14 @@ None.
 ## Impact
 
 - `schedule` (new, 0.1.0): a singleton. It has a `Module` providing one Scheduler, with developer `Settings` (the
-  source refresh interval) through `WithSettings` and `AsSettings`, no Config, and a runner opted in with
+  source refresh interval) through `WithSettings` and `AsSettings`, a `Config` of one key, `concurrency`, the cap on
+  runs per replica, which follows from the stores' capacity, and a runner opted in with
   `ProvideRunner`, registered with kernelrun under `DefaultRunnerName`. It is a layer over lock, whose Locker it takes
   from the graph, so an app lists lock's Module and a store (`lock.ProvideLocal()` for one replica, redislock across
   several).
-- Dependencies: lock, kernelrun, fx/fxwiring, configvalidator, fx, OpenTelemetry's trace and metric APIs, and the new
-  third-party `github.com/robfig/cron/v3` v3.0.1 for parsing cron expressions. design.md makes the case for it. Tests
+- Dependencies: lock, kernelrun, fx/fxwiring, configvalidator, fx, OpenTelemetry's trace and metric APIs, and two new
+  third-party ones: `github.com/robfig/cron/v3` v3.0.1 for parsing cron expressions, and `github.com/alitto/pond/v2`
+  v2.7.3, the worker pool behind the cap. design.md makes the case for each. Tests
   also use testing/locktest and OpenTelemetry's SDK.
 - No other module is touched, so no exported API changes elsewhere.
 - Docs: the module's README, a root README row, and `docs/schedule.md` at archive for the rationale.

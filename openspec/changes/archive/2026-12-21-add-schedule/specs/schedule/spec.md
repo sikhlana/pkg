@@ -196,6 +196,33 @@ counted, unless the job allows overlapping runs, in which case it SHALL run alon
 - **WHEN** the same job allows overlapping runs
 - **THEN** the tick during the first run starts a second run
 
+### Requirement: Runs are capped per replica
+
+Each replica SHALL have at most the configured number of runs in progress at once, 100 when the operator sets none. A
+tick beyond the cap SHALL wait for a slot and run when one frees. A tick still waiting at its job's or entry's
+following tick SHALL NOT run, and SHALL be skipped, logged and counted as late. A tick still waiting when the app stops
+SHALL NOT claim or run.
+
+#### Scenario: A tick beyond the cap waits for a slot
+
+- **WHEN** the cap is two and three jobs, each running for a minute, are due at one tick
+- **THEN** two run at the tick, and the third starts when one of them finishes
+
+#### Scenario: An unset cap is a hundred
+
+- **WHEN** the operator sets no cap and 101 jobs, each running for a minute, are due at one tick
+- **THEN** 100 run at the tick, and the last starts when one of them finishes
+
+#### Scenario: A tick still waiting at its following tick is late
+
+- **WHEN** a tick waits for a slot until its job's following tick
+- **THEN** it doesn't run, and it's logged and counted as late
+
+#### Scenario: A tick waiting at the stop doesn't run
+
+- **WHEN** the app stops while a tick waits for a slot
+- **THEN** the tick neither claims nor runs, and the stop doesn't wait for it to run
+
 ### Requirement: A dead replica doesn't block later ticks
 
 When a replica stops in the middle of a run without finishing it, the job or entry SHALL be free to run again at its
@@ -221,6 +248,11 @@ lock's `ErrLeaseLost`.
 
 - **WHEN** the lock store reports a running job's lease lost
 - **THEN** the job's context is cancelled with cause lock's `ErrLeaseLost`
+
+#### Scenario: A run cut off by the stop isn't a failure
+
+- **WHEN** the app stops while a job runs and the job returns its context's error
+- **THEN** the run is counted as stopped and logged at info, not as failed
 
 ### Requirement: A failed run doesn't stop the job
 

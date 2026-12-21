@@ -57,6 +57,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [redis/redisclient](./redis/redisclient) | Named Redis clients for fx apps, single node, cluster or Sentinel as the config says: built only where injected, pinged at start, configured from separate fields rather than a URL, with a password re-read per connection, rotating TLS and commands bounded by their context's deadline alone on a single node, and by a 30s socket timeout too on a cluster or Sentinel unless the config sets one |
 | [redis/redisfaults](./redis/redisfaults) | Turns Redis error replies and go-redis's nil reply and failed transaction into faults: a named sentinel per common reply, matched by its exact code word, a category saying how to retry, and a message that never repeats the reply's text |
 | [redis/redislock](./redis/redislock) | A lock store over Redis on single node, Sentinel or cluster: one single-key Lua script each for owner-checked acquire, refresh and release, keys namespaced by a required prefix so services sharing one Redis never contend for each other's names, and leases expiring on Redis's own clock |
+| [schedule](./schedule) | Runs a service's cron jobs, fixed in code or listed as keyed entries by the app's own sources, once per tick across its replicas through lock: each tick claimed under the instant its clock time first occurs in its IANA timezone, so a late replica, a repeated daylight-saving hour or a timezone change that keeps the tick on the same instant never runs it twice, runs capped per replica, overlapping runs skipped unless a job allows them, the tick on the run's context for idempotent work, and spans and metrics by injection |
 | [telemetry](./telemetry) | Sets OpenTelemetry up through fx: resource, W3C propagation and OTLP trace and metric export over HTTP or gRPC, configured from operator config over the OTEL_* variables, and off until an endpoint is set |
 | [testing/broadcasttest](./testing/broadcasttest) | Test doubles for code that uses broadcast: a spy Sender that records broadcasts and fails them on demand, and an in-memory hub whose backend links several apps in one test as replicas through broadcast's real core |
 | [testing/cachetest](./testing/cachetest) | Test helpers for cache: a conformance suite that proves a store honours cache's store contract, and a fake store that keeps values in-process and lets a test make the store fail |
@@ -78,6 +79,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/auth.md](./docs/auth.md) says why httpauth and httpopenapi's Guarded make the promises they do.
 [docs/grpc.md](./docs/grpc.md) says why grpcserver and httpserver's unencrypted HTTP/2 and shutdown signal make the promises they do.
 [docs/wiring.md](./docs/wiring.md) says why fxwiring wires modules the way it does.
+[docs/schedule.md](./docs/schedule.md) says why schedule makes the promises it does.
 
 ## Installation
 

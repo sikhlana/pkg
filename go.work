@@ -50,6 +50,7 @@ use (
 	./redis/redisclient
 	./redis/redisfaults
 	./redis/redislock
+	./schedule
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest

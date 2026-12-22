@@ -13,51 +13,63 @@ with `-run <Test> -v` so they're seen to run. "Verify" means the constitution's 
 
 ## 1. Tier 1: http/httpvalidation
 
-- [ ] 1.1 Add `Path` and `Segment` (design.md Decision 7): constructors for a name and an index, accessors that report
+- [x] 1.1 Add `Path` and `Segment` (design.md Decision 7): constructors for a name and an index, accessors that report
   the kind, JSON encoding as a string or number, decoding that refuses a bool, a negative or a fractional number, and
   `Path.String()` in dot form, and `ParsePath` with its `ErrInvalidPath` sentinel. `FieldError` gains `Path`
   (`json:"path,omitempty"`) and loses `Field` and `Message`. Done when tests for "Paths read back as they were
   written" (the round trip and both refusals) and "Paths parse from dot or bracket text" pass
-- [ ] 1.2 Build the struct validator's paths from the type walk: an index for a slice or array subscript, a name for a
+- [x] 1.2 Build the struct validator's paths from the type walk: an index for a slice or array subscript, a name for a
   map key of any key type, taking as many subscripts as the field's type has levels, and past the fields the walk
   knows, the rest of go-playground's namespace parsed with `ParsePath`. Text the walk can't split, or `ParsePath`
   refuses, becomes one name segment: a path never fails validation (design.md Decision 7).
   Done when tests for "Struct fields are named by their binding tag", "Nested fields are named by their full path"
   (dotted, int and `]`-holding map keys included), "Rules on the whole value name no field", and a struct rule
   reporting a field below its type pass
-- [ ] 1.3 Build the protobuf validator's paths from protovalidate's field path elements, map keys as names (integer
+- [x] 1.3 Build the protobuf validator's paths from protovalidate's field path elements, map keys as names (integer
   keys in decimal, bool keys as `true` or `false`), and drop the constraint's message. Done when tests for "Proto fields
   are named by their JSON names" (the `by_number` key 7 and a `flags` key included) and "Proto entries carry the
   constraint's rule and value" pass, with no entry carrying a message
-- [ ] 1.4 Merge entries in path order, ties broken by rule, `in` and `param` (design.md Decision 9). Done when tests for
+- [x] 1.4 Merge entries in path order, ties broken by rule, `in` and `param` (design.md Decision 9). Done when tests for
   "Failures merge in path order" pass, `["items", 2, "qty"]` sorting before `["items", 10, "qty"]`, and two
   equal-path, equal-rule entries keeping one order
-- [ ] 1.5 Render paths in `Error()` with `Path.String()`, and update the error, example and module tests that assert on
+- [x] 1.5 Render paths in `Error()` with `Path.String()`, and update the error, example and module tests that assert on
   field strings or messages. Done when `go test ./...` passes in the module and no test refers to `FieldError.Field`
   or `FieldError.Message`
-- [ ] 1.6 README: Exported Members gains `Path`, `Segment`, their constructors and methods, `ParsePath`,
+- [x] 1.6 README: Exported Members gains `Path`, `Segment`, their constructors and methods, `ParsePath`,
   `ErrInvalidPath` and `FieldError.Path`, and loses `FieldError.Field` and `FieldError.Message`; the 422 example,
   "Field names" and "Merging" describe paths and codes only; an upgrade paragraph, "Upgrading to 0.5.0:" as
   httprouter's README has for 0.15.0, says `field` and `message` are gone, how a frontend builds its key from `path`,
   and that a custom validator builds a `Path`. Done when every exported symbol is listed and no row mentions `field`
   or `message`
-- [ ] 1.7 Bump `http/httpvalidation/VERSION` from 0.4.0 to 0.5.0 (minor: breaking before 1.0)
-- [ ] 1.8 Verify http/httpvalidation
+- [x] 1.7 Bump `http/httpvalidation/VERSION` from 0.4.0 to 0.5.0 (minor: breaking before 1.0)
+- [x] 1.8 Verify http/httpvalidation
 
 ## 2. Tier 1: http/httppagination
 
-- [ ] 2.1 Render `ErrPerPageTooLarge`'s entry with `"path":["per_page"]` in place of `field`, still by hand (design.md
+- [x] 2.1 Render `ErrPerPageTooLarge`'s entry with `"path":["per_page"]` in place of `field`, still by hand (design.md
   Decision 10). Done when the "Page size capped per endpoint" tests pass, asserting no `field` or `message` member
-- [ ] 2.2 README: the `ErrPerPageTooLarge` row names the entry's path, and an "Upgrading to 0.5.0:" paragraph says the
+- [x] 2.2 README: the `ErrPerPageTooLarge` row names the entry's path, and an "Upgrading to 0.5.0:" paragraph says the
   entry carries `path` in place of `field`. Done when no row mentions `field`
-- [ ] 2.3 Bump `http/httppagination/VERSION` from 0.4.0 to 0.5.0 (minor: a breaking change on the wire)
-- [ ] 2.4 Verify http/httppagination
+- [x] 2.3 Bump `http/httppagination/VERSION` from 0.4.0 to 0.5.0 (minor: a breaking change on the wire)
+- [x] 2.4 Verify http/httppagination
 
 ## 3. Tier 1: sweep
 
-- [ ] 3.1 Run `make sweep`. It's expected to fail only in tier 2's httprouter, httpopenapi and httproutertest, whose
+- [x] 3.1 Run `make sweep`. It's expected to fail only in tier 2's httprouter, httpopenapi and httproutertest, whose
   tests read the old entry shape in workspace mode; record those failures in design.md, and repeat the touched
   modules' verification and the sweep until everything else passes
+
+## 3b. Tier 1: review fixes, round 1
+
+- [x] 3b.1 httpvalidation: the struct walk takes a field's whole binding name off the namespace, so a name holding a
+  bracket or a dot (`filter[status]`, `a.b`) is one segment, as `Binding` names it; verify with tests in
+  struct_test.go and a `filter[status]` case in `TestBindingAgreesWithEntries`
+- [x] 3b.2 Note in design.md and the README's "Field names" that behind an interface field a digit subscript reads as
+  an index, a map key included
+- [x] 3b.3 design.md's Risks and Migration Plan step 2 say an invalid OpenAPI document between the tiers, and that tier
+  2 must follow tier 1 promptly
+- [x] 3b.4 Link the symbols the godoc this change wrote or touched names
+- [x] 3b.5 Verify http/httpvalidation and http/httppagination, then make sweep
 
 ## 4. Tier 2: take tier 1's releases
 

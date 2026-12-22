@@ -291,8 +291,9 @@ page-size cap's entry would still carry `field`, two shapes in one app.
   responses; marking them is a Non-Goal until someone needs it.
 - [Frontends reading `field` or `message` break] → the upgrade notes in httpvalidation's and httppagination's READMEs;
   the only consumers are this repo's own apps.
-- [An app upgrading httpvalidation before tier 2 gets a wrong OpenAPI schema for `path`] → ship tier 2 right after
-  tier 1; httpopenapi's tier 2 release fixes it.
+- [An app on httpopenapi 0.3.0 that raises httpvalidation to 0.5.0 before tier 2 serves an invalid OpenAPI document:
+  `path`'s items keep a dangling `$ref: Segment`] → tier 2 must follow tier 1 promptly; httpopenapi's tier 2 release
+  sets `path` by hand and fixes it.
 - [Laravel's client throws on a 401, 403 or 429 from earlier middleware] → Non-Goal; our own frontends handle the
   status.
 - [Route middleware listed after `For` silently stops applying to precognitive requests] → `For` goes last (Decision
@@ -306,7 +307,8 @@ page-size cap's entry would still carry `field`, two shapes in one app.
 1. Tier 1 pull request: httpvalidation and httppagination, with upgrade notes. Merge, and wait for both releases to be
    tagged and served by proxy.golang.org.
 2. Tier 2 pull request: httprouter with the precognition package, httpopenapi and httproutertest, requiring the tier 1
-   releases. The change is archived on this branch.
+   releases, opened promptly once they're served: until httpopenapi 0.4.0, an app on httpopenapi 0.3.0 that raises
+   httpvalidation to 0.5.0 serves an invalid OpenAPI document. The change is archived on this branch.
 3. Apps: frontends read `path` instead of `field` and translate `rule` and `param`; tests asserting on `Field` switch to
    `Path`. Rollback is pinning the previous minor versions.
 
@@ -323,3 +325,74 @@ Into `docs/http.md`:
   merge order by path, replacing today's "sorted by field path" text;
 - a new section on precognition: why the middleware names the type, the alternatives rejected, Laravel's protocol with
   our body, and filtering after validation (Decisions 1, 2, 3 and 5).
+
+## Implementation notes
+
+Choices the decisions above left open, made while implementing tier 1:
+
+1. The segment constructors are `NameSegment` and `IndexSegment`, with accessors `Segment.Name() (string, bool)` and
+   `Segment.Index() (int, bool)`. `Segment.String()` renders a name or an index's decimal, for `Path.String()` and for
+   precognition's segment-text match (Decision 5). `IndexSegment` panics on a negative index, which no encoded path
+   could hold.
+2. A JSON segment that is neither a string nor a non-negative integer (`true`, `null`, `-1`, `1.5`, `1e2`) fails with
+   `ErrInvalidPath` carrying the raw JSON, so the decode refusal matches the same sentinel as `ParsePath`'s.
+3. `ParsePath` accepts a path that opens with a bracket (`[0].qty`), since the rest past the struct walk can (a second
+   subscript into an interface's dynamic value), and refuses text straight after a bracket (`items[0]qty`) as a stray
+   bracket, besides the empty segments and unclosed or stray brackets the spec names.
+4. The struct walk strips the validated type's name from go-playground's namespaces only when the type has one:
+   go-playground adds no prefix for an anonymous struct, and the old split dropped that value's first field
+   (`&struct{Items []…}` reported `qty` for `items[0].qty`). A test pins the fix.
+5. A map key's subscript ends at the first `]` that ends the namespace or is followed by a dot, or by another subscript
+   when the map's elements can take one (a slice, array, map or interface), so `a]b`, `a[b` and dotted keys come back
+   whole. A key holding `].` still splits there; the entry stays a 422 whose path begins correctly.
+6. Behind a field of interface type the walk has no type to go by, so the rest of the namespace goes through
+   `ParsePath`, and a subscript that's a canonical decimal there reads as an index, a map key of `7` included
+   (`["payload", "labels", 7]`). A request type rarely holds a digit-keyed map behind an `any` field, so the code
+   leaves it; the README's "Field names" says so.
+
+## Tier 1 sweep
+
+`make sweep` on 2026-12-22, after tier 1's verification: 57 modules pass and 3 fail, the three tier 2 modules, all
+reading the old entry shape in workspace mode, as task 3.1 expects:
+
+- `http/httprouter`: `validation_test.go` builds `FieldError{Field: …}` (lines 171, 172, 233 and 247); `pagination`
+  passes.
+- `testing/httproutertest`: `decode_test.go:98` builds `FieldError{Field: …}`.
+- `http/httpopenapi`: `problem_test.go:93-94` builds `FieldError{Field: …, Message: …}`; and in `protobuf`, every test
+  that loads the served document fails its validation with `encountered disallowed external reference: "Segment"`.
+  `validationSchema` reflects `FieldError` and clears the `$ref` of each property but not of `path`'s items, so the
+  document carries a dangling `$ref: Segment`. An app on httpopenapi 0.3.0 that raises httpvalidation to 0.5.0 serves
+  an invalid OpenAPI document, as Risks says since review round 1; task 6.1's hand-set `path` fixes it, so tier 2
+  must follow tier 1 promptly.
+
+## Review fixes
+
+Round 1 (2026-12-22):
+
+1. A binding name holding a bracket or a dot was split: the walk took a field's name up to the first `.` or `[`, so
+   `query:"filter[status]"` gave `["filter", "status"]` and `json:"a.b"` on a nested struct `["a", "b", "x"]`, though
+   0.4.0 kept `filter[status]` whole and `Binding` names it whole. Once the struct namespace's Go name finds the field,
+   the walk takes the field's whole binding name off the namespace when it starts with it, followed by a subscript, a
+   dot or nothing, and falls back to the text up to the first `.` or `[` only for a struct rule's own name
+   (`boundName`). Tests: `filter[status]`, `ids[]` dived to `["ids[]", 1]` and `a.b` in
+   `TestStructBindingNameHoldingBracketOrDot`, and `filter[status]` in `TestBindingAgreesWithEntries`, both failing on
+   the old name token. The README's "Field names" says a binding name holding a dot or a bracket is one segment.
+2. A digit subscript behind an interface field reads as an index, map keys included: noted, not changed. Implementation
+   note 6 and the README's "Field names" say so.
+3. Risks and Migration Plan step 2 said an app upgrading httpvalidation before tier 2 gets a wrong schema for `path`;
+   the tier 1 sweep shows an invalid OpenAPI document. Both say so now, and that tier 2 must follow tier 1 promptly.
+4. Godoc this change wrote or touched named symbols without links: `[Segment]`, `[Path]`, `[ParsePath]`, `[*Error]`,
+   `[Error.Fields]`, `[FieldError.Rule]`, `[FieldError.Param]`, `[InBody]` and its siblings, `[proto.Message]` and
+   `[*httpvalidation.Error]`, and the test helpers' `[httpvalidation.Path]` and `[httpvalidation.Validator]`, are
+   linked now. httppagination's `fieldError` comment, which names httpvalidation's `FieldError` from a module that
+   doesn't import it, is back to its original text rather than touched.
+
+Round 2 (2026-12-22), docs only:
+
+1. The README's "Field names" said a map key holding dots or brackets stays one segment. A key holding `].`, or `][`
+   where the map's elements take a subscript of their own, splits there (`a].b` gives `["labels", "a", "b]"]`), since
+   go-playground's unescaped namespace can't be split back (implementation note 5). The code stays: only a client
+   crafting such keys hits it, and the entry stays a 422. The README states the limit.
+2. `Segment.UnmarshalJSON`'s godoc and README row, and `ErrInvalidPath`'s, said any non-negative JSON integer decodes
+   as an index; one past an int's range fails with `ErrInvalidPath`, as `strconv.Atoi` refuses it. They say a
+   non-negative integer that fits an int now, as `ParsePath`'s doc does; the code stays.

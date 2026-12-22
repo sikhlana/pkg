@@ -11,4 +11,8 @@ var (
 	// dive and the like), a tag containing a character it reserves (such as "," or "|"), a struct rule without a
 	// type, or a rule without a function. Carries the tag or type.
 	ErrInvalidRule = errors.New("invalid rule")
+
+	// ErrInvalidPath is path text [ParsePath] can't read, with an empty segment or an unclosed or stray bracket, or a
+	// JSON path segment that is neither a string nor a non-negative integer fitting an int. Carries the text.
+	ErrInvalidPath = errors.New("invalid path")
 )

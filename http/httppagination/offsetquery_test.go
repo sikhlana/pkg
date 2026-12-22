@@ -120,8 +120,8 @@ func TestOffsetQueryAboveCapRendersLikeValidation(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnprocessableEntity, p.Status)
 	assert.Equal(t, "validation_failed", p.Code)
-	assert.Equal(t, []fieldEntry{{Field: "per_page", In: "query", Rule: "lte", Param: "100"}}, p.Errors)
-	assert.JSONEq(t, `[{"field":"per_page","in":"query","rule":"lte","param":"100"}]`, rawErrors(t, rec))
+	assert.Equal(t, []fieldEntry{{Path: []string{"per_page"}, In: "query", Rule: "lte", Param: "100"}}, p.Errors)
+	assert.JSONEq(t, `[{"path":["per_page"],"in":"query","rule":"lte","param":"100"}]`, rawErrors(t, rec))
 }
 
 func TestOffsetQueryAtCap(t *testing.T) {

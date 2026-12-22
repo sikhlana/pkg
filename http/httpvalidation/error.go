@@ -6,8 +6,8 @@ import (
 )
 
 // Error is a validation failure: one or more values the client sent broke a rule. It renders through
-// http/httpproblem as a 422 problem with code validation_failed and an errors member listing Fields. Its message
-// lists the failing fields, for logs and spans; a client never sees it.
+// http/httpproblem as a 422 problem with code validation_failed and an errors member listing [Error.Fields]. Its
+// message lists the failing fields' paths in dot form, for logs and spans; a client never sees it.
 type Error struct {
 	// Fields holds one entry per failing rule.
 	Fields []FieldError
@@ -26,8 +26,8 @@ func (e *Error) Error() string {
 			b.WriteString("; ")
 		}
 
-		if f.Field != "" {
-			b.WriteString(f.Field)
+		if len(f.Path) > 0 {
+			b.WriteString(f.Path.String())
 			b.WriteString(": ")
 		}
 
@@ -53,11 +53,12 @@ func (e *Error) Extensions() map[string]any {
 	return map[string]any{"errors": e.Fields}
 }
 
-// FieldError is one failing rule.
+// FieldError is one failing rule. It carries no message: a client translates [FieldError.Rule] and [FieldError.Param]
+// in the user's language.
 type FieldError struct {
-	// Field is the failing field's full path from the validated value, each segment named as the client's encoding
-	// names it, such as items[1].qty. Empty, and left out of the encoding, for a rule on the value as a whole.
-	Field string `json:"field,omitempty"`
+	// Path is the failing field's full path from the validated value, each segment named as the client's encoding
+	// names it, such as ["items", 1, "qty"]. Empty, and left out of the encoding, for a rule on the value as a whole.
+	Path Path `json:"path,omitempty"`
 
 	// In is where the field came from: body, path, query, form or header.
 	In string `json:"in"`
@@ -67,8 +68,4 @@ type FieldError struct {
 
 	// Param is the rule's parameter, such as 1 for gte=1. Left out of the encoding when the rule has none.
 	Param string `json:"param,omitempty"`
-
-	// Message is the validator's own description of the failure. Left out of the encoding when the validator
-	// supplies none, as the struct validator never does.
-	Message string `json:"message,omitempty"`
 }

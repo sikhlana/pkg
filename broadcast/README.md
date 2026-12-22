@@ -231,6 +231,23 @@ broadcast.ProvideRunner()
 
 A command without the runner still broadcasts, but opens no subscription and calls no subscriber, its own included. Its subscribers still count as subscribing, so it may broadcast on their topics.
 
+#### The local backend
+
+A service that runs one replica, or a command-line tool, lists the local backend in place of a backend module: nothing leaves the process, and in a command that also lists the runner, every broadcast reaches the process's own subscribers. With no other backend registered, mode needs no config and resolves to local:
+
+```go
+fx.Options(
+	broadcast.Module,
+	broadcast.ProvideLocal(),
+	fx.Provide(func(c AppConfig) broadcast.Config { return c.Broadcast }),
+)
+
+// In each command whose subscribers should be called:
+broadcast.ProvideRunner()
+```
+
+As with any backend, a command without the runner calls no subscriber, its own included; with only the local backend, its broadcasts then reach nobody. Listed beside a backend module, ProvideLocal makes local one more backend the operator may select, and with several registered, mode is required. Module never registers it on its own.
+
 #### Broadcasting
 
 Inject Sender, so a test can swap in broadcasttest's spy:

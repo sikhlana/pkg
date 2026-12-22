@@ -37,8 +37,8 @@ func TestModule(t *testing.T) {
 
 	assert.Equal(t,
 		[]httpvalidation.FieldError{
-			{Field: "name", In: "body", Rule: "required"},
-			{Field: "sku", In: "body", Rule: "sku"},
+			{Path: path("name"), In: "body", Rule: "required"},
+			{Path: path("sku"), In: "body", Rule: "sku"},
 		},
 		failure(t, s.Validate(t.Context(), request{SKU: "abc"})),
 	)

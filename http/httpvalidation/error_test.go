@@ -33,8 +33,8 @@ func TestErrorRendersAsProblem(t *testing.T) {
 	assert.Equal(t, "validation_failed", p.Code)
 	assert.Nil(t, p.Detail)
 	assert.Equal(t, []httpvalidation.FieldError{
-		{Field: "name", In: "body", Rule: "required"},
-		{Field: "qty", In: "body", Rule: "gte", Param: "1"},
+		{Path: path("name"), In: "body", Rule: "required"},
+		{Path: path("qty"), In: "body", Rule: "gte", Param: "1"},
 	}, p.Errors)
 }
 
@@ -45,22 +45,19 @@ func TestErrorLeavesOutEmptyMembers(t *testing.T) {
 	assert.JSONEq(t, `{"in":"body","rule":"required"}`, string(b))
 
 	b, err = json.Marshal(httpvalidation.FieldError{
-		Field: "tenantId", In: "body", Rule: "string.min_len", Param: "3", Message: "too short",
+		Path: path("tenantId"), In: "body", Rule: "string.min_len", Param: "3",
 	})
 
 	require.NoError(t, err)
-	assert.JSONEq(
-		t,
-		`{"field":"tenantId","in":"body","rule":"string.min_len","param":"3","message":"too short"}`,
-		string(b),
-	)
+	assert.JSONEq(t, `{"path":["tenantId"],"in":"body","rule":"string.min_len","param":"3"}`, string(b))
 }
 
 func TestErrorMessage(t *testing.T) {
 	err := &httpvalidation.Error{Fields: []httpvalidation.FieldError{
-		{Field: "name", In: "body", Rule: "required"},
+		{Path: path("items", 1, "qty"), In: "body", Rule: "gte", Param: "1"},
+		{Path: path("name"), In: "body", Rule: "required"},
 		{In: "body", Rule: "dates"},
 	}}
 
-	assert.Equal(t, "validation failed: name: fails required; fails dates", err.Error())
+	assert.Equal(t, "validation failed: items.1.qty: fails gte; name: fails required; fails dates", err.Error())
 }

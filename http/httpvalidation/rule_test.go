@@ -53,7 +53,7 @@ func TestRuleCustomField(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "sku", In: "body", Rule: "sku"}},
+		[]httpvalidation.FieldError{{Path: path("sku"), In: "body", Rule: "sku"}},
 		fields(t, request{SKU: "abc"}, skuRule()),
 	)
 	require.NoError(t, newStructValidator(t, skuRule()).Validate(t.Context(), request{SKU: "SKU-1"}))
@@ -65,9 +65,44 @@ func TestRuleCustomStruct(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "period.to", In: "body", Rule: "gtefield", Param: "from"}},
+		[]httpvalidation.FieldError{{Path: path("period", "to"), In: "body", Rule: "gtefield", Param: "from"}},
 		fields(t, request{Period: period{From: 5, To: 1}}, periodRule()),
 	)
+}
+
+// shipment holds the lines a struct rule on it reports on.
+type shipment struct {
+	Lines []struct {
+		Qty int `json:"qty"`
+	} `json:"lines"`
+}
+
+func TestRuleStructReportsBelowItsType(t *testing.T) {
+	type request struct {
+		Shipment shipment `json:"shipment"`
+	}
+
+	for name, tc := range map[string]struct {
+		field, structField string
+		want               httpvalidation.Path
+	}{
+		"through its Go fields":          {"lines[2].qty", "Lines[2].Qty", path("shipment", "lines", 2, "qty")},
+		"past the fields it knows":       {"lines[2].qty", "", path("shipment", "lines", 2, "qty")},
+		"a name it doesn't know":         {"window.ends_at", "", path("shipment", "window", "ends_at")},
+		"text no path parses":            {"lines..qty", "", path("shipment", "lines..qty")},
+		"a bracket the walk can't split": {"lines[x].qty", "Lines[x].Qty", path("shipment", "lines", "[x].qty")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rule := httpvalidation.StructRule(shipment{}, func(_ context.Context, sl validator.StructLevel) {
+				sl.ReportError(nil, tc.field, tc.structField, "lines", "")
+			})
+
+			assert.Equal(t,
+				[]httpvalidation.FieldError{{Path: tc.want, In: "body", Rule: "lines"}},
+				fields(t, request{}, rule),
+			)
+		})
+	}
 }
 
 func TestRuleWholeValueNamesNoField(t *testing.T) {
@@ -152,7 +187,7 @@ func TestRuleOverridesBuiltInTag(t *testing.T) {
 	never := httpvalidation.FieldRule("email", func(context.Context, validator.FieldLevel) bool { return false })
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "email", In: "body", Rule: "email"}},
+		[]httpvalidation.FieldError{{Path: path("email"), In: "body", Rule: "email"}},
 		fields(t, request{Email: "a@example.com"}, never),
 	)
 }
@@ -172,7 +207,7 @@ func TestRuleNilPointerField(t *testing.T) {
 	})
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "sku", In: "body", Rule: "sku"}},
+		[]httpvalidation.FieldError{{Path: path("sku"), In: "body", Rule: "sku"}},
 		fields(t, request{}, rule),
 	)
 	assert.False(t, called)
@@ -197,7 +232,7 @@ func TestRuleSeesContext(t *testing.T) {
 	assert.Equal(t, "acme", seen)
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "store", In: "body", Rule: "tenant"}},
+		[]httpvalidation.FieldError{{Path: path("store"), In: "body", Rule: "tenant"}},
 		failure(t, v.Validate(context.WithValue(t.Context(), tenantKey{}, "other"), request{})),
 	)
 	assert.Equal(t, "other", seen)
@@ -239,7 +274,7 @@ func TestProvideRule(t *testing.T) {
 
 	require.NotNil(t, v)
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "sku", In: "body", Rule: "sku"}},
+		[]httpvalidation.FieldError{{Path: path("sku"), In: "body", Rule: "sku"}},
 		failure(t, v.Validate(t.Context(), request{SKU: "abc"})),
 	)
 }

@@ -30,14 +30,14 @@ func TestSetRunsEverySupportingValidator(t *testing.T) {
 
 	s := httpvalidation.NewSet(
 		newStructValidator(t),
-		failing("plugged", "id"),
+		failing("plugged", path("id")),
 		declining{called: &asked},
 	)
 
 	assert.Equal(t,
 		[]httpvalidation.FieldError{
-			{Field: "id", In: "body", Rule: "plugged"},
-			{Field: "name", In: "body", Rule: "required"},
+			{Path: path("id"), In: "body", Rule: "plugged"},
+			{Path: path("name"), In: "body", Rule: "required"},
 		},
 		failure(t, s.Validate(t.Context(), named{})),
 	)
@@ -57,20 +57,36 @@ func TestSetLeavesOutNil(t *testing.T) {
 	)
 }
 
-func TestSetMergesInFieldOrder(t *testing.T) {
+func TestSetMergesInPathOrder(t *testing.T) {
 	validators := []httpvalidation.Validator{
 		newStructValidator(t),
-		failing("plugged", "id", "items[0].qty"),
+		failing("plugged", path("id"), path("items", 10, "qty"), path("items", "count"), path("items", 2, "qty")),
 		failing("whole"),
-		failing("another", "id"),
+		failing("another", path("id")),
+		reporting(
+			httpvalidation.FieldError{Path: path("items"), In: "body", Rule: "max", Param: "50"},
+			httpvalidation.FieldError{Path: path("limit"), In: "query", Rule: "lte", Param: "100"},
+			httpvalidation.FieldError{Path: path("page"), In: "query", Rule: "lte", Param: "100"},
+		),
+		reporting(
+			httpvalidation.FieldError{Path: path("limit"), In: "body", Rule: "lte", Param: "100"},
+			httpvalidation.FieldError{Path: path("page"), In: "query", Rule: "lte", Param: "10"},
+		),
 	}
 
 	want := []httpvalidation.FieldError{
 		{In: "body", Rule: "whole"},
-		{Field: "id", In: "body", Rule: "another"},
-		{Field: "id", In: "body", Rule: "plugged"},
-		{Field: "items[0].qty", In: "body", Rule: "plugged"},
-		{Field: "name", In: "body", Rule: "required"},
+		{Path: path("id"), In: "body", Rule: "another"},
+		{Path: path("id"), In: "body", Rule: "plugged"},
+		{Path: path("items"), In: "body", Rule: "max", Param: "50"},
+		{Path: path("items", 2, "qty"), In: "body", Rule: "plugged"},
+		{Path: path("items", 10, "qty"), In: "body", Rule: "plugged"},
+		{Path: path("items", "count"), In: "body", Rule: "plugged"},
+		{Path: path("limit"), In: "body", Rule: "lte", Param: "100"},
+		{Path: path("limit"), In: "query", Rule: "lte", Param: "100"},
+		{Path: path("name"), In: "body", Rule: "required"},
+		{Path: path("page"), In: "query", Rule: "lte", Param: "10"},
+		{Path: path("page"), In: "query", Rule: "lte", Param: "100"},
 	}
 
 	for range 20 {

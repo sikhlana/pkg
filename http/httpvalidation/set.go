@@ -34,8 +34,10 @@ func (s *Set) Supports(any) bool {
 }
 
 // Validate runs every validator that supports v, handing it ctx. A validator's own fault, any error that isn't an
-// *Error, is returned as it was, even beside another's failure. Otherwise the failures' entries merge into one *Error,
-// sorted by field path, entries without a field first, then by rule, in, param and message.
+// [*Error], is returned as it was, even beside another's failure. Otherwise the failures' entries merge into one
+// [*Error], sorted by path segment by segment, then by rule, in and param. Entries without a path come first, a path
+// comes before the longer paths it begins, and at one position an index comes before a name, indices in numeric order
+// and names by their bytes.
 func (s *Set) Validate(ctx context.Context, v any) error {
 	var fields []FieldError
 
@@ -64,11 +66,10 @@ func (s *Set) Validate(ctx context.Context, v any) error {
 
 	slices.SortStableFunc(fields, func(a, b FieldError) int {
 		return cmp.Or(
-			strings.Compare(a.Field, b.Field),
+			slices.CompareFunc(a.Path, b.Path, compareSegments),
 			strings.Compare(a.Rule, b.Rule),
 			strings.Compare(a.In, b.In),
 			strings.Compare(a.Param, b.Param),
-			strings.Compare(a.Message, b.Message),
 		)
 	})
 

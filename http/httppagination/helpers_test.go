@@ -115,13 +115,13 @@ type problem struct {
 	Errors []fieldEntry `json:"errors"`
 }
 
-// fieldEntry is one entry of a problem's errors member, with every key httpvalidation may send.
+// fieldEntry is one entry of a problem's errors member, with every key httpvalidation may send, its path holding
+// names only.
 type fieldEntry struct {
-	Field   string `json:"field"`
-	In      string `json:"in"`
-	Rule    string `json:"rule"`
-	Param   string `json:"param"`
-	Message string `json:"message"`
+	Path  []string `json:"path"`
+	In    string   `json:"in"`
+	Rule  string   `json:"rule"`
+	Param string   `json:"param"`
 }
 
 // decodeProblem decodes rec's body as a problem, checking its media type.

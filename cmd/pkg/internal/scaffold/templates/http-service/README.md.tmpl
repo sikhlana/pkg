@@ -1,0 +1,39 @@
+# {{NAME}}
+
+TODO: what {{NAME}} does, in one or two sentences.
+
+## Run
+
+```sh
+{{NAME}} serve              # public :8080, private :8090, health :9090
+{{NAME}} --help             # commands and the --debug, --quiet, --format and --config flags
+{{NAME}} version
+```
+
+Configuration comes from built-in defaults, then a config file (`--config <file>`, else the first of
+`.{{NAME}}.<ext>` in the working directory, `~/.config/{{NAME}}/config.<ext>`, `~/.{{NAME}}/config.<ext>`,
+`/etc/{{NAME}}/config.<ext>`), then `{{ENV}}_*` environment variables: `public.port` is `{{ENV}}_PUBLIC_PORT`.
+`.envrc.example` lists them.
+
+## Deploy
+
+Point the orchestrator's probes at the health port: liveness at `/healthz`, readiness at `/readyz`. Readiness
+answers 200 once the public and private servers serve and the app's checks pass, and 503 from the moment they start
+draining. On SIGTERM the servers keep accepting for a 5s drain delay while readiness fails, so the orchestrator stops
+routing to the pod first, then drain for up to `shutdown_timeout` (10s by default). Keep the drain delay plus
+`shutdown_timeout` under the orchestrator's grace period (Kubernetes' default is 30s); no preStop sleep is needed.
+
+## Develop
+
+Toolchains run on the host, pinned by mise: run `mise install` once, then make through direnv
+(`direnv exec . make <target>`).
+
+| Target | Does |
+|--------|------|
+| make install / make tidy | Fetches modules (with make vulncheck, the only steps with network) |
+| make generate | Regenerates mocks |
+| make fix / make lint | fix runs modernize -fix, then golangci-lint run --fix; lint is the no-fix run |
+| make test / make test-short | All tests / without integration tests |
+| make build | Compiles everything |
+| make vulncheck | govulncheck |
+| make image | Builds the container image |

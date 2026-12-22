@@ -1,0 +1,23 @@
+# {{NAME}}: run from this directory through direnv, so the unit's .envrc loads: `direnv exec . make test`.
+UNIT_LANG := go
+include {{ROOT_REL}}/make/common.mk
+include {{ROOT_REL}}/make/service.mk
+
+# lint and fix come from make/service.mk and run golangci-lint and modernize at the versions in mise.toml,
+# which CI installs too.
+.PHONY: generate vulncheck image
+
+# Mocks come from mockgen, pinned by the tool directive in go.mod.
+generate:
+	$(GO_RUN) go generate ./...
+
+# Needs the vulnerability database, so it runs with network.
+vulncheck:
+	GOTOOLCHAIN=local go tool govulncheck ./...
+
+image:
+	docker build --build-arg GO_VERSION="$(GO_VERSION)" \
+		--build-arg VERSION="$$(git describe --tags --always --dirty)" \
+		--build-arg REVISION="$$(git rev-parse HEAD)" \
+		--build-arg TIME="$$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" \
+		-t {{NAME}} .

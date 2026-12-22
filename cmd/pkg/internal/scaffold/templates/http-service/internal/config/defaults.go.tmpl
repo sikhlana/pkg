@@ -1,0 +1,22 @@
+package config
+
+import (
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+
+	"{{MODULE}}/internal/private"
+	"{{MODULE}}/internal/public"
+)
+
+// DefaultHealthPort is the health server's port: the orchestrator's probes.
+const DefaultHealthPort = 9090
+
+// defaults returns the values an operator inherits when they set nothing.
+func defaults() Config {
+	return Config{
+		Public:  public.Config{Config: httprouter.Config{Port: public.DefaultPort, PublicEndpoint: true}},
+		Private: private.Config{Config: httprouter.Config{Port: private.DefaultPort}},
+		Health:  httphealth.Config{Config: httpserver.Config{Port: DefaultHealthPort}},
+	}
+}

@@ -1,0 +1,15 @@
+# {{NAME}}: local dev environment. Copy to .envrc, then run `direnv allow` yourself.
+# Every variable the service reads is listed here. Secrets stay outside the repo; this file only points at them.
+
+# Inherit a parent directory's .envrc, if any.
+source_up_if_exists
+
+# Config keys bind to {{ENV}}_-prefixed env vars (dots -> underscores). A secret is a configvalue field: set it to a
+# file: URI, such as file:///run/secrets/db, never to the secret itself.
+export {{ENV}}_PUBLIC_PORT="8080"
+export {{ENV}}_PRIVATE_PORT="8090"
+export {{ENV}}_HEALTH_PORT="9090"
+# Traces and metrics export only once an endpoint is set (here or through OTEL_EXPORTER_OTLP_ENDPOINT).
+export {{ENV}}_TELEMETRY_ENDPOINT=""
+
+# Tools come from mise (mise.toml and .go-version), not from here: never `use mise`.

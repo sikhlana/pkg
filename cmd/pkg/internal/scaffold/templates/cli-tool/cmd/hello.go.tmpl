@@ -1,0 +1,35 @@
+package cmd
+
+import (
+	"github.com/spf13/cobra"
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/kernel"
+
+	"{{MODULE}}/internal/hello"
+)
+
+func newHelloCommand(k kernel.App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "hello [name]",
+		Short: "Print a greeting",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			req := hello.Request{Out: cmd.OutOrStdout()}
+
+			if len(args) == 1 {
+				req.Name = args[0]
+			}
+
+			return k.Run(cmd, helloRunners(req))
+		},
+	}
+}
+
+// helloRunners opts hello in to printing the greeting for a request. The graph test runs the same set.
+func helloRunners(req hello.Request) fx.Option {
+	return fx.Options(
+		hello.WithRequest(req),
+		hello.ProvideRunner(),
+	)
+}

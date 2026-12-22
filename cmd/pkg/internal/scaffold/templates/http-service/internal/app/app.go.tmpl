@@ -1,0 +1,92 @@
+// Package app assembles the program's fx graph. Every command builds its app from New, so they all share one graph
+// and differ only in the runners they opt in to.
+package app
+
+import (
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpvalidation"
+	"go.saifmahmud.name/pkg/kernel"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/metric"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+
+	"{{MODULE}}/internal/config"
+	"{{MODULE}}/internal/greeting"
+	"{{MODULE}}/internal/hello"
+	"{{MODULE}}/internal/private"
+	"{{MODULE}}/internal/public"
+)
+
+// Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
+const Name = "{{NAME}}"
+
+// New returns the program's kernel. Its Command and Run are the one way every command runs an app.
+func New() kernel.App {
+	return kernel.New(kernel.Options{
+		Format: log.FormatJSON,
+		Config: Config,
+		Shared: Modules(),
+	})
+}
+
+// Config loads the operator config, given --config's path, empty for the search.
+func Config(path string) fx.Option {
+	return config.Provide(Name, path)
+}
+
+// Modules returns the graph every command shares: its three tiers.
+func Modules() fx.Option {
+	return fx.Options(
+		InfrastructureModules(),
+		DomainModules(),
+		ServiceModules(),
+	)
+}
+
+// InfrastructureModules returns the tier the others build on: telemetry, logging, the HTTP stack and the probes.
+func InfrastructureModules() fx.Option {
+	version := cli.ReadBuildInfo().Version
+
+	return fx.Options(
+		telemetry.Module,
+		trace.Module,
+		metric.Module,
+		telemetry.WithServiceName(Name),
+		telemetry.WithServiceVersion(version),
+		log.WithMiddleware(telemetry.LogMiddleware{}),
+		httpserver.Module,
+		httprouter.Module,
+		httpnegotiation.Module,
+		httpvalidation.Module,
+		httphealth.Module,
+		httphealth.WithComponentName(Name),
+		httphealth.WithComponentVersion(version),
+	)
+}
+
+// DomainModules returns the domain tier, which knows nothing about HTTP, with the readiness checks on its
+// dependencies.
+func DomainModules() fx.Option {
+	return fx.Options(
+		greeting.Module,
+		// An example readiness check: replace it with a real dependency's ping, such as a database client's.
+		httphealth.ProvideCheck("greeting", func(s *greeting.Service) httphealth.CheckFunc { return s.Ready }),
+	)
+}
+
+// ServiceModules returns the service tier: the servers, each listing the handlers it serves, and the handlers'
+// bindings.
+func ServiceModules() fx.Option {
+	return fx.Options(
+		public.Module,
+		private.Module,
+		hello.Module,
+	)
+}

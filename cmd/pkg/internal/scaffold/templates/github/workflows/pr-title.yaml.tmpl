@@ -1,0 +1,55 @@
+# Squash merges make the PR title the commit subject. With an associated ticket it's
+# `<TICKET>: <title>` (e.g. `ABC-123: Add image retention job`); otherwise a Conventional Commit.
+# Kept out of ci.yaml so editing a title doesn't re-run CI.
+name: PR Title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: Check PR Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      # The title is untrusted input: read it from the environment, never interpolate it into the script.
+      - name: Check for a Ticket-Prefixed Title
+        id: ticket
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "${TITLE}" =~ ^[A-Z][A-Z0-9]+-[0-9]+:\ [^[:space:]] ]]; then
+            echo "Ticket-prefixed title: ${TITLE%%:*}"
+            echo "ticket=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ticket=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Check the Title Is a Conventional Commit
+        if: steps.ticket.outputs.ticket != 'true'
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            test
+            docs
+            build
+            ci
+            chore
+            revert
+          subjectPattern: ^[a-z].*[^.]$
+          subjectPatternError: |
+            The description "{subject}" in "{title}" must start with a lowercase letter and must not end with a period.

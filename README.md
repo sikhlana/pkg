@@ -101,6 +101,18 @@ Agent skills that build on these modules, installable with the [skills CLI](http
 npx skills add sikhlana/pkg --skill create-go-project
 ```
 
+## Commands
+
+Released commands built on these modules, run straight from the module proxy with only Go installed.
+
+| Command | Description |
+|---------|-------------|
+| [pkg](./cmd/pkg) | Writes create-go-project scaffolds, prints a module's recipes at the version a project uses, and checks module READMEs against their outline |
+
+```bash
+go run go.saifmahmud.name/pkg/cmd/pkg@latest --help
+```
+
 ## How a module is shaped
 
 fx is the integration layer, not a requirement. Every module works both ways:
@@ -141,16 +153,17 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
 
 ## Adding a module
 
-1. Create the directory with a `go.mod` for `go.saifmahmud.name/pkg/<dir>`, a `VERSION` containing `0.1.0`, a `README.md`, and a two-line `Makefile` including the shared targets:
+1. Create the directory with a `go.mod` for `go.saifmahmud.name/pkg/<dir>`, a `VERSION` containing `0.1.0`, and a two-line `Makefile` including the shared targets:
 
    ```make
    REPO_ROOT := $(shell git rev-parse --show-toplevel)
    include $(REPO_ROOT)/make/module.mk
    ```
 
-2. Run `make gowork`, which rewrites the root `go.work` to list every module directory.
-3. Add a row to the [Modules](#modules) table.
-4. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
+2. Write its `README.md` from the outline with `go run ./cmd/pkg readme new <dir>`, then replace each TODO; `make lint` checks it against the outline.
+3. Run `make gowork`, which rewrites the root `go.work` to list every module directory and regenerates `cmd/pkg`'s module index, then bump `cmd/pkg/VERSION` by a patch.
+4. Add a row to the [Modules](#modules) table, or to [Commands](#commands) for a command under `cmd/`.
+5. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
 
 ## Working in this repo
 

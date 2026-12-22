@@ -1,0 +1,28 @@
+# {{NAME}}
+
+TODO: what {{NAME}} does, in one or two sentences.
+
+## Run
+
+```sh
+{{NAME}} hello [name]       # prints a greeting
+{{NAME}} --help             # commands and the --debug, --quiet and --format flags
+{{NAME}} version
+```
+
+Traces export once `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+## Develop
+
+Toolchains run on the host, pinned by mise: run `mise install` once, then make through direnv
+(`direnv exec . make <target>`).
+
+| Target | Does |
+|--------|------|
+| make install / make tidy | Fetches modules (with make vulncheck, the only steps with network) |
+| make generate | Regenerates mocks |
+| make fix / make lint | fix runs modernize -fix, then golangci-lint run --fix; lint is the no-fix run |
+| make test / make test-short | All tests / without integration tests |
+| make build | Compiles everything |
+| make vulncheck | govulncheck |
+| make image | Builds the container image |

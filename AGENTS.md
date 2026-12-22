@@ -13,13 +13,14 @@ A personal library of reusable Go modules, wired through [Uber fx](https://uber-
 | openspec/specs/<module>/spec.md | The behavioural guarantees a module makes to consumers                                                                              |
 | docs/<topic>.md                 | Why a cross-module pattern or trade-off is shaped the way it is                                                                     |
 | tools/release/README.md         | The release CI tool: what plan, check and publish enforce on pull requests and main, and the weekly vulncheck scan and its issue    |
-| skills/<name>/SKILL.md          | An agent skill, with every file it has an agent write inlined; not a module, never released                                         |
+| cmd/pkg/README.md               | The released pkg command: pkg new writes the create-go-project scaffold, pkg docs prints module recipes, pkg readme checks READMEs  |
+| skills/<name>/SKILL.md          | An agent skill, with every file it has an agent write inlined or written by a released command; not a module, never released        |
 
 ## Making a change
 
 Changes go through OpenSpec: `/opsx:propose`, then `/opsx:apply`, `/opsx:verify` and `/opsx:archive`. Use `/opsx:explore` to think something through first. Lint config, workflow plumbing and doc tweaks that change no behaviour a spec describes skip OpenSpec and go straight to a pull request. OpenSpec injects the constitution into every artifact, and its `rules` block says what each proposal, design, task list and spec must contain.
 
-A skill's scaffold is verified by running it, not by reading it: scaffold each variant and layout it offers into `.scratch/` from its `SKILL.md` alone, run the scaffold's own gates, and fix the `SKILL.md` and repeat until a run from the final text passes.
+A skill is verified by running it, not by reading it: scaffold each variant and layout it offers into `.scratch/` from its `SKILL.md` alone, run the scaffold's own gates, and fix the `SKILL.md` and repeat until a run from the final text passes. The templates `pkg new` writes are checked by `make check-scaffold`, which builds and tests every scaffold against the modules' sources; running the skill checks its text.
 
 ## Build and test
 
@@ -39,4 +40,6 @@ Then the short sweep across every module in `go.work`, in workspace mode:
 make sweep
 ```
 
-Adding or removing a module adds `make gowork`, which rewrites `go.work`. Touching a `.proto`, a `buf.gen.yaml` or generated code adds `make check-generated`; touching `.github/` or a shell script adds `make lint-ci`. `tools/release` sits outside `go.work`, so the sweep skips it; run the same targets with `make -C tools/release` (its gorelease-backed tests skip only under `-short`, and need mise's gorelease otherwise).
+Each module's `make lint` also checks its README against the outline with `cmd/pkg`'s `readme lint`; `make check-readmes` checks every module's README at once, so run it after changing the outline in `cmd/pkg/internal/readme`. Touching `cmd/pkg`'s templates adds `make check-scaffold`, which needs the network.
+
+Adding or removing a module adds `make gowork`, which rewrites `go.work` and regenerates `cmd/pkg`'s baked values. So does anything else those values come from: editing a module README's overview paragraph, or changing `.go-version` or the golangci-lint, modernize, mockgen or govulncheck pin in `mise.toml`. Each of these also bumps `cmd/pkg/VERSION` by a patch; `make check-generated` fails on stale values. Touching a `.proto`, a `buf.gen.yaml` or generated code adds `make check-generated`; touching `.github/` or a shell script adds `make lint-ci`. `tools/release` sits outside `go.work`, so the sweep skips it; run the same targets with `make -C tools/release` (its gorelease-backed tests skip only under `-short`, and need mise's gorelease otherwise).

@@ -1,0 +1,64 @@
+// Package app assembles the program's fx graph. Every command builds its app from New, so they all share one graph
+// and differ only in the runners they opt in to.
+package app
+
+import (
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/cli"
+	"go.saifmahmud.name/pkg/kernel"
+	"go.saifmahmud.name/pkg/log"
+	"go.saifmahmud.name/pkg/log/charm"
+	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+
+	"{{MODULE}}/internal/greeting"
+	"{{MODULE}}/internal/hello"
+)
+
+// Name is the program's name: its root command and its telemetry service name.
+const Name = "{{NAME}}"
+
+// New returns the program's kernel. Its Command and Run are the one way every command runs an app.
+func New() kernel.App {
+	return kernel.New(kernel.Options{
+		Format:      log.FormatText,
+		TextHandler: charm.New,
+		Shared:      Modules(),
+	})
+}
+
+// Modules returns the graph every command shares: its three tiers.
+func Modules() fx.Option {
+	return fx.Options(
+		InfrastructureModules(),
+		DomainModules(),
+		ServiceModules(),
+	)
+}
+
+// InfrastructureModules returns the tier the others build on: telemetry and logging. Telemetry stays off until the
+// operator sets OTEL_EXPORTER_OTLP_ENDPOINT.
+func InfrastructureModules() fx.Option {
+	return fx.Options(
+		telemetry.Module,
+		trace.Module,
+		telemetry.WithServiceName(Name),
+		telemetry.WithServiceVersion(cli.ReadBuildInfo().Version),
+		log.WithMiddleware(telemetry.LogMiddleware{}),
+	)
+}
+
+// DomainModules returns the domain tier, which knows nothing about how it's invoked.
+func DomainModules() fx.Option {
+	return fx.Options(
+		greeting.Module,
+	)
+}
+
+// ServiceModules returns the service tier: the runners' bindings.
+func ServiceModules() fx.Option {
+	return fx.Options(
+		hello.Module,
+	)
+}

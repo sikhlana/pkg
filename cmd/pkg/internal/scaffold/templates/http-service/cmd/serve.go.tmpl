@@ -1,0 +1,27 @@
+package cmd
+
+import (
+	"github.com/spf13/cobra"
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernel"
+
+	"{{MODULE}}/internal/private"
+	"{{MODULE}}/internal/public"
+)
+
+func newServeCommand(k kernel.App) *cobra.Command {
+	return k.Command("serve", "Serve the public and private servers and the health probes", serveRunners())
+}
+
+// serveRunners opts serve in to running the public and private servers, and the health server whose readiness
+// follows them. The graph and drain tests run the same set.
+func serveRunners() fx.Option {
+	return fx.Options(
+		httpserver.ProvideRunner(public.Name),
+		httpserver.ProvideRunner(private.Name),
+		httphealth.ProvideRunner(),
+	)
+}

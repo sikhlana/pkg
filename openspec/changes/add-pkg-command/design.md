@@ -138,7 +138,9 @@ standard library's flag package has no nested subcommands or generated help.
 - **Writing:** each file is created with `O_CREATE|O_EXCL`, so an existing file is never replaced, even one that appears
   between a check and the write. Output paths come from the manifest, never from input, so nothing lands outside the
   target directory.
-- **Inputs:** the name follows today's rule (lowercase letters, digits and `-`); the module path goes through
+- **Inputs:** the name starts with a lowercase letter, ends with a lowercase letter or digit, and holds only lowercase
+  letters, digits and `-` (`^[a-z]([a-z0-9-]*[a-z0-9])?$`, per Saif: a leading digit makes environment variables a
+  shell can't export, and a leading or trailing hyphen an image name `make image` rejects); the module path goes through
   golang.org/x/mod's `module.CheckPath`; the environment prefix is the name uppercased with `-` as `_`, as configloader
   derives it. The binary is the module path's last element less any major-version suffix, as `go build` names it.
 - **Units:** `--dir` is the unit's directory, `services/<name>` under the repository root by default. The root comes
@@ -191,6 +193,28 @@ It runs every combination, prints a line per combination (passed, skipped with t
 and the count, emits a GitHub `::warning::` annotation for each skip so a lasting one shows on the pull request, and
 fails at the end if any failed. Task 1.1's spike runs this fetch with an empty `GOMODCACHE`, so a
 warm local cache can't hide a missing download.
+
+Task 1.1 settled it (2026-12-22; log at `.scratch/2026-12-22-add-pkg-command/runs/20261222T145707-spike-fetch/log.txt`,
+script beside it in `scripts/spike-fetch-2026-12-22.sh`, both local to the author's checkout). These commands worked,
+on an empty `GOMODCACHE`, with httphealth swapped for an edited copy carrying an export its release lacks, used by an
+extra scaffold file:
+
+1. `GOWORK=off go list -m -json <module>@latest`, run outside any module, for every module `go list -m` lists in the
+   repository's `go.work`: all 60 resolved.
+2. `go mod edit -require=<module>@<version>` for each, plus `-require=go.uber.org/mock@<mockgen>`,
+   `-require=golang.org/x/vuln@<govulncheck>`, `-tool=go.uber.org/mock/mockgen` and
+   `-tool=golang.org/x/vuln/cmd/govulncheck`. No `go get` or `go mod tidy`: workspace mode accepts the scaffold's
+   direct third-party imports (cobra, fx, echo, testify, gomock) without requirements of its own.
+3. A `go.work` holding `go <.go-version>` and `use` for the scaffold (`.`) and every module's absolute directory.
+4. `GOWORK=<that go.work> go mod download`: 332 module zips, about 1.3 GB, in about 25 seconds; it writes
+   `go.work.sum`.
+5. `make generate`, `make lint` and `make build test` with `GOPROXY=off` and the same `GOWORK`: all passed; httphealth
+   resolved to the edited copy's directory and the scaffold file using its new export compiled.
+
+What had to change: the check takes the repository's pinned tools from `eval "$(mise env -s bash)"` run at the
+repository root, not from mise's shims. Inside the scaffold a shim reads the scaffold's own `mise.toml`, which mise
+refuses until someone trusts it, and golangci-lint needs the `GOROOT` mise sets, since it can be built with another Go
+patch than the `go` on `PATH`.
 
 Two gates stay out:
 
@@ -277,7 +301,10 @@ workspace (neither empty nor `off`), as at this repository's root. There, `go li
 module as the project resolves it: when it reports a directory (a workspace or a replacement supplies the module, or it
 is already in the cache), docs reads that directory; otherwise docs downloads the reported version. When it reports
 "not a known dependency", or outside a project, docs takes the newest release; any other error it reports is printed
-and fails the command, so a broken go.sum or toolchain never falls back silently. Downloads run
+and fails the command, so a broken go.sum or toolchain never falls back silently. A go.sum missing the module's entry
+isn't an error to `go list -m -e`: it reports the version go.mod requires, with no directory, and docs downloads and
+prints that version, which is the project's and not a fallback. A go.mod needing a newer Go than the one installed,
+under `GOTOOLCHAIN=local`, is an error go reports, and fails the command. Downloads run
 `go mod download -json <path>@<version>` from a temporary directory with `GOWORK=off`, so they never touch the
 project's go.sum, and return the module's directory, holding its README. The go command honours the host's `GOPROXY`,
 `GOPRIVATE`, `GONOSUMDB`, `GOFLAGS` and the checksum database, and Go is on the machine already, since pkg runs
@@ -327,6 +354,22 @@ that a skill is verified by running it still applies to its text; template corre
 - **Tooling:** `make lint` also checks the README; `check-scaffold` and `check-readmes` join the root targets; touching
   cmd/pkg's templates adds `make check-scaffold` to the verification chain; a pull request that changes what cmd/pkg's
   generator reads runs `make gowork` (or cmd/pkg's `make generate`) and bumps cmd/pkg.
+
+## Review fixes
+
+Round 1 (2026-12-22), on the tier 1 implementation:
+
+- **Task 7.1, a go.sum missing the module's entry:** `go list -m -e -json` reports the version go.mod requires with no
+  error, so docs prints that version (Decision 9 now says so). The pkg spec's scenario "A project that can't resolve
+  it" became "A project the go command rejects": a go.mod needing a newer Go under `GOTOOLCHAIN=local` fails with the
+  go command's error (TestResolveProjectTheGoCommandRejects).
+- **Finding 1, the name rule:** `^[a-z0-9-]+$` accepted `9svc`, whose `.envrc.example` exports `9SVC_PUBLIC_PORT`, which
+  a shell rejects, and `-api`, an image name docker rejects. The rule is now `^[a-z]([a-z0-9-]*[a-z0-9])?$` (Decision
+  4's Inputs bullet), with a pkg spec scenario refusing `2fa-api` and `api-`, and cases in TestRefusesInvalidInputs.
+- **Finding 2, a skip's evidence:** `make check-scaffold` threw away the output of a sibling build that failed, so a
+  skip couldn't be told apart from, say, a missing download. It now prints each broken module's build output, indented,
+  under the SKIP line, as it does for a FAIL. A skip still doesn't fail the check, even when nothing passes: a break in
+  a module every variant uses would otherwise bring back the deadlock Decision 6 avoids.
 
 ## Risks / Trade-offs
 

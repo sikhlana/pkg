@@ -1,0 +1,41 @@
+package hello_test
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"go.saifmahmud.name/pkg/kernelrun"
+
+	"{{MODULE}}/internal/greeting"
+	"{{MODULE}}/internal/hello"
+)
+
+func TestRunnerPrintsGreeting(t *testing.T) {
+	greeter := NewMockGreeter(gomock.NewController(t))
+	greeter.EXPECT().Greet("Ada").Return("Hi, Ada")
+
+	var out bytes.Buffer
+
+	run := hello.NewRunner(hello.RunnerParams{Greeter: greeter, Request: hello.Request{Name: "Ada", Out: &out}})
+
+	require.NoError(t, run(t.Context()))
+	assert.Equal(t, "Hi, Ada\n", out.String())
+}
+
+// TestRun runs the real modules the way the hello command does.
+func TestRun(t *testing.T) {
+	var out bytes.Buffer
+
+	err := kernelrun.Run(t.Context(), kernelrun.Options{},
+		greeting.Module,
+		hello.Module,
+		hello.WithRequest(hello.Request{Out: &out}),
+		hello.ProvideRunner(),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "Hello, world!\n", out.String())
+}

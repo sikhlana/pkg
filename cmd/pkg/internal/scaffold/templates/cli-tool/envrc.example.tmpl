@@ -1,0 +1,7 @@
+# {{NAME}}: local dev environment. Copy to .envrc, then run `direnv allow` yourself.
+# Every variable the service reads is listed here. Secrets stay outside the repo; this file only points at them.
+
+# Inherit a parent directory's .envrc, if any.
+source_up_if_exists
+
+# Tools come from mise (mise.toml and .go-version), not from here: never `use mise`.

@@ -8,6 +8,7 @@ use (
 	./cache
 	./cache/cachetiered
 	./cli
+	./cmd/pkg
 	./codec
 	./config/configloader
 	./config/configsize

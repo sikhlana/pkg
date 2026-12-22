@@ -68,25 +68,35 @@ context: |
     go.mod, sits outside go.work and runs with GOWORK=off; it has no
     VERSION and is never released. The code and test standards apply
     to it; the module layout, README and spec rules don't.
+  - cmd/ holds released commands, one directory each, named for the
+    command, as package main. A command is a module (go.mod, VERSION,
+    README.md, Makefile) released like a library module. The
+    library-only rules don't bind it, so it may use internal/ and
+    exports nothing; the rest of the code and test standards do. Its
+    README follows the command outline (Documentation), and a new
+    command adds a row to the root README's Commands table rather
+    than Modules.
   - skills/ holds agent skills, one directory each, named for the
     skill, with its SKILL.md. A skill isn't a module: no go.mod, no
     VERSION, never released, so the module layout, README, VERSION
     and spec-per-module rules don't apply to it.
-  - Every file a skill has an agent write is inlined in its SKILL.md,
-    since agents skip referenced files and an installed skill's path
-    differs per agent.
-  - A skill's Go templates are application code for the projects it
-    scaffolds, so the library-only rules don't bind them: they use
-    internal/. The rest of the code and test standards do: one fx.In
-    Params struct per named, provided constructor, errors, logging,
-    godoc, empty lines, testify, gomock and t.Context().
-  - A skill's templates pin mockgen with a go.mod tool directive and
-    run it as go tool mockgen, so a scaffold carries its own version;
-    the rule that mockgen comes from mise.toml is for this repo's
-    modules.
+  - A skill's scaffold files come inlined in its SKILL.md or from a
+    released command under cmd/ that writes them, never from files
+    beside SKILL.md, since agents skip referenced files and an
+    installed skill's path differs per agent.
+  - A scaffold's Go templates, inlined in a SKILL.md or embedded in a
+    command, are application code for the projects it scaffolds, so
+    the library-only rules don't bind them: they use internal/. The
+    rest of the code and test standards do: one fx.In Params struct
+    per named, provided constructor, errors, logging, godoc, empty
+    lines, testify, gomock and t.Context().
+  - A scaffold's templates pin mockgen with a go.mod tool directive
+    and run it as go tool mockgen, so a scaffold carries its own
+    version; the rule that mockgen comes from mise.toml is for this
+    repo's modules.
   - Inline adapter functions passed to fx.Provide or
-    httphealth.ProvideCheck in a skill's templates are exempt from the
-    Params rule, as they are in the modules' READMEs.
+    httphealth.ProvideCheck in a scaffold's templates are exempt from
+    the Params rule, as they are in the modules' READMEs.
 
   Commits and pull requests:
   - Commit messages and pull request titles follow Conventional
@@ -97,9 +107,10 @@ context: |
   - Types: feat, fix, perf, refactor, test, docs, build (go.mod and
     dependencies), ci (workflows and tools/release), chore, revert.
   - The scope is the package name of the one module a change touches
-    (cli, httpserver), the directory of the one tool (tools/release) or
-    skill (skills/create-go-project), or openspec for a spec-only
-    change. Leave it out when a change spans several.
+    (cli, httpserver), the name of the one command (pkg), the
+    directory of the one tool (tools/release) or skill
+    (skills/create-go-project), or openspec for a spec-only change.
+    Leave it out when a change spans several.
   - ! marks a breaking change to a module's exported API at any
     version, even before 1.0, where it takes only a minor bump.
   - The description is lowercase and imperative, with no trailing
@@ -431,9 +442,12 @@ context: |
     directive; mise install is the one setup step, and CI installs from
     the same file. Each module runs them through make/module.mk's
     targets (fix, lint, test, test-short, generate, vulncheck), with
-    GOWORK off unless overridden; the root Makefile adds the repo-wide
-    sweep, gowork, check-generated and lint-ci. CI calls the same
-    targets.
+    GOWORK off unless overridden; lint also checks the module's README
+    against its outline with cmd/pkg's readme lint. The root Makefile
+    adds the repo-wide sweep, gowork, check-generated, check-readmes
+    (every go.work module's README), check-scaffold (every scaffold
+    pkg new writes, built against the modules' sources) and lint-ci.
+    CI calls the same targets.
   - Prefer a lint ban to a written rule. When a rule here reads "use X,
     not Y" and Y is a symbol, .golangci.yml bans Y through a dedicated
     linter where one exists, otherwise forbidigo with a message naming
@@ -465,7 +479,16 @@ context: |
     go.sum that go mod tidy would change), then make test, then
     make vulncheck. Then make sweep from the root, go test -short
     across every module in go.work. Touching generated protobuf code
-    or its sources adds make check-generated.
+    or its sources adds make check-generated. Touching cmd/pkg's
+    templates adds make check-scaffold.
+  - cmd/pkg bakes in values it generates from the repository: the
+    Go version, the golangci-lint, modernize, mockgen and govulncheck
+    pins, and the module index with each README's overview. A change
+    to what its generator reads (adding or removing a module, editing
+    a README's overview paragraph, changing .go-version or one of
+    those pins) runs make gowork, or make -C cmd/pkg generate, and
+    bumps cmd/pkg's VERSION by a patch; make check-generated fails
+    otherwise.
 
   Module layout:
     mymodule/
@@ -539,19 +562,32 @@ context: |
     directory name.
 
   Documentation:
-  - A module README has, in order: title; a one- or two-sentence
-    overview; ## Configuration (Field, Type, Description);
-    ## Exported Members (Name, Description); ## Usage with Standalone
-    and With fx subsections; ## Test Helpers when testing/<module>test
-    exists.
+  - A library module README follows the library outline, which
+    cmd/pkg's readme lint checks and readme new writes: an H1 title
+    and a one- or two-sentence overview paragraph; ## Configuration,
+    free in content, except that a table whose first column is Field
+    has Type next and Description last; ## Exported Members, holding
+    at least one table of Name and Description; ### subsections and
+    other tables are allowed in both; ## Usage, with ### Standalone
+    before ### With fx, and any other heading under Usage at any
+    depth, no two of them naming the same topic (compared ignoring
+    case, with spaces and hyphens alike); ## Test Helpers exactly when
+    testing/<package>test exists; no other level-2 section, and the
+    level-2 sections in that order.
+  - A command README follows the command outline: an H1 title; an
+    overview paragraph; ## Running, with the go run and go install
+    lines; ## Commands, with a ### per subcommand.
+  - A directory under tools/ has no outline; readme lint accepts its
+    README as it is.
   - Exported Members lists every exported symbol the module commits
     to: types, functions, constants, methods (qualified, as in
     Client.Do) and struct fields that are part of the API. Config
     fields stay in Configuration.
   - A change that adds, removes or renames an export updates the README
-    in the same PR. A new module adds a row to the root README Modules
-    table (alphabetical) and runs make gowork to register it in
-    go.work.
+    in the same PR. A new module starts its README with
+    go run ./cmd/pkg readme new <dir>, adds a row to the root README
+    Modules table (alphabetical), or Commands for a command, and runs
+    make gowork to register it in go.work.
   - Markdown tables, repo-wide: no backticks in cells; header,
     separator and body rows have the same column count.
   - READMEs say how to use a module. docs/<topic>.md says why a
@@ -559,8 +595,9 @@ context: |
 
   Specs:
   - One spec per module, at openspec/specs/<package>/spec.md, named
-    after the module's package (openspec/specs/configloader). Specs
-    for anything else use kebab-case folder names (release-ci).
+    after the module's package (openspec/specs/configloader), and a
+    command's after the command (openspec/specs/pkg). Specs for
+    anything else use kebab-case folder names (release-ci).
   - Specs hold the behavioural guarantees a module makes to consumers.
     Project-wide patterns live in this block, not in per-module specs.
   - A testing/<module>test package is specced only when consumers

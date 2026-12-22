@@ -9,7 +9,7 @@ WORKSPACE := $(REPO_ROOT)/go.work
 
 export GOTOOLCHAIN := local
 
-.PHONY: sweep gowork check-generated lint-ci tools-to-scan scan-tools ci-mise-version ci-go-patch
+.PHONY: sweep gowork check-generated check-readmes check-scaffold lint-ci tools-to-scan scan-tools ci-mise-version ci-go-patch
 
 # make test-short in every go.work module, in workspace mode: the early warning for a sibling that a change
 # breaks before it upgrades.
@@ -31,12 +31,32 @@ sweep:
 	if (( $${#failed[@]} > 0 )); then printf 'failed: %s\n' "$${failed[@]}"; exit 1; fi
 
 # Write go.work from .go-version and every go.mod directory outside tools/, the discovery release check's go.work
-# invariant uses. Run it after adding or removing a module. The release tool owns the file: release gowork.
+# invariant uses, then regenerate cmd/pkg's baked values from it. Run it after adding or removing a module. The release
+# tool owns go.work: release gowork. cmd/pkg's generator owns its baked values; make check-generated checks them.
 gowork:
 	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . gowork
+	@cd $(REPO_ROOT)/cmd/pkg && GOWORK=off go generate -run 'internal/gen' .
 
 check-generated:
 	@$(REPO_ROOT)/make/check-generated.sh
+
+# Every scaffold pkg new writes, from the checkout's cmd/pkg, through its own generate, lint, build and test targets
+# against this checkout's module sources. Needs the network for the fetch, and Go, golangci-lint and modernize from
+# mise.toml. The script says how it works.
+check-scaffold:
+	@$(REPO_ROOT)/make/check-scaffold.sh
+
+# The README check every module's lint runs, over every go.work module at once, with the checkout's cmd/pkg: CI runs it
+# on every pull request, so an outline change in cmd/pkg reaches the READMEs of modules the pull request doesn't touch.
+check-readmes:
+	@set -euo pipefail; \
+	dirs=$$(GOWORK=$(WORKSPACE) go list -m -f '{{.Dir}}'); \
+	if [[ -z "$$dirs" ]]; then echo "go list found no modules in $(WORKSPACE)" >&2; exit 1; fi; \
+	count=$$(printf '%s\n' "$$dirs" | wc -l | tr -d ' '); \
+	status=0; \
+	GOWORK=off go run -C $(REPO_ROOT)/cmd/pkg . readme lint $$dirs || status=$$?; \
+	echo "$$count README(s) checked"; \
+	exit $$status
 
 lint-ci:
 	actionlint

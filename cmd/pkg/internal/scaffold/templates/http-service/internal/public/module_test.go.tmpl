@@ -1,0 +1,70 @@
+package public_test
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
+
+	"go.saifmahmud.name/pkg/http/httpserver"
+
+	"{{MODULE}}/internal/app"
+	"{{MODULE}}/internal/config/configtest"
+	"{{MODULE}}/internal/public"
+)
+
+// TestServerAnswersProblems serves the public server from the app's graph, isolated from the caller's telemetry
+// settings, and checks that an unknown path gets a problem-details 404. Stopping it waits out the drain delay.
+func TestServerAnswersProblems(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the drain delay")
+	}
+
+	configtest.LeakDeveloperEnv(t)
+	configtest.Isolate(t)
+
+	var srv *httpserver.Server
+
+	fxApp := fxtest.New(
+		t,
+		app.Modules(),
+		fx.Supply(
+			slog.New(slog.DiscardHandler),
+			public.Config{Host: "127.0.0.1"},
+		),
+		fx.Invoke(
+			fx.Annotate(func(s *httpserver.Server) { srv = s }, fx.ParamTags(httpserver.NameTag(public.Name))),
+		),
+	)
+
+	fxApp.RequireStart()
+	defer fxApp.RequireStop()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	require.NoError(t, srv.Listen(ctx))
+
+	done := make(chan error, 1)
+
+	go func() { done <- srv.Serve(ctx) }()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.Addr().String()+"/missing", nil)
+	require.NoError(t, err)
+
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	defer res.Body.Close()
+
+	assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	assert.Equal(t, "application/problem+json", res.Header.Get("Content-Type"))
+
+	cancel()
+	require.NoError(t, <-done)
+}

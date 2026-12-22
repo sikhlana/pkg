@@ -1,0 +1,135 @@
+package cmd_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/kernelrun"
+	"go.saifmahmud.name/pkg/log"
+
+	"{{MODULE}}/cmd"
+	"{{MODULE}}/internal/app"
+	"{{MODULE}}/internal/config/configtest"
+	"{{MODULE}}/internal/public"
+)
+
+// TestServeGraph resolves serve's whole graph without running it, so a missing provider fails here rather than as a
+// crash at boot.
+func TestServeGraph(t *testing.T) {
+	err := fx.ValidateApp(
+		log.Module,
+		app.Config(""),
+		app.Modules(),
+		cmd.ServeRunners(),
+		fx.Invoke(fx.Annotate(func([]kernelrun.Runner) {}, fx.ParamTags(kernelrun.RunnerGroup))),
+	)
+	require.NoError(t, err)
+}
+
+// served is what TestServeDrains reads from serve's graph once it's built.
+type served struct {
+	public *httpserver.Server
+	probes *httphealth.Handler
+}
+
+// TestServeDrains runs serve's graph on free ports, isolated from the caller's config, stops it, and checks that
+// readiness fails while the public listener still accepts, then that the run returns cleanly. It waits out the drain
+// delay.
+func TestServeDrains(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the drain delay")
+	}
+
+	configtest.LeakDeveloperEnv(t)
+	file := configtest.Isolate(t)
+
+	for _, listener := range []string{"PUBLIC", "PRIVATE", "HEALTH"} {
+		t.Setenv("{{ENV}}_"+listener+"_HOST", "127.0.0.1")
+		t.Setenv("{{ENV}}_"+listener+"_PORT", "0")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	built := make(chan served, 1)
+	done := make(chan error, 1)
+
+	go func() {
+		done <- kernelrun.Run(ctx, kernelrun.Options{},
+			log.Module,
+			app.Config(file),
+			app.Modules(),
+			cmd.ServeRunners(),
+			fx.Invoke(fx.Annotate(
+				func(s *httpserver.Server, h *httphealth.Handler) { built <- served{public: s, probes: h} },
+				fx.ParamTags(httpserver.NameTag(public.Name)),
+			)),
+		)
+	}()
+
+	var s served
+
+	select {
+	case s = <-built:
+	case err := <-done:
+		require.NoError(t, err)
+		require.FailNow(t, "serve returned before building its servers")
+	}
+
+	require.Eventually(t, func() bool {
+		return readiness(t, s.probes).Code == http.StatusOK
+	}, 10*time.Second, 20*time.Millisecond, "readiness never answered 200")
+
+	cancel()
+
+	var rec *httptest.ResponseRecorder
+
+	// Every server starts draining at once, but each reports it on its own, so wait for the public one.
+	require.Eventually(t, func() bool {
+		rec = readiness(t, s.probes)
+
+		return rec.Code == http.StatusServiceUnavailable &&
+			strings.Contains(rec.Body.String(), "httpserver:"+public.Name)
+	}, public.DrainDelay, 20*time.Millisecond, "readiness never answered 503 for the public server")
+
+	// A new connection: the listener still accepts through the drain delay, and the router answers.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"http://"+s.public.Addr().String()+"/missing",
+		nil,
+	)
+	require.NoError(t, err)
+
+	res, err := client.Do(req)
+	require.NoError(t, err)
+
+	defer res.Body.Close()
+
+	assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	assert.Equal(t, "application/problem+json", res.Header.Get("Content-Type"))
+
+	require.NoError(t, <-done)
+}
+
+// readiness measures readiness through the probes' handler, which shares the health server's Checker.
+func readiness(t *testing.T, probes http.Handler) *httptest.ResponseRecorder {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	probes.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+
+	return rec
+}

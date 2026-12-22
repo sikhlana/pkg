@@ -7,7 +7,7 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 1. Spike
 
-- [ ] 1.1 Settle design Decision 6's fetch. In `.scratch/<date>-add-pkg-command/`, write the http-service scaffold from
+- [x] 1.1 Settle design Decision 6's fetch. In `.scratch/<date>-add-pkg-command/`, write the http-service scaffold from
   `skills/create-go-project/SKILL.md`; require each of this repository's modules at its newest published version from
   the proxy (`go list -m -json <module>@latest`), with one edited locally to stand for a module the pull request changes; add the mockgen and govulncheck tool directives at
   `mise.toml`'s versions and a `go.work` using the scaffold and every module in the repository's `go.work`. With an
@@ -17,7 +17,7 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 2. Constitution
 
-- [ ] 2.1 Amend `openspec/config.yaml` with each item of design Decision 11: the skills rule; the `cmd/` rule of
+- [x] 2.1 Amend `openspec/config.yaml` with each item of design Decision 11: the skills rule; the `cmd/` rule of
   Decision 2, with its commit scope and Commands row; the documentation rules (the outline as Decision 8 writes it,
   checked by `pkg readme lint` and written by `pkg readme new`, and the command outline); a command's spec named after
   the command; and the tooling lines (`make lint` checks the README, `check-scaffold` and `check-readmes`,
@@ -27,7 +27,7 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 3. The cmd/pkg module
 
-- [ ] 3.1 Create `cmd/pkg/` with a `go.mod` for `go.saifmahmud.name/pkg/cmd/pkg` (the go directive from `.go-version`,
+- [x] 3.1 Create `cmd/pkg/` with a `go.mod` for `go.saifmahmud.name/pkg/cmd/pkg` (the go directive from `.go-version`,
   requiring `cli` at its published version), a `VERSION` of 0.1.0, a two-line `Makefile` including `make/module.mk`,
   and a `main.go` running `cli.Main` with a root command `pkg` and cli's `version` command (design Decision 3). Run
   `make gowork`, and add a Commands section to the root README, after Skills, with a pkg row and its `go run` line.
@@ -36,46 +36,46 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 4. README outline, lint and new
 
-- [ ] 4.1 Add `cmd/pkg/internal/readme` (design Decision 8): goldmark with its GFM table extension, sections by heading
+- [x] 4.1 Add `cmd/pkg/internal/readme` (design Decision 8): goldmark with its GFM table extension, sections by heading
   with their lines, the library and command outlines as Decision 8 writes them, the outline picked by the directory's
   place (under `tools/`, under `cmd/`, holding a go.mod, or neither), headings under Usage that repeat a topic, and
   problems with line and column. Add goldmark
   to cmd/pkg's go.mod. Done when tests cover each scenario of the `pkg` spec's "Readme lint checks module READMEs
   against their outline" requirement, plus a `#` comment inside a fenced shell block not being read as a heading, and
   `make -C cmd/pkg test` runs them.
-- [ ] 4.2 Add `pkg readme lint <dir>...`, printing `<absolute path>:<line>:<column>: <message>` per problem and exiting
+- [x] 4.2 Add `pkg readme lint <dir>...`, printing `<absolute path>:<line>:<column>: <message>` per problem and exiting
   non-zero when there's any, and `.github/matchers/readme.json` matching `.md` paths, registered in the lint job's
   "Register Problem Matchers" step. Done when tests cover the exit status and output format, and
   `go run ./cmd/pkg readme lint http/httphealth` from the root prints nothing and exits 0.
-- [ ] 4.3 Add `pkg readme new <dir>`: the outline's skeleton, titled with the directory's path from the repository root,
+- [x] 4.3 Add `pkg readme new <dir>`: the outline's skeleton, titled with the directory's path from the repository root,
   with Test Helpers exactly when `testing/<package>test` exists, refusing to replace an existing README. In the root
   README's "Adding a module" step, write the README with `go run ./cmd/pkg readme new <dir>`. Done when tests cover both
   scenarios of the "Readme new writes a README the lint accepts" requirement for a library directory not yet in
   `go.work` and for a command directory.
-- [ ] 4.4 Write `cmd/pkg/README.md` with `go run ./cmd/pkg readme new cmd/pkg`, then fill Running (the `go run` and
+- [x] 4.4 Write `cmd/pkg/README.md` with `go run ./cmd/pkg readme new cmd/pkg`, then fill Running (the `go run` and
   `go install` lines, and that the skill always runs `@latest`) and Commands (`readme lint`, `readme new`). Done when
   `go run ./cmd/pkg readme lint cmd/pkg` passes.
-- [ ] 4.5 Run the check from `make/module.mk`'s lint target
+- [x] 4.5 Run the check from `make/module.mk`'s lint target
   (`go run -C $(REPO_ROOT)/cmd/pkg . readme lint $(CURDIR)`), and add a root `check-readmes` target running it over
   every module in `go.work` and printing the count. Done when `make check-readmes` passes over every module,
   `make -C http/httphealth lint` and `make -C tools/release lint` pass, and the count matches `go.work`'s entries.
 
 ## 5. Generated tool versions and module index
 
-- [ ] 5.1 Add `cmd/pkg/internal/gen` and cmd/pkg's `//go:generate go run ./internal/gen` (design Decision 7): it reads
+- [x] 5.1 Add `cmd/pkg/internal/gen` and cmd/pkg's `//go:generate go run ./internal/gen` (design Decision 7): it reads
   `.go-version`, the golangci-lint, modernize, mockgen and govulncheck pins in `mise.toml` (go-toml v2), `go.work`'s
   `use` list (golang.org/x/mod's `modfile.ParseWork`) and each library module README's overview paragraph through
   `internal/readme`, and writes generated Go files with the "Code generated ... DO NOT EDIT." header. Done when tests
   run it against a fixture repository in `t.TempDir()`, and `make -C cmd/pkg generate` writes values matching
   `.go-version` and `mise.toml` and lists every library module in `go.work`, commands excluded, with its overview.
-- [ ] 5.2 Make the root `gowork` target run cmd/pkg's generator after the release tool's `gowork`, and
+- [x] 5.2 Make the root `gowork` target run cmd/pkg's generator after the release tool's `gowork`, and
   `make/check-generated.sh` run it and fail on a difference, naming each file. Done when `make gowork` leaves no
   difference, `make check-generated` passes, and it fails naming the file when a generated value is edited by hand
   (then restored).
 
 ## 6. pkg new
 
-- [ ] 6.1 Move every template of SKILL.md's Steps 3 and 4 into `cmd/pkg/internal/scaffold/templates/` (design
+- [x] 6.1 Move every template of SKILL.md's Steps 3 and 4 into `cmd/pkg/internal/scaffold/templates/` (design
   Decision 4): one file each, stored as `<name>.tmpl` with any leading dot dropped, unchanged except for the
   placeholders Decision 4 adds (`{{BINARY}}`, `{{GOLANGCI_LINT_VERSION}}`, `{{MODERNIZE_VERSION}}`, and `{{UNIT_DIR}}`
   and `{{ROOT_REL}}` in the unit's Makefile and root additions); embed them with `//go:embed templates`; and add the
@@ -83,7 +83,7 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
   `CLAUDE.md -> AGENTS.md`. Done when a test finds every manifest entry in the embedded tree, and a one-off script in
   the scratch directory renders each variant and layout and finds every file identical to its SKILL.md block after
   substitution.
-- [ ] 6.2 Add `pkg new` with `--type`, `--layout`, `--name`, `--module`, `--dir` and `--description`: input checks (the
+- [x] 6.2 Add `pkg new` with `--type`, `--layout`, `--name`, `--module`, `--dir` and `--description`: input checks (the
   name rule, golang.org/x/mod's `module.CheckPath`, known variant and layout) before any write; for a unit, the
   repository root from `git rev-parse --show-toplevel`, refused outside a repository, with `--dir` defaulting to
   `services/<name>`; the target directory created when missing; files created with `O_CREATE|O_EXCL` and the link with
@@ -92,18 +92,18 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
   the chosen scaffold", "New writes only inside its target directory", "A unit's place comes from its repository",
   "New never overwrites a file", "New refuses invalid inputs before writing" and "New names the binary after the module
   path" requirements.
-- [ ] 6.3 Add the report: text by default and one JSON document with `--json`, holding written files, skipped files, a
+- [x] 6.3 Add the report: text by default and one JSON document with `--json`, holding written files, skipped files, a
   unit's root-file additions and the steps (SKILL.md's Steps 5 and 6 for the chosen variant and layout), with the
   fetch's modules at `@latest`, mockgen and govulncheck at the baked versions, and the baked versions in `mise.toml` and
   `.go-version`. Commit a 0.1.0 JSON report fixture and the list of 0.1.0's invocations the skill uses (`new`'s flags,
   `docs`'s arguments and `--section` values, `docs layout`, `version`), and extend that list's test as group 7 adds
   them. Done when tests cover the scenarios of "New reports what's left to do", "The skill's invocations stay
   compatible" and the tool-versions scenario of "Scaffolds pin modules at fetch time and tools at release time".
-- [ ] 6.4 Add `new` to `cmd/pkg/README.md`'s Commands. Done when `go run ./cmd/pkg readme lint cmd/pkg` passes.
+- [x] 6.4 Add `new` to `cmd/pkg/README.md`'s Commands. Done when `go run ./cmd/pkg readme lint cmd/pkg` passes.
 
 ## 7. pkg docs
 
-- [ ] 7.1 Add module and version resolution (design Decision 9): a package name looked up in the index or a module
+- [x] 7.1 Add module and version resolution (design Decision 9): a package name looked up in the index or a module
   path; inside a project (`go env GOMOD` neither empty nor `os.DevNull`, or `go env GOWORK` neither empty nor `off`),
   the directory `go list -m -e -json` reports when it reports one, else its version; `@latest` when it reports "not a
   known dependency" or outside a project; any other error printed and failing the command; downloads by `go mod download -json` from a temporary
@@ -111,20 +111,20 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
   file-based `GOPROXY` in `t.TempDir()` holding two versions of a testdata module, a temporary `GOMODCACHE` and a
   temporary workspace, cover the scenarios of "Docs prints a module's usage at the project's version", and a docs run
   inside a project leaves its go.sum unchanged.
-- [ ] 7.2 Add section printing: Usage by default; a topic matched against any heading under Usage at any depth,
+- [x] 7.2 Add section printing: Usage by default; a topic matched against any heading under Usage at any depth,
   ignoring case with spaces and hyphens alike, printed to the next heading at its level or above; an unknown topic
   listing the headings under Usage; `--section` for Configuration, Exported Members and Test Helpers; a README with no
   Usage section printed whole with a note; each printed as written. Done when tests cover the scenarios of "Docs prints
   one topic or section" and "Docs reads every section the lint accepts", and the README-without-Usage scenario.
-- [ ] 7.3 Add the listing from the index, the placement table from Step 7's layout bullets, and `pkg docs layout` (the
+- [x] 7.3 Add the listing from the index, the placement table from Step 7's layout bullets, and `pkg docs layout` (the
   skill's "shape in one breath" paragraph, the tree, Step 7's recipes for a domain module, a handler, a server and a
   command, and its request id, cli-tool operator config and lint ban recipes). Done when tests cover "Docs lists the
   modules" with `GOPROXY=off` and both scenarios of "Docs says where a module's wiring goes in a scaffold".
-- [ ] 7.4 Add `docs` to `cmd/pkg/README.md`'s Commands. Done when `go run ./cmd/pkg readme lint cmd/pkg` passes.
+- [x] 7.4 Add `docs` to `cmd/pkg/README.md`'s Commands. Done when `go run ./cmd/pkg readme lint cmd/pkg` passes.
 
 ## 8. Scaffold check and CI
 
-- [ ] 8.1 Add `make check-scaffold` with its script in `make/` (design Decision 6, as task 1.1 settled it): build pkg
+- [x] 8.1 Add `make check-scaffold` with its script in `make/` (design Decision 6, as task 1.1 settled it): build pkg
   from the checkout; write the four variant and layout combinations (units into a scratch git repository made from the
   standalone service's root files, with the root additions from `--json` applied); for each, fetch as Decision 6 step 1
   says (versions from the proxy, not tags), build the repository packages it depends on, tests included (`go list -deps
@@ -133,10 +133,10 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
   end if any failed. Done when it passes printing four combinations; fails naming the combination and step
   when a template is broken on purpose; and reports skips naming the module when a sibling's source is broken on
   purpose (each then restored).
-- [ ] 8.2 Add a Check Scaffold job to `.github/workflows/ci.yaml`, installing Go, golangci-lint and modernize through
+- [x] 8.2 Add a Check Scaffold job to `.github/workflows/ci.yaml`, installing Go, golangci-lint and modernize through
   mise, running `make check-scaffold` and `make check-readmes` with the README matcher registered, and add it to CI OK's
   `needs`. Done when `make lint-ci` passes.
-- [ ] 8.3 Update `AGENTS.md`: a "Read these first" row for `cmd/pkg/README.md`; the skill-verification paragraph saying
+- [x] 8.3 Update `AGENTS.md`: a "Read these first" row for `cmd/pkg/README.md`; the skill-verification paragraph saying
   templates are checked by `make check-scaffold` and the skill's text by running it; Build and test naming
   `make check-scaffold`, when cmd/pkg's templates change, and `make check-readmes`; and that adding or removing a
   module, editing a README's overview, or changing `.go-version` or the four tool pins means `make gowork` and a cmd/pkg
@@ -144,15 +144,23 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 9. Tier 1 verification
 
-- [ ] 9.1 Run the constitution's chain on cmd/pkg: `make -C cmd/pkg generate`, `fix`, `lint`, `test` and `vulncheck`.
+- [x] 9.1 Run the constitution's chain on cmd/pkg: `make -C cmd/pkg generate`, `fix`, `lint`, `test` and `vulncheck`.
   Done when each passes and `go test -v` shows the new tests running.
-- [ ] 9.2 From the root, run `make check-generated`, `make check-readmes`, `make check-scaffold` and `make lint-ci`. Done
+- [x] 9.2 From the root, run `make check-generated`, `make check-readmes`, `make check-scaffold` and `make lint-ci`. Done
   when each passes.
-- [ ] 9.3 In a throwaway worktree holding the tier 1 work as one commit on `origin/main`, run the release tool's
+- [x] 9.3 In a throwaway worktree holding the tier 1 work as one commit on `origin/main`, run the release tool's
   `check --base origin/main` with mise's gorelease. Done when its report shows cmd/pkg passing its VERSION, API floor
   and licence checks, and the worktree is removed.
-- [ ] 9.4 Run `make sweep`. If it fails, fix and repeat 9.1 and 9.2 until it passes. Done when it reports every module
+- [x] 9.4 Run `make sweep`. If it fails, fix and repeat 9.1 and 9.2 until it passes. Done when it reports every module
   in `go.work` swept with none failed.
+
+- [x] 9.5 Review round 1, finding 1: make pkg new's name rule `^[a-z]([a-z0-9-]*[a-z0-9])?$`, in its check, error
+  message and flag help, the pkg spec's "New refuses invalid inputs before writing" requirement with a scenario
+  refusing `2fa-api` and `api-`, design Decision 4's Inputs bullet and cmd/pkg's README. Done when
+  TestRefusesInvalidInputs refuses `2fa-api`, `api-` and `-api` with nothing written, and fails against the old rule.
+- [x] 9.6 Review round 1, finding 2: make `make check-scaffold` print each broken module's build output, indented,
+  under its SKIP line, a skip still never failing the check. Done when a sibling broken on purpose shows its compiler
+  error under the SKIP lines (then restored), and `make lint-ci` passes.
 
 ## 10. Tier 2: module recipes
 
@@ -167,10 +175,12 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 ## 11. Tier 2: the skill
 
 - [ ] 11.1 Rewrite `skills/create-go-project/SKILL.md` per design Decision 10: its description, prerequisites and
-  Step 1 inputs; every pkg invocation as `mise exec go@latest -- go run go.saifmahmud.name/pkg/cmd/pkg@latest ...`;
-  `new`, then merging skipped files and applying a unit's root additions; running the report's steps in order; the
-  report, including `pkg version`; and extending through `pkg docs <module> [topic]` and `pkg docs layout`. Done when it
-  holds no inlined template, no version of this repository's modules, no versions table and no machine-local path.
+  Step 1 inputs, the name given by the rule `pkg new` checks (a leading lowercase letter, then lowercase letters, digits
+  and `-`, ending in a letter or digit); every pkg invocation as
+  `mise exec go@latest -- go run go.saifmahmud.name/pkg/cmd/pkg@latest ...`; `new`, then merging skipped files and
+  applying a unit's root additions; running the report's steps in order; the report, including `pkg version`; and
+  extending through `pkg docs <module> [topic]` and `pkg docs layout`. Done when it holds no inlined template, no
+  version of this repository's modules, no versions table and no machine-local path, and Step 1 states that name rule.
 - [ ] 11.2 Roll the design's flagged rationale into docs: in `docs/skills.md`, replace "Why every template is inlined"
   with why a released command writes the scaffold and the alternatives rejected (Decision 1); in `docs/release.md`, add
   why the scaffold check runs on every pull request against the modules' sources and skips while a sibling doesn't

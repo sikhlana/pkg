@@ -77,13 +77,19 @@ SHALL still write every other file.
 
 ### Requirement: New refuses invalid inputs before writing
 
-`pkg new` SHALL refuse, writing nothing, a name that isn't made of lowercase letters, digits and `-`, a module path the
-go command would reject, and a variant or layout it doesn't offer, and SHALL name the input that's wrong.
+`pkg new` SHALL refuse, writing nothing, a name that doesn't start with a lowercase letter, end with a lowercase letter
+or digit, and hold only lowercase letters, digits and `-` between, a module path the go command would reject, and a
+variant or layout it doesn't offer, and SHALL name the input that's wrong.
 
 #### Scenario: An uppercase name
 
 - **WHEN** `pkg new` runs with the name `BillingAPI`
 - **THEN** it exits non-zero naming the name as invalid, and the target directory is untouched
+
+#### Scenario: A name starting with a digit or ending with a hyphen
+
+- **WHEN** `pkg new` runs with the name `2fa-api`, or with the name `api-`
+- **THEN** it exits non-zero naming the name as invalid, and writes nothing
 
 #### Scenario: An invalid module path
 
@@ -166,9 +172,9 @@ failure to resolve it SHALL fail the command. A module is named by its package n
 - **WHEN** `pkg docs httphealth` runs in the directory holding a `go.work` that uses a local httphealth directory, with no go.mod of its own
 - **THEN** it prints the Usage section of the README in that directory, not the newest release's
 
-#### Scenario: A project that can't resolve it
+#### Scenario: A project the go command rejects
 
-- **WHEN** `pkg docs httphealth` runs in a project that requires httphealth but whose go.sum lacks its entry
+- **WHEN** `pkg docs httphealth` runs in a project whose go.mod needs a newer Go than the one installed, with `GOTOOLCHAIN=local`
 - **THEN** it exits non-zero with the go command's error, rather than printing the newest release
 
 #### Scenario: Outside any project

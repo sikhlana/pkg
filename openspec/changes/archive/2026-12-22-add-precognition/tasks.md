@@ -73,36 +73,36 @@ with `-run <Test> -v` so they're seen to run. "Verify" means the constitution's 
 
 ## 4. Tier 2: take tier 1's releases
 
-- [ ] 4.1 Waits for tier 1's releases. Require `go.saifmahmud.name/pkg/http/httpvalidation v0.5.0` in httprouter,
+- [x] 4.1 Waits for tier 1's releases. Require `go.saifmahmud.name/pkg/http/httpvalidation v0.5.0` in httprouter,
   httpopenapi and httproutertest, and `go.saifmahmud.name/pkg/http/httppagination v0.5.0` in httprouter whatever its
   tests need (design.md Decision 13). Done when `make -C <module> fix` tidies each go.mod with no replace directive
 
 ## 5. Tier 2: http/httprouter
 
-- [ ] 5.1 Update httprouter's tests that assert on validation entries to read `path`. Done when `go test ./...`
+- [x] 5.1 Update httprouter's tests that assert on validation entries to read `path`. Done when `go test ./...`
   passes in the module's root package and `pagination`
-- [ ] 5.2 Add `precognition/precognition.go`, the package doc and `For[T]` (design.md Decisions 1 and 2): a precognitive
+- [x] 5.2 Add `precognition/precognition.go`, the package doc and `For[T]` (design.md Decisions 1 and 2): a precognitive
   request is bound into `new(T)`, validated with `c.ValidateCtx` and answered with the 204 or the error, never calling
   `next`; any other request goes to `next` with its body unread; a pointer `T` panics with `precognition: For: ...`,
   naming the type, when `For` is built. Done when tests for "Precognitive requests are validated without running the
   handler" (route middleware after `For` included), "Other requests reach the handler untouched" and "The request type
   isn't a pointer" pass, on a router built by httprouter's Provider with httpnegotiation's codecs and httpvalidation's
   struct validator, with a handler that records its calls
-- [ ] 5.3 Set `Precognition: true` on every response the middleware answers, `Precognition-Success: true` on the 204,
+- [x] 5.3 Set `Precognition: true` on every response the middleware answers, `Precognition-Success: true` on the 204,
   and append `Precognition` to `Vary` through the response's `Before` hook, before `next` when the response doesn't
   unwrap (design.md Decision 4). Done when tests for "Precognitive answers say so, and every answer varies on it" pass,
   a handler's own `Vary: Accept` included
-- [ ] 5.4 Add `precognition/only.go` and `precognition/errors.go` (design.md Decision 5): read
+- [x] 5.4 Add `precognition/only.go` and `precognition/errors.go` (design.md Decision 5): read
   `Precognition-Validate-Only` telling an absent header from an empty one, parse its patterns with httpvalidation's
   `ParsePath`, `*` matching one segment, filter the returned failure by comparing segment text whatever the kinds,
   answer the 204 when nothing is left, and answer a malformed pattern with the 400 problem, code
   `invalid_validate_only`, matching `ErrInvalidValidateOnly`. Done when tests for "Validate-Only limits the answer to
   the fields it lists" (an entry without a path, an integer map key, an empty header and no header included) and "A
   malformed Validate-Only pattern is the client's error" pass, and a validator's own fault stays a 500
-- [ ] 5.5 Add `precognition/request.go` with `Requested` and `IsPrecognitive` and the context marker the middleware sets
+- [x] 5.5 Add `precognition/request.go` with `Requested` and `IsPrecognitive` and the context marker the middleware sets
   before validating (design.md Decision 6). Done when tests for "Rules can tell a precognitive validation" and
   "Middleware can tell a precognition request" pass, the rule seeing the marker only on the precognitive request
-- [ ] 5.6 README: an `httprouter/precognition` Exported Members table, and a Precognition usage section covering:
+- [x] 5.6 README: an `httprouter/precognition` Exported Members table, and a Precognition usage section covering:
   - a route using `For`, last among its middleware, with a limiter listed before it;
   - the responses, Validate-Only, a rule using `IsPrecognitive`, and a rate limiter's key function using `Requested`;
   - side effects in earlier middleware, and the missing `Precognition: true` on their responses;
@@ -112,28 +112,28 @@ with `-run <Test> -v` so they're seen to run. "Verify" means the constitution's 
 
   Also change the Validation section's "merged in field order" to path order. Done when every exported symbol of the
   package is listed
-- [ ] 5.7 Bump `http/httprouter/VERSION` from 0.15.0 to 0.16.0 (minor: new exports and a raised requirement)
-- [ ] 5.8 Verify http/httprouter
+- [x] 5.7 Bump `http/httprouter/VERSION` from 0.15.0 to 0.16.0 (minor: new exports and a raised requirement)
+- [x] 5.8 Verify http/httprouter
 
 ## 6. Tier 2: http/httpopenapi
 
-- [ ] 6.1 Set the documented entries' `path` by hand to an array whose items are `type: [string, integer]` with
+- [x] 6.1 Set the documented entries' `path` by hand to an array whose items are `type: [string, integer]` with
   `minimum: 0`, leaving no `field` or `message` property (design.md Decision 10), and say "path entries" where the
   README describes the 422. Done when tests for "Operations accepting a type document the validation problem" pass,
   an encoded failure with path `["items", 1, "qty"]` validating against the component
-- [ ] 6.2 Bump `http/httpopenapi/VERSION` from 0.3.0 to 0.4.0 (minor: a raised requirement and a changed document)
-- [ ] 6.3 Verify http/httpopenapi
+- [x] 6.2 Bump `http/httpopenapi/VERSION` from 0.3.0 to 0.4.0 (minor: a raised requirement and a changed document)
+- [x] 6.3 Verify http/httpopenapi
 
 ## 7. Tier 2: testing/httproutertest
 
-- [ ] 7.1 Decode validation entries into the new `FieldError` and update its tests and README examples asserting on
+- [x] 7.1 Decode validation entries into the new `FieldError` and update its tests and README examples asserting on
   `Field`. Done when tests for "Problems and validation entries can be read" pass, an index read back as an index
-- [ ] 7.2 Bump `testing/httproutertest/VERSION` from 0.3.0 to 0.4.0 (minor: a raised requirement)
-- [ ] 7.3 Verify testing/httproutertest
+- [x] 7.2 Bump `testing/httproutertest/VERSION` from 0.3.0 to 0.4.0 (minor: a raised requirement)
+- [x] 7.3 Verify testing/httproutertest
 
 ## 8. Tier 2: sweep
 
-- [ ] 8.1 Run `make sweep` (go test -short across every module in go.work); if it fails, fix, and repeat the touched
+- [x] 8.1 Run `make sweep` (go test -short across every module in go.work); if it fails, fix, and repeat the touched
   modules' verification and the sweep until it passes
 
 ## Workflow follow-up

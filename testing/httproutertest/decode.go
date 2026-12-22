@@ -79,8 +79,8 @@ func (e *Env) Problem(t testing.TB, rec *httptest.ResponseRecorder) httpproblem.
 }
 
 // ValidationErrors checks rec is a problem with code validation_failed and an errors member that isn't null, as
-// httpvalidation renders one, and returns the member's entries. Any other response fails t, showing the status and
-// the body.
+// httpvalidation renders one, and returns the member's entries as [httpvalidation.FieldError] values, each path
+// segment keeping its kind, a name or an index. Any other response fails t, showing the status and the body.
 func (e *Env) ValidationErrors(t testing.TB, rec *httptest.ResponseRecorder) []httpvalidation.FieldError {
 	t.Helper()
 

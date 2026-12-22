@@ -168,8 +168,8 @@ func TestValidateThroughEveryServer(t *testing.T) {
 		require.Equal(t, http.StatusUnprocessableEntity, resp.Status, server)
 		assert.Equal(t, echo.MIMEApplicationProblemJSON, resp.Header.Get(echo.HeaderContentType), server)
 		assert.Equal(t, []httpvalidation.FieldError{
-			{Field: "name", In: "body", Rule: "required"},
-			{Field: "sku", In: "body", Rule: "sku"},
+			{Path: entryPath("name"), In: "body", Rule: "required"},
+			{Path: entryPath("sku"), In: "body", Rule: "sku"},
 		}, requireValidation(t, []byte(resp.Body)), server)
 	}
 }
@@ -230,7 +230,7 @@ func TestValidateCtxSeesTheRequestsContext(t *testing.T) {
 
 	requireProblem(t, w, http.StatusUnprocessableEntity)
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "store", In: "body", Rule: "tenant"}},
+		[]httpvalidation.FieldError{{Path: entryPath("store"), In: "body", Rule: "tenant"}},
 		requireValidation(t, w.Body.Bytes()),
 	)
 }
@@ -244,7 +244,7 @@ func TestStandaloneRouterTakesRules(t *testing.T) {
 
 	requireProblem(t, w, http.StatusUnprocessableEntity)
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "sku", In: "body", Rule: "sku"}},
+		[]httpvalidation.FieldError{{Path: entryPath("sku"), In: "body", Rule: "sku"}},
 		requireValidation(t, w.Body.Bytes()),
 	)
 }
@@ -275,6 +275,17 @@ func TestStandaloneRouterWithoutRulesOrValidators(t *testing.T) {
 	w := send(t, e, http.MethodPost, "/items", "application/json", "", `{}`)
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+// entryPath builds an [httpvalidation.Path] of names.
+func entryPath(names ...string) httpvalidation.Path {
+	p := make(httpvalidation.Path, 0, len(names))
+
+	for _, name := range names {
+		p = append(p, httpvalidation.NameSegment(name))
+	}
+
+	return p
 }
 
 // validatorFunc is an httpvalidation.Validator calling its function.

@@ -2,8 +2,10 @@ package httpopenapi_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -88,13 +90,39 @@ func TestProblemValidationResponse(t *testing.T) {
 	assert.Equal(t, "#/components/schemas/ValidationProblem",
 		problemRef(t, op.Responses.Status(http.StatusUnprocessableEntity)))
 
+	schema := component(t, doc, "ValidationProblem")
+	entry := schema.AllOf[1].Value.Properties["errors"].Value.Items.Value
+
+	assert.ElementsMatch(t, []string{"path", "in", "rule", "param"}, slices.Collect(maps.Keys(entry.Properties)))
+
+	segment := entry.Properties["path"].Value.Items.Value
+
+	assert.Equal(t, &openapi3.Types{openapi3.TypeString, openapi3.TypeInteger}, segment.Type)
+	require.NotNil(t, segment.Min)
+	assert.Zero(t, *segment.Min)
+
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sites", nil)
 	verr := &httpvalidation.Error{Fields: []httpvalidation.FieldError{
-		{Field: "host", In: httpvalidation.InBody, Rule: "required"},
-		{Field: "page", In: httpvalidation.InQuery, Rule: "gte", Param: "1", Message: "too small"},
+		{In: httpvalidation.InBody, Rule: "dates"},
+		{Path: httpvalidation.Path{httpvalidation.NameSegment("host")}, In: httpvalidation.InBody, Rule: "required"},
+		{
+			Path: httpvalidation.Path{
+				httpvalidation.NameSegment("items"), httpvalidation.IndexSegment(1), httpvalidation.NameSegment("qty"),
+			},
+			In:    httpvalidation.InBody,
+			Rule:  "gte",
+			Param: "1",
+		},
 	}}
 
-	require.NoError(t, component(t, doc, "ValidationProblem").VisitJSON(decoded(t, httpproblem.From(req, verr))))
+	require.NoError(t, schema.VisitJSON(decoded(t, httpproblem.From(req, verr))))
+
+	for _, segment := range []string{`-1`, `true`, `1.5`} {
+		problem := `{"title":"Unprocessable Entity","status":422,"code":"validation_failed",` +
+			`"errors":[{"path":["items",` + segment + `],"in":"body","rule":"gte"}]}`
+
+		require.Error(t, schema.VisitJSON(decodedJSON(t, problem)), segment)
+	}
 }
 
 func TestProblemRouteOverridesAStatus(t *testing.T) {

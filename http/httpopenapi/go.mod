@@ -12,7 +12,7 @@ require (
 	go.saifmahmud.name/pkg/http/httpproblem v0.4.0
 	go.saifmahmud.name/pkg/http/httprouter v0.15.0
 	go.saifmahmud.name/pkg/http/httpserver v0.11.0
-	go.saifmahmud.name/pkg/http/httpvalidation v0.4.0
+	go.saifmahmud.name/pkg/http/httpvalidation v0.5.0
 	go.saifmahmud.name/pkg/proto/protoschema v0.1.0
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.12

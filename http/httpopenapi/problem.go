@@ -42,7 +42,9 @@ func problemSchema() *openapi3.Schema {
 }
 
 // validationSchema returns the schema of httpvalidation's 422 problem: a problem with code validation_failed and an
-// errors member listing httpvalidation.FieldError entries, reflected through their json tags, in and rule required.
+// errors member listing [httpvalidation.FieldError] entries, reflected through their json tags, in and rule required.
+// path is set by hand, since reflection would describe each [httpvalidation.Segment] as an object: an array whose
+// items are strings or non-negative integers.
 func validationSchema() *openapi3.Schema {
 	entry, err := openapi3gen.NewGenerator().GenerateSchemaRef(reflect.TypeFor[httpvalidation.FieldError]())
 	if err != nil {
@@ -54,6 +56,10 @@ func validationSchema() *openapi3.Schema {
 	for _, prop := range entry.Value.Properties {
 		prop.Ref = ""
 	}
+
+	segment := &openapi3.Schema{Type: &openapi3.Types{openapi3.TypeString, openapi3.TypeInteger}}
+
+	entry.Value.Properties["path"] = openapi3.NewSchemaRef("", openapi3.NewArraySchema().WithItems(segment.WithMin(0)))
 
 	return &openapi3.Schema{
 		AllOf: openapi3.SchemaRefs{

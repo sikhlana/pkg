@@ -8,23 +8,23 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
 
 ## 1. Constitution and Dependabot
 
-- [ ] 1.1 Amend the `tools/` rule in `openspec/config.yaml` with `cmd/`'s carve-out (design Decision 1): the
+- [x] 1.1 Amend the `tools/` rule in `openspec/config.yaml` with `cmd/`'s carve-out (design Decision 1): the
   library-only rules don't bind a tool, so it may use `internal/`; the code and test standards still apply. Done when
   the rule says so in one sentence and `openspec validate rebuild-release-tool-on-modules --strict` passes.
-- [ ] 1.2 In `.github/dependabot.yaml`'s `tools/release` entry, exclude `go.saifmahmud.name/pkg/*` from the cooldown
+- [x] 1.2 In `.github/dependabot.yaml`'s `tools/release` entry, exclude `go.saifmahmud.name/pkg/*` from the cooldown
   and add a `pkg` group matching it, each with a comment saying why (design Decision 7), checked against Dependabot's
   documented `cooldown` and `groups` keys. Done when `make lint-ci` passes.
 
 ## 2. Layout
 
-- [ ] 2.1 Move every package of `tools/release` under `internal/` with `git mv` (check, plan, publish, vulncheck,
+- [x] 2.1 Move every package of `tools/release` under `internal/` with `git mv` (check, plan, publish, vulncheck,
   licence, gorelease, workspace, git, version, report, parallel, repository, mise, fixture), update the imports, and
   run `make -C tools/release generate` so the committed mocks import the moved packages. No logic changes. Done when
   `make -C tools/release test-short` passes and `git diff -M --stat origin/main` shows each moved file as a rename.
 
 ## 3. Kernel and the commands that load no config
 
-- [ ] 3.1 Add `internal/app` (design Decision 1): `app.New` calling `kernel.New` with the text format, `log/charm` as
+- [x] 3.1 Add `internal/app` (design Decision 1): `app.New` calling `kernel.New` with the text format, `log/charm` as
   the text handler and no `Options.Config`, and `Modules()` with the Infrastructure and Domain tiers. Replace `main.go`
   with `cli.Main(cmd.Root)`. Move the command files (`check.go`, `plan.go`, `publish.go`, `vulncheck.go`, `tools.go`,
   `gowork.go`, `flags.go`, `errors.go`) and `main.go`'s `printPanicStack` and `panics` into `cmd/`, with
@@ -34,7 +34,7 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
   `tools_test.go`) to `cmd/`. Update `tools/release/README.md` for the global `--debug`, `--quiet` and `--format` flags
   and the `version` command. Done when `go run . version` prints a version, `go run . --help` lists the three flags
   and neither `--config` nor `completion`, and `make -C tools/release test-short` passes.
-- [ ] 3.2 Convert `plan` and `check` to runners registered through `ProvideRunner` in each package's `runner.go`, each
+- [x] 3.2 Convert `plan` and `check` to runners registered through `ProvideRunner` in each package's `runner.go`, each
   taking its package's `Request` (flag values, output writer, environment lookup) that the command fills from its
   flags, `cmd.OutOrStdout()` and `os.Getenv`, and opening the repository and workspace with its own context (design
   Decision 1). Move the failed-check sentinel, exported, into `check`. A runner logs each `parallel.PanicError` stack in
@@ -42,17 +42,17 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
   error holding two panics. Add an `fx.ValidateApp` graph test for each runner set, as the scaffold's
   `TestHelloGraph`, supplying a buffer and an environment lookup returning nothing, and add the graph tests to the
   README's Testing section. Done when those tests pass and `make -C tools/release test-short` passes.
-- [ ] 3.3 Convert `gowork` and `tools` to runners that open only the repository. Done when their graph tests pass, the
+- [x] 3.3 Convert `gowork` and `tools` to runners that open only the repository. Done when their graph tests pass, the
   moved `gowork` test that repairs a `go.work` that doesn't parse passes through the kernel app, the moved `tools` test
   reads its output from the buffer the command supplies, and `make gowork` on a clean tree writes nothing.
 
 ## 4. GitHub, the proxy and publish
 
-- [ ] 4.1 Add the package providing `*github.Client` (design Decision 4): `httpclient.ProvideClient("github", ...)`
+- [x] 4.1 Add the package providing `*github.Client` (design Decision 4): `httpclient.ProvideClient("github", ...)`
   with Settings in code, and go-github over that client with `github.WithHTTPClient` and `github.WithAuthToken` from
   the `github` section, `token` and `repository` both `validate:"required"`. Done when its test, under fxtest with
   httpclienttest's `Fake.Option()`, shows a request carrying the configured token in its `Authorization` header.
-- [ ] 4.2 Add `publish.Announcer` (design Decision 4) with a `//go:generate` mockgen directive, run
+- [x] 4.2 Add `publish.Announcer` (design Decision 4) with a `//go:generate` mockgen directive, run
   `make -C tools/release generate`, and replace `publish_test.go`'s httptest proxy with the committed double. Send
   `Proxy.Announce` through `httprestclient.ProvideClient("proxy", ...)` with `RetryCount` above zero, keeping its 30s
   bound over the whole request, and provide it as the `Announcer` from `publish.Module`. Move `proxy_test.go` to
@@ -60,10 +60,10 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
   then 200 and succeeding, `FailedConnection`, and a 404 not retried, with a short `RetryWaitTime`. Add httpclienttest
   to the README's Testing section. Done when `publish`'s tests pass and `git status` shows only the new mock as
   generated output.
-- [ ] 4.3 Move `publish/github_test.go` from its httptest server to httpclienttest's `Fake` through `Fake.Transport`
+- [x] 4.3 Move `publish/github_test.go` from its httptest server to httpclienttest's `Fake` through `Fake.Transport`
   (design Decision 6). Done when the tests pass, and a run with the adapter pointed at another repository fails as a
   stray request, confirmed once and reverted.
-- [ ] 4.4 Convert `publish` to a runner taking its `Request`, refusing a dirty tree with the dirty-tree sentinel moved,
+- [x] 4.4 Convert `publish` to a runner taking its `Request`, refusing a dirty tree with the dirty-tree sentinel moved,
   exported, into `publish`. Its command lists `configloader.Provide(configloader.Options[T]{Name: "release", ...})`
   for a config type embedding `fx.Out`, with `proxy.base_url` defaulting to `publish.DefaultProxyURL` through
   `Options.Defaults`, and a proxy warning carrying a panic logs its stack at Warn. Add its graph test, and a wiring
@@ -73,14 +73,14 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
   `RELEASE_GITHUB_TOKEN`, `RELEASE_GITHUB_REPOSITORY` and `RELEASE_PROXY_BASE_URL`, and its Testing section for the
   wiring tests. Done when the tests pass and `go run . publish` with no `RELEASE_GITHUB_TOKEN` set fails at startup
   naming `github.token`, before any GitHub request.
-- [ ] 4.5 In `.github/workflows/release.yaml`, replace the publish step's `GITHUB_TOKEN` with `RELEASE_GITHUB_TOKEN`
+- [x] 4.5 In `.github/workflows/release.yaml`, replace the publish step's `GITHUB_TOKEN` with `RELEASE_GITHUB_TOKEN`
   and add `RELEASE_GITHUB_REPOSITORY` from `github.repository` (design Decision 2). Done when `make lint-ci` passes.
 
 ## 5. vulncheck
 
-- [ ] 5.1 Move `vulncheck/github_test.go` from its httptest server to httpclienttest's `Fake` through
+- [x] 5.1 Move `vulncheck/github_test.go` from its httptest server to httpclienttest's `Fake` through
   `Fake.Transport`. Done when the tests pass, the label lookup's 404 included.
-- [ ] 5.2 Convert `vulncheck` to one run function registered by `ProvideRunner`, taking a required `Tracker`, and by
+- [x] 5.2 Convert `vulncheck` to one run function registered by `ProvideRunner`, taking a required `Tracker`, and by
   `ProvideDryRunRunner`, taking none (design Decision 3). Without `--dry-run` the command adds `ProvideRunner` and a
   config load with `github.token`, `github.repository`, and the optional `github.server_url` and `github.run_id` that
   replace `RunURL`'s environment reads; with it, only `ProvideDryRunRunner`. Remove the empty-token sentinel. Add graph
@@ -89,9 +89,16 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
   `tools/release/README.md`'s vulncheck section for the `RELEASE_GITHUB_*` names and the dry run needing none. Done
   when the tests pass, `go run . vulncheck --dry-run` runs with no `RELEASE_*` variable set, and `go run . vulncheck`
   without the token fails at startup, before scanning.
-- [ ] 5.3 In `.github/workflows/vulncheck.yaml`, map `github.token`, `github.repository`, `github.server_url` and
+- [x] 5.3 In `.github/workflows/vulncheck.yaml`, map `github.token`, `github.repository`, `github.server_url` and
   `github.run_id` onto `RELEASE_GITHUB_TOKEN`, `RELEASE_GITHUB_REPOSITORY`, `RELEASE_GITHUB_SERVER_URL` and
   `RELEASE_GITHUB_RUN_ID`, dropping `GITHUB_TOKEN`. Done when `make lint-ci` passes.
+
+- [x] 5.4 (Review round 1, finding 1.) Have `publish` and `vulncheck` load one shared settings type, the `github` and
+  `proxy` sections with `proxy.base_url` defaulting to `publish.DefaultProxyURL`, so one config file or one set of
+  `RELEASE_*` variables serves both. Add wiring tests running each command with a `.release.yaml` holding both
+  sections, say in `tools/release/README.md` that both commands read the same settings, and record the change to
+  Decision 2's table in design.md. Done when the tests pass and a file holding `proxy.base_url` no longer fails
+  `vulncheck` at startup.
 
 ## 6. Interrupted runs
 

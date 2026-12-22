@@ -55,14 +55,16 @@ tools/release/
 
 ### 2. Each command loads its own config
 
-| Command | Runner | Config (env `RELEASE_*`) |
-|---|---|---|
-| `plan`, `check`, `gowork`, `tools` | the command's own | none |
-| `publish` | publish | `github.token`, `github.repository`, `proxy.base_url` |
-| `vulncheck` | vulncheck, with the tracker | `github.token`, `github.repository`, `github.server_url`, `github.run_id` |
-| `vulncheck --dry-run` | vulncheck, scan only | none |
+| Command | Runner | Config (env `RELEASE_*`) | Keys it uses |
+|---|---|---|---|
+| `plan`, `check`, `gowork`, `tools` | the command's own | none | none |
+| `publish` | publish | the shared settings | `github.token`, `github.repository`, `proxy.base_url` |
+| `vulncheck` | vulncheck, with the tracker | the shared settings | `github.token`, `github.repository`, `github.server_url`, `github.run_id` |
+| `vulncheck --dry-run` | vulncheck, scan only | none | none |
 
-- A command that needs settings lists `configloader.Provide(configloader.Options[T]{Name: "release", ...})` among its own options, with a config type embedding `fx.Out` so each section reaches the package that uses it. kernel's `Options.Config` stays unused, since it would load one config for every command.
+The shared settings are the `github` section (`token`, `repository`, `server_url`, `run_id`) and the `proxy` section (`base_url`). Each command loads all of it and ignores the keys it doesn't use (changed in review round 1, below).
+
+- A command that needs settings lists `configloader.Provide(configloader.Options[T]{Name: "release", ...})` among its own options, with a config type embedding `fx.Out` so each section reaches the package that uses it. `publish` and `vulncheck` list the same one, `cmd`'s `settings`, so one config file or one set of `RELEASE_*` variables serves both: configloader rejects a file key no field matches, so a type per command would fail `vulncheck` on a file holding `proxy.base_url`. kernel's `Options.Config` stays unused, since it would load one config for every command.
 - `github.token` and `github.repository` are `validate:"required"`. `github.server_url` and `github.run_id` are optional, since outside GitHub Actions they're unset and the run link is left out, as `vulncheck.RunURL` does today.
 - `proxy.base_url` defaults to `publish.DefaultProxyURL` through `Options.Defaults`.
 - The token is a plain string, not a configvalue: Actions hands it inline, a run lasts minutes, and go-github takes it once.
@@ -88,7 +90,7 @@ One runner, not a scan runner beside a reconcile runner: kernelrun stops the app
 ### 5. Output and failures
 
 - `report.Writer` keeps writing the markdown report, step outputs, job summary and annotations to stdout through go-githubactions.
-- kernel reports a failure once, at Error, in the log's format, on standard error. The `release:` line goes.
+- Failures are logged at Error, in the log's format, on standard error, and the `release:` line goes. A runner's error is logged once, by kernelrun ("runner crashed", with the runner's name and the error). A failure while the app starts, such as a missing token failing the config load, is logged twice by fx's event logger: "error returned" for the failing provide, then "invoke failed" with the whole dependency chain and a stack (corrected in review round 1; open follow-up below). The README promises only that such a run stops at startup with an error naming the key.
 - **Interrupted runs.** kernelrun counts a runner returning its cancelled context's error as a clean stop, and cli's `SignalError` matches `context.Canceled`, so under kernel alone an interrupted `publish`, `check` or `vulncheck` would exit 0 with nothing logged. Today it fails, and the README says so. Saif chose to fix kernelrun first: a separate kernelrun change, released before this one merges, lets a runner interrupted mid-work fail. The runners here then use it, so an interrupted run exits non-zero with the interruption logged. That change settles the API and the exit code; this one only relies on the behaviour.
 - kernelrun attaches a stack only to a panic in the runner's own goroutine. A panic in a pond worker comes back as a `parallel.PanicError`, which kernelrun logs by message alone. So the runner walks the error tree, as `panics` does today, and logs each stack through the injected logger at Error before returning; `publish`'s proxy warnings carrying a panic log theirs at Warn. Teaching kernelrun to log a stack an error carries was rejected for now: a cross-module contract for one program's need.
 - configloader logs at Info on every `publish` and `vulncheck` run: "no config file found", with the places it searched, the working directory and the user's and system's config directories for a file named after `release`. That's the module's behaviour and one line a run; `--quiet` drops it. The tool adds no log lines of its own beyond the panics above: the reports already carry what someone acts on.
@@ -113,6 +115,32 @@ One runner, not a scan runner beside a reconcile runner: kernelrun stops the app
 New direct requirements: cli, kernel, kernelrun, log, configloader, httpclient, httprestclient and httpnegotiation from this repository, go.uber.org/fx, resty.dev/v3 (the proxy adapter takes httprestclient's `*resty.Client`), and testing/httpclienttest for tests. Each replaces code the tool hand-rolls: signal handling and exit codes (cli), per-command wiring (kernel, kernelrun, fx), environment reads (configloader), the proxy's client, timeout and now retries (httpclient, httprestclient, resty). Their own dependencies (viper, charmbracelet/log) are already built by library modules, so the licence pass already accepts them. cobra, go-github, go-githubactions, pond, licensecheck, gopsutil and x/mod stay.
 
 Dependabot's `tools/release` entry already bumps direct requirements weekly, resty among them now. For `go.saifmahmud.name/pkg/*` it gains a cooldown exclude and a `pkg` group (both Saif's choices): the cooldown guards against a hijacked third-party release, and ours come through this repository's own review; the group keeps about nine sibling bumps from filling the open pull request limit, rebasing each other's go.sum and arriving out of step (kernel needs cli, kernelrun and log). A grouped title, `build(deps): bump the pkg group ...`, passes the title check.
+
+### Deviations
+
+Found while implementing; none changes what the commands decide or report.
+
+- GitHub requests time out at 30s each, where they had no timeout: httpclient can't turn its timeout off, and a GitHub API call never needs longer.
+- The proxy client tries each request for up to 10s and retries twice, after 500ms at first, inside `Announce`'s 30s bound: a slow first fetch then still leaves room for a retry before the bound.
+- The panic helpers live in `internal/parallel` (`Panics`, `LogPanics`), not `cmd/`: the runners that log stacks sit in `internal/` and can't import `cmd`. `plan` logs no stacks, since it runs nothing in parallel and its errors can't carry a `parallel.PanicError`.
+- The function that finds the gorelease binary moved from `cmd` into `internal/check`, with its tests: `check.Request` carries the raw flag values, as Decision 1 says a `Request` does, so the runner builds the gorelease runner itself.
+- The moved `cmd/` tests are `package cmd_test`, reaching `cmd`'s unexported helpers through `export_test.go`: the testpackage linter exempts only package main, which they've left.
+
+### Review fixes
+
+Round 1:
+
+1. `vulncheck` failed at startup on a config file that also held the `proxy` section, since it loaded a type with only `github` and configloader rejects unknown file keys. Both commands now load one shared settings type (Decision 2's table), and the wiring tests run each command once with its settings in the environment and once with a `.release.yaml` holding both sections. The README has one Settings section saying both commands read the same settings.
+2. Decision 5 said kernel reports a failure once; a startup failure is logged twice by fx's event logger. Decision 5 now says what happens, and the README claims no more than that the run stops at startup naming the key.
+3. The deviations above were recorded.
+
+Round 2:
+
+1. The README's Settings section offered `.release.yaml` in the working directory as a home for the settings, token included, though every command runs inside the checkout and `.gitignore` doesn't list the file. It now points a token at `~/.config/release/config.yaml`, outside the checkout, or `RELEASE_GITHUB_TOKEN`, and says why the working-directory file isn't for it.
+
+### Open follow-ups
+
+- A failure while the app starts is logged twice, "error returned" and "invoke failed", the second with the dependency chain and a stack (Decision 5). That's kernel's and log's event logging, so changing it is its own module change.
 
 ## Risks / Trade-offs
 

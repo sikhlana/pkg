@@ -4,6 +4,12 @@ The repository's release CI. Pull requests run `plan` and `check`; every push to
 
 ## Commands
 
+Every command takes three global flags: `--debug` logs from debug up, `--quiet` (`-q`) from warn up, and `--format` picks the log format, `text` by default or `json`; `--debug` and `--quiet` can't be combined. Logs go to standard error, so standard output carries only the reports, lists and step outputs below. There's no `--config` flag: the commands that need settings read them from the environment or a config file ([Settings](#settings)).
+
+### version
+
+Prints the tool's version line, as `--version` does: the version the go command stamped into the binary, with the commit and its time when known, or `dev` when nothing stamped one, as under `go run`.
+
 ### plan
 
 Lists the library modules a pull request lints and tests: those whose contents changed between the merge base with `--base` and `HEAD`, those whose root `Makefile` changed, or every module when `.go-version`, `.golangci.yml`, `go.work`, `mise.toml` or `make/module.mk` changed. A module's root `Makefile` doesn't count as its contents, so changing only it needs no `VERSION` bump; a `Makefile` deeper in the module does.
@@ -56,9 +62,11 @@ Writes the whole of `go.work`: a go directive, a blank line, then one `use` bloc
 
 ### publish
 
-For every library module whose tag for `VERSION` has no GitHub release, creates one titled with the tag, and never asks GitHub to make it the latest release. GitHub still shows the newest full release as latest when none is marked, so the badge follows whichever module released most recently. A new tag points at `HEAD`; a tag that exists without a release keeps its commit. `VERSION` files are read from the working tree, so `publish` refuses to run when tracked files differ from `HEAD`, and it refuses a `VERSION` whose major the module path doesn't take. The notes list the subjects of commits touching the module's directory (not its nested modules) since its previous release, or every such commit for a first release. Each new version is then requested from proxy.golang.org; a failure there is a warning, not an error.
+For every library module whose tag for `VERSION` has no GitHub release, creates one titled with the tag, and never asks GitHub to make it the latest release. GitHub still shows the newest full release as latest when none is marked, so the badge follows whichever module released most recently. A new tag points at `HEAD`; a tag that exists without a release keeps its commit. `VERSION` files are read from the working tree, so `publish` refuses to run when tracked files differ from `HEAD`, and it refuses a `VERSION` whose major the module path doesn't take. The notes list the subjects of commits touching the module's directory (not its nested modules) since its previous release, or every such commit for a first release. Each new version is then requested from the module proxy, so it resolves straight away; a failure there is a warning, not an error. A request is retried, twice, after a refused connection, an attempt that timed out, a 429 or a 5xx, within 30 seconds for the whole announcement; a 404, such as the proxy not seeing the tag yet, isn't. Requests to GitHub aren't retried: creating a release isn't idempotent, and the next push repairs a failed one.
 
-Versions that already have a release are left alone, so a re-run changes nothing, and a failed run is repaired by the next push that leaves the module's `VERSION` unchanged. If a later merge bumps it again first, the unreleased version is skipped: Go is fine with the gap, and the next release includes its changes. `publish` warns about each skipped version. It needs `GITHUB_TOKEN`, with `contents: write`, and `GITHUB_REPOSITORY`.
+Versions that already have a release are left alone, so a re-run changes nothing, and a failed run is repaired by the next push that leaves the module's `VERSION` unchanged. If a later merge bumps it again first, the unreleased version is skipped: Go is fine with the gap, and the next release includes its changes. `publish` warns about each skipped version.
+
+It needs a token with `contents: write` and the repository to release in, and announces to the proxy `proxy.base_url` names ([Settings](#settings)); a missing token or repository stops the run at startup, before any request to GitHub.
 
 Every request to GitHub, looking up a release or creating one, runs one at a time, in module order. What doesn't touch GitHub runs up to `--jobs` at once, by default `GOMAXPROCS`: the new versions' release notes, read from git, and, once every release is created, their announcements to the proxy. An announcement that panicked, or never ran because the run was interrupted, shows as a proxy warning, like any other proxy failure, though an interrupted run still fails.
 
@@ -75,13 +83,29 @@ It then keeps one open issue labelled `govulncheck` in step with the findings:
 | none | one | the issue closes, then a comment links the run |
 | none | none | nothing |
 
-Finding vulnerabilities doesn't fail the command; the issue is the alert. A scan that fails to run does, before the issue is touched; the job summary still shows what the other modules' scans found, marked incomplete. It needs `GITHUB_TOKEN`, with `issues: write`, and `GITHUB_REPOSITORY`; the closing comment links the run through `GITHUB_SERVER_URL` and `GITHUB_RUN_ID`.
+Finding vulnerabilities doesn't fail the command; the issue is the alert. A scan that fails to run does, before the issue is touched; the job summary still shows what the other modules' scans found, marked incomplete.
 
-`--govulncheck <path>` names the binary, by default the one on `PATH`. `--dry-run` prints the report and leaves the issue alone, so it needs no token. `--jobs` bounds how many modules and tools are scanned at once, by default `GOMAXPROCS`.
+It needs a token with `issues: write` and the repository whose issue it keeps, and links the run from the closing comment when `github.server_url` and `github.run_id` are set ([Settings](#settings)); a missing token or repository stops the run at startup, before any scan.
+
+`--govulncheck <path>` names the binary, by default the one on `PATH`. `--dry-run` prints the report and leaves the issue alone, so it reads no settings at all. `--jobs` bounds how many modules and tools are scanned at once, by default `GOMAXPROCS`.
 
 ### tools
 
 Prints `name=path`, one per line and sorted by name, for every tool `mise.toml` pins whose installed binary was built by Go, so govulncheck can scan it; an executable without Go's build info, such as shellcheck, is left out, and a binary that can't be read or parsed fails the command. Names follow the same rule as `plan`'s, and paths come from `mise which`, which fails the command for a tool that isn't installed. `make tools-to-scan` runs it, and the weekly workflow passes its lines to `vulncheck --binary`.
+
+## Settings
+
+`publish` and `vulncheck` read the same settings, so one set of variables, or one config file, serves both; each uses the keys it needs, and the others are accepted and ignored. `vulncheck --dry-run` and the other commands read none.
+
+| Variable | Key | Used by | Setting |
+|---|---|---|---|
+| `RELEASE_GITHUB_TOKEN` | `github.token` | `publish`, `vulncheck` | Required. A token with `contents: write` for `publish` and `issues: write` for `vulncheck`, such as the workflow's `github.token`. |
+| `RELEASE_GITHUB_REPOSITORY` | `github.repository` | `publish`, `vulncheck` | Required. The repository to act on, as `owner/name`. |
+| `RELEASE_GITHUB_SERVER_URL` | `github.server_url` | `vulncheck` | The GitHub server the run is on. With the run ID, `vulncheck`'s closing comment links the run; without either, it leaves the link out. |
+| `RELEASE_GITHUB_RUN_ID` | `github.run_id` | `vulncheck` | The workflow run to link. |
+| `RELEASE_PROXY_BASE_URL` | `proxy.base_url` | `publish` | The module proxy new versions are announced to. Defaults to `https://proxy.golang.org`. |
+
+The release and weekly vulnerability workflows set the variables. A missing token or repository stops the command at startup with an error naming its key. The keys can come from a config file instead, with the variables winning over it. Keep one holding the token at `~/.config/release/config.yaml` (or another format viper reads), outside the checkout, or pass the token in `RELEASE_GITHUB_TOKEN`: configloader also reads a `.release.yaml` in the working directory, but every command runs inside the repository, which doesn't ignore that file, so a token there is one `git add` from a commit. A run that finds no file logs where it looked, at Info, and `--quiet` drops the line. A key the file sets that isn't in the table fails the command at startup.
 
 ## In CI
 
@@ -110,5 +134,9 @@ scans the working tree as it is, with the govulncheck on `PATH`; add `--binary <
 make -C tools/release test-short  # skips the tests that run gorelease
 make -C tools/release test        # runs them with mise's gorelease, failing without it
 ```
+
+Each command's runner set has a graph test in `cmd/`, which resolves the command's whole fx graph, the shared tiers in `internal/app` and the runner, without running it, so a missing provider fails the test rather than the command in CI. `publish` and `vulncheck` have wiring tests too, since neither runs for real on a pull request: each starts the command's app under fxtest with every HTTP client sending through [testing/httpclienttest](../../testing/httpclienttest/README.md)'s fake, sets the settings and runs the runner against a throwaway repository, once with the settings in the environment and once in a `.release.yaml` holding every section both commands read. `publish`'s checks that the release request carries the token and the release's tag, name, target commit and not-latest flag, and that the version is announced; `vulncheck`'s scans with a stand-in govulncheck that finds an advisory and checks that the issue it opens carries the token, the title, the label and the advisory. `vulncheck --dry-run` has its own graph test, and the full `vulncheck` set's fails without the tracker, so a graph that lost it can't scan without keeping the issue. Graph and wiring tests supply a buffer for the output and an environment with nothing set, so a test running in GitHub Actions never writes into the job's summary or annotations.
+
+The domain tests (`publish.Run`, the issue reconciliation) take gomock doubles of the GitHub and module proxy interfaces, so they check the tool's own decisions rather than HTTP. The adapters behind those interfaces are tested against [testing/httpclienttest](../../testing/httpclienttest/README.md)'s fake, which answers by request pattern and fails the test on any request nobody stubbed, so a request to the wrong repository or path fails rather than reading as "not found". The proxy's tests cover its retries of a 503 and of a refused connection, its timeout, and a 404 that isn't retried.
 
 Tests build throwaway git repositories under `t.TempDir()`, with their own git config. The gorelease package's own tests run shell scripts standing in for gorelease, and the test binary itself where a stand-in has to allocate memory. The gorelease tests also isolate the go command (`GOENV=off`, a private module cache, `GOPROXY=off`) and serve fixture modules from the repository through a git `insteadOf` rule. The licence tests classify licence texts copied from licensecheck's own test data, and run the real `go list` against fixture modules served from a `file://` module proxy with a private module cache.

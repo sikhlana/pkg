@@ -25,8 +25,19 @@ updates:
       - dependency-type: direct
     schedule:
       interval: weekly
+    # The cooldown guards against a hijacked third-party release; this
+    # repository's own modules come through its own review, so they skip it.
     cooldown:
       default-days: 7
+      exclude:
+        - go.saifmahmud.name/pkg/*
+    # The repository's own modules come in one pull request, so their bumps
+    # neither fill the open pull request limit nor arrive out of step (kernel
+    # needs cli, kernelrun and log) and rebase each other's go.sum.
+    groups:
+      pkg:
+        patterns:
+          - go.saifmahmud.name/pkg/*
     # Conventional Commits titles (openspec/config.yaml): build(deps): bump ...
     commit-message:
       prefix: build

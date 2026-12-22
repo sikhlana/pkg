@@ -1,0 +1,133 @@
+# Design
+
+## Context
+
+See proposal.md for why. Today `tools/release` is package main with six cobra commands at its root. Each `RunE` opens git and the workspace, builds what it needs by hand (go-github from `os.Getenv("GITHUB_TOKEN")`, the proxy announcer on `http.DefaultClient`), runs the domain code and prints a report. `main.go` wraps `signal.NotifyContext`, prints `release: <error>` and any panic stacks to stderr, and exits 1.
+
+The domain packages already take their inputs as arguments (`publish.Options`, `vulncheck.Options`, `check`'s and `plan`'s options), so their logic needs no rewrite.
+
+Constraints:
+
+- The tool builds with `GOWORK=off` and sits outside `go.work`, so it resolves the modules at the versions its go.mod requires, as a consumer does, and `make sweep` skips it.
+- The release-tool action runs `go build .` in `tools/release`, and `make gowork` runs `go run -C tools/release . gowork`, so `main.go` stays at the module root.
+- `workspace` reads the repository path from `tools/release/go.mod`; the module path doesn't change, so neither does that.
+- `gowork` and `tools` open git but never the workspace: `gowork` repairs a `go.work` that doesn't parse, which `workspace.Load` would fail on.
+- `make tools-to-scan` parses `tools`' stdout, and `plan`'s stdout carries its lists, so logs must stay off stdout. log writes to standard error unless told otherwise, so they do.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Every command builds and runs as a kernel app, wired the way `pkg new`'s cli-tool scaffold wires one, so a reader of either recognises the other.
+- What the commands decide and report doesn't change: `release-ci` holds as written, an interrupted `publish`, `check` or `vulncheck` still fails, and the domain tests pass with only their import paths changed, apart from `publish`'s proxy double (Decision 4) and `TestRunURL`, whose inputs move from the environment to config (Decision 2). `plan`, `gowork` and `tools` finish in seconds, so they don't take the interruption fix.
+
+**Non-Goals:**
+
+- Telemetry: no collector runs for a CI job.
+- Annotations through a log handler. go-githubactions keeps writing them; a slog handler turning Warn and Error records into workflow commands is parked.
+- Releasing the tool or moving it to `cmd/`.
+- Retrying GitHub writes. Creating a release, an issue or a comment isn't idempotent, and a failed publish is already repaired by the next push.
+- Changing a library module in this change. A gap the rebuild finds is its own change, released before the tool relies on it; the interruption gap (Decision 5) is the first.
+
+## Decisions
+
+### 1. The layout follows the cli-tool scaffold
+
+```
+tools/release/
+  main.go              cli.Main(cmd.Root)
+  cmd/                 root.go, then one file per command: flags in, runner out;
+                       flags.go and the flag sentinels
+  internal/app/        kernel.New and Modules(): the Infrastructure and Domain tiers
+  internal/<package>/  check, plan, publish, vulncheck, licence, gorelease, workspace,
+                       git, version, report, parallel, repository, mise, fixture,
+                       and the GitHub client package
+```
+
+- `app.New` calls `kernel.New` with the text format and the scaffold's text handler (`log/charm`), and leaves `Options.Config` nil, so there's no `--config` flag. `cmd/root.go` keeps cobra's completion command disabled, as today's root does.
+- The tiers. Infrastructure: httpclient's, httprestclient's and httpnegotiation's `Module`s, the GitHub client package's `Module` (Decision 4) and the proxy's httprestclient declaration. Domain: `publish.Module` and `vulncheck.Module`, which provide the `Releases`, `Announcer` and `Tracker` implementations over those clients. There's no Service tier: the scaffold's holds bindings its runners need, and these runners take the domain interfaces directly, so it would be an empty option.
+- A command adds three things of its own: its runner, through its package's `ProvideRunner` in `runner.go`; its `Request` (below), through `fx.Supply`; and, for `publish` and `vulncheck`, its config load (Decision 2). Everything else is app-wide and built only when a runner asks for it, so `plan` never builds a GitHub client.
+- Each runner takes one typed `Request` from its package, as the scaffold's `hello.Request` does, holding the command's flag values, its output writer and its environment lookup. The command fills it from its flags, `cmd.OutOrStdout()` and `os.Getenv`, so a test supplies a buffer and a lookup returning nothing.
+- A runner opens the repository, and the workspace where it needs it, at the start of its run with its own context, as the commands do today: an fx constructor has no context for `git.Open`. `gowork` and `tools` open only the repository, so a `go.work` that doesn't parse never stops them.
+- A package that provides into the graph exports `Module`, named with its path in the repository (`tools/release/internal/publish`), and its runner has a `DefaultRunnerName`. Every constructor takes one `Params` struct. The plain functions (`publish.Run`, `vulncheck.Run`, `workspace.WriteGoWork`) stay callable without fx.
+- package main's sentinels lose main's exemption from the exported `Err*` rule once they leave it. The flag sentinels (`--binary`, `--jobs`, `--gorelease-memory-mib`) become exported in `cmd`; the failed check and the dirty tree move, exported, into `check` and `publish`, whose runners return them; the empty token sentinel goes, since configloader reports a missing token.
+- The constitution's `tools/` rule gains `cmd/`'s carve-out: the library-only rules don't bind a tool, so it may use `internal/`. The "No internal/ directories" rule's reason, that these are libraries, doesn't hold for a tool nobody imports. Saif chose this over keeping the domain packages at the top level, so the tool reads as the scaffold does.
+
+### 2. Each command loads its own config
+
+| Command | Runner | Config (env `RELEASE_*`) |
+|---|---|---|
+| `plan`, `check`, `gowork`, `tools` | the command's own | none |
+| `publish` | publish | `github.token`, `github.repository`, `proxy.base_url` |
+| `vulncheck` | vulncheck, with the tracker | `github.token`, `github.repository`, `github.server_url`, `github.run_id` |
+| `vulncheck --dry-run` | vulncheck, scan only | none |
+
+- A command that needs settings lists `configloader.Provide(configloader.Options[T]{Name: "release", ...})` among its own options, with a config type embedding `fx.Out` so each section reaches the package that uses it. kernel's `Options.Config` stays unused, since it would load one config for every command.
+- `github.token` and `github.repository` are `validate:"required"`. `github.server_url` and `github.run_id` are optional, since outside GitHub Actions they're unset and the run link is left out, as `vulncheck.RunURL` does today.
+- `proxy.base_url` defaults to `publish.DefaultProxyURL` through `Options.Defaults`.
+- The token is a plain string, not a configvalue: Actions hands it inline, a run lasts minutes, and go-github takes it once.
+- `GITHUB_ACTIONS`, `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY` stay read by go-githubactions, through the `Request`'s environment lookup. They're the Actions runtime's protocol for where output goes, not settings the tool acts on. The repository, token and run link are things the tool acts on or links to, so they're config.
+
+Alternative: one program-wide config through `Options.Config`. Rejected: a required token would fail `plan` and `check`, which never touch GitHub, and an optional one moves the check back into the code.
+
+### 3. `--dry-run` picks the runner
+
+`vulncheck` keeps one run function and registers it in two ways. `ProvideRunner` takes a required `Tracker`, so a graph that lost the tracker's provide fails its graph test rather than quietly scanning without updating the issue, the only alert the scan raises. `ProvideDryRunRunner` takes no tracker. The command picks one by `--dry-run`, and adds its config load only without it, so a dry run reads no token. Config loads and the tracker builds while the app starts, before the scan, which keeps today's guarantee that a missing token stops the run before minutes of scanning.
+
+One runner, not a scan runner beside a reconcile runner: kernelrun stops the app as soon as the first runner returns.
+
+### 4. HTTP goes through httpclient and httprestclient
+
+- A small package provides `*github.Client` from the httpclient client named `github` and the `github` config section, through `github.WithHTTPClient` and go-github's own `WithAuthToken`. An httpclient middleware setting the header would do the same, but the SDK's own option needs no code of ours.
+- GitHub calls aren't retried, as today: see Non-Goals.
+- `publish.Options.Proxy` becomes an `Announcer`, a one-method interface (`Announce(ctx, path, version) error`) with a committed gomock double. `publish.Run`'s tests use the double, so they stay free of HTTP as Decision 6 argues; today they build a `Proxy` around an httptest server, which stops compiling once `Proxy` holds a resty client.
+- The `Announcer` `publish.Module` provides sends through the httprestclient client named `proxy`, with `RetryCount` above zero, so it retries 5xx and 429 with backoff. `Announce` keeps its 30s context bound over the whole request, retries included, which httprestclient's README asks for since Retry-After isn't capped. A 404 "unknown revision", which the module rename hit, isn't retried and stays a warning.
+- httpnegotiation's `Module` is listed because httprestclient's Provider takes its codec group.
+- Timeouts and retry counts are Settings in each client's Spec, in code, per the constitution's config rules.
+
+### 5. Output and failures
+
+- `report.Writer` keeps writing the markdown report, step outputs, job summary and annotations to stdout through go-githubactions.
+- kernel reports a failure once, at Error, in the log's format, on standard error. The `release:` line goes.
+- **Interrupted runs.** kernelrun counts a runner returning its cancelled context's error as a clean stop, and cli's `SignalError` matches `context.Canceled`, so under kernel alone an interrupted `publish`, `check` or `vulncheck` would exit 0 with nothing logged. Today it fails, and the README says so. Saif chose to fix kernelrun first: a separate kernelrun change, released before this one merges, lets a runner interrupted mid-work fail. The runners here then use it, so an interrupted run exits non-zero with the interruption logged. That change settles the API and the exit code; this one only relies on the behaviour.
+- kernelrun attaches a stack only to a panic in the runner's own goroutine. A panic in a pond worker comes back as a `parallel.PanicError`, which kernelrun logs by message alone. So the runner walks the error tree, as `panics` does today, and logs each stack through the injected logger at Error before returning; `publish`'s proxy warnings carrying a panic log theirs at Warn. Teaching kernelrun to log a stack an error carries was rejected for now: a cross-module contract for one program's need.
+- configloader logs at Info on every `publish` and `vulncheck` run: "no config file found", with the places it searched, the working directory and the user's and system's config directories for a file named after `release`. That's the module's behaviour and one line a run; `--quiet` drops it. The tool adds no log lines of its own beyond the panics above: the reports already carry what someone acts on.
+
+### 6. Tests
+
+| Layer | Today | After |
+|---|---|---|
+| Domain: `publish.Run`, reconcile | gomock `Releases` and `Tracker`, an httptest proxy | gomock `Releases`, `Tracker` and `Announcer` |
+| Adapters: `publish/github`, `vulncheck/github`, the proxy | httptest server and ServeMux | httpclienttest's `Fake`, standalone through `Fake.Transport` |
+| Graph: one per runner set, seven with `--dry-run` | none | `fx.ValidateApp`, as the scaffold's `TestHelloGraph` |
+| Wiring: `publish`, `vulncheck` | none | an fxtest app with `Fake.Option()`: config, then httpclient, then go-github, then the adapter |
+
+- The domain tests check the tool's own decisions (release order, skipped versions, the reconcile table), not HTTP, so moving them to HTTP stubs would only tie them to go-github's request shapes and pagination.
+- The fake fails a test on a request nobody stubbed. The ServeMux answers one with 404, which `Exists` and `EnsureLabel` read as "not there", so a request to the wrong repository passes today.
+- The proxy tests use `Delay` for the timeout, `Sequence` for a 503 then a 200, and `FailedConnection` for a refused dial, with a short `RetryWaitTime` since waits are real.
+- `publish` never runs on a pull request, only on main, so the graph and wiring tests are the only proof before merge that its graph builds and its token reaches GitHub. The wiring tests check the `Authorization` header and decode request bodies with `Record.Decode`, through httpnegotiation in the Infrastructure tier.
+- Graph and wiring tests supply a `Request` with a buffer and an environment lookup returning nothing, so a test running in CI never writes into the job's summary or annotations.
+
+### 7. Dependencies
+
+New direct requirements: cli, kernel, kernelrun, log, configloader, httpclient, httprestclient and httpnegotiation from this repository, go.uber.org/fx, resty.dev/v3 (the proxy adapter takes httprestclient's `*resty.Client`), and testing/httpclienttest for tests. Each replaces code the tool hand-rolls: signal handling and exit codes (cli), per-command wiring (kernel, kernelrun, fx), environment reads (configloader), the proxy's client, timeout and now retries (httpclient, httprestclient, resty). Their own dependencies (viper, charmbracelet/log) are already built by library modules, so the licence pass already accepts them. cobra, go-github, go-githubactions, pond, licensecheck, gopsutil and x/mod stay.
+
+Dependabot's `tools/release` entry already bumps direct requirements weekly, resty among them now. For `go.saifmahmud.name/pkg/*` it gains a cooldown exclude and a `pkg` group (both Saif's choices): the cooldown guards against a hijacked third-party release, and ours come through this repository's own review; the group keeps about nine sibling bumps from filling the open pull request limit, rebasing each other's go.sum and arriving out of step (kernel needs cli, kernelrun and log). A grouped title, `build(deps): bump the pkg group ...`, passes the title check.
+
+## Risks / Trade-offs
+
+- [A module release breaks the tool] → The tool requires released versions, so a break shows up on Dependabot's grouped pull request, in `tools/release`'s lint and test job, and the tool stays on the last good version until it's fixed.
+- [A tool change needs a module change] → The module change lands and releases first, as its own change; the tool bumps its requirement after, as the rename did tier by tier. The kernelrun interruption change is the first case, and its task here waits for that release.
+- [add-release-provenance edits the same code] → It stays parked and is re-planned after this change merges (Saif's call): its tasks name `tools/release/git` and `tools/release/publish`, which move under `internal/`; the publish command becomes a runner; and its streamed zip hash through `Announce` would go through resty, which needs `SetDoNotParseResponse` and a timeout sized for zips rather than the announcement's 30s.
+- [`publish` and `vulncheck` only run for real after merge] → The graph and wiring tests cover their wiring. The live checks are in the Migration Plan.
+- [The env names change] → The workflows change in the same pull request, and the README lists the new names. A run without the token fails at startup, before any scan or release, with configvalidator naming `github.token`.
+- [A larger dependency tree to build and scan] → The release-tool action caches the binary on its sources and go.sum, and the weekly scan covers the tool as it does today.
+
+## Migration Plan
+
+- The kernelrun interruption change merges and releases first. This change's interruption task waits for it, and its pull request waits for that task.
+- One pull request, `ci(tools/release): rebuild on the library modules`. It releases nothing: `tools/release` has no VERSION, and no library module changes.
+- The workflows' new variables land with the tool. The first push to main after merge runs `publish` on it, but bumps no VERSION, so it proves the config, the client and the authenticated release lookups, not a release's creation or its announcement. The next merge that bumps a module's VERSION is the live check for those. If either run fails, revert the pull request; the next push repairs any missing release, as `release-ci` already guarantees.
+- A manual dispatch of the weekly vulncheck workflow after merge checks `vulncheck` without waiting for the schedule.
+
+At archive, roll into `docs/release.md`: why the tool is built on the modules and loads config per command, why GitHub writes aren't retried while the proxy announcement is, and how an interrupted run fails.

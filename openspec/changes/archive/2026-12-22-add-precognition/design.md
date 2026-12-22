@@ -319,12 +319,56 @@ page-size cap's entry would still carry `field`, two shapes in one app.
 
 ## Docs rollup at archive
 
-Into `docs/http.md`:
+Rolled into `docs/http.md`:
 
-- under httpvalidation: why entries carry a path array and codes only (the library table, Decisions 7 and 8), and the
-  merge order by path, replacing today's "sorted by field path" text;
-- a new section on precognition: why the middleware names the type, the alternatives rejected, Laravel's protocol with
-  our body, and filtering after validation (Decisions 1, 2, 3 and 5).
+- under httpvalidation, "Every supporting validator runs, and failures merge": the merge order by path (Decision 9);
+- under httpvalidation, "Fields are named as the client sent them" and "Proto fields carry their proto3 JSON names":
+  why entries carry a path array and codes only (the library table, Decisions 7 and 8);
+- a new section, "Precognition: validating as the user types": Laravel's protocol with our body, why the middleware
+  names the type and the alternatives rejected, where it runs in the chain, and filtering after validation (Decisions
+  1, 2, 3 and 5), linked from the page's opening paragraph.
+
+## What happened
+
+Shipped in two pull requests, as planned: tier 1 as #161 (httpvalidation 0.5.0, httppagination 0.5.0), merged
+2026-12-22 as 28660ce and released; tier 2 (httprouter 0.16.0, httpopenapi 0.4.0, httproutertest 0.4.0) with this
+archive. Tier 2 started on a new branch, add-precognition-2, cut from origin/main after tier 1's squash merge.
+
+Deviations and choices the design left open:
+
+- Tier 1's choices are under "Implementation notes" above: the segment constructors and accessors, `ErrInvalidPath`
+  for JSON decoding too, `ParsePath`'s leading bracket, the anonymous-struct fix, where a map key's subscript ends, and
+  digit subscripts behind an interface field.
+- Tier 2: the header names are unexported constants, since no consumer needs them as symbols, and the README spells
+  them out for CORS settings. Validate-Only patterns are merged from every `Precognition-Validate-Only` line a request
+  sends. `Precognition: TRUE`, like any value but `true`, reaches the handler, and a test pins it. The 400's detail
+  reads `Precognition-Validate-Only pattern "<pattern>" isn't a dot or bracket path`.
+- httproutertest's decoder needed no code change: decoding into the new `FieldError` reads paths with their kinds.
+- httprouter, httpopenapi and httproutertest gained upgrade paragraphs for moving onto httpvalidation 0.5.0, which
+  tasks didn't name.
+
+Follow-ups left open:
+
+- The create-go-project skill pins httprouter v0.15.0 and httpvalidation v0.4.0; a pins refresh once tier 2 is
+  released.
+- A manual check of Laravel's Precognition client against a route using `For`, cross-origin with the README's CORS
+  settings.
+- From Non-Goals, if a need appears: type errors as 422 entries, a per-field check for costly rules, `Precognition:
+  true` on earlier middleware's answers, and documenting precognition in httpopenapi.
+
+## Review record
+
+- Proposal review: three rounds (a review and two rechecks), ending good to go. Saif settled two escalations: a body
+  that won't bind stays a 400 for the whole form, documented; and `IsPrecognitive` is the only check for costly rules.
+  The review added `ParsePath`, the never-failing path rule, CORS guidance, `For` going last, httprouter's
+  unconditional httppagination raise and the canonical-decimal index rule.
+- Tier 1 implementation review: two rounds, ending on nits (rule 2), recorded under "Review fixes" above. Dropped: a
+  32-bit panic on a list past 2^31 elements, which the body limit rules out, and an untagged embedded non-struct type
+  losing its name, which predates the change.
+- Tier 2 implementation review: one round, no bugs, ending on nits (rule 2): the three upgrade paragraphs,
+  httprouter's Validation section describing path entries, the README's `Vary` exception when the response doesn't
+  unwrap, and `*` always being the wildcard. Dropped: `Vary` missing when a handler returns nil without writing, a
+  buggy handler whose POST response no cache stores.
 
 ## Implementation notes
 

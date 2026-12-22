@@ -10,6 +10,8 @@ One Config per documented server, inside the Spec its ProvideServer call's docSp
 |-------|------|-------------|
 | server_urls | []string | The base URLs the document lists as its servers, in order, each a valid URL. Empty leaves the servers out. |
 
+Upgrading to 0.4.0: the documented 422 ValidationProblem follows http/httpvalidation 0.5.0: each entry describes `path`, an array of strings and non-negative integers, in place of `field`, and has no `message` property, so a client generated from the document reads `path` and translates `rule` and `param`, as [httpvalidation's 0.5.0 note](../httpvalidation/README.md#configuration) says. An app that raised httpvalidation to 0.5.0 on httpopenapi 0.3.0 served an invalid document, `path`'s items carrying a dangling `$ref` to `Segment`; 0.4.0 describes `path` by hand and fixes it.
+
 Upgrading to 0.3.0: ProvideServer's first constructor returns an httprouter.Spec, the router's Config beside its Settings, as httprouter 0.15.0's ProvideServer takes, instead of an httprouter.Config; one still returning the Config fails startup with ErrInvalidBuild, naming the server. The second constructor, docSpec, returns a Spec whose Path, Middleware, Title, Version and Description moved into its embedded Settings, so set them as Spec{Config: c.OpenAPI, Settings: httpopenapi.Settings{Title: ...}}. Server names follow httprouter's rule, lowercase letters, digits, - and _: a name holding a capital or a dot now fails startup with ErrInvalidName. The router keys that leave a documented server's config, such as body_limit and the CORS and CSRF contract keys, are listed in [httprouter 0.15.0's upgrade note](../httprouter/README.md#configuration).
 
 ## Exported Members
@@ -131,7 +133,7 @@ A body lists each exact media type claimed by an app codec that can decode the a
 
 ### Errors
 
-Every operation has a default application/problem+json response, the Problem component, in [httpproblem](../httpproblem/README.md)'s shape. An operation accepting a type also has a 422 ValidationProblem response, carrying code validation_failed and [httpvalidation](../httpvalidation/README.md)'s field entries. A route's own description of a status takes the generated one's place.
+Every operation has a default application/problem+json response, the Problem component, in [httpproblem](../httpproblem/README.md)'s shape. An operation accepting a type also has a 422 ValidationProblem response, carrying code validation_failed and [httpvalidation](../httpvalidation/README.md)'s path entries: path, an array of strings and non-negative integers, in, rule and param. A route's own description of a status takes the generated one's place.
 
 ### Validate tags
 

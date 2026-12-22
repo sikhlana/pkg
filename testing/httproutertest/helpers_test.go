@@ -120,7 +120,13 @@ func (f fakeStore) Sites() []string { return f }
 
 // site is the body POST /sites binds.
 type site struct {
-	Domain string `json:"domain" validate:"required"`
+	Domain string     `json:"domain"          validate:"required"`
+	Items  []siteItem `json:"items,omitempty" validate:"dive"`
+}
+
+// siteItem is one line of a site.
+type siteItem struct {
+	Qty int `json:"qty" validate:"gte=1"`
 }
 
 // siteExistsError renders as a 409 problem with code site_exists.

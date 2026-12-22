@@ -164,34 +164,56 @@ missing recipe (a patch bump), rewrites the skill, and archives the change.
 
 ## 10. Tier 2: module recipes
 
-- [ ] 10.1 Once `go list -m go.saifmahmud.name/pkg/cmd/pkg@latest` resolves v0.1.0 (after tier 1 merges and publishes),
+- [x] 10.1 Once `go list -m go.saifmahmud.name/pkg/cmd/pkg@latest` resolves v0.1.0 (after tier 1 merges and publishes),
   add the `broadcast.ProvideLocal()` recipe to broadcast's Usage (registering the local backend for one replica, and
   mode resolving to it when it's the only backend), and re-check every Step 7 module bullet against `pkg docs`. Record
   any further gap in design.md and fix it the same way. Done when `pkg docs` prints every Step 7 module recipe and
   `make check-readmes` passes.
-- [ ] 10.2 Bump broadcast's VERSION by a patch (a README-only change), and any module 10.1 also touched, adding a
+- [x] 10.2 Bump broadcast's VERSION by a patch (a README-only change), and any module 10.1 also touched, adding a
   sub-bullet here for each. Done when each touched module's VERSION is one patch above `origin/main`'s.
 
 ## 11. Tier 2: the skill
 
-- [ ] 11.1 Rewrite `skills/create-go-project/SKILL.md` per design Decision 10: its description, prerequisites and
+- [x] 11.1 Rewrite `skills/create-go-project/SKILL.md` per design Decision 10: its description, prerequisites and
   Step 1 inputs, the name given by the rule `pkg new` checks (a leading lowercase letter, then lowercase letters, digits
   and `-`, ending in a letter or digit); every pkg invocation as
   `mise exec go@latest -- go run go.saifmahmud.name/pkg/cmd/pkg@latest ...`; `new`, then merging skipped files and
   applying a unit's root additions; running the report's steps in order; the report, including `pkg version`; and
   extending through `pkg docs <module> [topic]` and `pkg docs layout`. Done when it holds no inlined template, no
   version of this repository's modules, no versions table and no machine-local path, and Step 1 states that name rule.
-- [ ] 11.2 Roll the design's flagged rationale into docs: in `docs/skills.md`, replace "Why every template is inlined"
+- [x] 11.2 Roll the design's flagged rationale into docs: in `docs/skills.md`, replace "Why every template is inlined"
   with why a released command writes the scaffold and the alternatives rejected (Decision 1); in `docs/release.md`, add
   why the scaffold check runs on every pull request against the modules' sources and skips while a sibling doesn't
   build (Decision 6). Done when both link to the archived change and restate no version or count.
-- [ ] 11.3 Verify the skill by running it: from SKILL.md alone, scaffold each variant and layout into
+- [x] 11.3 Verify the skill by running it: from SKILL.md alone, scaffold each variant and layout into
   `.scratch/<date>-add-pkg-command/runs/`, and run every step the report prints, including tidiness, the vulnerability
   scan and the smoke test. Fix SKILL.md and repeat until a run from the final text passes; a fix pkg itself needs ships
   as its own cmd/pkg patch pull request (design, Migration Plan step 3) and this task reruns once it's released. Done
   when the runs from the final text pass, with their logs in `runs/`.
-- [ ] 11.4 Run the constitution's chain (`make fix`, `lint`, `test`, `vulncheck`) on broadcast and any other module 10.1
+- [x] 11.4 Run the constitution's chain (`make fix`, `lint`, `test`, `vulncheck`) on broadcast and any other module 10.1
   touched, then `make sweep`. If the sweep fails, fix and repeat both. Done when every step passes.
+
+- [x] 11.5 Review round 3: in SKILL.md, Step 4 runs all of a step's commands in one shell session in its `dir`;
+  Step 2 and Step 1's table say `--dir` is relative to the current directory, so a unit's is given from the repository
+  root, while leaving it out gives `services/<name>` from anywhere; Step 3 applies each root addition as its `note`
+  says, naming `.golangci.yml`'s local-prefixes entry. In broadcast's "The local backend", the process's subscribers
+  are called only in commands that also list `broadcast.ProvideRunner()`, which the topic shows. Done when task 11.3's
+  four runs pass again from the final SKILL.md text, each step's commands in one shell, and broadcast's chain and
+  `make check-readmes` pass.
+
+- [x] 11.6 Review round 4: SKILL.md's Step 4 gives the http-service smoke as one script in place of the step's
+  commands: build, start `serve` in the background keeping its PID, poll `/healthz` until it answers, check the
+  answers, send SIGINT, check `/readyz` answers 503 while draining, and wait for exit 0. Step 2 says a unit needs the
+  monorepo root's `.go-version`, `mise.toml` (golangci-lint and modernize), `.golangci.yml` and `make/common.mk` and
+  `make/service.mk`, to check for them first and ask the user when any is missing. Done when task 11.3's four runs pass
+  again from the final text, the two http-service runs running Step 4's smoke script exactly as written.
+
+- [x] 11.7 Review round 5: in SKILL.md, the smoke script polls `/readyz`, which fails until the public and private
+  servers serve, before its explicit checks; Step 4 starts each step's script with `set -e`, so a step stops at its
+  first failing command; Step 3.1 shows a unit's skipped file by running the same command in a new `git init`ed
+  temporary directory without `--dir`, keeping `--dir "$(mktemp -d)"` for a standalone scaffold. Done when task 11.3's
+  four runs pass again from the final text, each step's script under `set -e`, the smoke script as written, and a unit
+  run shows a skipped file's scaffold version the way Step 3.1 says.
 
 ## Workflow follow-up
 

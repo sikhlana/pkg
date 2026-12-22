@@ -371,6 +371,78 @@ Round 1 (2026-12-22), on the tier 1 implementation:
   under the SKIP line, as it does for a FAIL. A skip still doesn't fail the check, even when nothing passes: a break in
   a module every variant uses would otherwise bring back the deadlock Decision 6 avoids.
 
+Round 2 (2026-12-22): task 11.1 now carries the name rule, so the rewritten skill's Step 1 states it as `pkg new`
+checks it rather than leaving it to a scratch note.
+
+Tier 2, round 3 (2026-12-22), on the skill rewrite and broadcast's recipe:
+
+- **Step 4, one shell per step:** the report's commands rely on shell state (the fetch's `export GOTOOLCHAIN=local`,
+  the smoke test's `bin`), which an agent tool starting a fresh shell per call loses. Step 4 now runs all of a step's
+  commands in one shell session, as one script, in the step's `dir`.
+- **broadcast's local backend:** the topic said every broadcast reaches the process's own subscribers, but a command
+  without `broadcast.ProvideRunner()` calls none; it now says so and shows the runner. broadcast stays at the patch
+  this tier bumps it to.
+- **Step 2, `--dir`:** `pkg new` resolves `--dir` against the current directory, so a unit's given from a subdirectory
+  lands under it. Step 2 and Step 1's table now say to give it from the repository root, or to leave it out for
+  `services/<name>` from anywhere.
+- **Step 3, root additions:** an addition's `lines` isn't always a line to append; `.golangci.yml`'s is a
+  local-prefixes entry. Step 3 now applies each addition as its `note` says, naming that case.
+
+Tier 2, round 4 (2026-12-22), on the skill rewrite:
+
+- **The http-service smoke:** the report lists `serve` in the foreground, so run as one script, round 3's rule, it
+  blocks before the curls, and backgrounding it races them and checks no drain. Step 4 now gives the smoke as one
+  script in place of the step's commands: build, start `serve` in the background, poll `/healthz` until it answers,
+  check the answers, send SIGINT, check `/readyz` answers 503 while draining, and wait for exit 0. It lives in the
+  skill's text: changing the report would need a cmd/pkg release.
+- **A unit's root files:** the rewrite dropped the old skill's statement that a unit relies on the monorepo root's
+  `.go-version`, `mise.toml`, `.golangci.yml` and `make/` files, which the unit's Makefile includes and its tools step
+  installs from, and which `pkg new` doesn't write for a unit. Step 2 now names them, and has the agent check for them
+  and ask the user when any is missing.
+
+Tier 2, round 5 (2026-12-22), on the skill rewrite:
+
+- **The smoke script's wait:** it polled `/healthz`, which answers once the health server serves, then required
+  `/readyz`, which httphealth fails until the public and private servers serve, and those runners start concurrently.
+  No lag showed in trials, but the probes are specified that way, so the script now polls `/readyz`.
+- **A step's status:** run as one script, a step's status was its last command's, so `make test-short` passing hid
+  `make build test` failing. Step 4 now starts each step's script with `set -e`.
+- **A unit's skipped file:** `--dir "$(mktemp -d)"` fails for a unit, whose directory must be below a repository root.
+  Step 3.1 now keeps it for a standalone scaffold and, for a unit, runs the same command in a new `git init`ed
+  temporary directory without `--dir`.
+
+Tier 2 found no recipe gap besides broadcast's `ProvideLocal`: every other module bullet of the old Step 7 prints from
+`pkg docs`. The skill's runs with the released pkg needed no pkg fix, so no cmd/pkg patch pull request.
+
+## What happened
+
+Recorded at archive (2026-12-22).
+
+- **Shipped:** tier 1 merged as #164 (13e28a4) and published `cmd/pkg/v0.1.0`, which runs from the proxy as
+  `mise exec go@latest -- go run go.saifmahmud.name/pkg/cmd/pkg@latest`. A plain `go run` failed in a shell exporting a
+  stale `GOROOT`; `mise exec` sets its own, which bears out Decision 10. Tier 2 (the skill, broadcast 0.5.1's recipe and
+  the docs) ships with this archive.
+- **Deviations from this design, each in the implementation:**
+  - The cli-tool's `AGENTS.md`, `.envrc.example` and `Dockerfile` had no SKILL.md block of their own, so they're
+    separate templates carrying the edits the old skill's prose described.
+  - `make check-scaffold` takes Go and the linters from `eval "$(mise env -s bash)"` at the repository root rather than
+    mise's shims (Decision 6 records why), and requires every released module of the repository, not only those the
+    scaffold imports; the fetch downloads about 1.3 GB on a cold cache.
+  - The constitution's skill rules about Go templates became rules about a scaffold's templates, inlined or embedded.
+  - `pkg new` defaults `--layout` to standalone and `--dir` to the current directory for a standalone scaffold; the
+    JSON report always carries its `root` and `command` fields, for the 0.1.0 contract.
+  - Task 9.3's release check ran on one commit in a throwaway worktree, per Saif, then removed.
+  - The smoke script's readiness poll uses `curl -fs`, not `-fsS`, so failed polls don't print as errors.
+- **Review findings not acted on:** `pkg docs` reading the original module when a project replaces it with a fork at a
+  version not yet downloaded; pinning one pkg version for a whole scaffolding session; checking that a monorepo's root
+  `mise.toml` and make files work with a unit, beyond their presence. Each is a rare case the scaffold's gates or the
+  report already surface.
+- **Follow-ups left open:**
+  - A weekly run of the scaffold against published releases, covering its vulnerability scan and tidiness (Non-Goals).
+  - Install the skill from main (`npx skills add sikhlana/pkg --skill create-go-project`) and scaffold once through a
+    real agent.
+  - Parked: generators for an existing scaffold (`pkg add`) and upgrading a scaffold's pins.
+
 ## Risks / Trade-offs
 
 - [The workspace fetch may not resolve as Decision 6 expects] → task 1.1's spike, on an empty `GOMODCACHE`, settles it

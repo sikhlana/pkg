@@ -67,7 +67,7 @@ git ls-remote --tags --refs https://github.com/sikhlana/pkg | sed 's#.*refs/tags
 curl -fsSL https://raw.githubusercontent.com/sikhlana/pkg/main/.go-version
 ```
 
-A tag `http/httprouter/v0.15.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.15.0`. The templates were
+A tag `http/httprouter/v0.16.0` is the module `go.saifmahmud.name/pkg/http/httprouter` at `v0.16.0`. The templates were
 last verified with these; anything newer from the commands above wins, and when a minor version moved, skim that
 module's README (Step 7) before writing:
 
@@ -80,10 +80,10 @@ module's README (Step 7) before writing:
 | go.saifmahmud.name/pkg/config/configvalidator | v0.4.0 | yes | add with a Config |
 | go.saifmahmud.name/pkg/log | v0.4.0 | yes | yes |
 | go.saifmahmud.name/pkg/http/httpserver | v0.11.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httprouter | v0.15.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httprouter | v0.16.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httphealth | v0.4.0 | yes | no |
 | go.saifmahmud.name/pkg/http/httpnegotiation | v0.5.0 | yes | no |
-| go.saifmahmud.name/pkg/http/httpvalidation | v0.4.0 | yes | no |
+| go.saifmahmud.name/pkg/http/httpvalidation | v0.5.0 | yes | no |
 | go.saifmahmud.name/pkg/telemetry | v0.8.0 | yes | yes |
 | github.com/labstack/echo/v5 | v5.4.7 | yes | no |
 | go.uber.org/mock (mockgen tool) | v0.6.0 | yes | yes |
@@ -2578,9 +2578,9 @@ untrusted config) yourself either: if mise reports `mise.toml` untrusted, tell t
    go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \
      go.saifmahmud.name/pkg/kernelrun@v0.6.0 go.saifmahmud.name/pkg/log@v0.4.0 \
      go.saifmahmud.name/pkg/config/configloader@v0.5.0 go.saifmahmud.name/pkg/config/configvalidator@v0.4.0 \
-     go.saifmahmud.name/pkg/http/httpserver@v0.11.0 go.saifmahmud.name/pkg/http/httprouter@v0.15.0 \
+     go.saifmahmud.name/pkg/http/httpserver@v0.11.0 go.saifmahmud.name/pkg/http/httprouter@v0.16.0 \
      go.saifmahmud.name/pkg/http/httphealth@v0.4.0 go.saifmahmud.name/pkg/http/httpnegotiation@v0.5.0 \
-     go.saifmahmud.name/pkg/http/httpvalidation@v0.4.0 go.saifmahmud.name/pkg/telemetry@v0.8.0 \
+     go.saifmahmud.name/pkg/http/httpvalidation@v0.5.0 go.saifmahmud.name/pkg/telemetry@v0.8.0 \
      github.com/labstack/echo/v5@v5.4.7
    # cli-tool
    go get go.saifmahmud.name/pkg/cli@v0.5.1 go.saifmahmud.name/pkg/kernel@v0.6.0 \

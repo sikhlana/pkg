@@ -125,6 +125,7 @@ Found while implementing; none changes what the commands decide or report.
 - The panic helpers live in `internal/parallel` (`Panics`, `LogPanics`), not `cmd/`: the runners that log stacks sit in `internal/` and can't import `cmd`. `plan` logs no stacks, since it runs nothing in parallel and its errors can't carry a `parallel.PanicError`.
 - The function that finds the gorelease binary moved from `cmd` into `internal/check`, with its tests: `check.Request` carries the raw flag values, as Decision 1 says a `Request` does, so the runner builds the gorelease runner itself.
 - The moved `cmd/` tests are `package cmd_test`, reaching `cmd`'s unexported helpers through `export_test.go`: the testpackage linter exempts only package main, which they've left.
+- Task 6.1's hand check of an interrupted `check` ran a built binary, not `go run . check`: `go run` reports a child's failure as its own exit 1, which would hide the 130 cli v0.6.0 returns for SIGINT. The run had a stand-in `go` first on `PATH`, hanging the licence pass's `go list`, since an unchanged tree's check finishes before a timed signal lands.
 
 ### Review fixes
 
@@ -137,6 +138,10 @@ Round 1:
 Round 2:
 
 1. The README's Settings section offered `.release.yaml` in the working directory as a home for the settings, token included, though every command runs inside the checkout and `.gitignore` doesn't list the file. It now points a token at `~/.config/release/config.yaml`, outside the checkout, or `RELEASE_GITHUB_TOKEN`, and says why the working-directory file isn't for it.
+
+### Interrupted runs as built
+
+kernelrun v0.7.0 (add-one-shot-runners, #166) added `ProvideOneShot`, and the `publish`, `check` and both `vulncheck` runners register through it; `plan`, `gowork` and `tools` stay plain runners. An interrupted one-shot run crashes with an error matching `kernelrun.ErrInterrupted` and the signal's cause, logged at Error by kernelrun ("runner crashed"), and cli v0.6.0 turns the `*cli.SignalError` in that chain into exit 130 for SIGINT and 143 for SIGTERM. The tool requires kernelrun v0.7.0 and cli v0.6.0; kernel v0.6.1 changed only its README, so the tool stays on kernel v0.6.0.
 
 ### Open follow-ups
 
@@ -159,3 +164,13 @@ Round 2:
 - A manual dispatch of the weekly vulncheck workflow after merge checks `vulncheck` without waiting for the schedule.
 
 At archive, roll into `docs/release.md`: why the tool is built on the modules and loads config per command, why GitHub writes aren't retried while the proxy announcement is, and how an interrupted run fails.
+
+## What happened
+
+Implemented as designed, with the deviations and review fixes recorded above. The interruption gap became its own change, add-one-shot-runners (#166), released as kernelrun 0.7.0, cli 0.6.0 and kernel 0.6.1 before task 6.1 switched `publish`, `check` and `vulncheck` to `ProvideOneShot`. The implementation review's second round, after 6.1, found nothing.
+
+The branch carries two merges of `origin/main`, made while implementing 6.1 and kept by Saif's call, since the pull request squash-merges.
+
+The rationale this design flagged is in `docs/release.md`, "The tool is built on the repository's own modules".
+
+Open follow-ups, beyond those listed above: check on Dependabot's next weekly run that the `pkg` group's `go.saifmahmud.name/pkg/*` pattern catches nested modules such as `http/httpclient`; re-plan the parked add-release-provenance change on this layout.

@@ -102,7 +102,7 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
 
 ## 6. Interrupted runs
 
-- [ ] 6.1 Waits for the separate kernelrun change that lets a runner interrupted mid-work fail to release and resolve
+- [x] 6.1 Waits for the separate kernelrun change that lets a runner interrupted mid-work fail to release and resolve
   from the module proxy (design Decision 5). Require that kernelrun version, and have the `publish`, `check` and
   `vulncheck` runners use it, so an interrupted run exits non-zero with the interruption logged, as
   `tools/release/README.md`'s publish section already says. Done when a test that cancels each runner's context
@@ -110,12 +110,12 @@ separate kernelrun change's release (design Decision 5); that change isn't captu
 
 ## 7. Verification
 
-- [ ] 7.1 Run the constitution's chain on `tools/release`: `make -C tools/release generate`, `fix`, `lint` (rerun
+- [x] 7.1 Run the constitution's chain on `tools/release`: `make -C tools/release generate`, `fix`, `lint` (rerun
   without fixes if files changed), `test` (the full suite under `-race`, with mise's gorelease) and `vulncheck`. Done
   when each passes; failures are fixed and the chain rerun from `fix`.
-- [ ] 7.2 Run `make sweep` from the repository root, then `make lint-ci`. If either fails, fix it and repeat 7.1 and
+- [x] 7.2 Run `make sweep` from the repository root, then `make lint-ci`. If either fails, fix it and repeat 7.1 and
   7.2 until both pass.
-- [ ] 7.3 Check the decisions and reports didn't change (design Goals). In `.scratch/`, add a worktree at
+- [x] 7.3 Check the decisions and reports didn't change (design Goals). In `.scratch/`, add a worktree at
   `origin/main`, build the tool there and on this branch, and run both binaries' `plan --base HEAD~1`,
   `check --base HEAD~1` and `vulncheck --dry-run` in that worktree with `GITHUB_ACTIONS` unset. Done when each pair's
   stdout is identical; record the commands and the diff under the scratch directory's `runs/`.

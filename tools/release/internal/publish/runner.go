@@ -48,9 +48,10 @@ type RunnerParams struct {
 
 // ProvideRunner opts a command in to publishing releases with [Run], on HEAD of the repository holding the working
 // directory. The runner refuses a working tree with [ErrDirtyTree], prints the report and a warning for each skipped
-// version and failed announcement, and returns Run's error, which ends the app.
+// version and failed announcement, and returns Run's error, which ends the app. It's a one-shot runner, so a run the
+// caller's context interrupts fails with [kernelrun.ErrInterrupted].
 func ProvideRunner() fx.Option {
-	return kernelrun.ProvideRunner(DefaultRunnerName, newRunner)
+	return kernelrun.ProvideOneShot(DefaultRunnerName, newRunner)
 }
 
 func newRunner(p RunnerParams) kernelrun.Func {

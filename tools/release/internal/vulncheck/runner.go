@@ -68,14 +68,16 @@ type DryRunRunnerParams struct {
 
 // ProvideRunner opts a command in to scanning with [Run] and keeping the issue in step with the findings, linking the
 // run [RunURL] names. The runner scans the workspace of the repository holding the working directory, prints the
-// report and what it did to the issue, and returns once it has, which ends the app.
+// report and what it did to the issue, and returns once it has, which ends the app. It's a one-shot runner, so a run
+// the caller's context interrupts fails with [kernelrun.ErrInterrupted].
 func ProvideRunner() fx.Option {
-	return kernelrun.ProvideRunner(DefaultRunnerName, newRunner)
+	return kernelrun.ProvideOneShot(DefaultRunnerName, newRunner)
 }
 
-// ProvideDryRunRunner opts a command in to scanning as [ProvideRunner]'s runner does, but leaving the issue alone.
+// ProvideDryRunRunner opts a command in to scanning as [ProvideRunner]'s runner does, but leaving the issue alone. It's
+// a one-shot runner too.
 func ProvideDryRunRunner() fx.Option {
-	return kernelrun.ProvideRunner(DefaultRunnerName, newDryRunRunner)
+	return kernelrun.ProvideOneShot(DefaultRunnerName, newDryRunRunner)
 }
 
 func newRunner(p RunnerParams) kernelrun.Func {

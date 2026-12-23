@@ -59,9 +59,10 @@ type RunnerParams struct {
 }
 
 // ProvideRunner opts a command in to checking a pull request. The runner opens the repository in the working
-// directory, prints the report, and returns [ErrFailed] when a rule is broken, which ends the app.
+// directory, prints the report, and returns [ErrFailed] when a rule is broken, which ends the app. It's a one-shot
+// runner, so a run the caller's context interrupts fails with [kernelrun.ErrInterrupted].
 func ProvideRunner() fx.Option {
-	return kernelrun.ProvideRunner(DefaultRunnerName, newRunner)
+	return kernelrun.ProvideOneShot(DefaultRunnerName, newRunner)
 }
 
 func newRunner(p RunnerParams) kernelrun.Func {

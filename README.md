@@ -81,6 +81,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/grpc.md](./docs/grpc.md) says why grpcserver and httpserver's unencrypted HTTP/2 and shutdown signal make the promises they do.
 [docs/wiring.md](./docs/wiring.md) says why fxwiring wires modules the way it does.
 [docs/schedule.md](./docs/schedule.md) says why schedule makes the promises it does.
+[docs/migrate.md](./docs/migrate.md) says why migrate makes the promises it does.
 
 ## Installation
 

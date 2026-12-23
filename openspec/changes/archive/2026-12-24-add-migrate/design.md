@@ -452,6 +452,32 @@ A new `docs/migrate.md`, linked from the root README, with the durable reasons f
 returning an `fs.FS` is the contract), 3 (a table per set), 4 (why skipped files are errors), 6 (why the lock lives in
 the database, and why it tries rather than blocks) and 11 (why goose's log is filtered).
 
+## What happened
+
+migrate 0.1.0 was built as designed: 12 planned tasks, then 17 from four review rounds, which the Review record below
+lists. The suite runs on in-memory SQLite, Postgres 17 and MySQL 8.4 in about 13 seconds. What differs from the design as
+first reviewed:
+
+- **Export added:** `ErrNotCommitted`, for a file that begins a transaction and never commits it. A run that applied files
+  reads the recorded versions back, and reports only those the database kept (round 2).
+- **The end of a run** (Decision 6): it ends any transaction its files left open before unlocking, on every dialect; the
+  MySQL release drops every user-level lock the session holds; and a connection lost at the unlock doesn't fail a run
+  whose files are applied (rounds 1 and 2).
+- **An empty version table is repaired** under the lock, so the crash window named in Risks is gone (round 3).
+- **The file check** (Decision 4) also reads a linked folder at the top level, and leaves `lost+found` and versioned Go test
+  files alone (rounds 1, 2 and 4).
+- **Decision 3's advice** on a version table in another schema was wrong, and the README says to move the table (round 2).
+- **Dialects** other than Postgres, MySQL and SQLite are passed to goose untested, and Aurora DSQL isn't supported
+  (round 1).
+
+Follow-ups left open:
+
+- **Named groups and start hooks:** one command migrates every database it lists, and nothing can migrate as an app starts.
+  A service with several commands, each for its own databases and sets, and a CLI tool that keeps its state in a database,
+  both need more. That's a change of its own, and it replaces `ProvideDatabase`.
+- **A migrate command in the scaffold** `pkg new` writes.
+- **The lock a cancelled run can leave** in a pgx pool the app keeps open, documented in Risks.
+
 ## Review record
 
 ### Round 1

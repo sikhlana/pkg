@@ -429,3 +429,37 @@ func TestAStreamsResponseModelIsOnTheSpan(t *testing.T) {
 	require.Len(t, spans, 1)
 	assert.Equal(t, "m-1-2026", attrs(spans[0].Attributes())["gen_ai.response.model"])
 }
+
+func TestAnIncompleteStreamIsRecordedAsAFailure(t *testing.T) {
+	t.Parallel()
+
+	tel := newTelemetryRecorder()
+	rec := &spyRecorder{}
+	usage := llmclient.Usage{InputTokens: 120, OutputTokens: 4}
+	m := &fakeModel{
+		stream: func(context.Context, llmclient.Request, func(string) error) (llmclient.StreamResult, error) {
+			return llmclient.StreamResult{Usage: usage, UsageReported: true, Model: "m-1-2026"}, nil
+		},
+	}
+
+	c, err := llmclient.New(llmclient.Params{
+		Name:           "chat",
+		Spec:           config("local"),
+		Provider:       m.provider(),
+		TracerProvider: tel.tp,
+		MeterProvider:  tel.mp,
+		Recorder:       rec,
+	})
+	require.NoError(t, err)
+
+	_, err = c.Stream(t.Context(), ask("hi"), func(string) error { return nil })
+
+	assertSpan(t, tel, usage, "", "m-1-2026", "stream_incomplete")
+	assertMetrics(t, tel, usage, "stream_incomplete")
+
+	calls := rec.Calls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, usage, calls[0].Usage)
+	require.ErrorIs(t, calls[0].Err, llmclient.ErrStreamIncomplete)
+	require.ErrorIs(t, err, llmclient.ErrStreamIncomplete)
+}

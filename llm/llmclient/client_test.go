@@ -795,6 +795,60 @@ func TestStreamKeepsTheUsageOfARefusal(t *testing.T) {
 	assert.True(t, result.UsageReported)
 }
 
+func TestAStreamThatNeverSaysHowItStoppedIsIncomplete(t *testing.T) {
+	t.Parallel()
+
+	ended := llmclient.StreamResult{
+		Usage:         llmclient.Usage{InputTokens: 50, OutputTokens: 4},
+		UsageReported: true,
+		Model:         "m-1-2026",
+	}
+
+	m := &fakeModel{
+		stream: func(_ context.Context, _ llmclient.Request, onDelta func(string) error) (llmclient.StreamResult, error) {
+			for _, piece := range []string{"The refund ", "limit is"} {
+				if err := onDelta(piece); err != nil {
+					return llmclient.StreamResult{}, err
+				}
+			}
+
+			return ended, nil
+		},
+	}
+
+	var got []string
+
+	result, err := newClient(t, m, config("local"), nil).Stream(t.Context(), ask("hi"), func(s string) error {
+		got = append(got, s)
+
+		return nil
+	})
+
+	require.ErrorIs(t, err, llmclient.ErrStreamIncomplete)
+	assert.Equal(t, []string{"The refund ", "limit is"}, got)
+	assert.Equal(t, ended, result)
+}
+
+func TestAFinishReasonAloneFinishesAStream(t *testing.T) {
+	t.Parallel()
+
+	m := &fakeModel{
+		stream: func(context.Context, llmclient.Request, func(string) error) (llmclient.StreamResult, error) {
+			return llmclient.StreamResult{FinishReason: "done"}, nil
+		},
+	}
+
+	result, err := newClient(
+		t,
+		m,
+		config("local"),
+		nil,
+	).Stream(t.Context(), ask("hi"), func(string) error { return nil })
+
+	require.NoError(t, err)
+	assert.Equal(t, llmclient.StreamResult{FinishReason: "done"}, result)
+}
+
 func TestRequestsArePaced(t *testing.T) {
 	t.Parallel()
 

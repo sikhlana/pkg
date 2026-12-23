@@ -260,6 +260,52 @@ func TestStreamRefusalKeepsTheUsage(t *testing.T) {
 	assert.Equal(t, llmclient.Usage{InputTokens: 4, OutputTokens: 1}, result.Usage)
 }
 
+func TestAStreamWithoutAFinishReasonIsIncomplete(t *testing.T) {
+	t.Parallel()
+
+	const piece = `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"content":"The refund limit is"}}]}`
+
+	cases := map[string]func(http.ResponseWriter, received){
+		"response ends": unmarked(piece),
+		"[DONE]":        sse(piece),
+	}
+
+	for name, respond := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHost(t, respond)
+
+			var got []string
+
+			result, err := client(t, config(h), h.Client()).Stream(t.Context(), ask("hi"), func(s string) error {
+				got = append(got, s)
+
+				return nil
+			})
+
+			require.ErrorIs(t, err, llmclient.ErrStreamIncomplete)
+			assert.Equal(t, []string{"The refund limit is"}, got)
+			assert.Equal(t, llmclient.StreamResult{Model: "gpt-test"}, result)
+		})
+	}
+}
+
+func TestAStreamCutAfterItsFinishReasonIsComplete(t *testing.T) {
+	t.Parallel()
+
+	h := newHost(t, unmarked(
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"content":"Hello"}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+	))
+
+	result, err := client(t, config(h), h.Client()).Stream(t.Context(), ask("hi"), func(string) error { return nil })
+
+	require.NoError(t, err)
+	assert.Equal(t, llmclient.StopEnd, result.Stop)
+	assert.False(t, result.UsageReported)
+}
+
 func TestEmbedReturnsVectorsInInputOrder(t *testing.T) {
 	t.Parallel()
 

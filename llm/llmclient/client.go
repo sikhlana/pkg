@@ -465,7 +465,9 @@ func (c *Client) complete(ctx context.Context, req Request, attempt int, judge f
 // the usage. The client's timeout doesn't apply. It fails before sending as Complete does, stream-only aside, and with
 // [ErrUnsupportedSetting] for a request carrying tools or logprobs, which a [StreamResult] can't return. A refusal
 // returns [ErrContentFiltered] beside the usage that arrived, and an error from onDelta stops reading and is returned
-// as onDelta returned it, without a fault category.
+// as onDelta returned it, without a fault category. A stream that ends with no error and no report of how the answer
+// stopped returns [ErrStreamIncomplete] beside the usage and model that arrived: the pieces already handed over may be
+// only part of the answer.
 func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) error) (StreamResult, error) {
 	// A [StreamResult] carries text alone, so tool calls and logprobs would be dropped.
 	if len(req.Tools) > 0 {
@@ -488,6 +490,11 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) e
 	ctx, end := c.begin(ctx, operationChat)
 
 	result, err := c.model.Stream(ctx, req, markCallback(onDelta))
+	// A response cut short but ended cleanly gives the provider no error: only a reported stop shows a whole answer.
+	if err == nil && result.Stop == "" && result.FinishReason == "" {
+		err = ErrStreamIncomplete
+	}
+
 	err = classifyStream(err)
 
 	end(outcome{

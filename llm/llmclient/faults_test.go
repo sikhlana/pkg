@@ -317,6 +317,27 @@ func TestStartupAndUnclassifiedFailuresStayUncategorised(t *testing.T) {
 		assertUncategorised(t, err, llmclient.ErrNoChoices)
 	})
 
+	t.Run("incomplete stream", func(t *testing.T) {
+		t.Parallel()
+
+		m := &fakeModel{stream: func(
+			context.Context,
+			llmclient.Request,
+			func(string) error,
+		) (llmclient.StreamResult, error) {
+			return llmclient.StreamResult{}, nil
+		}}
+
+		_, err := newClient(
+			t,
+			m,
+			config("local"),
+			nil,
+		).Stream(t.Context(), ask("hi"), func(string) error { return nil })
+
+		assertUncategorised(t, err, llmclient.ErrStreamIncomplete)
+	})
+
 	t.Run("embedding mismatch", func(t *testing.T) {
 		t.Parallel()
 

@@ -268,6 +268,33 @@ func TestStreamRefusalKeepsTheUsage(t *testing.T) {
 	assert.Equal(t, llmclient.Usage{InputTokens: 120, OutputTokens: 2}, result.Usage)
 }
 
+func TestAStreamWithoutAStopReasonIsIncomplete(t *testing.T) {
+	t.Parallel()
+
+	h := newHost(t, sse(
+		`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-test",`+
+			`"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":120,"output_tokens":1}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The refund limit is"}}`,
+	))
+
+	var got []string
+
+	result, err := client(t, config(h), h.Client()).Stream(t.Context(), ask("hi"), func(s string) error {
+		got = append(got, s)
+
+		return nil
+	})
+
+	require.ErrorIs(t, err, llmclient.ErrStreamIncomplete)
+	assert.Equal(t, []string{"The refund limit is"}, got)
+	assert.Equal(t, llmclient.StreamResult{
+		Usage:         llmclient.Usage{InputTokens: 120, OutputTokens: 1},
+		UsageReported: true,
+		Model:         "claude-test",
+	}, result)
+}
+
 func TestCapabilitiesAreNone(t *testing.T) {
 	t.Parallel()
 

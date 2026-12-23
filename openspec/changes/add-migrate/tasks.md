@@ -6,7 +6,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 1. Scaffolding
 
-- [ ] 1.1 Create `migrate/` with:
+- [x] 1.1 Create `migrate/` with:
   - a `go.mod` for `go.saifmahmud.name/pkg/migrate`, with the go directive from `.go-version`, requiring at their
     published versions:
     - kernelrun 0.7.0, fx/fxwiring 0.1.0 and config/configvalidator 0.4.0;
@@ -27,7 +27,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 2. Sets and their checks
 
-- [ ] 2.1 `set.go`, `errors.go`, `module.go` (design Decisions 2, 3 and 4):
+- [x] 2.1 `set.go`, `errors.go`, `module.go` (design Decisions 2, 3 and 4):
   - `Dialect` with `Postgres`, `MySQL` and `SQLite`, holding goose's names for them;
   - `Set` with `Name`, `Dialect`, `Files` (`func() (fs.FS, error)`) and `Table`, `DefaultTable`, and an unexported
     resolver for the table;
@@ -57,7 +57,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 3. The lock
 
-- [ ] 3.1 `locker.go`, `settings.go`, `errors.go` (design Decision 6):
+- [x] 3.1 `locker.go`, `settings.go`, `errors.go` (design Decision 6):
   - `Locker`, `NoLock`, and the unexported Postgres and MySQL lockers;
   - the adapter goose takes: a try every 500ms up to the wait, one log line when waiting starts, `ErrLockWait`, the
     error of `TryLock` as it is, and an unlock bounded by 10 seconds that logs a failure at warn and returns success
@@ -72,7 +72,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 4. Applying a set
 
-- [ ] 4.1 `migrator.go`, `progress.go`, `instrument.go`, `module.go`, `errors.go` (design Decisions 1, 5, 9 and 11):
+- [x] 4.1 `migrator.go`, `progress.go`, `instrument.go`, `module.go`, `errors.go` (design Decisions 1, 5, 9 and 11):
   - `Migrator`, `New`, `Params`, `Module`, `Migrator.Up`, `Result` and `MigrationError`, with goose's `PartialError`
     translated;
   - the handler that turns two of goose's records into the module's own and drops the rest;
@@ -103,7 +103,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
   goose's `ENVSUB ON` reading the environment for a file that asks, and on where SQL can still show up: a failed run's
   error, and an instrumented pool's spans. Done when the tests run and pass.
 
-- [ ] 4.2 Integration tests on Postgres and MySQL in testcontainers, skipped under `-short` (design Decision 12):
+- [x] 4.2 Integration tests on Postgres and MySQL in testcontainers, skipped under `-short` (design Decision 12):
   - add both servers to the `testDB` helper, on `postgres:17-alpine` and `mysql:8.4`, one container each, a new database
     per test, and Postgres through a `pgxpool.Pool` wrapped with `stdlib.OpenDBFromPool`;
   - run task 4.1's suite on both;
@@ -119,7 +119,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 5. Reading versions
 
-- [ ] 5.1 `versions.go` (design Decision 10): `Migrator.Versions` and `Versions`, through goose's `database.Store`. Test
+- [x] 5.1 `versions.go` (design Decision 10): `Migrator.Versions` and `Versions`, through goose's `database.Store`. Test
   "Versions can be read without changing the database" on both containers, listing the tables afterwards; a migrated
   database and one ahead of the code on all three databases; and a version table with no rows reading as 0; and a SQLite
   database never migrated returning the driver's error. Add the README
@@ -127,7 +127,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 6. The migrate command
 
-- [ ] 6.1 `database.go`, `runner.go`, `errors.go` (design Decision 7): `Spec`, `Database`, `DatabaseGroup`,
+- [x] 6.1 `database.go`, `runner.go`, `errors.go` (design Decision 7): `Spec`, `Database`, `DatabaseGroup`,
   `ProvideDatabase`, `Migrator.UpAll`, `ProvideRunner` and `DefaultRunnerName`. Test through `kernelrun.Run` with the
   real `Module`, applying files on all three databases and checking the wiring without one:
   - the scenarios of "The migrate command applies every configured database", including a run interrupted
@@ -144,7 +144,7 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 7. Databases found at run time
 
-- [ ] 7.1 `target.go`, `instrument.go`, `errors.go` (design Decision 8): `Target`, `OpenFunc`, `Summary`, `ErrSkip` and
+- [x] 7.1 `target.go`, `instrument.go`, `errors.go` (design Decision 8): `Target`, `OpenFunc`, `Summary`, `ErrSkip` and
   `Migrator.UpEach`, with the targets counter. Test on all three databases:
   - the scenarios of "One failing database doesn't stop the others", tracking how many are open at once and that each
     `*sql.DB` is closed and then its `release` called, a failed one included, with a nil `release` allowed;
@@ -159,16 +159,69 @@ Every sibling `migrate` requires is already published, so nothing waits on anoth
 
 ## 8. Docs check
 
-- [ ] 8.1 Read `migrate/README.md` against the constitution's library outline. Done when `make check-readmes` passes,
+- [x] 8.1 Read `migrate/README.md` against the constitution's library outline. Done when `make check-readmes` passes,
   every exported symbol, method and API field has a row, the tables have even columns with no backticks in cells, and
   each Usage example compiles in a scratch program against the working tree.
 
 ## 9. Verification
 
-- [ ] 9.1 Verification on `migrate`: `make -C migrate fix`, `make -C migrate lint`, `make -C migrate test` (race) and
+- [x] 9.1 Verification on `migrate`: `make -C migrate fix`, `make -C migrate lint`, `make -C migrate test` (race) and
   `make -C migrate vulncheck`. Done when all four pass.
-- [ ] 9.2 The same four on `cmd/pkg`, then `make check-generated`. Done when all pass.
-- [ ] 9.3 `make sweep` across every module. If it fails, fix it and repeat 9.1 to 9.3 until it passes.
+- [x] 9.2 The same four on `cmd/pkg`, then `make check-generated`. Done when all pass.
+- [x] 9.3 `make sweep` across every module. If it fails, fix it and repeat 9.1 to 9.3 until it passes.
+
+## 10. Review fixes, round 1
+
+- [x] 10.1 `Set.Check` refuses a `.sql` file in a subfolder that's a symbolic link, as a ConfigMap with a file in a
+  subfolder is mounted. It follows only links at the top level that point to a folder and aren't hidden. Test that
+  mount, a cycle of links, and that a hidden link, one that points nowhere and one to a folder without `.sql` files stay
+  ignored.
+- [x] 10.2 A run's built-in lock is free afterwards, whatever its files did to the session: MySQL's release drops every
+  user-level lock the session holds, and Postgres's ends a failed transaction a file left open first. Test on MySQL a
+  file running `USE` and one taking a lock of its own, and on Postgres one leaving a failed transaction and one changing
+  the schema. Correct what the comments, the log message and the README say of a lock that isn't released, and add the
+  README's line on not changing the session's database or schema.
+- [x] 10.3 The README and the `Dialect` godoc say which dialects are tested, that others are passed on to goose with a
+  `Locker`, and that Aurora DSQL isn't supported.
+- [x] 10.4 README examples keep `if err != nil` directly under its call.
+- [x] 10.5 Record the round in design.md, then repeat 9.1 to 9.3 and `make check-readmes`. Done when all pass.
+
+## 11. Review fixes, round 2
+
+- [x] 11.1 A run ends with no transaction open on its connection, on every dialect: the lock's adapter sends one
+  `ROLLBACK` before the unlock when the run has started a file, in place of the one in the Postgres locker. Test on all
+  three databases that the app's next write is seen by another connection after a file fails inside its own transaction,
+  and that a run that started no file sends none.
+- [x] 11.2 A run whose connection is lost as the lock is released succeeds, with the failed unlock logged at warn. Test
+  it on all three databases, and on both servers with the session ended for real.
+- [x] 11.3 The versions a run applied are read back once goose has released the connection. One that isn't recorded
+  leaves `Result.Applied`, and fails the run with a `*MigrationError` matching the new `ErrNotCommitted`, before any
+  other error; a read that fails is logged at warn and keeps goose's answer. Add the scenario to the spec delta and the
+  shared suite, the error to `errors.go` and the README, and the README's part on a file's own transaction.
+- [x] 11.4 `Set.Check` leaves a top-level `lost+found` alone. Test it unreadable, and any other unreadable folder still
+  refused.
+- [x] 11.5 The README's part on moving a version table out of another schema says to move the table, and when
+  `search_path` works instead.
+- [x] 11.6 Record the round in design.md, then repeat 9.1 to 9.3 and `make check-readmes`. Done when all pass.
+
+## 12. Review fixes, round 3
+
+- [x] 12.1 A run that holds the lock repairs a version table left without its first row, on the locked connection and
+  through goose's store, and releases the lock itself when that check fails. Test it on both servers with a table left
+  empty and with a check that fails, and on all three databases with a first run interrupted as it creates the table.
+  The test of a run waiting while another creates the table stays. Drop the manual repair from the README.
+- [x] 12.2 The README says a file must put back any session setting it changes, and that a long-lived process migrates
+  through a pool of its own, since a file that fails can't.
+- [x] 12.3 Record the round in design.md, then repeat 9.1 to 9.3 and `make check-readmes`. Done when all pass.
+
+## 13. Review fixes, round 4
+
+- [x] 13.1 `Set.Check` leaves a versioned Go test file (`12_a_test.go`) alone, as goose does. Test it, and say so in the
+  spec delta, the godoc and the README.
+- [x] 13.2 The README's part on the lock says that a cancelled run can in rare cases leave it on a session of a pool the
+  app keeps open, what the log says then, and what prevents it. Record it in design.md's Risks.
+- [x] 13.3 Record the round in design.md, with what was noted and not acted on, then repeat 9.1 to 9.3 and
+  `make check-readmes`. Done when all pass.
 
 ## Workflow follow-up
 

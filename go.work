@@ -38,6 +38,7 @@ use (
 	./llm/llmschema
 	./lock
 	./log
+	./migrate
 	./mysql/mysqlclient
 	./mysql/mysqlfaults
 	./password

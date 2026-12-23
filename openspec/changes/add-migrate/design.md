@@ -419,6 +419,11 @@ to its trace backend. The README says so.
 - [An interrupted `NO TRANSACTION` file has run in part and isn't recorded] → the same as a failed one, and documented
   with it.
 - [A session lock does nothing through a transaction-mode pooler] → documented. It can't be detected from here.
+- [A run cancelled between two statements of a `NO TRANSACTION` file, over a pgx pool, leaves its lock held] → pgx
+  reports the statement it didn't send as a bad connection, so `database/sql` drops the `*sql.Conn`, and the live session
+  goes back to the pgx pool with the lock, out of the unlock's reach. The window is tiny, the failed unlock is logged at
+  warn, and closing the pool frees the lock. The README says so, and that a long-lived process avoids it by migrating
+  through a pool of its own that it closes afterwards.
 - [goose changes its log messages] → Decision 11: progress lines vanish and a test fails.
 - [A crash on MySQL between creating the version table and inserting its first row leaves a table no run accepts] → only
   a set's first run on a database can hit it. The README gives the repair: drop the empty table and run again.
@@ -446,3 +451,82 @@ The scaffold `pkg new` writes has no migrate command yet; adding one is a change
 A new `docs/migrate.md`, linked from the root README, with the durable reasons from Decisions 2 (why a function
 returning an `fs.FS` is the contract), 3 (a table per set), 4 (why skipped files are errors), 6 (why the lock lives in
 the database, and why it tries rather than blocks) and 11 (why goose's log is filtered).
+
+## Review record
+
+### Round 1
+
+1. **A linked subfolder was skipped without an error** (Decision 4). `fs.WalkDir` doesn't follow links, and a ConfigMap
+   whose items put a file in a subfolder mounts it as a link, `routines` to `..data/routines`. The check now walks a link
+   at the top level that points to a folder and isn't hidden, and none further inside, so a cycle of links ends.
+2. **A file could leave the database's lock held** (Decision 6). "The lock doesn't outlive it" is true only of a broken
+   connection: goose hands a healthy one back to the app's pool, and in a long-lived process the lock then blocks every
+   other run on that database.
+   - **MySQL:** the release worked the lock's name out again from `DATABASE()`, which a file's `USE` changes. It's now
+     `RELEASE_ALL_LOCKS()`, which also drops a user-level lock a file took itself.
+   - **Postgres:** found while fixing the first. A `NO TRANSACTION` file whose own `BEGIN` is followed by a failing
+     statement leaves the session refusing everything, the unlock included. A pgxpool closes such a connection and a
+     plain `database/sql` pool keeps it. When the unlock fails it now runs `ROLLBACK` and tries again.
+   - A custom `Locker` whose unlock fails on a healthy connection still leaves its lock held until the pool closes it.
+     The godoc, the log message and the README say so.
+   - The README says not to change the session's database or schema in a file, since goose records the version on the
+     same connection.
+3. **"Any other dialect goose knows" promised too much** (Decision 2). Postgres, MySQL and SQLite are the ones tested.
+   goose's own docs say Aurora DSQL needs `WithIsolateDDL`, which this module doesn't set, so it isn't supported.
+   Documentation only.
+4. **A README example** had an empty line between a call and its `if err != nil`.
+
+### Round 2
+
+1. **A finished run could be reported as failed** (Decision 6). When the connection is lost as the lock is released, the
+   next statement on it closes the `*sql.Conn`, and goose's own `Close` then fails with `sql.ErrConnDone`. goose returns
+   results beside an error only when every file is applied and closing the connection fails, so that pair is taken for
+   the lost unlock it is. The unlock's failure is still logged at warn.
+2. **A file's own transaction could stay open in the app's pool** (Decision 6). On MySQL the app's next writes on that
+   connection joined it, and nobody else saw them. The adapter now sends one `ROLLBACK` before the unlock, on every
+   dialect, which replaces round 1's in the Postgres locker. It does so only when the run has started a file, since a
+   Postgres server logs a warning for a `ROLLBACK` with nothing to end. A run that applied files still causes that one.
+3. **A file that never committed its own transaction was reported as applied** (Decision 9). goose records the version
+   inside that transaction, and it goes when the connection does. A run that applied files now reads the recorded
+   versions back through the store, once goose has released the connection and even when the run's context has ended, for
+   up to 10 seconds. A version that isn't there leaves `Result.Applied`, and the run fails with a `*MigrationError`
+   wrapping the new `ErrNotCommitted`, joined before a later file's own failure when there is one. A read that fails is
+   logged at warn and leaves goose's answer. The file's "migration applied" line is written before any of this, so the
+   log can hold one for a file that wasn't kept.
+4. **An unreadable `lost+found` refused a folder** (Decision 4). The root of an ext volume holds one that only root can
+   read. A top-level folder of that name is skipped, as hidden ones are. Any other unreadable folder may hold migrations,
+   so it still fails the check.
+5. **Decision 3 is wrong to say a service with `schema.table` can set the connection's schema before moving.** goose looks
+   for its table in the first schema of `search_path` only, and the migrations' own unqualified tables are created there
+   too. The README now says to move the version table, and that `search_path` works only when those tables live in that
+   schema as well.
+
+### Round 3
+
+1. **An interrupted first run on MySQL left a version table no run accepted** (Decision 5, and Risks). A context ending
+   between goose's `CREATE TABLE` and its first row did it, not only a crash. A run that has taken the lock now looks for
+   that row through goose's store, on the locked connection, and inserts it when the table exists without any. Under the
+   lock, a run still creating the table is never mistaken for one that died. The table is looked up again there rather
+   than remembered from before the wait, so a run that waited while another died creating it repairs it too. goose
+   doesn't release a lock whose taking failed, so the adapter does when this check fails.
+   - The risk "A crash on MySQL between creating the version table and inserting its first row leaves a table no run
+     accepts" is gone, and so is the README's manual repair.
+   - A run with something to apply makes two more small queries, each time it takes the lock.
+2. **A file's session settings stay in the app's pool.** Checked on MySQL, SQLite and Postgres, with and without a
+   pgxpool: none of the drivers resets them, and a file that fails can't put them back. Documentation only: the README
+   says to put a setting back, and to migrate from a long-lived process through a pool of its own. The module doesn't
+   close the connection itself, which would destroy an in-memory SQLite database, and only hands it back when a pgx pool
+   is beneath.
+
+### Round 4
+
+1. **A versioned Go test file was refused** (Decision 4). goose skips names ending in `_test.go`, so `12_a_test.go` is now
+   left alone. The spec delta says "that isn't a test".
+2. **A cancelled run can leave the lock in a pgx pool** (Decision 6). Documentation only, in the README and in Risks above.
+   Reproduced on Postgres with a run cancelled exactly between two statements of a `NO TRANSACTION` file. The warning and
+   the lock coming free when the pool closes were checked too.
+
+Noted, not acted on, since neither reproduced on Postgres:
+
+- a run cancelled just as `TryLock` is granted, tried 40 times;
+- a connection lost at the unlock of a run that applied nothing, such as the one that creates the version table.

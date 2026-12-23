@@ -90,7 +90,8 @@ that table doesn't hold.
 ### Requirement: A set's files are checked before any database is used
 
 A set SHALL be refused, before using a database, for a `.sql` file goose would skip, other than in a hidden folder, a
-versioned `.go` file, a version used twice, or no migration files at all, with one error naming every offending file.
+versioned `.go` file that isn't a test, a version used twice, or no migration files at all, with one error naming every
+offending file.
 The check SHALL be callable on its own, with no database.
 
 #### Scenario: A file without a version
@@ -159,6 +160,11 @@ the versions the run did apply.
 - **WHEN** the third of four pending files fails
 - **THEN** the error names the set, version 3 and its file, the first two are reported as applied, and the fourth isn't
   run
+
+#### Scenario: A file leaves its own transaction open
+
+- **WHEN** a file marked `NO TRANSACTION` begins a transaction and never commits it
+- **THEN** the run fails naming that file, and doesn't report its version as applied
 
 #### Scenario: The run is cut off after its last file
 

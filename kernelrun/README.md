@@ -16,19 +16,23 @@ None. The start and stop timeouts are developer settings, passed to `Run` in `Op
 | Options.StopTimeout | Bounds the OnStop hooks. Zero means DefaultStopTimeout. |
 | DefaultStartTimeout | 15 seconds, fx's own default. |
 | DefaultStopTimeout | 15 seconds, fx's own default. |
-| Func | A runner's body. It runs until its work is done or its context is done. Returning nil, or its context's error once that context is done, is clean; anything else is a crash. |
+| Func | A runner's body. It runs until its work is done or its context is done. Returning nil, or its context's error once that context is done, is clean; anything else is a crash. A one-shot runner the caller's context stops crashes on anything but nil. |
 | Runner | A named Func, the element type of RunnerGroup. |
 | Runner.Name | Identifies the runner in errors and logs. Non-empty and unique within an app. |
 | Runner.Func | The runner's body. Never nil. |
-| RunnerGroup | The fx group tag Run collects Runners from. |
+| Runner.OneShot | Marks work that only succeeds by finishing: when the caller's context stops the runner, or ends the start before it runs, Run fails with ErrInterrupted instead of exiting cleanly. Set by WithOneShot and ProvideOneShot. |
+| RunnerGroup | The fx group tag Run collects Runners from. WithRunner, ProvideRunner, WithOneShot and ProvideOneShot register into it. |
 | WithRunner | Registers a Func value under a name. |
 | ProvideRunner | Registers the Func a constructor builds from the graph under a name. The constructor's first result must have the Func type. Further fx annotations are applied to the constructor after ProvideRunner's own, for its inputs and hooks, such as fx.ParamTags for a tagged dependency; one that tags or converts the result fails startup. |
+| WithOneShot | Registers a Func value under a name as a one-shot runner. |
+| ProvideOneShot | Registers the Func a constructor builds from the graph under a name as a one-shot runner. It takes the constructor and further annotations as ProvideRunner does. |
 | ErrNoRunners | Returned by Run, before any OnStart hook, for an app with no runners. |
 | ErrDuplicateRunner | Returned by Run, before any OnStart hook, for two runners with one name. |
 | ErrInvalidRunner | Returned by Run, before any OnStart hook, for a runner with an empty name or a nil Func. |
 | ErrCheck | Matched by every runner-check failure (ErrNoRunners, ErrDuplicateRunner and ErrInvalidRunner), whose message still starts checking runners:. |
 | ErrExited | The crash a runner that exits through runtime.Goexit, without returning, becomes. Run returns it wrapped with the runner's name. |
 | ErrPanicked | Matched by the crash a runner's recovered panic becomes. Run returns it wrapped with the runner's name. |
+| ErrInterrupted | Matched by the crash a one-shot runner becomes when the caller's context stops it, which Run returns wrapped with the runner's name, and by Run's error when the caller's context ends the start of an app with a one-shot runner. Either also matches the context's cause. |
 | runerr.With | Returns a copy of a context carrying an error as the run's outcome. For tests of OnStop hooks. |
 | runerr.From | Returns the run's outcome from a context: nil after a clean run or when none is attached, the joined crash errors after a crash, and ErrNotStarted while fx rolls back a failed start. |
 | runerr.ErrNotStarted | The outcome an OnStop hook reads while fx rolls back a start that failed, when no runner ran. |
@@ -71,10 +75,10 @@ How a run goes:
 - **Checked before start.** No runners, a repeated name, an empty name or a nil `Func` fails with `ErrNoRunners`, `ErrDuplicateRunner` or `ErrInvalidRunner` before any OnStart hook runs; each also matches `ErrCheck`.
 - **Started, then run.** The OnStart hooks run under the start timeout, then every runner starts in its own goroutine, on a context carrying the caller's values.
 - **The first return stops the rest,** whatever it returns, and so does the caller's context ending. `Run` waits for every runner. One that ignores its context keeps `Run` waiting; `cli.SignalContext` hands the second Ctrl-C back to the operating system, which ends the process.
-- **Clean or crash.** nil is clean, and so is the runner's context's own error once that context is done: cancelled by the first return or the caller, or past the caller's deadline. Anything else is a crash, `running <name>: <error>`. A panic is recovered into one, `running <name>: panic: <value>`, matching `ErrPanicked`, and a runner that exits through `runtime.Goexit` is one, `running <name>: exited without returning`, matching `ErrExited`. The app still stops through its OnStop hooks.
+- **Clean or crash.** nil is clean, and so is the runner's context's own error once that context is done: cancelled by the first return or the caller, or past the caller's deadline. Anything else is a crash, `running <name>: <error>`. A one-shot runner the caller's context stops first, by a signal, a cancel or a deadline, crashes on anything but nil, `running <name>: interrupted (<cause>): <error>`, matching `ErrInterrupted`, the context's cause and what it returned. Stopped by another runner's return, it ends like any other runner. A panic is recovered into a crash, `running <name>: panic: <value>`, matching `ErrPanicked`, and a runner that exits through `runtime.Goexit` is one, `running <name>: exited without returning`, matching `ErrExited`. The app still stops through its OnStop hooks.
 - **Stopped.** The OnStop hooks run under the stop timeout, on a context that keeps the caller's values without its cancellation.
-- **Startup failures** are returned as their root cause, without fx's and dig's wrapping: `building the app: <error>` for a constructor or invoke, a panicking one included, and `starting the app: <error>` for an OnStart hook. A start that fails because the caller's context ended, cancelled or past its deadline, is a clean exit and `Run` returns nil. Any other start failure is returned, even if the context has ended since.
-- **Errors keep their chains,** so a runner returning `cli.Exit(3, err)` still exits 3 through `cli.Execute`.
+- **Startup failures** are returned as their root cause, without fx's and dig's wrapping: `building the app: <error>` for a constructor or invoke, a panicking one included, and `starting the app: <error>` for an OnStart hook. A start that fails because the caller's context ended, cancelled or past its deadline, is a clean exit and `Run` returns nil, unless the app registers a one-shot runner: its work never ran, so the start fails with `starting the app: interrupted (<cause>)`, matching `ErrInterrupted` and the context's cause. Any other start failure is returned, even if the context has ended since.
+- **Errors keep their chains,** so a runner returning `cli.Exit(3, err)` still exits 3 through `cli.Execute`, and an interrupted one-shot runner's crash carries the context's cause, the `*cli.SignalError` under `cli.SignalContext`, which `cli.Execute` turns into the signal's exit code.
 
 `Run` never subscribes to SIGINT or SIGTERM: the context is the only way a signal reaches the app.
 
@@ -147,10 +151,10 @@ func (s *Server) Serve(ctx context.Context) error {
 }
 ```
 
-A one-shot command is a runner that returns when its work is done, which stops the app:
+A one-shot command, work that only succeeds by finishing, such as an import or a publish, registers with `ProvideOneShot` or `WithOneShot`. Its return stops the app like any runner's, but when the caller's context stops it first, a signal or a deadline, `Run` fails with `ErrInterrupted` instead of exiting cleanly, so the command never reports success for work it didn't finish. A server stays on `ProvideRunner`, so SIGTERM still stops it cleanly:
 
 ```go
-kernelrun.ProvideRunner("import", func(p ImportParams) kernelrun.Func {
+kernelrun.ProvideOneShot("import", func(p ImportParams) kernelrun.Func {
 	return func(ctx context.Context) error {
 		return p.Importer.Import(ctx, p.Path)
 	}

@@ -36,7 +36,7 @@ The module SHALL stop diverting SIGINT and SIGTERM before the signal-aware conte
 
 ### Requirement: Execute turns a command's error into an exit code
 
-Execute SHALL run the root of the command tree it's given with the caller's context, and every command in the tree SHALL observe that context's values and cancellation, even when the tree has been executed before. It SHALL return 0 when the command succeeds. When the error chain contains an exit error, it SHALL return that error's code, or 1 if the code is outside 1 to 255: zero would report success, and Unix truncates an exit code to its low 8 bits. It SHALL return 1 for any other error.
+Execute SHALL return 0 when the command succeeds. When the error chain contains an exit error, it SHALL return that error's code, or 1 if the code is outside 1 to 255: zero would report success, and Unix truncates an exit code to its low 8 bits. When the chain contains no exit error but contains the module's signal error, it SHALL return 128 plus the signal's number, as a shell reports a process a signal ended, or 1 when the signal has no number. It SHALL return 1 for any other error.
 
 #### Scenario: Success
 - **WHEN** the command returns no error
@@ -57,6 +57,18 @@ Execute SHALL run the root of the command tree it's given with the caller's cont
 #### Scenario: Code that would truncate to zero
 - **WHEN** the command returns an exit error with code 256
 - **THEN** Execute returns 1
+
+#### Scenario: Interrupted by SIGINT
+- **WHEN** the command returns an error wrapping the signal error for SIGINT
+- **THEN** Execute returns 130
+
+#### Scenario: Stopped by SIGTERM
+- **WHEN** the command returns an error wrapping the signal error for SIGTERM
+- **THEN** Execute returns 143
+
+#### Scenario: An exit code wins over a signal
+- **WHEN** the command returns an error wrapping both an exit error with code 3 and the signal error for SIGINT
+- **THEN** Execute returns 3
 
 #### Scenario: Context reaches commands
 - **WHEN** the caller passes a context carrying a value
@@ -161,3 +173,11 @@ The module SHALL resolve the version, revision and time independently. Each SHAL
 #### Scenario: No VCS data
 - **WHEN** a program is built with `-buildvcs=false` and the version alone is set at link time to `1.0.0`
 - **THEN** the version is `1.0.0`, the revision and time are unknown, and the tree isn't reported as modified
+
+### Requirement: Execute runs the command tree under the caller's context
+
+Execute SHALL run the root of the command tree it's given with the caller's context, and every command in the tree SHALL observe that context's values and cancellation, even when the tree has been executed before.
+
+#### Scenario: Cancellation reaches commands
+- **WHEN** the caller cancels its context while a command runs
+- **THEN** the command observes the cancellation through its context

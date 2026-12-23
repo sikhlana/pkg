@@ -16,7 +16,7 @@ require (
 	go.saifmahmud.name/pkg/http/httpclient v0.5.0
 	go.saifmahmud.name/pkg/http/httpnegotiation v0.5.0
 	go.saifmahmud.name/pkg/http/httprestclient v0.6.0
-	go.saifmahmud.name/pkg/kernel v0.6.0
+	go.saifmahmud.name/pkg/kernel v0.6.1
 	go.saifmahmud.name/pkg/kernelrun v0.7.0
 	go.saifmahmud.name/pkg/log v0.4.0
 	go.saifmahmud.name/pkg/testing/httpclienttest v0.3.0

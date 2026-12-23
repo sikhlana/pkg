@@ -66,8 +66,10 @@ context: |
     their own copy.
   - tools/ holds repo tooling, not library modules. A tool has its own
     go.mod, sits outside go.work and runs with GOWORK=off; it has no
-    VERSION and is never released. The code and test standards apply
-    to it; the module layout, README and spec rules don't.
+    VERSION and is never released. The library-only rules don't bind
+    it, so it may use internal/; the rest of the code and test
+    standards apply, and the module layout, README and spec rules
+    don't.
   - cmd/ holds released commands, one directory each, named for the
     command, as package main. A command is a module (go.mod, VERSION,
     README.md, Makefile) released like a library module. The

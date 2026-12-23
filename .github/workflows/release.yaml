@@ -69,6 +69,7 @@ jobs:
       - name: Create Missing Releases
         env:
           RELEASE: ${{ steps.tool.outputs.release }}
-          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           "${RELEASE}" publish

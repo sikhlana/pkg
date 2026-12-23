@@ -43,9 +43,10 @@ type RunnerParams struct {
 	Request Request
 }
 
-// ProvideRunner opts a command in to printing the greeting. The runner returns once it has, which ends the app.
+// ProvideRunner opts a command in to printing the greeting. The runner returns once it has, which ends the app. It's
+// a one-shot runner, so a signal that stops it first fails the command with the signal's exit code.
 func ProvideRunner() fx.Option {
-	return kernelrun.ProvideRunner(DefaultRunnerName, newRunner)
+	return kernelrun.ProvideOneShot(DefaultRunnerName, newRunner)
 }
 
 func newRunner(p RunnerParams) kernelrun.Func {

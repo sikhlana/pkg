@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +30,22 @@ func TestExecute(t *testing.T) {
 		{name: "negative code", err: cli.Exit(-2, nil), want: 1},
 		{name: "largest code", err: cli.Exit(255, nil), want: 255},
 		{name: "code that would exit 0", err: cli.Exit(256, nil), want: 1},
+		{
+			name: "interrupted by SIGINT",
+			err:  fmt.Errorf("publishing: %w", &cli.SignalError{Signal: syscall.SIGINT}),
+			want: 130,
+		},
+		{
+			name: "stopped by SIGTERM",
+			err:  fmt.Errorf("publishing: %w", &cli.SignalError{Signal: syscall.SIGTERM}),
+			want: 143,
+		},
+		{
+			name: "an exit code wins over a signal",
+			err:  fmt.Errorf("interrupted (%w): %w", &cli.SignalError{Signal: syscall.SIGINT}, cli.Exit(3, nil)),
+			want: 3,
+		},
+		{name: "a signal without a number", err: &cli.SignalError{Signal: numberlessSignal{}}, want: 1},
 	}
 
 	for _, tt := range tests {
@@ -71,6 +89,35 @@ func TestExecutePassesContext(t *testing.T) {
 		require.Equal(t, 0, cli.Execute(ctx, root))
 		assert.Equal(t, value, got)
 	}
+}
+
+func TestExecutePassesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	running := make(chan struct{})
+
+	go func() {
+		<-running
+		cancel()
+	}()
+
+	var observed error
+
+	cmd := quietCommand(func(cmd *cobra.Command, _ []string) error {
+		close(running)
+
+		select {
+		case <-cmd.Context().Done():
+			observed = cmd.Context().Err()
+		case <-time.After(5 * time.Second):
+		}
+
+		return nil
+	})
+
+	require.Equal(t, 0, cli.Execute(ctx, cmd))
+	assert.ErrorIs(t, observed, context.Canceled)
 }
 
 func TestExecuteRunsTheRoot(t *testing.T) {
@@ -122,3 +169,12 @@ func TestExitErrorWrapsCause(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 3, exitErr.Code)
 }
+
+// numberlessSignal is an os.Signal that isn't a syscall.Signal, so it has no number.
+type numberlessSignal struct{}
+
+func (numberlessSignal) String() string {
+	return "numberless"
+}
+
+func (numberlessSignal) Signal() {}

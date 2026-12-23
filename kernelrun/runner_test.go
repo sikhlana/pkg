@@ -89,3 +89,76 @@ func TestProvideRunnerRejectsARepeatedResultTag(t *testing.T) {
 	require.ErrorContains(t, err, "building the app")
 	assert.ErrorContains(t, err, "cannot apply more than one line of ResultTags")
 }
+
+func TestRegistrationsMarkOneShotRunners(t *testing.T) {
+	tests := []struct {
+		name     string
+		register func(kernelrun.Func) fx.Option
+		oneShot  bool
+	}{
+		{
+			name:     "WithRunner",
+			register: func(f kernelrun.Func) fx.Option { return kernelrun.WithRunner("job", f) },
+		},
+		{
+			name: "ProvideRunner",
+			register: func(f kernelrun.Func) fx.Option {
+				return kernelrun.ProvideRunner("job", func() kernelrun.Func { return f })
+			},
+		},
+		{
+			name:     "WithOneShot",
+			register: func(f kernelrun.Func) fx.Option { return kernelrun.WithOneShot("job", f) },
+			oneShot:  true,
+		},
+		{
+			name: "ProvideOneShot",
+			register: func(f kernelrun.Func) fx.Option {
+				return kernelrun.ProvideOneShot("job", func() kernelrun.Func { return f })
+			},
+			oneShot: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				ran     bool
+				runners []kernelrun.Runner
+			)
+
+			err := run(t, kernelrun.Options{},
+				collectRunners(&runners),
+				tt.register(func(context.Context) error {
+					ran = true
+
+					return nil
+				}),
+			)
+
+			require.NoError(t, err)
+			assert.True(t, ran)
+			require.Len(t, runners, 1)
+			assert.Equal(t, "job", runners[0].Name)
+			assert.Equal(t, tt.oneShot, runners[0].OneShot)
+		})
+	}
+}
+
+func TestProvideOneShotForwardsAnnotations(t *testing.T) {
+	var got string
+
+	err := run(t, kernelrun.Options{},
+		fx.Supply(fx.Annotate("hello", fx.ResultTags(`name:"greeting"`))),
+		kernelrun.ProvideOneShot("import", func(s string) kernelrun.Func {
+			return func(context.Context) error {
+				got = s
+
+				return nil
+			}
+		}, fx.ParamTags(`name:"greeting"`)),
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "hello", got)
+}

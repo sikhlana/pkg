@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -46,11 +47,12 @@ type runParams struct {
 // Run builds an fx app from opts, starts it, runs its runners until the first returns or ctx ends, cancels the rest,
 // waits for them and stops the app. A runner that ignores its context keeps Run waiting.
 //
-// Runners are checked before the start (ErrNoRunners, ErrDuplicateRunner, ErrInvalidRunner, each also matching
-// ErrCheck). Build and start failures, a panicking constructor or invoke included, are returned as their root cause,
-// prefixed "building the app" or "starting the app"; a start ended by ctx is a clean exit, and any other start failure
-// is returned even if ctx has ended since. Runners end as Func describes; a recovered panic (ErrPanicked) or a
-// runtime.Goexit (ErrExited) is a crash too, and each crash is wrapped with the runner's name.
+// Runners are checked before the start ([ErrNoRunners], [ErrDuplicateRunner], [ErrInvalidRunner], each also matching
+// [ErrCheck]). Build and start failures, a panicking constructor or invoke included, are returned as their root
+// cause, prefixed "building the app" or "starting the app". A start ended by ctx is a clean exit, unless a one-shot
+// runner is registered: its work never ran, so Run returns an error matching [ErrInterrupted] and ctx's cause. Any
+// other start failure is returned even if ctx has ended since. Runners end as [Func] describes; a recovered panic
+// ([ErrPanicked]) or a [runtime.Goexit] ([ErrExited]) is a crash too, and each crash is wrapped with the runner's name.
 //
 // OnStop hooks run on a context with ctx's values but not its cancellation, bounded by the stop timeout, carrying the
 // outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil.
@@ -77,11 +79,15 @@ func Run(ctx context.Context, o Options, opts ...fx.Option) error {
 	logger := cmp.Or(p.Logger, slog.New(slog.DiscardHandler))
 
 	if err := start(ctx, app, o.startTimeout()); err != nil {
-		if endedBy(ctx, err) {
+		switch {
+		case !endedBy(ctx, err):
+			return fmt.Errorf("starting the app: %w", dig.RootCause(err))
+		case slices.ContainsFunc(p.Runners, func(r Runner) bool { return r.OneShot }):
+			// The caller ended the start before a one-shot runner's work ran.
+			return fmt.Errorf("starting the app: %w (%w)", ErrInterrupted, context.Cause(ctx))
+		default:
 			return nil
 		}
-
-		return fmt.Errorf("starting the app: %w", dig.RootCause(err))
 	}
 
 	outcome := errors.Join(runAll(ctx, logger, p.Runners)...)
@@ -152,15 +158,18 @@ func runAll(ctx context.Context, logger *slog.Logger, runners []Runner) []error 
 				returned bool
 			)
 
-			// Deferred, so a runner that exits through runtime.Goexit still ends the run, as a crash.
+			// Deferred, so a runner that panics or exits through runtime.Goexit still ends the run, as a crash.
 			defer func() {
-				if !returned {
+				if v := recover(); v != nil {
+					err = &panicError{value: v, stack: debug.Stack()}
+				} else if !returned {
 					err = ErrExited
 				}
 
 				// Classified before the cancellation below, so a first runner returning context.Canceled of its own
-				// accord is a crash.
-				crashes[i] = classify(runCtx, logger, r.Name, err)
+				// accord is a crash. Only a return can be interrupted: a panic or a Goexit is a bug, whoever stopped
+				// the runner.
+				crashes[i] = classify(runCtx, logger, r.Name, r.OneShot && returned, err)
 
 				first.Do(func() {
 					attrs := []slog.Attr{slog.String("runner", r.Name)}
@@ -170,11 +179,11 @@ func runAll(ctx context.Context, logger *slog.Logger, runners []Runner) []error 
 					}
 
 					logger.LogAttrs(ctx, slog.LevelDebug, "runner returned first", attrs...)
-					cancel(fmt.Errorf("runner %s returned: %w", r.Name, context.Canceled))
+					cancel(&returnedError{runner: r.Name})
 				})
 			}()
 
-			err = call(runCtx, r.Func)
+			err = r.Func(runCtx)
 			returned = true
 		})
 	}
@@ -186,20 +195,13 @@ func runAll(ctx context.Context, logger *slog.Logger, runners []Runner) []error 
 	return crashes
 }
 
-// call runs f, turning a panic into a *panicError.
-func call(ctx context.Context, f Func) (err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = &panicError{value: v, stack: debug.Stack()}
-		}
-	}()
-
-	return f(ctx)
-}
-
-// classify returns nil for a clean return and the crash error otherwise, logging the crash.
-func classify(runCtx context.Context, logger *slog.Logger, name string, err error) error {
-	if clean(runCtx, err) {
+// classify returns nil for a clean return and the crash error otherwise, logging the crash. oneShot is set for a
+// one-shot runner that returned, which crashes with ErrInterrupted when the caller's context stopped it.
+func classify(runCtx context.Context, logger *slog.Logger, name string, oneShot bool, err error) error {
+	switch {
+	case oneShot && interrupted(runCtx, err):
+		err = fmt.Errorf("%w (%w): %w", ErrInterrupted, context.Cause(runCtx), err)
+	case clean(runCtx, err):
 		return nil
 	}
 
@@ -218,6 +220,19 @@ func classify(runCtx context.Context, logger *slog.Logger, name string, err erro
 // runCtx is done.
 func clean(runCtx context.Context, err error) bool {
 	return err == nil || endedBy(runCtx, err)
+}
+
+// interrupted reports whether a runner returning err on runCtx was stopped by the caller's context, a signal, a
+// cancel or a deadline, rather than by another runner's return: err isn't nil, and runCtx is done with a cause other
+// than a *returnedError, since context.Cause on runCtx reports the caller's cause when the caller ended it first.
+func interrupted(runCtx context.Context, err error) bool {
+	if err == nil || runCtx.Err() == nil {
+		return false
+	}
+
+	_, byRunner := errors.AsType[*returnedError](context.Cause(runCtx))
+
+	return !byRunner
 }
 
 // endedBy reports whether ctx is done and err is its error.

@@ -71,3 +71,20 @@ The two long requirements this change has to modify sat within 10 characters of 
 Follow-ups: switch `pkg new`'s cli-tool scaffold to `ProvideOneShot`, with `cmd/pkg/internal/docs/layout.md`'s one-shot recommendation, so `pkg docs layout` agrees (cmd/pkg templates, a cmd/pkg patch bump, `make check-scaffold`).
 
 At archive, roll the rationale into `docs/kernel.md`'s "Clean or crash" section: who stopped the runner decides, why one-shot is per runner and not per app, and why the crash carries the cause for cli. kernelrun's README keeps the how-to.
+
+## What happened
+
+Implemented as designed, in one pull request with kernelrun 0.7.0, cli 0.6.0 and kernel 0.6.1.
+
+Deviations:
+
+- kernelrun's private `call` helper is gone: the `recover` moved into the runner goroutine's deferred function, beside the Goexit check, so `runAll` knows whether a runner returned. Only a return can be interrupted (Decision 2), and a panic or Goexit stays a plain crash. The existing panic and Goexit tests pass unchanged.
+- cli gained a test for a `SignalError` whose signal has no number exiting 1, which the spec requires and tasks.md didn't list.
+
+Review fixes: the proposal review took two rounds; ten of its eleven findings were fixed and one pushed back, since `openspec validate` refuses a MODIFIED block that drops scenarios (Decision 6). The implementation review, `openspec-verify-change` and `/code-review high`, found nothing.
+
+Open follow-ups:
+
+- Switch `pkg new`'s cli-tool scaffold and `cmd/pkg/internal/docs/layout.md`'s one-shot recommendation to `ProvideOneShot`.
+- Move cli's "Context reaches commands", "Reused command tree" and "Given a subcommand" scenarios under "Execute runs the command tree under the caller's context", by a direct spec edit, if wanted.
+- rebuild-release-tool-on-modules' task 6.1 requires these releases and switches the release tool's one-shot commands to `ProvideOneShot`.

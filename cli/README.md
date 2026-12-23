@@ -95,11 +95,11 @@ func run() int {
 }
 ```
 
-A failing command prints `Error: <message>` on standard error and exits 1. The usage text isn't printed for any failure, flag errors included; `--help` still prints it.
+A failing command prints `Error: <message>` on standard error and exits with the code [Exit codes](#exit-codes) describes: 1, unless the command chose another or a signal caused the failure. The usage text isn't printed for any failure, flag errors included; `--help` still prints it.
 
 #### Signals
 
-The first Ctrl-C (SIGINT) or SIGTERM cancels the context every command receives, and `context.Cause(ctx)` is a `*cli.SignalError` naming the signal. The program then shuts down at its own pace, and exits 0 if it shuts down cleanly. A second Ctrl-C ends the process straight away, with the operating system's usual status (130 in a shell).
+The first Ctrl-C (SIGINT) or SIGTERM cancels the context every command receives, and `context.Cause(ctx)` is a `*cli.SignalError` naming the signal. The program then shuts down at its own pace, and exits 0 if it shuts down cleanly. A command whose failure the signal caused, by returning an error that wraps `context.Cause(ctx)`, exits 128 plus the signal's number instead: 130 for SIGINT, 143 for SIGTERM (see [Exit codes](#exit-codes)). A second Ctrl-C ends the process straight away, with the operating system's usual status (130 in a shell).
 
 The handler is released before the context is cancelled, so the second signal gets whatever action the process started with. That's normally the default, which ends the process, with two exceptions:
 
@@ -117,6 +117,15 @@ return fmt.Errorf("serving: %w", cli.Exit(3, err))
 ```
 
 A code outside 1 to 255 exits 1, so a failed command never reports success: Unix keeps only the low 8 bits of an exit code, so 256 would otherwise exit 0.
+
+An error that wraps a `*cli.SignalError` and no `ExitError` exits 128 plus the signal's number, as a shell reports a process the signal ended: 130 for SIGINT, 143 for SIGTERM. That's the error a command returns when it gives up because the signal cancelled its context:
+
+```go
+case <-ctx.Done():
+	return fmt.Errorf("waiting for the upload: %w", context.Cause(ctx))
+```
+
+An `ExitError` still wins, so a command that chose its code keeps it. Any other error exits 1.
 
 #### Quiet exits
 

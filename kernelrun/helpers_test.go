@@ -102,6 +102,13 @@ func returnNil(context.Context) error {
 	return nil
 }
 
+// collectRunners stores the runners registered into RunnerGroup in got.
+func collectRunners(got *[]kernelrun.Runner) fx.Option {
+	return fx.Invoke(
+		fx.Annotate(func(runners []kernelrun.Runner) { *got = runners }, fx.ParamTags(kernelrun.RunnerGroup)),
+	)
+}
+
 // hooks registers an OnStart and an OnStop hook. Either can be nil.
 func hooks(onStart, onStop func(context.Context) error) fx.Option {
 	return fx.Invoke(func(lc fx.Lifecycle) {

@@ -254,6 +254,8 @@ func errorType(err error) string {
 		return "content_filter"
 	case errors.Is(err, ErrNoChoices):
 		return "no_choices"
+	case errors.Is(err, ErrStreamIncomplete):
+		return "stream_incomplete"
 	case errors.Is(err, ErrRateLimited):
 		return "rate_limited"
 	case errors.Is(err, ErrOverloaded):

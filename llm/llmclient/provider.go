@@ -51,7 +51,9 @@ type Model interface {
 
 	// Stream sends one streamed call, hands each piece of answer text to onDelta in order, and returns how it ended. A
 	// refusal returns [ErrContentFiltered] beside the usage that arrived, zero for a refusal of the prompt, and an error
-	// from onDelta stops reading and is returned. A failure the provider reports is a [*ProviderError].
+	// from onDelta stops reading and is returned. A failure the provider reports is a [*ProviderError]. A finished
+	// answer sets the result's Stop, its FinishReason or both: a nil error with neither means the answer didn't finish,
+	// and the client fails the call with [ErrStreamIncomplete].
 	Stream(ctx context.Context, req Request, onDelta func(string) error) (StreamResult, error)
 
 	// Wire returns schema, a full schema as [llmschema.Wire] takes it, in the form the provider's call carries.

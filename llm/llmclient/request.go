@@ -112,7 +112,8 @@ type TokenLogprob struct {
 	Logprob float64
 }
 
-// Stop is how an answer ended, the same for every provider. It's empty when the provider reported none.
+// Stop is how an answer ended, the same for every provider. It's empty when the provider reported none, which fails a
+// stream with [ErrStreamIncomplete] unless its result has a FinishReason.
 type Stop string
 
 // The ways an answer ends.
@@ -174,7 +175,9 @@ type Response struct {
 	FinishReason string
 }
 
-// StreamResult is how a streamed answer ended.
+// StreamResult is how a streamed answer ended. A finished one has a Stop, a FinishReason or both. One with neither
+// didn't finish, and [Client.Stream] returns it beside the provider's error, or [ErrStreamIncomplete] when the provider
+// gave no error.
 type StreamResult struct {
 	// Usage is the provider's usage report, which UsageReported says arrived.
 	Usage         Usage

@@ -56,6 +56,12 @@ var (
 	// carries the usage.
 	ErrNoChoices = errors.New("completion returned no choices")
 
+	// ErrStreamIncomplete is returned by [Client.Stream] when the stream ended with no error and with neither a [Stop]
+	// nor a finish reason, whatever the provider, so the pieces handed over may be only part of the answer. The result
+	// still carries the usage and model that arrived. It has no fault category, as a connection dropped part-way through
+	// a stream doesn't.
+	ErrStreamIncomplete = errors.New("stream ended before the answer finished")
+
 	// ErrStreamOnly is returned by [Client.Complete] on a client built stream-only.
 	ErrStreamOnly = errors.New("client is stream-only")
 

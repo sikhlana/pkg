@@ -78,14 +78,18 @@ func reply(body string) func(http.ResponseWriter, received) {
 
 // sse returns a respond func writing each event as a server-sent event, then [DONE].
 func sse(events ...string) func(http.ResponseWriter, received) {
+	return unmarked(append(events, "[DONE]")...)
+}
+
+// unmarked returns a respond func writing each event as a server-sent event, then ending the response cleanly with no
+// [DONE].
+func unmarked(events ...string) func(http.ResponseWriter, received) {
 	return func(w http.ResponseWriter, _ received) {
 		w.Header().Set("Content-Type", "text/event-stream")
 
 		for _, e := range events {
 			_, _ = io.WriteString(w, "data: "+e+"\n\n")
 		}
-
-		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}
 }
 

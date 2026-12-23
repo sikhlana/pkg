@@ -1,6 +1,6 @@
 ## Why
 
-httprouter binds request bodies through Echo's `DefaultBinder` and responds with `c.JSON`, and httprestclient sends and decodes JSON alone, so services can't talk protobuf to each other and a router never looks at the `Accept` header. go-modules' `http/negotiation` solved the server half, wired per server and importing the router. This change adds `http/httpnegotiation`: codecs shared by both HTTP layers, response negotiation on `Accept`, and protobuf as an opt-in module that, listed once, reaches every router and every REST client in the app.
+httprouter binds request bodies through Echo's `DefaultBinder` and responds with `c.JSON`, and httprestclient sends and decodes JSON alone, so services can't talk protobuf to each other and a router never looks at the `Accept` header. The earlier library's `http/negotiation` solved the server half, wired per server and importing the router. This change adds `http/httpnegotiation`: codecs shared by both HTTP layers, response negotiation on `Accept`, and protobuf as an opt-in module that, listed once, reaches every router and every REST client in the app.
 
 ## What Changes
 

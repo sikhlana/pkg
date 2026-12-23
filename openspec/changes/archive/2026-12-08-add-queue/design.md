@@ -4,7 +4,7 @@
 
 See proposal.md for why. The decisions below were settled with Saif in explore on 2026-12-07; where a default was proposed and not argued over, it says so.
 
-go-modules' `messaging` (read from idio/go-modules origin/main) is the prior art, ported as an idea, not as code:
+The earlier library's `messaging` is the prior art, ported as an idea, not as code:
 
 - `Config.Mode` switched between Azure Storage Queue, Azure Service Bus (queue and topic), AMQP and a file backend, each implementation hard-wired in the module.
 - Handlers returned `ErrDropMessage` or `ErrDeadLetter`; anything else was transient, and what "transient" did differed per backend: Storage Queue let the visibility timeout lapse, Service Bus abandoned, AMQP nacked with requeue, which redelivers at once, so a failing handler spun.

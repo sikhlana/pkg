@@ -7,7 +7,7 @@ See proposal.md (Why). Current state:
 - `Server.httpServer` (`http/httpserver/server.go`) already gives every request a base context: `context.WithoutCancel(ctx)` of the serve context, through `http.Server.BaseContext`. A value added there reaches every request, from the first middleware in the chain onwards.
 - The Provider (`http/httpserver/provider.go`) validates the Config through configvalidator, then builds the TLS configuration once per server. A failure there fails the build, and under fx it fails startup, naming the server.
 - httprouter's Provider leaves `e.IPExtractor` unset, so Echo v5's `c.RealIP()` returns the remote address's host (add-httprouter, Decision 9).
-- The source is go-modules' `http/server/clientip.go` and `docs/client-ip.md` on `origin/HEAD` (`1093d72`). The behaviour is ported as it is, with one deviation: the remote address must be trusted before the header is read (Decision 9). The packaging changes too: here it's a package of httpserver, not part of the server package.
+- The source is the earlier library's client IP code and its doc. The behaviour is ported as it is, with one deviation: the remote address must be trusted before the header is read (Decision 9). The packaging changes too: here it's a package of httpserver, not part of the server package.
 
 ## Goals / Non-Goals
 
@@ -32,7 +32,7 @@ See proposal.md (Why). Current state:
 
 The Provider builds the server's `clientip.Resolver` and stores it on the `Server`. `httpServer` adds it to the base context with `clientip.NewContext`. `clientip.FromRequest(r)` reads it back and resolves each time it's called.
 
-Rejected: a middleware that resolves once and stores the result. It runs at one order, so middleware before it sees no client IP, and the app would have to order it against every other middleware. go-modules also tried wrapping the handler, and review found it hid a `ServeMux` from tracing instrumentation and copied every request, which broke net/http's multipart clean-up and trailers (go-modules `docs/client-ip.md`, "It isn't a wrapper"). The context costs nothing until something asks.
+Rejected: a middleware that resolves once and stores the result. It runs at one order, so middleware before it sees no client IP, and the app would have to order it against every other middleware. The earlier library also tried wrapping the handler, and review found it hid a `ServeMux` from tracing instrumentation and copied every request, which broke net/http's multipart clean-up and trailers. The context costs nothing until something asks.
 
 The base context still drops the serve context's cancellation, as today; the resolver is just one more value on it.
 
@@ -50,21 +50,21 @@ The base context still drops the serve context's cancellation, as today; the res
 
 ### 4. Malformed entries are tag failures
 
-`Additional`'s `dive,ip|cidr` tags report a bad entry as `trusted_proxies.additional[N]`, along with the config's other tag problems, in one pass. This follows the parked plan to move httpserver's timeout checks to tags. go-modules checked entries in a `Validate` method, which configvalidator skips when any tag fails. The validator's `ip` and `cidr` rules parse with `net.ParseIP` and `net.ParseCIDR`, as realclientip does, and both reject zones, so whatever the tags accept, `New` parses. The Provider wraps a `New` error as it wraps tlsconfig's.
+`Additional`'s `dive,ip|cidr` tags report a bad entry as `trusted_proxies.additional[N]`, along with the config's other tag problems, in one pass. This follows the parked plan to move httpserver's timeout checks to tags. The earlier library checked entries in a `Validate` method, which configvalidator skips when any tag fails. The validator's `ip` and `cidr` rules parse with `net.ParseIP` and `net.ParseCIDR`, as realclientip does, and both reject zones, so whatever the tags accept, `New` parses. The Provider wraps a `New` error as it wraps tlsconfig's.
 
 ### 5. realclientip-go for the lookup and Cloudflare's ranges
 
 Its rightmost-trusted-range strategy reads `X-Forwarded-For` across all its lines and handles entries with ports, IPv4-mapped IPv6 and zones. Writing that by hand is exactly the fiddly parsing the constitution reserves for a library. It's standard library only and small. It hasn't released since v1.0.0 (April 2022), but its behaviour is settled, and nothing in it depends on outside state except the Cloudflare list.
 
-The Cloudflare ranges come from its `ranges.Cloudflare`. That list matches go-modules' `http/cloudflareips/ips.txt` exactly, and that file was refreshed on 2026-10-16. `New` copies it, because `ranges.Cloudflare` is an exported variable. Owning a list (go-modules' `cloudflareips` module) was rejected: Cloudflare hasn't changed its ranges since 2022, and a stale list fails safely (Risks).
+The Cloudflare ranges come from its `ranges.Cloudflare`. That list matches the earlier library's own copy exactly, and that copy was refreshed on 2026-10-16. `New` copies it, because `ranges.Cloudflare` is an exported variable. Owning a list (the earlier library's `cloudflareips` module) was rejected: Cloudflare hasn't changed its ranges since 2022, and a stale list fails safely (Risks).
 
 ### 6. No package-level state
 
-The loopback (`127.0.0.0/8`, `::1/128`), link-local (`169.254.0.0/16`, `fe80::/10`) and private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) ranges are built inside `New` from literals, not kept in package variables, to keep the constitution's no-global-mutable-state rule. go-modules kept them in `var`s.
+The loopback (`127.0.0.0/8`, `::1/128`), link-local (`169.254.0.0/16`, `fe80::/10`) and private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) ranges are built inside `New` from literals, not kept in package variables, to keep the constitution's no-global-mutable-state rule. The earlier library kept them in `var`s.
 
 ### 7. The forwarding header is cut to its last 20 entries
 
-go-modules' `lastForwarded` is ported as it is. realclientip allocates for each entry it parses, so a forged header near net/http's 1 MB limit would otherwise cost milliseconds and megabytes on every call. Only the last 20 entries count, across all lines. Results differ only behind more than 20 trusted proxies in a row. If the header has 20 entries or fewer, it's passed through without being copied.
+The earlier library's `lastForwarded` is ported as it is. realclientip allocates for each entry it parses, so a forged header near net/http's 1 MB limit would otherwise cost milliseconds and megabytes on every call. Only the last 20 entries count, across all lines. Results differ only behind more than 20 trusted proxies in a row. If the header has 20 entries or fewer, it's passed through without being copied.
 
 ### 8. httprouter sets the extractor
 
@@ -74,7 +74,7 @@ httprouter's Provider sets `e.IPExtractor = clientip.FromRequest`. httprouter al
 
 The resolver reads `X-Forwarded-For` only when the remote address is inside the trusted ranges. Otherwise the client IP is the remote address. This is nginx's `set_real_ip_from` model, and Echo's own `ExtractIPFromXFFHeader` checks the peer the same way.
 
-go-modules never checked the remote address: realclientip's range strategy ignores it, and its docs said to enable `cloudflare` alone because "Traefik is the remote peer, so it needs no entry". That leaves the app trusting the network: any caller that reaches the listener without passing the ingress (a NodePort or load balancer that keeps source addresses, an exposed pod, a routing mistake) can forge the header. Checking the peer costs one parse and one range lookup, and moves that assumption into the app.
+The earlier library never checked the remote address: realclientip's range strategy ignores it, and its docs said to enable `cloudflare` alone and give the ingress no entry. That leaves the app trusting the network: any caller that reaches the listener without passing the ingress (a NodePort or load balancer that keeps source addresses, an exposed pod, a routing mistake) can forge the header. Checking the peer costs one parse and one range lookup, and moves that assumption into the app.
 
 The check runs before realclientip's strategy, against the same `[]net.IPNet` `New` hands the strategy, so the peer check and the header walk can't disagree about what's trusted. The remote address's host is parsed as realclientip parses it (`RemoteAddrStrategy`), so ports, IPv6 brackets and zones are handled the same way.
 
@@ -88,23 +88,23 @@ Rejected: appending the remote address to the header and walking once. Same resu
 
 ### Docs rollup
 
-Two topics carry over to `docs/client-ip.md` in this change: why the resolver is carried on the context (Decision 2) and the bound (Decision 7). go-modules' "What to enable" guidance and the Cloudflare preconditions carry over too, rewritten for Decision 9: trust every hop that appends to the header and the ingress that forwards to the server; check a real header before choosing; behind a load balancer that translates addresses, Cloudflare's edge never appears, so the Cloudflare guarantee has to be enforced at the edge (authenticated origin pulls, or a firewall that admits only Cloudflare). Nothing specific to Idio's deployment, its address blocks included. `docs/http.md` gets a pointer to it.
+Two topics carry over to `docs/client-ip.md` in this change: why the resolver is carried on the context (Decision 2) and the bound (Decision 7). The earlier library's "What to enable" guidance and the Cloudflare preconditions carry over too, rewritten for Decision 9: trust every hop that appends to the header and the ingress that forwards to the server; check a real header before choosing; behind a load balancer that translates addresses, Cloudflare's edge never appears, so the Cloudflare guarantee has to be enforced at the edge (authenticated origin pulls, or a firewall that admits only Cloudflare). Nothing specific to one deployment, its address blocks included. `docs/http.md` gets a pointer to it.
 
 ## Risks / Trade-offs
 
-- [Cloudflare adds a range and realclientip never updates] → Requests through the new range resolve to Cloudflare's edge address: wrong, but not forged. The operator adds the range to `additional` straight away. If that ever happens, switch to an owned list (go-modules' `cloudflareips`) as a patch release.
+- [Cloudflare adds a range and realclientip never updates] → Requests through the new range resolve to Cloudflare's edge address: wrong, but not forged. The operator adds the range to `additional` straight away. If that ever happens, switch to an owned list (the earlier library's `cloudflareips`) as a patch release.
 - [An operator trusts Cloudflare while the origin is reachable outside their zone] → Anyone with a Cloudflare Worker can set `X-Forwarded-For`. `docs/client-ip.md` lists the preconditions (authenticated origin pulls or a zone-only firewall), and the README links to them.
 - [An operator enables `private` with no internal proxy that appends] → Internal callers resolve to the ingress instead of themselves. The docs say to enable only proxies that append to the header.
 - [An operator trusts Cloudflare but not the ingress] → The peer check fails, and every request resolves to the ingress: wrong, but not forged. The docs say to list the ingress's range, and the README's `trusted_proxies` section says it.
 - [A load balancer translates source addresses, so Cloudflare's edge never reaches the header] → With `cloudflare` alone, every request resolves to the load balancer. With `private` as well, it resolves correctly, but the app can't tell a request that came through Cloudflare from one sent straight to the load balancer. The docs say the Cloudflare guarantee then lives at the edge.
 - [`private` trusts the whole cluster] → With `private` on, any pod or node that reaches the listener can still forge the header; the peer check only rejects callers outside the trusted ranges. The docs say so, and point at a narrower `additional` range or a NetworkPolicy where it matters.
 - [An unparseable entry just right of the real client] → Resolves to the remote address, as realclientip does, rather than skipping it. Trusted proxies append valid addresses, so this only happens with a misbehaving proxy (spec scenario "An unparseable entry where the client should be").
-- [A handler swaps in `context.Background()`] → It gets the remote address. That's documented, and matches go-modules.
+- [A handler swaps in `context.Background()`] → It gets the remote address. That's documented, and matches the earlier library.
 - [An X-Forwarded-For entry carries an IPv6 zone] → `Resolver.ClientIP` returns it with the zone attached, as realclientip does (`198.51.100.1%evil` behind a trusted loopback peer). A trusted proxy appends the address it saw, so this is reachable only when a trusted proxy passes the client's header through without appending, and then the client can already claim any IP. Noted, not acted on.
 
 ## Migration Plan
 
-- No operator action. Without `trusted_proxies`, every server trusts nothing and resolves to the remote address, which is what httprouter's `RealIP` already returns. An operator coming from go-modules' config adds the ingress's range (Decision 9).
+- No operator action. Without `trusted_proxies`, every server trusts nothing and resolves to the remote address, which is what httprouter's `RealIP` already returns. An operator coming from the earlier library's config adds the ingress's range (Decision 9).
 - Release order: add-configvalue's httpserver 0.3.0 is released (`http/httpserver/v0.3.0`). This change's httpserver minor release (0.4.0) builds on it. httprouter's go.mod can require it only once it's published, so httprouter's part goes in a second pull request.
 - Rollback: unset `trusted_proxies`, and the remote address comes back.
 

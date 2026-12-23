@@ -1,10 +1,10 @@
 ## Context
 
-The source is `kernel` in idio/go-modules (0.4.3 there): `kernel.New(opts).Run(ctx, opts...)` around a single `RunFunc`, `kernel/multi` running a group of named runners with errgroup, `kernel/runerr` carrying the run's outcome to OnStop hooks, and a `WithVerbose` switch for fx's events and error wrapping. See proposal.md for why it's rebuilt as two modules rather than copied; the requirements are in specs/kernelrun/spec.md and specs/kernel/spec.md. This document covers how they're met and what was rejected.
+The source is `kernel` in an earlier private library: `kernel.New(opts).Run(ctx, opts...)` around a single `RunFunc`, `kernel/multi` running a group of named runners with errgroup, `kernel/runerr` carrying the run's outcome to OnStop hooks, and a `WithVerbose` switch for fx's events and error wrapping. See proposal.md for why it's rebuilt as two modules rather than copied; the requirements are in specs/kernelrun/spec.md and specs/kernel/spec.md. This document covers how they're met and what was rejected.
 
 Facts that shape the approach, checked against sources:
 
-- **Every loop module in go-modules imports `kernel/multi`** (`http/server`, `messaging`, `broadcast`, `pipeline`), and nothing outside `kernel` reads `runerr`.
+- **Every loop module in the earlier library imports `kernel/multi`** (`http/server`, `messaging`, `broadcast`, `pipeline`), and nothing outside `kernel` reads `runerr`.
 - **`app.Start` never subscribes to OS signals;** fx has a test that guarantees it. `app.Done` and `app.Wait` do, and they're the only listeners for `fx.Shutdowner`, whose `Shutdown` broadcasts to them (`shutdown.go:86`). An app driven by `Start` and `Stop` never hears a shutdown request.
 - **A failed `Start` rolls back with the context it was given** (`app.go:684`), so hooks stopped during a rollback see a context that may already be cancelled or past its deadline.
 - **`fx.RecoverFromPanics` covers functions given to `Provide`, `Decorate` and `Invoke`,** not lifecycle hooks, and is rejected inside an `fx.Module`.
@@ -45,8 +45,8 @@ kernel      cobra, cli, log, log/tint, config/configloader, kernelrun
   app
 ```
 
-- **Rejected: one module, as in go-modules.** Every loop module would import cobra, viper and log to register a runner, against the rule that importing one module never drags in another's dependencies.
-- **Rejected: `kernel/kernel`, `kernel/kernelrun` as nested modules under a group directory.** The import path stutters, and the group-naming rule has no case for an empty name. Two top-level modules sharing a prefix follows go-modules' `turnstile`, `turnstilecontext` and friends.
+- **Rejected: one module, as in the earlier library.** Every loop module would import cobra, viper and log to register a runner, against the rule that importing one module never drags in another's dependencies.
+- **Rejected: `kernel/kernel`, `kernel/kernelrun` as nested modules under a group directory.** The import path stutters, and the group-naming rule has no case for an empty name. Two top-level modules sharing a prefix follows the earlier library's precedent.
 - **Rejected: `runerr` as a module of its own.** Its readers are OnStop hooks, which already depend on fx, and the lifecycle that writes it lives in `kernelrun`. As the package `kernelrun/runerr` it costs no module or release, imports only `context`, and keeps `runerr.From`.
 - **Rejected: a `kernelrun` without the lifecycle.** With it, a loop module tests its loop through the real start, run and stop, and an app that doesn't use cobra still has a lifecycle. `kernel` becomes wiring alone.
 
@@ -97,8 +97,8 @@ func From(ctx context.Context) error
 
 - **`Func`, not `RunFunc`, and `runerr.From`, not `runerr.ErrorFrom`:** a name doesn't repeat its package.
 - **`Runner` is exported,** so the group's element type is visible and a hand-built `fx.Annotate` can contribute one, as `log.OrderedMiddleware` is.
-- **Two registration helpers,** for the reason `log` has two: fx can't tell a function value from a constructor. `ProvideRunner` reuses `log.ProvideMiddleware`'s private `fx.Module`: the constructor's `Func` is provided privately under a fixed name, and an adapter taking it through a params struct pairs it with the name into the group. There's no exported name-tag helper like go-modules' `RunFuncNameTag`.
-- **The timeouts are a plain `Options` struct, not fx values:** they bound the app's own start and stop, so they're needed outside its graph. Zero means the `Default*` constant, through an unexported resolver. The defaults are fx's own, 15 seconds each; go-modules stopped after 10, and matching fx leaves one less number to explain.
+- **Two registration helpers,** for the reason `log` has two: fx can't tell a function value from a constructor. `ProvideRunner` reuses `log.ProvideMiddleware`'s private `fx.Module`: the constructor's `Func` is provided privately under a fixed name, and an adapter taking it through a params struct pairs it with the name into the group. There's no exported name-tag helper like the earlier library's `RunFuncNameTag`.
+- **The timeouts are a plain `Options` struct, not fx values:** they bound the app's own start and stop, so they're needed outside its graph. Zero means the `Default*` constant, through an unexported resolver. The defaults are fx's own, 15 seconds each; the earlier library stopped after 10, and matching fx leaves one less number to explain.
 - **No `Module` variable.** `Run` builds the app rather than joining it, so there's nothing to list; the constitution's `Module` rule gets the exception, alongside `config/configloader`.
 
 ### 3. How Run runs an app (→ docs/kernel.md)
@@ -124,13 +124,13 @@ return the joined crash and stop errors, or nil
   - the runners' context's own error is clean once that context is done, whether the first return or the caller cancelled it or the caller's deadline passed (`errors.Is(err, runCtx.Err())`);
   - anything else is a crash, wrapped as `running <name>: %w`, including that same error returned while the context is still live.
 
-  go-modules treated any `context.Canceled` as clean, which hid a runner that returned an internal cancellation while the app was healthy. The first implementation here matched only `context.Canceled`, so a runner returning `ctx.Err()` at the caller's deadline was a crash. Review settled that a deadline on the caller's context is a planned stop: the caller chose it, and can check `ctx.Err()` after `Run` if it cares.
+  The earlier library treated any `context.Canceled` as clean, which hid a runner that returned an internal cancellation while the app was healthy. The first implementation here matched only `context.Canceled`, so a runner returning `ctx.Err()` at the caller's deadline was a crash. Review settled that a deadline on the caller's context is a planned stop: the caller chose it, and can check `ctx.Err()` after `Run` if it cares.
 - **A runner's panic is recovered** into a crash, `running <name>: panic: <value>`, with the stack logged at Error. The app then stops like any crash, so OnStop hooks still drain and flush. The process still fails, after a clean shutdown.
 - **A runner that exits through `runtime.Goexit` is a crash too,** `running <name>: exited without returning`. Classification and the cancellation of the others run in a `defer`, so a `Goexit` (a stray `t.FailNow` in a test, say) still stops the run instead of leaving the rest running.
-- **A startup error is its root cause** (`dig.RootCause`), prefixed `building the app:` for a constructor or invoke and `starting the app:` for an OnStart hook, so a missing dependency reads differently from a hook failure. go-modules kept the full chain under `--verbose`; here `log.NewEventLogger` already logs the full chain at Error in every mode, so the returned error doesn't depend on a flag.
+- **A startup error is its root cause** (`dig.RootCause`), prefixed `building the app:` for a constructor or invoke and `starting the app:` for an OnStart hook, so a missing dependency reads differently from a hook failure. The earlier library kept the full chain under `--verbose`; here `log.NewEventLogger` already logs the full chain at Error in every mode, so the returned error doesn't depend on a flag.
 - **A start cut short by the caller's context is clean.** If `Start` fails with the caller's context's own error, cancelled or past its deadline, `Run` returns nil, matching the run phase's rule. Any other start failure is returned, even if the context has ended since; the first implementation swallowed every start failure once the context was done. fx's own `withTimeout` returns the context's error whenever the context is done as a hook returns, so a hook failure exactly concurrent with a signal reads as the signal; the check closes the window after fx returns.
 - **A failed start's rollback reads `runerr.ErrNotStarted`.** fx rolls back with the start context, so `Run` attaches the sentinel to it from the beginning. OnStop hooks only see that context during a rollback, so a hook taking the clean path only on nil never mistakes a failed start for a clean run. OnStart hooks could read it too, but have no reason to. The rollback context may still be cancelled or past its deadline, which is harmless when loop modules follow the lifecycle rule (decision 8), since nothing serves before the runners start.
-- **The stop context is `context.WithoutCancel(ctx)` with the stop timeout,** so OnStop hooks keep the run context's values (trace and request scope, say) without its cancellation. go-modules used `context.Background()`. `runerr.With` attaches the joined crash errors, or nil on a clean exit.
+- **The stop context is `context.WithoutCancel(ctx)` with the stop timeout,** so OnStop hooks keep the run context's values (trace and request scope, say) without its cancellation. The earlier library used `context.Background()`. `runerr.With` attaches the joined crash errors, or nil on a clean exit.
 - **`Run` returns `errors.Join` of the crash errors and `stopping the app: %w`.** Errors keep their chains, so a runner returning `cli.Exit(3, err)` still exits 3 through `cli.Execute`.
 
 ### 4. Signals and fx.Shutdowner (→ docs/kernel.md)
@@ -291,7 +291,7 @@ Two pull requests, in dependency order:
 1. `kernelrun`, with the constitution edits and the `fx.Shutdowner` ban. Merging publishes `kernelrun/v0.1.0`.
 2. `kernel`, once `kernelrun/v0.1.0` is published, since its go.mod requires it. Merging publishes `kernel/v0.1.0`.
 
-go-modules is unaffected.
+The earlier library is unaffected.
 
 ## Open Questions
 

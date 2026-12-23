@@ -1,6 +1,6 @@
 ## Context
 
-The sources are go-modules' `tlsconfig` (a client-only `Config` with `Active` and `Build`, pinning TLS 1.2) and `http/server`'s `CertReloader` (fsnotify on the parent directories, a 5-minute safety-net ticker, last good pair kept). See proposal.md for why they're rebuilt as one module. The requirements are in specs/tlsconfig/spec.md. This document covers how they're met and what was rejected.
+The sources are the earlier library's `tlsconfig` (a client-only `Config` with `Active` and `Build`, pinning TLS 1.2) and `http/server`'s `CertReloader` (fsnotify on the parent directories, a 5-minute safety-net ticker, last good pair kept). See proposal.md for why they're rebuilt as one module. The requirements are in specs/tlsconfig/spec.md. This document covers how they're met and what was rejected.
 
 Facts that shape the approach, checked against the Go 1.27 source:
 
@@ -99,7 +99,7 @@ Alternatives: `Unmarshal` as the method name (rejected: in Go it means decoding 
 
 The other fields are ignored rather than rejected, so an operator can switch TLS off without deleting paths.
 
-Alternative: go-modules' `Active()` (any field set means on). Rejected: setting `insecure_skip_verify` alone turned TLS on, and every consumer had to remember to call `Active`.
+Alternative: the earlier library's `Active()` (any field set means on). Rejected: setting `insecure_skip_verify` alone turned TLS on, and every consumer had to remember to call `Active`.
 
 ### 3. Validation lives in Validate, and TLSConfig calls it
 
@@ -138,8 +138,8 @@ The refresh runs synchronously in the winning handshake. Reading two or three sm
 
 Alternatives:
 
-- **fsnotify with a `Watch(ctx)` loop** (go-modules). Rejected: every consumer has to remember to run the loop, a forgotten one fails silently, and the constitution's runner rule would apply. Its 5-minute ticker was already the real guarantee, and Kubernetes secret updates lag by about a minute anyway.
-- **Rotation in each server module** (go-modules' placement). Rejected: every new server module would write it again, and clients wouldn't get it.
+- **fsnotify with a `Watch(ctx)` loop** (the earlier library). Rejected: every consumer has to remember to run the loop, a forgotten one fails silently, and the constitution's runner rule would apply. Its 5-minute ticker was already the real guarantee, and Kubernetes secret updates lag by about a minute anyway.
+- **Rotation in each server module** (the earlier library's placement). Rejected: every new server module would write it again, and clients wouldn't get it.
 - **A shared secret watcher module.** Deferred (Non-Goals).
 
 ### 7. Server: client CAs verified in VerifyConnection, not through GetConfigForClient
@@ -162,7 +162,7 @@ The costs are that `ConnectionState.VerifiedChains` stays empty, and that the ho
 
 ### 8. No TLS version floor
 
-go-modules pinned `MinVersion: tls.VersionTLS12`. Go's defaults have matched that on both sides since 1.22, and this repo requires 1.27, so the pin does nothing, and leaving the field zero lets future Go raise the floor for free.
+The earlier library pinned `MinVersion: tls.VersionTLS12`. Go's defaults have matched that on both sides since 1.22, and this repo requires 1.27, so the pin does nothing, and leaving the field zero lets future Go raise the floor for free.
 
 ### 9. One module, not one per side
 

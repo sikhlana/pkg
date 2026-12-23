@@ -1,6 +1,6 @@
 ## Why
 
-Every TLS-speaking client and server still to come (an HTTP server, redis, a database pool) needs to turn operator settings into a `*tls.Config`. Without a shared module, each one rebuilds the same file loading and validation, and each one rebuilds certificate rotation. go-modules has a client-only `tlsconfig` that reads its files once, and puts its `CertReloader` in `http/server`, so a second server would have to write rotation again and a client never gets it. Mutual TLS between two services with cert-manager rotating both sides' certificates is the common case that breaks. It's rebuilt here as one module covering both sides, with rotation built into the configuration it returns, so any client or server gets it just by calling `TLSConfig`.
+Every TLS-speaking client and server still to come (an HTTP server, redis, a database pool) needs to turn operator settings into a `*tls.Config`. Without a shared module, each one rebuilds the same file loading and validation, and each one rebuilds certificate rotation. The earlier library has a client-only `tlsconfig` that reads its files once, and puts its `CertReloader` in `http/server`, so a second server would have to write rotation again and a client never gets it. Mutual TLS between two services with cert-manager rotating both sides' certificates is the common case that breaks. It's rebuilt here as one module covering both sides, with rotation built into the configuration it returns, so any client or server gets it just by calling `TLSConfig`.
 
 ## What Changes
 
@@ -13,11 +13,11 @@ Every TLS-speaking client and server still to come (an HTTP server, redis, a dat
   - **A client's rotating CAs, verified with a backstop.** crypto/tls can't swap `RootCAs` per handshake, so with `ca_file` the client verifies the server in its own hooks: `VerifyConnection` checks the chain and the server name, and `VerifyPeerCertificate` checks the chain again, so a consumer that replaces `VerifyConnection` still rejects certificates no current CA issued.
   - **No stale certificate for servers' clients without SNI.** A server's key pair is served through `GetCertificate`, never through `Certificates`. crypto/tls would serve `Certificates[0]` to a client that sends no server name, even when a `GetCertificate` hook is set.
   - **Logging.** A successful refresh is logged at Info, and a failed refresh that keeps the last good value at Warn, through the `*slog.Logger` passed to `TLSConfig`. Records name paths, never contents. Failures when `TLSConfig` is first called are returned, not logged.
-- How it differs from go-modules' `tlsconfig` and `CertReloader`:
+- How it differs from the earlier library's `tlsconfig` and `CertReloader`:
   - One module for clients and servers, instead of a client-only module with server rotation buried in `http/server`.
   - `Build` plus `Active` becomes `TLSConfig`, gated by an explicit `enabled` rather than "any field set".
   - The pinned TLS 1.2 floor is gone. Go has defaulted to TLS 1.2 for clients since 1.18 and for servers since 1.22.
-  - The fsnotify watcher and its run loop become a lazy refresh inside the handshake hooks. go-modules' safety-net ticker was already what actually guaranteed rotation.
+  - The fsnotify watcher and its run loop become a lazy refresh inside the handshake hooks. The earlier library's safety-net ticker was already what actually guaranteed rotation.
   - New: client key pair and CA rotation, `server_name`, client certificate authentication on the server, refreshing client CAs on the server, and serving the server's key pair only through `GetCertificate`.
 - Constitution:
   - **Every sentinel is exported.** An error sentinel is an exported `Err*` variable even when only a log record or a wrapped error carries it today, so a caller can always match it with `errors.Is`. `package main` is exempt, since nothing can import it.

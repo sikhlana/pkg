@@ -7,7 +7,7 @@ See proposal.md for why. The patterns this change follows already exist on `orig
 - `http/httpclient`: a `Provider` (`func(cfg Config, opts ...Option) (*http.Client, error)`) from `NewProvider(ProviderParams)`, `ProvideClient(name, constructor, anns...)` building named clients lazily through the app's Provider with `WithName(name)`, `NameTag(name)`, `ErrInvalidName`, and per-name failures. It instruments with the optional tracer provider, meter provider and propagator on `ProviderParams` (`auto-instrument-http`).
 - `config/configvalue`: `Value.Open` returns a `Reloader` whose `Get` re-reads a `file:` value after its interval, keeping the last good value.
 - `tls/tlsconfig`: `ClientConfig.TLSConfig(logger, opts...)` returns a `*tls.Config` that re-reads its CA and key pair as they rotate.
-- `idio/go-modules`' redis, mysql and postgres providers are the prior art; their archived `mysql-postgres-providers` design chose the native `*pgxpool.Pool`, the consumer-owned lifecycle for pools built per tenant, and `*sql.DB` for MySQL.
+- The earlier library's redis, mysql and postgres providers are the prior art; their design chose the native `*pgxpool.Pool`, the consumer-owned lifecycle for pools built per tenant, and `*sql.DB` for MySQL.
 
 The decisions below were settled with Saif in explore on 2026-12-07.
 
@@ -39,11 +39,11 @@ The decisions below were settled with Saif in explore on 2026-12-07.
 
 `ProvideClient` builds through the app's Provider, then appends an `fx.Hook` to ping the client in `OnStart` and close it in `OnStop`. Pool metrics register in `OnStart` and unregister in `OnStop` too (Decision 6). The ping error names the client.
 
-Building through the Provider by hand pings nothing and registers nothing: the caller closes what it builds. That's `go-modules`' consumer-owned lifecycle, still right for one pool per tenant.
+Building through the Provider by hand pings nothing and registers nothing: the caller closes what it builds. That's the earlier library's consumer-owned lifecycle, still right for one pool per tenant.
 
 ### 2. Config: separate fields, shared keys and defaults
 
-There's no DSN or URL field. A DSN holds the password inline, so a file-backed password couldn't rotate, and a URL brought back `go-modules`' TLS-versus-scheme reconciliation (`ErrTLSURLConflict`).
+There's no DSN or URL field. A DSN holds the password inline, so a file-backed password couldn't rotate, and a URL brought back the earlier library's TLS-versus-scheme reconciliation (`ErrTLSURLConflict`).
 
 | Key | Postgres | MySQL | Redis | Default |
 |-----|----------|-------|-------|---------|

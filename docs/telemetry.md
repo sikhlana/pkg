@@ -4,7 +4,7 @@
 
 ## OpenTelemetry instead of a request id
 
-go-modules carried a hand-rolled correlation id in `X-Request-ID` (`http/requestid`). It tied a log line to the request that produced it, inside one process, and nothing more. OpenTelemetry does that and the rest: trace context propagates between services over W3C `traceparent`, background work gets root spans of its own, every log record can carry the trace and span ids, and the backends already understand all of it. So `requestid` wasn't ported, and the log middleware adds `trace_id` and `span_id` instead.
+A hand-rolled correlation id in `X-Request-ID` ties a log line to the request that produced it, inside one process, and nothing more. OpenTelemetry does that and the rest: trace context propagates between services over W3C `traceparent`, background work gets root spans of its own, every log record can carry the trace and span ids, and the backends already understand all of it. So there's no `requestid` module, and the log middleware adds `trace_id` and `span_id` instead.
 
 ## Config over the environment, and the environment passes no option
 

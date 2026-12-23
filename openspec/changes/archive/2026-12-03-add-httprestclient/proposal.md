@@ -1,6 +1,6 @@
 ## Why
 
-`http/httpclient` gives an app named net/http clients with operator-tuned transports, but every caller still joins URLs, encodes bodies and decides what to retry by hand. go-modules' `http/client` solved that with resty, but built resty's transport itself and left retry conditions at resty's defaults, which retry timeouts only. This change adds `http/httprestclient`, a resty layer over httpclient, as httprouter is a layer over httpserver: one call declares a client, its base URL and its retry policy, and the transport, TLS, proxy and RoundTripper middleware stay httpclient's.
+`http/httpclient` gives an app named net/http clients with operator-tuned transports, but every caller still joins URLs, encodes bodies and decides what to retry by hand. The earlier library's `http/client` solved that with resty, but built resty's transport itself and left retry conditions at resty's defaults, which retry timeouts only. This change adds `http/httprestclient`, a resty layer over httpclient, as httprouter is a layer over httpserver: one call declares a client, its base URL and its retry policy, and the transport, TLS, proxy and RoundTripper middleware stay httpclient's.
 
 ## What Changes
 

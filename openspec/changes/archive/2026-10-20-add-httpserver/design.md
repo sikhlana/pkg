@@ -1,6 +1,6 @@
 ## Context
 
-See proposal.md for why the server is ported and what's left behind. The requirements are in specs/httpserver/spec.md. This document covers how they're met and what was rejected. The shape was worked out in an explore session against go-modules' `http/server` at `ff54db7`; each block was rethought rather than copied, and no comment or godoc carries over.
+See proposal.md for why the server is ported and what's left behind. The requirements are in specs/httpserver/spec.md. This document covers how they're met and what was rejected. The shape was worked out in an explore session against the earlier library's `http/server`; each block was rethought rather than copied, and no comment or godoc carries over.
 
 Facts that shape the approach, to confirm against the toolchain and the libraries' official docs in task 1.3:
 
@@ -63,7 +63,7 @@ httpserver.ProvideServer("api", func(p APIServerParams) (*httpserver.Server, err
 
 The chain is applied before anything can see the server, so setting the handler and name on it inside the helper is a write to a value nobody else holds yet.
 
-**Alternatives:** a singleton built from the graph's Config plus a handler, with a default runner (one server per app, and a second one wired differently from the first); go-modules' `ProvideServer`, which reflected over the constructor's return types to find a Config and a handler in either order and built the server itself (reflection, panics on misuse, three tag helpers); the Provider taking the name (written twice, and free to drift from the tag).
+**Alternatives:** a singleton built from the graph's Config plus a handler, with a default runner (one server per app, and a second one wired differently from the first); the earlier library's `ProvideServer`, which reflected over the constructor's return types to find a Config and a handler in either order and built the server itself (reflection, panics on misuse, three tag helpers); the Provider taking the name (written twice, and free to drift from the tag).
 
 ### 3. The runner owns the lifecycle
 
@@ -78,7 +78,7 @@ The chain is applied before anything can see the server, so setting the handler 
 
 Found while implementing: fx can't annotate a constructor twice, and `kernelrun.ProvideRunner` annotated its own, so `ProvideRunner` couldn't hand it a constructor with `fx.ParamTags`; a private `runnerServer` adapter resolved the name tag first. The `forward-fx-annotations` change, released before this one, makes kernelrun's helper forward annotations, so the constructor now takes `(fx.Lifecycle, *Server)` with `fx.ParamTags` tagging the server with its `NameTag(name)`, marked optional, and the adapter is gone.
 
-**Alternatives:** the Provider appending the hooks when it builds a server (anything that injects a server, to read its address say, would bind a socket nobody serves, leaving clients hanging in the backlog); binding inside `Serve`, as go-modules did (against the constitution: a port conflict surfaces after startup, and a finished start doesn't mean ready).
+**Alternatives:** the Provider appending the hooks when it builds a server (anything that injects a server, to read its address say, would bind a socket nobody serves, leaving clients hanging in the backlog); binding inside `Serve`, as the earlier library did (against the constitution: a port conflict surfaces after startup, and a finished start doesn't mean ready).
 
 ### 4. Server's states
 
@@ -95,7 +95,7 @@ Once `Serve` returns, the server moves to closed, so a second `Serve` fails with
 
 `Serve` runs `http.Server.Serve`, or `ServeTLS(l, "", "")` when the server has a `tls.Config`. A goroutine waits for the context, logs that it's draining, and calls `Shutdown` with `context.WithoutCancel(ctx)` bounded by `shutdown_timeout`. kernelrun waits for every runner before its own stop timeout applies, so the bound has to live here. When `Shutdown` runs out of time, `Serve` calls `Close` to drop the remaining connections and returns `fmt.Errorf("draining connections: %w", err)`, which matches `context.DeadlineExceeded` and which kernelrun reports as a crash: requests were cut, and the operator should hear about it. A clean drain returns nil. Any serve error other than `http.ErrServerClosed` is returned wrapped.
 
-`Protocols` stays nil, so net/http serves HTTP/1.1, plus HTTP/2 over TLS, and no h2c. go-modules set the protocols explicitly and wired ALPN into a hand-built TLS listener; `ServeTLS` does both.
+`Protocols` stays nil, so net/http serves HTTP/1.1, plus HTTP/2 over TLS, and no h2c. The earlier library set the protocols explicitly and wired ALPN into a hand-built TLS listener; `ServeTLS` does both.
 
 ### 6. Middleware
 
@@ -118,7 +118,7 @@ A type can't be both an `http.Handler` and a `Middleware`, since the two `ServeH
 
 Ecosystem middleware written as `func(http.Handler) http.Handler` adapts through `MiddlewareFunc`. otelhttp's `NewMiddleware` does its setup once and returns a wrapper that only allocates a closure, so wrapping per request costs one small allocation. That's the common convention, so there's no special adapter.
 
-**Alternatives:** `Wrap(next http.Handler) http.Handler` plus `Order()` (rejected by the user in favour of the net/http-like signature, with `next` owned by httpserver); failing startup on equal orders (rejected: most middleware is order-agnostic, and a tie-break by type name would hide the shuffle without fixing it); go-modules' two fixed slots for a request id and an access log (one slot per concern doesn't scale, and the slots tied httpserver to those modules).
+**Alternatives:** `Wrap(next http.Handler) http.Handler` plus `Order()` (rejected by the user in favour of the net/http-like signature, with `next` owned by httpserver); failing startup on equal orders (rejected: most middleware is order-agnostic, and a tie-break by type name would hide the shuffle without fixing it); the earlier library's two fixed slots for a request id and an access log (one slot per concern doesn't scale, and the slots tied httpserver to those modules).
 
 ### 7. Checking names without building anything
 
@@ -141,7 +141,7 @@ type Config struct {
 }
 ```
 
-`host` and `port` stay separate, as in go-modules, so go-playground's tags check them and an operator can override the port alone: `host` takes `omitempty,hostname_rfc1123|ip` (empty listens on every interface; IPv6 is written bare, `::1`), `port` takes `gte=0,lte=65535`. The `port` tag isn't used because it rejects 0, which picks a free port, and tests bind `127.0.0.1:0`. The cost, accepted by the user: a config that forgets the port gets a random one rather than failing. An unexported `address()` joins them with `net.JoinHostPort`; there's no exported `Addr()` on the Config. (The proposal first had a single `address`; task 1.3 found `hostname_port` rejects port 0 and IPv6, and the user preferred tags to a hand-written `net.SplitHostPort` check.) `shutdown_timeout` replaces `stop_timeout`, which would be confused with kernelrun's stop timeout for OnStop hooks. Zero means the `Default*` constant through an unexported resolver for each timeout. `Validate` joins `ErrNegativeTimeout` for each negative timeout, each as a `configvalidator.Error` naming its key, with `configvalidator.ValidateField(&c, &c.TLS)`, since a Config with its own `Validate` owns its subtree.
+`host` and `port` stay separate, as in the earlier library, so go-playground's tags check them and an operator can override the port alone: `host` takes `omitempty,hostname_rfc1123|ip` (empty listens on every interface; IPv6 is written bare, `::1`), `port` takes `gte=0,lte=65535`. The `port` tag isn't used because it rejects 0, which picks a free port, and tests bind `127.0.0.1:0`. The cost, accepted by the user: a config that forgets the port gets a random one rather than failing. An unexported `address()` joins them with `net.JoinHostPort`; there's no exported `Addr()` on the Config. (The proposal first had a single `address`; task 1.3 found `hostname_port` rejects port 0 and IPv6, and the user preferred tags to a hand-written `net.SplitHostPort` check.) `shutdown_timeout` replaces `stop_timeout`, which would be confused with kernelrun's stop timeout for OnStop hooks. Zero means the `Default*` constant through an unexported resolver for each timeout. `Validate` joins `ErrNegativeTimeout` for each negative timeout, each as a `configvalidator.Error` naming its key, with `configvalidator.ValidateField(&c, &c.TLS)`, since a Config with its own `Validate` owns its subtree.
 
 The `tls.Config` is built in the Provider, so a bad key pair fails the build, which happens in the app's construction phase, before any start hook.
 

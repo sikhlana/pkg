@@ -2,7 +2,7 @@
 
 ## Why
 
-Services publish to and consume from RabbitMQ, and amqp091-go connections never reconnect: `idio/go-modules`' amqp provider dialled once, its publisher opened a channel per message, and its consumer returned an error when the channel closed, leaving a restart as the only recovery. The publisher and consumer modules that come later need a connection underneath them that survives broker restarts and network drops, with the same config, credential rotation and TLS rules as the data clients (`add-data-clients`).
+Services publish to and consume from RabbitMQ, and amqp091-go connections never reconnect: the earlier library's amqp provider dialled once, its publisher opened a channel per message, and its consumer returned an error when the channel closed, leaving a restart as the only recovery. The publisher and consumer modules that come later need a connection underneath them that survives broker restarts and network drops, with the same config, credential rotation and TLS rules as the data clients (`add-data-clients`).
 
 ## What Changes
 

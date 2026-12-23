@@ -34,7 +34,7 @@ One tier (design Migration Plan). llmclient bumps minor to 0.2.0; `testing/llmcl
 ## 2. testing/llmclienttest
 
 - [x] 2.1 Create `testing/llmclienttest/` with a `go.mod` for `go.saifmahmud.name/pkg/testing/llmclienttest` requiring the published `testing/httpclienttest` and testify, a `VERSION` of 0.1.0, and a `Makefile` including `make/module.mk`. Run `make gowork`. Done when `go build ./...` passes and `go.work` lists the module.
-- [x] 2.2 Write tests first for "Provider-shaped answers" and "Error answers don't trigger SDK retries", driving an `httpclienttest.Fake` with plain `net/http` clients over `fake.Transport(nil)`. Then implement (design decision 6), porting mercator's `llm/llmtest` body shapes:
+- [x] 2.2 Write tests first for "Provider-shaped answers" and "Error answers don't trigger SDK retries", driving an `httpclienttest.Fake` with plain `net/http` clients over `fake.Transport(nil)`. Then implement (design decision 6), porting the earlier client's test body shapes:
   - the path patterns, matching the providers' default base URL paths (`/v1/chat/completions`, `/v1/embeddings`, `/v1/messages`);
   - the OpenAI and Anthropic answer builders, `AnthropicStreamError`, and `Usage` as an option passed to the success builders;
   - `x-should-retry: false` on every error answer.

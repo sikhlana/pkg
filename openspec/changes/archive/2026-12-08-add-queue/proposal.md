@@ -2,7 +2,7 @@
 
 ## Why
 
-Services need to hand work to each other durably: one service sends a message, another service's worker handles it at least once, retrying what failed transiently and setting aside what never will. Nothing in the repo does that. `amqp/amqpclient` only connects, and `broadcast` is best-effort and stays inside one service. go-modules' `messaging` did, but its backends were a hard-wired operator switch, its retry policy differed per backend, it had no per-handler timeout or lock renewal on AMQP, and its fan-out mode overlapped what `broadcast` now covers. This brings the idea over as a point-to-point work queue on the repo's own codec, faults, AMQP and telemetry modules, with a connector interface that upstream projects' Azure Service Bus, Azure Storage Queue and SQS connectors can implement.
+Services need to hand work to each other durably: one service sends a message, another service's worker handles it at least once, retrying what failed transiently and setting aside what never will. Nothing in the repo does that. `amqp/amqpclient` only connects, and `broadcast` is best-effort and stays inside one service. The earlier library's `messaging` did, but its backends were a hard-wired operator switch, its retry policy differed per backend, it had no per-handler timeout or lock renewal on AMQP, and its fan-out mode overlapped what `broadcast` now covers. This brings the idea over as a point-to-point work queue on the repo's own codec, faults, AMQP and telemetry modules, with a connector interface that upstream projects' Azure Service Bus, Azure Storage Queue and SQS connectors can implement.
 
 ## What Changes
 

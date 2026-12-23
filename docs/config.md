@@ -10,7 +10,7 @@ The key rules sit in `config/configvalidator` and the loader imports them: how a
 
 ## Modes: skip the dormant struct, delegate to the active one
 
-A Config that picks one of several implementations (a file queue or AMQP, say) holds a struct per mode, and only one is filled in. If the tag pass reached every mode's struct, a `required` rule in a dormant one would fail, which is why go-modules banned `required` outright and every module author paid for it.
+A Config that picks one of several implementations (a file queue or AMQP, say) holds a struct per mode, and only one is filled in. If the tag pass reached every mode's struct, a `required` rule in a dormant one would fail. Banning `required` outright would avoid that, at a cost to every module author.
 
 Instead, each mode-specific field is tagged `validate:"-"`, so the tag pass never enters it, and the parent's `Validate` method checks the active one with `configvalidator.ValidateField(&c, &c.AMQP)`. That runs the full check (tags, then `Validate` methods) on the active struct, with each violation under the field's key, so the operator reads `messaging.amqp.url`, a key they can write, not `messaging.url`. `ValidateField` finds the field by address rather than taking its key as a string, so the key can't drift from the mapstructure tag, and it works with value receivers because both pointers point into the same copy.
 

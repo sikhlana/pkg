@@ -1,6 +1,6 @@
 ## Context
 
-See proposal.md for why OpenTelemetry replaces go-modules' `http/requestid`. The requirements are in specs/telemetry/spec.md. This document covers how they're met and what was rejected. Datadog (dd-trace-go, Orchestrion) is out of scope; the provider seam in decision 8 keeps a vendor bridge possible later without designing for one now.
+See proposal.md for why OpenTelemetry replaces the earlier library's `http/requestid`. The requirements are in specs/telemetry/spec.md. This document covers how they're met and what was rejected. Datadog (dd-trace-go, Orchestrion) is out of scope; the provider seam in decision 8 keeps a vendor bridge possible later without designing for one now.
 
 Facts that shape the approach, confirmed against OpenTelemetry Go v1.47.0 in task 1.4:
 
@@ -185,7 +185,7 @@ Why OpenTelemetry instead of a request id; Config over the environment, why the 
 
 ## Migration Plan
 
-Nothing consumes the module yet. One pull request; `tls/tlsconfig/v0.1.0` is already released, so the go.mod requires it directly. Merging publishes `telemetry/v0.1.0`. go-modules' `http/requestid` isn't ported, and its X-Request-ID echo waits for the HTTP server module.
+Nothing consumes the module yet. One pull request; `tls/tlsconfig/v0.1.0` is already released, so the go.mod requires it directly. Merging publishes `telemetry/v0.1.0`. The earlier library's `http/requestid` isn't ported, and its X-Request-ID echo waits for the HTTP server module.
 
 ## What actually happened
 
@@ -236,7 +236,7 @@ The first review found ten issues. Two changed the design; the rest were code fi
 ## Follow-ups left open
 
 - **`telemetry/metric`**, the second signal, in its own change, reusing the Config, `Enabled` and the sink.
-- **HTTP server and client instrumentation** in a later module: otelhttp middleware declared explicitly with the injected provider and propagator, plus the one surviving piece of go-modules' `requestid`, echoing the trace id as `X-Request-ID`.
+- **HTTP server and client instrumentation** in a later module: otelhttp middleware declared explicitly with the injected provider and propagator, plus the one surviving piece of the earlier library's `requestid`, echoing the trace id as `X-Request-ID`.
 - **App identity from kernel**: kernel could put the program's name and `cli` build-info version into the graph for `WithServiceName`/`WithServiceVersion`.
 - **The SDK reads the protocol variables case-sensitively**, so an `HTTP/JSON` the module accepts is exported as protobuf. Harmless with any collector; worth an upstream issue rather than a workaround.
 - **`LogMiddlewareOrder` (100) is a guess** until a second middleware exists; changing it is a patch.

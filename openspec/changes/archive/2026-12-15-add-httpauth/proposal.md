@@ -3,8 +3,8 @@
 ## Why
 
 Services built on httprouter have no shared way to authenticate a request: each verifies its own bearer tokens, puts its
-own principal on the context and invents its own access-key format, as mercator's `authmiddleware` and `apikey` packages
-did. The two credentials services take, JWTs from an identity provider and access keys they issue, are solved,
+own principal on the context and invents its own access-key format.
+The two credentials services take, JWTs from an identity provider and access keys they issue, are solved,
 well-documented problems (JWKS, RFC 6750, the prefixed and checksummed key formats GitHub and Cloudflare use), and
 httpopenapi parked security schemes until an auth module existed to describe.
 

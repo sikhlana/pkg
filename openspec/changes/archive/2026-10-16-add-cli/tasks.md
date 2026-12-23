@@ -1,6 +1,6 @@
 ## 1. Module scaffold
 
-`cli` is new, so it starts at 0.1.0 with no bump task. It has no mocked interfaces, so there's no go generate task. Nothing is copied from go-modules' `cli`: code, godoc and comments are all written here, from what this code does.
+`cli` is new, so it starts at 0.1.0 with no bump task. It has no mocked interfaces, so there's no go generate task. Nothing is copied from the earlier library's `cli`: code, godoc and comments are all written here, from what this code does.
 
 - [x] 1.1 Branch `add-cli` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `cli/`:

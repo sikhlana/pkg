@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for why. go-modules' `http/negotiation` (read on its `origin/main`, with `docs/content-negotiation.md` and the archived `replace-http-binding-with-negotiation` change) is the prior art: binders claimed by `Content-Type`, encoders chosen from `Accept` through `github.com/elnormous/contenttype`, a JSON default pinned regardless of fx group order, and 400 and 406 errors that render through structural interfaces. It was wired per server, and the negotiation module imported the router so the router could own the interfaces.
+See proposal.md for why. The earlier library's `http/negotiation` is the prior art: binders claimed by `Content-Type`, encoders chosen from `Accept` through `github.com/elnormous/contenttype`, a JSON default pinned regardless of fx group order, and 400 and 406 errors that render through structural interfaces. It was wired per server, and the negotiation module imported the router so the router could own the interfaces.
 
 Two framework facts shape this design, read from `github.com/labstack/echo/v5@v5.4.7` and `resty.dev/v3@v3.0.0-rc.4`:
 
@@ -31,15 +31,15 @@ Both frameworks speak `io.Reader` and `io.Writer` at the seam, which is what let
 
 httprouter and httprestclient import `httpnegotiation`'s core package and take its codec group through their Providers. The core package imports neither Echo nor resty.
 
-go-modules ran the other way: negotiation imported the router, which owned `BodyBinder` and `Responder`, so the router never depended on the encoders. That suited per-server wiring, where the app named a server for each binder. Here the codecs reach every router and client without naming one, which only works if the consumers collect them; and since the core package is framework-neutral, importing it costs httprouter and httprestclient nothing beyond the standard library and contenttype. The constitution's rule that a module doesn't import a sibling just to integrate with it isn't at stake: httpnegotiation is a primitive the two layers are built on, not a peer they integrate with.
+The earlier library ran the other way: negotiation imported the router, which owned `BodyBinder` and `Responder`, so the router never depended on the encoders. That suited per-server wiring, where the app named a server for each binder. Here the codecs reach every router and client without naming one, which only works if the consumers collect them; and since the core package is framework-neutral, importing it costs httprouter and httprestclient nothing beyond the standard library and contenttype. The constitution's rule that a module doesn't import a sibling just to integrate with it isn't at stake: httpnegotiation is a primitive the two layers are built on, not a peer they integrate with.
 
 ### 2. Codecs on io.Reader and io.Writer, with Supports
 
 A `Codec` reports its media types (the first is the one it writes), decodes from an `io.Reader` into a target, encodes a value to an `io.Writer`, and reports whether it `Supports` a Go value, as a decode target or an encode value. JSON supports anything; protobuf supports a `proto.Message`.
 
-`Supports` is what makes global wiring work. go-modules treated a protobuf body bound into a non-proto target as a 500, because wiring the binder for a server meant its developer had declared that server took protobuf. Wired globally, nobody declared it, so the mismatch is the client's: a 415. The same check picks the response encoders able to encode a value (Decision 5) and the client's `Accept` and `Content-Type` (Decision 8).
+`Supports` is what makes global wiring work. The earlier library treated a protobuf body bound into a non-proto target as a 500, because wiring the binder for a server meant its developer had declared that server took protobuf. Wired globally, nobody declared it, so the mismatch is the client's: a 415. The same check picks the response encoders able to encode a value (Decision 5) and the client's `Accept` and `Content-Type` (Decision 8).
 
-go-modules' encoders took an `echo.Context` and wrote the response themselves; that would tie the core package to Echo and leave resty without a codec.
+The earlier library's encoders took an `echo.Context` and wrote the response themselves; that would tie the core package to Echo and leave resty without a codec.
 
 ### 3. Built in: JSON and the text binder; plugged in: the codec group
 
@@ -49,7 +49,7 @@ JSON uses `encoding/json`. `encoding/json/v2` was considered and dropped: in Go 
 
 The protobuf codec decodes with `proto.UnmarshalOptions{Merge: true}`. A plain `proto.Unmarshal` resets the message first (`proto/decode.go`), so it would wipe anything set on the target before the body, unlike `encoding/json`, which merges. Generated messages carry no `param` or `query` tags, so in practice nothing is bound into them first; handlers read path values with `c.Param`. Merging keeps the two codecs consistent and costs nothing.
 
-The text binder copies a `text/*` body into the target's field tagged `body` (a `string`, a `[]byte` or an `io.ReadCloser`), the same contract as go-modules' text binder. It claims a body only when the target has such a field; otherwise it reports the body unclaimed, and the caller's own binding handles it. Built in, it changes one thing for every router: a `text/*` body reaching a handler whose target has a `body` field binds instead of failing with Echo's 415. A target without one is left to Echo's `DefaultBinder` as today: `text/plain` still gets a 415, and `text/xml` still binds into `xml`-tagged fields through `encoding/xml`. Claiming every `text/*` regardless of the target, as an earlier draft did, would have turned `text/xml` binds into 415s. Responses don't negotiate text.
+The text binder copies a `text/*` body into the target's field tagged `body` (a `string`, a `[]byte` or an `io.ReadCloser`), the same contract as the earlier library's text binder. It claims a body only when the target has such a field; otherwise it reports the body unclaimed, and the caller's own binding handles it. Built in, it changes one thing for every router: a `text/*` body reaching a handler whose target has a `body` field binds instead of failing with Echo's 415. A target without one is left to Echo's `DefaultBinder` as today: `text/plain` still gets a 415, and `text/xml` still binds into `xml`-tagged fields through `encoding/xml`. Claiming every `text/*` regardless of the target, as an earlier draft did, would have turned `text/xml` binds into 415s. Responses don't negotiate text.
 
 Media types are claimed exactly, with the text binder catching any `text/*` no codec claims exactly, for targets with a `body` field. Two codecs claiming the same media type, a plugged-in codec and a built-in one included, fail the Provider's build with `ErrDuplicateMediaType`: dig shuffles groups, so letting either win would make the winner depend on registration order.
 
@@ -70,17 +70,17 @@ A request with no body (`Content-Length: 0`) binds path and query values only, a
 
 `httpnegotiation.Respond(x, code, v)` takes an `Exchange`, any value with `Request() *http.Request` and `Response() http.ResponseWriter`, which `*echo.Context` already satisfies, so the core package needn't import Echo and a plain net/http handler can call it too. It finds the negotiator on the request's context and falls back to the built-in codecs without one.
 
-The negotiator offers the media types of the codecs whose `Supports(v)` holds, JSON first and the rest sorted, and asks contenttype for the best match to `Accept`, which handles q-values, wildcards and precedence. JSON first pins an absent `Accept`, or `*/*`, to JSON whatever order the group arrived in, as go-modules did. contenttype's `ErrNoAcceptableTypeFound` becomes `ErrNotAcceptable` (406). Offering only the codecs that can encode `v` is a change from go-modules, which picked the encoder first and failed with a 500 when it couldn't encode the value: a client sending `application/x-protobuf, application/json;q=0.9` to a handler returning a plain struct gets JSON, not a 500.
+The negotiator offers the media types of the codecs whose `Supports(v)` holds, JSON first and the rest sorted, and asks contenttype for the best match to `Accept`, which handles q-values, wildcards and precedence. JSON first pins an absent `Accept`, or `*/*`, to JSON whatever order the group arrived in, as the earlier library did. contenttype's `ErrNoAcceptableTypeFound` becomes `ErrNotAcceptable` (406). Offering only the codecs that can encode `v` is a change from the earlier library, which picked the encoder first and failed with a 500 when it couldn't encode the value: a client sending `application/x-protobuf, application/json;q=0.9` to a handler returning a plain struct gets JSON, not a 500.
 
 The value is encoded into a buffer before anything is written, so an encoding failure still renders as a 500 problem rather than a truncated 200. Writing goes through `x.Response()`, Echo's response wrapper, so the router still sees the status it committed.
 
-**Dependency: `github.com/elnormous/contenttype`.** Accept negotiation is RFC 9110's algorithm, with q-values, `type/*` and `*/*` ranges and parameter precedence, a solved and fiddly problem. contenttype has no dependencies of its own, its sentinels map directly onto 406 and a wiring fault, and go-modules has run it in production. It's small enough to sit in the core package, which every consumer needs anyway; the rule that third-party code lives in its own package is for optional codecs, and Accept parsing isn't optional.
+**Dependency: `github.com/elnormous/contenttype`.** Accept negotiation is RFC 9110's algorithm, with q-values, `type/*` and `*/*` ranges and parameter precedence, a solved and fiddly problem. contenttype has no dependencies of its own, its sentinels map directly onto 406 and a wiring fault, and the earlier library has run it in production. It's small enough to sit in the core package, which every consumer needs anyway; the rule that third-party code lives in its own package is for optional codecs, and Accept parsing isn't optional.
 
 ### 6. Errors carry their own status
 
 The core package's sentinels, `ErrMalformedBody`, `ErrUnsupportedMediaType`, `ErrNotAcceptable` and `ErrDuplicateMediaType`, are exported `Err*` variables checked with `errors.Is`. The three a request can trigger carry a `StatusCode() int` (400, 415 and 406), so Echo's problem handler renders them with that status and httprouter's span reporting reads it, without httprouter mapping them. A decode failure wraps its cause after the sentinel; Echo's handler doesn't expose a non-`HTTPError`'s message, so the cause reaches logs and spans, never the client.
 
-go-modules' errors implemented http/problem's methods structurally for the same reason; Echo's own `HTTPStatusCoder` is the equivalent here.
+The earlier library's errors implemented http/problem's methods structurally for the same reason; Echo's own `HTTPStatusCoder` is the equivalent here.
 
 ### 7. The negotiator travels on the request context, only when needed
 
@@ -145,7 +145,7 @@ Pull request 1 (`http/httpnegotiation`), recorded as it was built; groups 7 to 9
 2. `Negotiator.Codecs()` is exported, returning the plugged-in codecs sorted by the media type each writes, so httprestclient (Decision 8) can register them with resty and build `Accept` without repeating the nil filtering. It has to ship in 0.1.0 for pull request 2 to use it.
 3. The zero `Negotiator` has the built-in codecs alone, so `Respond`'s fallback needs no package-level negotiator.
 4. JSON is offered to contenttype as `application/json; charset=utf-8`. contenttype follows RFC 9110, so an `Accept: application/json; charset=utf-8` matched no bare offer and was a 406; `encoding/json` always writes UTF-8. The response still carries the bare `application/json`.
-5. An `Accept` contenttype can't parse is a 406 wrapping its error, the client's fault, rather than the 500 go-modules returned.
+5. An `Accept` contenttype can't parse is a 406 wrapping its error, the client's fault, rather than the 500 the earlier library returned.
 6. A read or decode failure that already carries a status (Echo's body limit returns a 413 from the body's reader) keeps it instead of becoming `ErrMalformedBody`, as Echo's own `wrapBindBodyError` does.
 7. The text binder counts a `body` field only when it's exported and a `string`, `[]byte` or `io.ReadCloser`; any other is "without such a field", so the body is left unclaimed rather than failing with a new sentinel.
 8. `protobuf.ErrNotMessage`, in `protobuf/errors.go`, is returned when `Codec.Decode` or `Encode` gets a value that isn't a `proto.Message`. A Negotiator never passes one, since it checks `Supports`; resty can, when a protobuf response meets a plain-struct result.

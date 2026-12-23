@@ -1,6 +1,6 @@
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't changed, so it gets no bump either. No mocked interface is involved, so there's no go generate task. Nothing is copied from go-modules' `http/router`: every block is rewritten for Echo v5, with fresh godoc and comments.
+The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't changed, so it gets no bump either. No mocked interface is involved, so there's no go generate task. Nothing is copied from the earlier library's `http/router`: every block is rewritten for Echo v5, with fresh godoc and comments.
 
 - [x] 1.1 Run `git fetch`, then branch `add-httprouter` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-httprouter`). Done when `git log -1` shows `origin/main`'s head.
 - [x] 1.2 Create `http/httprouter/` with:
@@ -15,8 +15,8 @@ The module is new, so it starts at 0.1.0 with no bump task. httpserver isn't cha
 - [x] 2.1 `config.go`, per design Decision 3:
   - `Config` embeds `httpserver.Config` with `mapstructure:",squash"`, plus `body_limit` (int64 bytes), `context_timeout`, `cors` (`CORSConfig`) and `csrf` (`CSRFConfig`);
   - `DefaultBodyLimit` (1 MiB) and `DefaultContextTimeout` (2.5s), each with an unexported resolver;
-  - `CORSConfig` keeps go-modules' fields minus `UnsafeWildcardOriginWithAllowCredentials`;
-  - `CSRFConfig` keeps go-modules' fields, including `trusted_origins`;
+  - `CORSConfig` keeps the earlier library's fields minus `UnsafeWildcardOriginWithAllowCredentials`;
+  - `CSRFConfig` keeps the earlier library's fields, including `trusted_origins`;
   - conversion to Echo v5's `middleware.CORSConfig` and `middleware.CSRFConfig`.
 
   Done when the package builds.

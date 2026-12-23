@@ -1,6 +1,6 @@
 ## Context
 
-The sources are go-modules' `http/client` `sanitizeURL` and `http/accesslog` `maskQuery`, `maskURL` and `maskReferer`. See proposal.md for why they're rebuilt as one module and how the policy differs. The requirements are in specs/urlmask/spec.md. This document covers how they're met.
+The sources are the earlier library's `http/client` `sanitizeURL` and `http/accesslog` `maskQuery`, `maskURL` and `maskReferer`. See proposal.md for why they're rebuilt as one module and how the policy differs. The requirements are in specs/urlmask/spec.md. This document covers how they're met.
 
 Facts that shape the approach, checked against Go 1.27's net/url:
 
@@ -82,7 +82,7 @@ return copy.Redacted()
 
 ### 6. `Value` defers masking through `slog.LogValuer`
 
-`Value` returns an unexported struct holding the `*url.URL`, whose `LogValue` returns `slog.StringValue(URL(u))`. slog resolves a `LogValuer` only when a handler handles the record, so a disabled debug record never masks. That's the property `http/client` relied on in go-modules. A caller writes `slog.Any("url", urlmask.Value(u))`. That's the constitution's allowed `slog.Any`, since no typed constructor takes a `LogValuer`.
+`Value` returns an unexported struct holding the `*url.URL`, whose `LogValue` returns `slog.StringValue(URL(u))`. slog resolves a `LogValuer` only when a handler handles the record, so a disabled debug record never masks. That's the property `http/client` relied on in the earlier library. A caller writes `slog.Any("url", urlmask.Value(u))`. That's the constitution's allowed `slog.Any`, since no typed constructor takes a `LogValuer`.
 
 The struct holds the pointer rather than a copy, so a URL changed between building the record and handling it is logged as changed. Copying would cost an allocation on every call, logged or not. The godoc says to pass a URL that won't change, which a request's URL already is.
 

@@ -1,6 +1,6 @@
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task. No mocked interface is involved, so there's no go generate task. Nothing from go-modules' `http/server` is copied: each block is rewritten, with fresh godoc and comments.
+The module is new, so it starts at 0.1.0 with no bump task. No mocked interface is involved, so there's no go generate task. Nothing from the earlier library's `http/server` is copied: each block is rewritten, with fresh godoc and comments.
 
 - [x] 1.1 Branch `add-httpserver` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `http/httpserver/` with a `go.mod` for `github.com/sikhlana/pkg/http/httpserver` (go directive from `.go-version`), a `VERSION` containing `0.1.0`, and the files laid out as in design decision 1; register `./http/httpserver` in the root `go.work`. Add fx, `tls/tlsconfig`, `kernelrun` and `config/configvalidator` at their latest releases, and testify. Done when `go build ./...` passes.

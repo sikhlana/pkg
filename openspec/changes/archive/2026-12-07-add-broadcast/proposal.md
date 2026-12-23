@@ -2,7 +2,7 @@
 
 ## Why
 
-A service's replicas need to tell each other things that change in-process state, such as a cache entry to evict or a key set to reload, and nothing in the repo carries a message to every replica of one service. go-modules' `broadcast` did, but its sender received its own messages only by accident of the transport, its Redis receiver lost ordering and had no namespace, and its transport was an operator switch over clients wired just in case. This brings the idea over on the repo's own HTTP, Redis, codec and telemetry modules.
+A service's replicas need to tell each other things that change in-process state, such as a cache entry to evict or a key set to reload, and nothing in the repo carries a message to every replica of one service. The earlier library's `broadcast` did, but its sender received its own messages only by accident of the transport, its Redis receiver lost ordering and had no namespace, and its transport was an operator switch over clients wired just in case. This brings the idea over on the repo's own HTTP, Redis, codec and telemetry modules.
 
 ## What Changes
 

@@ -1,6 +1,6 @@
 ## Why
 
-Apps built on this repo can serve HTTP but have no shared way to call it: every outbound client hand-builds its transport, TLS and timeouts, and has nowhere to plug in tracing or signing. go-modules has `http/client`, but it is a resty factory with logging and Datadog spans built in. This change adds a lower layer, `http/httpclient`, on net/http alone: named `*http.Client`s with operator-tuned transports and an ordered RoundTripper middleware chain, shaped like httpserver's. A resty layer, `httprestclient`, follows in its own change and sits on it.
+Apps built on this repo can serve HTTP but have no shared way to call it: every outbound client hand-builds its transport, TLS and timeouts, and has nowhere to plug in tracing or signing. The earlier library has `http/client`, but it is a resty factory with logging and Datadog spans built in. This change adds a lower layer, `http/httpclient`, on net/http alone: named `*http.Client`s with operator-tuned transports and an ordered RoundTripper middleware chain, shaped like httpserver's. A resty layer, `httprestclient`, follows in its own change and sits on it.
 
 ## What Changes
 
@@ -11,7 +11,7 @@ Apps built on this repo can serve HTTP but have no shared way to call it: every 
   - **Middleware.** `RoundTrip(r, next)`, with `OrderedMiddleware`, `Ordered`, `MiddlewareFunc` and `Chain`, following the constitution's rule for ordered groups: lowest order outermost, ties allowed, nil means off. A `Decorator` adapts a `func(http.RoundTripper) http.RoundTripper` and is bound once when the chain is built, not per request; an ecosystem wrapper constructor such as `otelhttp.NewTransport` becomes one through a one-line closure.
   - **Provider.** Builds a `*http.Client` from a Config and any Options (`WithName`, `WithReloadInterval`); the one way to build a client, standalone or under fx.
   - **Named clients.** `ProvideClient(name, constructor)` provides a client under `NameTag(name)`, built from the Config its constructor returns; `ProvideMiddleware(name, constructor)` adds to that client's chain. An unknown or invalid name fails startup.
-- Left out: a base URL, retry, built-in request logging and tracing, closing idle connections on stop, and custom dialers (go-modules' SSH dialer). Base URL and retry belong to `httprestclient`, where resty already handles them.
+- Left out: a base URL, retry, built-in request logging and tracing, closing idle connections on stop, and custom dialers (the earlier library's SSH dialer). Base URL and retry belong to `httprestclient`, where resty already handles them.
 
 ## Capabilities
 

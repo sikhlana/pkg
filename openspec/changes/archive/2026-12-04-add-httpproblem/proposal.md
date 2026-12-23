@@ -1,6 +1,6 @@
 ## Why
 
-httprouter renders errors through Echo's `ProblemDetailsHTTPErrorHandler`, whose `ProblemError` holds only the five RFC 9457 members: an error can't carry a stable `code` for clients to switch on, its own `type`, or extension members such as a validation failure's per-field errors. Middleware wrapped around a router through httpserver, such as auth, runs outside Echo and can't render a problem at all. go-modules' `http/problem` solved both with small opt-in error interfaces and a net/http writer. This change ports it as `http/httpproblem`, so the planned httpvalidation can report field violations through it, and makes it how every router renders errors.
+httprouter renders errors through Echo's `ProblemDetailsHTTPErrorHandler`, whose `ProblemError` holds only the five RFC 9457 members: an error can't carry a stable `code` for clients to switch on, its own `type`, or extension members such as a validation failure's per-field errors. Middleware wrapped around a router through httpserver, such as auth, runs outside Echo and can't render a problem at all. The earlier library's `http/problem` solved both with small opt-in error interfaces and a net/http writer. This change ports it as `http/httpproblem`, so the planned httpvalidation can report field violations through it, and makes it how every router renders errors.
 
 ## What Changes
 
@@ -10,7 +10,7 @@ httprouter renders errors through Echo's `ProblemDetailsHTTPErrorHandler`, whose
   - A writer over `http.ResponseWriter` and `*http.Request`, for routers and for plain net/http middleware alike, writing `application/problem+json`.
   - Extractors: functions of the request's context that add extension members to every problem, plugged in through an fx group with its `ProvideExtractor` helper.
 - `http/httprouter`: every router renders errors through httpproblem instead of Echo's handler, with a bridge in its own `problem.go`. Echo's `ProblemError` and `ProblemErrorer` render with their members as today, and an `HTTPError`'s message stays its detail, while the error it wraps contributes the rest. Every problem gains `code` and `instance`. The Provider takes the extractor group. The span's status keeps following the status the client receives, resolved by the same code that renders it.
-- Left out of the port: go-modules' service-name URN composition (each error owns its full `type`), `Debug` mode (an error chain never reaches a client), the request-id and Cloudflare-ray middleware (telemetry replaced request ids), the `dd` Datadog extractor (out of scope), logging 5xx in the writer (httprouter's span reporting owns that), and decoding problems on the client side in httprestclient (parked).
+- Left out of the port: the earlier library's service-name URN composition (each error owns its full `type`), `Debug` mode (an error chain never reaches a client), the request-id and Cloudflare-ray middleware (telemetry replaced request ids), the `dd` Datadog extractor (out of scope), logging 5xx in the writer (httprouter's span reporting owns that), and decoding problems on the client side in httprestclient (parked).
 
 ## Capabilities
 

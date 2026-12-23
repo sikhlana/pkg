@@ -2,9 +2,9 @@
 
 ## Context
 
-See proposal.md for why. The client is ported from mercator-v2's `shared/go/llm` at origin/master `924863c2` (about 1,100 lines) and reshaped to this repo's rules.
+See proposal.md for why. The client is ported from an earlier private one (about 1,100 lines) and reshaped to this repo's rules.
 
-Mercator's client:
+The earlier client:
 - is built through `ChatProvider`/`Provider` factories that each caller invokes per config;
 - hard-codes two backends in one package;
 - gives each SDK its own `http.Client`;
@@ -74,7 +74,7 @@ Both SDKs accept a caller's `*http.Client` (`option.WithHTTPClient`), per-reques
   - a client name declared twice, which fails through the composed httpclient client's duplicate check.
 
 Alternatives considered:
-- **Mercator's factory, with hard-coded backends.** It compiles both SDKs everywhere and gives custom providers no way in.
+- **The earlier client's factory, with hard-coded backends.** It compiles both SDKs everywhere and gives custom providers no way in.
 - **A mode-dispatching constructor over a fixed set.** It's the same compile cost, and it's closed to consumers.
 
 ### 2. Config
@@ -116,7 +116,7 @@ The SDKs' own retries on 429 and 5xx stay, set from `max_retries`.
 
 ### 4. Requests, responses and usage mapping
 
-**Types carried over from mercator:**
+**Types carried over from the earlier client:**
 - `Request`: `System`, `Messages`, `Schema`, `Tools`, `ParallelToolCalls`, `Logprobs`, `Temperature`, `IdempotencyKey`.
 - `Message`: role, text and inline `ImagePart`s, sent as base64.
 - `Response`: `Text`, `ToolCalls`, `Usage`, `Stop`, `Logprobs`.

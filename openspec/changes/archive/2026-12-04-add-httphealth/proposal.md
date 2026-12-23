@@ -1,6 +1,6 @@
 ## Why
 
-An app built on these modules has no liveness or readiness probes: every service hand-writes a health handler (the create-go-project scaffold's answers 204 to both) whose readiness knows nothing about the app's dependencies or its own servers. Shutdown has a gap too: a server stops accepting connections the moment its runner's context ends, so a load balancer still routing to a terminating pod gets refused connections until the endpoint change propagates. go-modules' `healthcheck` solved the probes on health-go, but it couldn't see its servers' lifecycles. This change ports it as `http/httphealth` and gives httpserver the lifecycle hooks readiness needs.
+An app built on these modules has no liveness or readiness probes: every service hand-writes a health handler (the create-go-project scaffold's answers 204 to both) whose readiness knows nothing about the app's dependencies or its own servers. Shutdown has a gap too: a server stops accepting connections the moment its runner's context ends, so a load balancer still routing to a terminating pod gets refused connections until the endpoint change propagates. The earlier library's `healthcheck` solved the probes on health-go, but it couldn't see its servers' lifecycles. This change ports it as `http/httphealth` and gives httpserver the lifecycle hooks readiness needs.
 
 ## What Changes
 
@@ -9,7 +9,7 @@ An app built on these modules has no liveness or readiness probes: every service
   - A server reports whether it's ready: only while serving, not before Serve takes its listener and not once its context has ended, each case with its own sentinel.
   - A server reports when it's done: a signal that fires once Serve has returned or Close has released its listener.
   - Every server a command runs through `ProvideRunner` joins an exported group with its name, so another module can watch the servers the command runs, and only those.
-- New module `http/httphealth` (`github.com/sikhlana/pkg/http/httphealth`), starting at 0.1.0, ported from go-modules' `healthcheck`:
+- New module `http/httphealth` (`github.com/sikhlana/pkg/http/httphealth`), starting at 0.1.0, ported from the earlier library's `healthcheck`:
   - `/healthz` (liveness) answers 200 whenever the server answers, running no checks; `/readyz` (readiness) runs every check on each request through hellofresh/health-go, answering 200 when all pass and 503 when any fails or times out, with health-go's JSON body (status, timestamp, failures by check name, system info, component name and version).
   - Checks: `ProvideCheck(name, constructor, WithCheckTimeout(d))` adds a named check to a group, 5s timeout by default, a nil check left out. Each server the command runs adds a built-in check backed by its readiness, so readiness fails while the app starts and for the whole drain.
   - Its own server, built from its own Config (an embedded httpserver Config) through httpserver's Provider constructed directly, not the app's Provider: app-wide decorations don't reach it and it's never in the group it watches.
@@ -21,7 +21,7 @@ An app built on these modules has no liveness or readiness probes: every service
   - `Mount(prefix, handler)`: a handler that serves a net/http handler under a prefix, stripping it, listed with a server's other handlers. The prefix is required and well formed, so a mount can't take over the router's unknown-path handling; anything else fails the build with `ErrInvalidPrefix`.
   - `RegisterFunc`: a function registering routes, usable as a handler.
   - Routes stay private to each server's declaration: httphealth exports no way to add routes to a router from outside it.
-- Left out of the port: go-modules' `<module>/health` subpackages (`WithHealthCheck`), since a module doesn't import a sibling to integrate with it and the app wires `ProvideCheck` itself; and Datadog tracing, which an injected OpenTelemetry tracer provider replaces.
+- Left out of the port: the earlier library's `<module>/health` subpackages (`WithHealthCheck`), since a module doesn't import a sibling to integrate with it and the app wires `ProvideCheck` itself; and Datadog tracing, which an injected OpenTelemetry tracer provider replaces.
 
 ## Capabilities
 

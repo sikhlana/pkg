@@ -32,7 +32,7 @@ The adapter validates the whole Config, not just the embedded part, because http
 
 ### 2. The Config embeds httpclient's and has no Validate
 
-`Config` embeds `httpclient.Config` with `mapstructure:",squash"` and adds `base_url` (`required,http_url,excludesall=?#`), `retry_count` (`gte=0`), `retry_wait_time` (`gte=0`), `retry_max_wait_time` (`omitempty,gte=0,gtefield=RetryWaitTime`) and `retry_allow_non_idempotent`. `DefaultRetryWaitTime` (100ms) and `DefaultRetryMaxWaitTime` (2s) come with unexported resolvers, as go-modules had them.
+`Config` embeds `httpclient.Config` with `mapstructure:",squash"` and adds `base_url` (`required,http_url,excludesall=?#`), `retry_count` (`gte=0`), `retry_wait_time` (`gte=0`), `retry_max_wait_time` (`omitempty,gte=0,gtefield=RetryWaitTime`) and `retry_allow_non_idempotent`. `DefaultRetryWaitTime` (100ms) and `DefaultRetryMaxWaitTime` (2s) come with unexported resolvers, as the earlier library had them.
 
 `base_url` takes `http_url` rather than `url`: validator's `url` accepts `localhost:8080` and `billing.internal:8080` (a scheme with an opaque part) and `ftp://x`, each of which passes startup and then fails every request with "unsupported protocol scheme". `http_url` requires an http or https scheme and a host. `excludesall=?#` refuses a query or a fragment, since resty appends the request's path to the raw base URL, which would put the path inside the query. validator v10 has no tag for "no query"; `excludesall` over the two characters is the plainest equivalent, and neither can appear unescaped anywhere else in a URL.
 
@@ -54,7 +54,7 @@ Standalone use is two calls: httpclient's Provider builds the `*http.Client` fro
 
 ### 4. Retry conditions beyond resty's defaults
 
-resty's default condition retries only an error `url.Error.Temporary()` reports as temporary, mostly timeouts, and never a TLS verification failure, an invalid scheme or header, or too many redirects. It doesn't retry 429 or 5xx. When `retry_count` is above zero, the Provider sets the count, the waits and the non-idempotent switch, and adds resty's exported `RetryConditionStatusTooManyRequests` and `RetryConditionStatus5XX` (which skips 501), and a condition of its own for a refused or reset connection (`errors.Is` against `syscall.ECONNREFUSED` or `syscall.ECONNRESET`), which resty's default misses: `syscall.Errno.Temporary()` is true only for EINTR, EMFILE, ENFILE and timeouts, so a backend restarting behind its port was never retried. Decided with Saif in explore, after go-modules' count-only setup turned out to retry timeouts alone.
+resty's default condition retries only an error `url.Error.Temporary()` reports as temporary, mostly timeouts, and never a TLS verification failure, an invalid scheme or header, or too many redirects. It doesn't retry 429 or 5xx. When `retry_count` is above zero, the Provider sets the count, the waits and the non-idempotent switch, and adds resty's exported `RetryConditionStatusTooManyRequests` and `RetryConditionStatus5XX` (which skips 501), and a condition of its own for a refused or reset connection (`errors.Is` against `syscall.ECONNREFUSED` or `syscall.ECONNRESET`), which resty's default misses: `syscall.Errno.Temporary()` is true only for EINTR, EMFILE, ENFILE and timeouts, so a backend restarting behind its port was never retried. Decided with Saif in explore, after the earlier library's count-only setup turned out to retry timeouts alone.
 
 Idempotency gates every condition: resty stops before evaluating conditions when the method isn't idempotent and non-idempotent retry isn't allowed, so `retry_allow_non_idempotent` means exactly "POST and PATCH retry too". That includes the connection condition: a refused POST isn't retried unless the switch is on, although a refused connection never reached the server.
 
@@ -66,7 +66,7 @@ resty calls `hc.Do` once per attempt, so httpclient's `timeout` (`http.Client.Ti
 
 ### 6. resty's logging is discarded
 
-resty logs through its own printf-style `Logger`. Adapting it to slog would put formatted strings where the constitution wants typed attributes, and its messages (retry warnings, debug dumps) duplicate what request logging middleware will report once httpclient has it. The Provider sets a logger that discards everything, as go-modules did.
+resty logs through its own printf-style `Logger`. Adapting it to slog would put formatted strings where the constitution wants typed attributes, and its messages (retry warnings, debug dumps) duplicate what request logging middleware will report once httpclient has it. The Provider sets a logger that discards everything, as the earlier library did.
 
 ### 7. resty middleware: added once, by the app, through resty
 

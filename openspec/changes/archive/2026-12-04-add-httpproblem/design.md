@@ -2,7 +2,7 @@
 
 See proposal.md for why. httprouter sets `echo.ProblemDetailsHTTPErrorHandler(false)` as every router's error handler, and its `report` middleware re-derives that handler's status precedence in `responseStatus` and `problemOf` so the span's status matches the response. httpnegotiation's errors carry `StatusCode() int`, Echo's `HTTPStatusCoder`, for that handler to read.
 
-The source is go-modules' `http/problem` (origin/main 818d5f2) and its Echo bridge, `http/router.WithProblemDetails`. That module is wired per server through a router option, needs an fx-supplied service name, and composes `type` from it.
+The source is the earlier library's `http/problem` and its Echo bridge, `http/router.WithProblemDetails`. That module is wired per server through a router option, needs an fx-supplied service name, and composes `type` from it.
 
 ## Goals / Non-Goals
 
@@ -34,13 +34,13 @@ Alternatives: an `httpproblem/echoproblem` sub-package plugged into an optional 
 
 ### 3. Status is Echo's `StatusCode() int`
 
-go-modules used `HTTPStatus() int`. Using Echo's `StatusCode()` means Echo's `HTTPError` and `ProblemError`, httpnegotiation's errors and httpproblem all agree on one method. An error written for Echo's handler renders the same here, and Echo's `ResolveResponseStatus` reads the same status the problem carries.
+The earlier library used `HTTPStatus() int`. Using Echo's `StatusCode()` means Echo's `HTTPError` and `ProblemError`, httpnegotiation's errors and httpproblem all agree on one method. An error written for Echo's handler renders the same here, and Echo's `ResolveResponseStatus` reads the same status the problem carries.
 
-The other interfaces keep go-modules' names: title, detail, type, code, instance and extensions. Each is checked with `errors.AsType` along the chain, the outermost match winning (the first found unwrapping from the error itself), as in go-modules.
+The other interfaces keep the earlier library's names: title, detail, type, code, instance and extensions. Each is checked with `errors.AsType` along the chain, the outermost match winning (the first found unwrapping from the error itself), as in the earlier library.
 
 ### 4. Each error owns its `type`
 
-`Typer` returns the full URI reference, written as given, or nothing for `about:blank`. go-modules turned a slug into `urn:{service}:{slug}`, which needed a service name in the graph and panicked on a malformed one. Nothing here supplies a service name, and an error that owns its full identity needs no graph value.
+`Typer` returns the full URI reference, written as given, or nothing for `about:blank`. The earlier library turned a slug into `urn:{service}:{slug}`, which needed a service name in the graph and panicked on a malformed one. Nothing here supplies a service name, and an error that owns its full identity needs no graph value.
 
 As a result, `code` can no longer default to the type's slug: it's the error's `Coder` value, or the status text in snake_case, left out for a status without text.
 
@@ -50,7 +50,7 @@ The bridge resolves in Echo's handler's order, so rendering and span status keep
 
 1. A committed response renders nothing, as today.
 2. `*echo.ProblemError` in the chain: its members become the problem's, code from its status. A `ProblemErrorer` does the same with the problem it returns, or a 500 with none.
-3. `*echo.HTTPError`: an adapter carries its status, and its message as the detail when non-empty, and unwraps to the error it wraps. Being the outermost match, the adapter's status and detail win, and the wrapped error contributes type, code, title, instance and extensions. This keeps today's rendering of an HTTP error's message and lets httpvalidation wrap its error in one, as go-modules' validator adapter does.
+3. `*echo.HTTPError`: an adapter carries its status, and its message as the detail when non-empty, and unwraps to the error it wraps. Being the outermost match, the adapter's status and detail win, and the wrapped error contributes type, code, title, instance and extensions. This keeps today's rendering of an HTTP error's message and lets httpvalidation wrap its error in one, as the earlier library's validator adapter does.
 4. Any other error goes to httpproblem as it is.
 
 `report.responseStatus` calls the same resolution instead of its own `problemOf`, so the span's status can't drift from the response. Extractors run for every case, Echo's problem errors included.
@@ -59,7 +59,7 @@ The bridge resolves in Echo's handler's order, so rendering and span status keep
 
 The core has a writer built from extractors, as a Negotiator is built from codecs, and the zero writer has none. `ExtractorGroup` is the tag constant `group:"httpproblem:extractor"`, and `ProvideExtractor` tags a constructor's result into it with `fx.ResultTags` alone. Unlike `ProvideCodec`, it can't use `fx.As`, which takes interfaces and `Extractor` is a func type, so the constructor must return `httpproblem.Extractor` itself (returning a func literal from it is fine). One declared to return a bare `func(context.Context) map[string]any` would be provided under that unnamed type and never reach the group, with no error; the godoc and README row say so. Collectors declare `[]httpproblem.Extractor` with the literal tag `group:"httpproblem:extractor"`, since struct tags can't reference the constant: httprouter's `ProviderParams.Extractors` does, and builds a writer per router, and an app's middleware does the same in its own `fx.In`.
 
-go-modules' `Module` provided a singleton writer needing a Config, a logger and a service name. With all three gone, there's nothing for a Module to own.
+The earlier library's `Module` provided a singleton writer needing a Config, a logger and a service name. With all three gone, there's nothing for a Module to own.
 
 ### 7. Dropped from the port
 
@@ -71,11 +71,11 @@ go-modules' `Module` provided a singleton writer needing a Config, a logger and 
 
 ### 8. Encoding
 
-The ordered `MarshalJSON` comes across from go-modules: defined members in order, then extension members sorted by name, reserved names dropped. The body is encoded before anything is written. Before writing, the writer removes `Content-Encoding`, `Content-Length` and `Content-Disposition`, as Echo's handler does in `clearRepresentationHeaders`: they described the body the handler meant to send, and a download that fails would otherwise save the problem as a file or fail on the length. It's in the core writer, so routers and plain net/http middleware both get it. When an extension member can't be encoded, the problem is encoded again without extension members, so an error never leaves a response unwritten, which net/http would send as an empty 200.
+The ordered `MarshalJSON` comes across from the earlier library: defined members in order, then extension members sorted by name, reserved names dropped. The body is encoded before anything is written. Before writing, the writer removes `Content-Encoding`, `Content-Length` and `Content-Disposition`, as Echo's handler does in `clearRepresentationHeaders`: they described the body the handler meant to send, and a download that fails would otherwise save the problem as a file or fail on the length. It's in the core writer, so routers and plain net/http middleware both get it. When an extension member can't be encoded, the problem is encoded again without extension members, so an error never leaves a response unwritten, which net/http would send as an empty 200.
 
 ### Dependencies
 
-None new: the standard library and fx. RFC 9457 has nothing a library needs to solve, and go-modules' code is the maintained source being ported.
+None new: the standard library and fx. RFC 9457 has nothing a library needs to solve, and the earlier library's code is the maintained source being ported.
 
 ### Review fixes (planning review, 2026-12-04)
 
@@ -117,8 +117,8 @@ Two release tiers: httpproblem merges and publishes 0.1.0 first; httprouter then
 
 Pull request 1 (`http/httpproblem` 0.1.0, #58):
 
-1. The status interface is named `StatusCoder`; the others keep go-modules' names (`Titler`, `Detailer`, `Typer`, `Coder`, `Instancer`, `Extender`).
-2. Extension members are an exported `Details.Extensions` map, not go-modules' `SetExtension` and `Extension` methods: those mixed pointer and value receivers on one type, which the constitution forbids. `From` copies the error's map, so the writer's merge never changes the error's.
+1. The status interface is named `StatusCoder`; the others keep the earlier library's names (`Titler`, `Detailer`, `Typer`, `Coder`, `Instancer`, `Extender`).
+2. Extension members are an exported `Details.Extensions` map, not the earlier library's `SetExtension` and `Extension` methods: those mixed pointer and value receivers on one type, which the constitution forbids. `From` copies the error's map, so the writer's merge never changes the error's.
 3. The signatures are `From(r, err)` and `Writer.WriteError(rw, r, err)`. `WriteError` returns nothing: the only error left at that point is the response write, which a handler can't act on.
 4. The writer's response write carries a line-level `//nolint:gosec` for G705: the body is JSON written as `application/problem+json`, never HTML.
 5. The module's go.mod raises the indirect `golang.org/x/sys`, `go.uber.org/zap` and `go.uber.org/multierr` to httpnegotiation's versions, clearing a module-level govulncheck finding, under `GOWORK=off`, against the 2022 `x/sys` that minimal version selection had picked.

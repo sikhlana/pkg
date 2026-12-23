@@ -1,6 +1,6 @@
 ## Why
 
-`cli`, `config/configloader` and `log` are published, and each left its integration to a kernel: the log flags and event logger, tint as the default text handler, `--config` into the loader. Nothing runs an app's loops yet either. go-modules' `kernel` does both jobs in one module, which every loop module imports to register its runner, so here that one import would pull cobra, viper and log into every server and receiver. It's rebuilt as two modules rather than copied: a small runner every loop module can afford, and the wiring only apps import. The rebuild also fixes what the original gets wrong: a runner that exits cleanly leaves the rest running, a panicking runner skips every stop hook, `fx.Shutdowner` requests vanish, and a JSON service ends its log stream with a plain-text error line.
+`cli`, `config/configloader` and `log` are published, and each left its integration to a kernel: the log flags and event logger, tint as the default text handler, `--config` into the loader. Nothing runs an app's loops yet either. The earlier library's `kernel` does both jobs in one module, which every loop module imports to register its runner, so here that one import would pull cobra, viper and log into every server and receiver. It's rebuilt as two modules rather than copied: a small runner every loop module can afford, and the wiring only apps import. The rebuild also fixes what the original gets wrong: a runner that exits cleanly leaves the rest running, a panicking runner skips every stop hook, `fx.Shutdowner` requests vanish, and a JSON service ends its log stream with a plain-text error line.
 
 ## What Changes
 
@@ -19,7 +19,7 @@
   - **Commands** that build the app from the flags: `log.Module` with the level, format and text handler (tint unless the app picks another), fx's events through `log.NewEventLogger`, and `--config` into `configloader.WithFilename`. Shared options apply to every command, and each command adds its own.
   - **The default logger.** slog's default writes through the app's logger while it runs, so third-party `slog` and stdlib `log` output share its format, and the previous default comes back afterwards.
   - **Output.** Failures after the app is built aren't printed again by cobra: the event logger reports startup failures and `kernelrun` reports run and stop failures. Every line stays in the chosen format, and the exit code still comes from the error.
-- How it differs from go-modules' `kernel`:
+- How it differs from the earlier library's `kernel`:
   - Split in two; loop modules depend only on `kernelrun`.
   - `RunFunc`, `kernel/multi` and `ProvideRunFunc` merge into one runner group that `Run` always runs. A single main loop is one runner.
   - The first return stops everything, where errgroup only stopped on an error.

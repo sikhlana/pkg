@@ -1,6 +1,6 @@
 ## 1. Module scaffold
 
-`log` is new, so it starts at 0.1.0 with no bump task, and no other module changes. It has no mocked interfaces, so there's no go generate task. Nothing is copied from go-modules' `logger`: code, godoc and comments are all written here, from what this code does.
+`log` is new, so it starts at 0.1.0 with no bump task, and no other module changes. It has no mocked interfaces, so there's no go generate task. Nothing is copied from the earlier library's `logger`: code, godoc and comments are all written here, from what this code does.
 
 - [x] 1.1 Branch `add-log` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `log/`:

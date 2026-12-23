@@ -1,6 +1,6 @@
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task, and no other module's files change. No mocked interface is involved, so there's no go generate task. Nothing is ported from go-modules' `http/requestid`.
+The module is new, so it starts at 0.1.0 with no bump task, and no other module's files change. No mocked interface is involved, so there's no go generate task. Nothing is ported from the earlier library's `http/requestid`.
 
 - [x] 1.1 Branch `add-telemetry` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `telemetry/` with a `go.mod` for `github.com/sikhlana/pkg/telemetry` (go directive from `.go-version`), a `VERSION` containing `0.1.0`, and the packages `telemetry`, `telemetry/trace` and `telemetry/trace/otlpgrpc` laid out as in design decision 1. Done when `go build ./...` passes.

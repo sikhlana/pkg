@@ -2,7 +2,7 @@
 
 ## Why
 
-Behind a proxy, a request's remote address is the proxy's, so access logs, rate limits and `c.RealIP()` all see the proxy instead of the caller. go-modules solved this in `http/server` with `trusted_proxies` and `server.ClientIP`, which add-httprouter left behind (its Decision 9), keeping `RealIP` on the remote address until httpserver could resolve the client IP itself. Every server behind a load balancer needs it, so it belongs to httpserver, and httprouter needs it to give handlers the real caller.
+Behind a proxy, a request's remote address is the proxy's, so access logs, rate limits and `c.RealIP()` all see the proxy instead of the caller. The earlier library solved this in `http/server` with `trusted_proxies` and `server.ClientIP`, which add-httprouter left behind (its Decision 9), keeping `RealIP` on the remote address until httpserver could resolve the client IP itself. Every server behind a load balancer needs it, so it belongs to httpserver, and httprouter needs it to give handlers the real caller.
 
 ## What Changes
 

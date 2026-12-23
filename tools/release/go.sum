@@ -158,8 +158,8 @@ go.saifmahmud.name/pkg/http/httpproblem v0.2.0 h1:5ROF73uYbrXiQig03hqCTXbm12g7yy
 go.saifmahmud.name/pkg/http/httpproblem v0.2.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
 go.saifmahmud.name/pkg/http/httprestclient v0.6.0 h1:19vTw7A2iQd1oUVN2sRdEKoqROomBtYTepX02UCp0FM=
 go.saifmahmud.name/pkg/http/httprestclient v0.6.0/go.mod h1:ksUOey6hVcxWSCKTgcCcLJ7SNLrYQC3uayM+j7KntJI=
-go.saifmahmud.name/pkg/kernel v0.6.0 h1:ZIrIFedkM8lJqNNdmY/eZAMcyRKL2kcxUNdCCZwQ3oY=
-go.saifmahmud.name/pkg/kernel v0.6.0/go.mod h1:6zp02hemSWJKwF3IywzN9zuOucAD3Kv90RG7khu7PWw=
+go.saifmahmud.name/pkg/kernel v0.6.1 h1:0Kp5kwjR47N84WgeHB0rq/3a2aL3rotzxcWXBd51czI=
+go.saifmahmud.name/pkg/kernel v0.6.1/go.mod h1:6zp02hemSWJKwF3IywzN9zuOucAD3Kv90RG7khu7PWw=
 go.saifmahmud.name/pkg/kernelrun v0.7.0 h1:mIErpFZnKb7h6WIKFKROHuehFbBCl674TIyFtJ/pqZA=
 go.saifmahmud.name/pkg/kernelrun v0.7.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/log v0.4.0 h1:xd8190I9ekhC6sJ0MCduvkTHuoFAx5ZAOvqd8LmQGMQ=

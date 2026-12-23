@@ -85,8 +85,8 @@ go.saifmahmud.name/pkg/http/httprouter v0.15.0 h1:TjDLw2Fd1WyEUAtk4dCY5TQYksWkBW
 go.saifmahmud.name/pkg/http/httprouter v0.15.0/go.mod h1:rBh/R6AoU8TEI7q/739GTb7CMtqW+ByrAcdEijuXq08=
 go.saifmahmud.name/pkg/http/httpserver v0.11.0 h1:eSSqxtXdpHAHpsyX0xBgVEJzu/MLYuJqQnwr2LHtDjw=
 go.saifmahmud.name/pkg/http/httpserver v0.11.0/go.mod h1:VJNOPeb5iJHcec0/20QGhnp5RfuSaeGLDrxrPH2aikI=
-go.saifmahmud.name/pkg/http/httpvalidation v0.4.0 h1:uZW76nS8YYWkpnrsncNMVELcw3UOZkal2YI0dCxyEPM=
-go.saifmahmud.name/pkg/http/httpvalidation v0.4.0/go.mod h1:mJVmArdfaH+JGQ5xGsPjBZT+oqU8JoOy5GEt9zDxpSs=
+go.saifmahmud.name/pkg/http/httpvalidation v0.5.0 h1:g+eG8OEHPg5Yi/p1EXeDYMdofCDc/B7j2MjFCPXGFwA=
+go.saifmahmud.name/pkg/http/httpvalidation v0.5.0/go.mod h1:mJVmArdfaH+JGQ5xGsPjBZT+oqU8JoOy5GEt9zDxpSs=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=

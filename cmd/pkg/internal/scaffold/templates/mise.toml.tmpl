@@ -1,0 +1,10 @@
+# Tools on the host, pinned here and in .go-version; `mise install` once. CI installs the same with mise-action.
+[settings]
+idiomatic_version_file_enable_tools = ["go"]
+# Go comes from .go-version only, not from a toolchain or patch-level go line in go.mod or go.work.
+idiomatic_version_file_disable_files = ["go:go.mod", "go:go.work"]
+
+[tools]
+golangci-lint = "{{GOLANGCI_LINT_VERSION}}"
+# Built with the Go from .go-version; a go.mod tool directive would pull x/tools into the module graph.
+"go:golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize" = "{{MODERNIZE_VERSION}}"

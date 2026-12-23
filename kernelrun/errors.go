@@ -1,6 +1,7 @@
 package kernelrun
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -25,6 +26,12 @@ var (
 
 	// ErrPanicked is matched by the crash a runner's recovered panic becomes. Run wraps it with the runner's name.
 	ErrPanicked = errors.New("panicked")
+
+	// ErrInterrupted is matched by the crash a one-shot runner becomes when the caller's context stops it, and by
+	// [Run]'s error when the caller's context ends the start of an app with a one-shot runner. Either error also
+	// matches the context's cause, and the crash matches what the runner returned. Run wraps the crash with the
+	// runner's name.
+	ErrInterrupted = errors.New("interrupted")
 )
 
 // checkError is a failure of Run's runner check. It matches ErrCheck and unwraps to the specific check sentinel.
@@ -45,6 +52,22 @@ func (*checkError) Is(target error) bool {
 // Unwrap returns the check's failure.
 func (e *checkError) Unwrap() error {
 	return e.err
+}
+
+// returnedError is the cause Run cancels the runners' context with when one returns, so a runner's outcome can tell
+// a sibling's return from the caller's context ending. It matches context.Canceled, as the context's Err does.
+type returnedError struct {
+	runner string
+}
+
+// Error returns "runner <name> returned: context canceled".
+func (e *returnedError) Error() string {
+	return "runner " + e.runner + " returned: " + context.Canceled.Error()
+}
+
+// Is reports whether target is context.Canceled.
+func (*returnedError) Is(target error) bool {
+	return target == context.Canceled
 }
 
 // panicError is the crash a runner's recovered panic becomes.

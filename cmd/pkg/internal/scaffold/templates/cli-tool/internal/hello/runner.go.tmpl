@@ -1,0 +1,59 @@
+// Package hello prints a greeting: a one-shot runner, opted in to by the hello command.
+package hello
+
+//go:generate go tool mockgen -destination=mock_greeter_test.go -package=hello_test . Greeter
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/kernelrun"
+)
+
+// DefaultRunnerName is the runner ProvideRunner registers.
+const DefaultRunnerName = "hello"
+
+// Greeter builds the greeting the runner prints.
+type Greeter interface {
+	Greet(name string) string
+}
+
+// Request is what one run does, supplied by the command from its arguments.
+type Request struct {
+	// Name is who to greet; empty greets the default.
+	Name string
+
+	// Out receives the greeting.
+	Out io.Writer
+}
+
+// WithRequest supplies the Request the runner serves.
+func WithRequest(r Request) fx.Option {
+	return fx.Supply(r)
+}
+
+// RunnerParams is what the runner takes from the graph.
+type RunnerParams struct {
+	fx.In
+
+	Greeter Greeter
+	Request Request
+}
+
+// ProvideRunner opts a command in to printing the greeting. The runner returns once it has, which ends the app.
+func ProvideRunner() fx.Option {
+	return kernelrun.ProvideRunner(DefaultRunnerName, newRunner)
+}
+
+func newRunner(p RunnerParams) kernelrun.Func {
+	return func(context.Context) error {
+		if _, err := fmt.Fprintln(p.Request.Out, p.Greeter.Greet(p.Request.Name)); err != nil {
+			return fmt.Errorf("writing greeting: %w", err)
+		}
+
+		return nil
+	}
+}

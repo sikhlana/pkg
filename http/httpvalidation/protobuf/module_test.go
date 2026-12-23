@@ -61,11 +61,10 @@ func TestModuleBesideCore(t *testing.T) {
 		s := setFrom(t, httpvalidation.Module, protobuf.Module)
 
 		assert.Equal(t, []httpvalidation.FieldError{{
-			Field:   "tenantId",
-			In:      "body",
-			Rule:    "string.min_len",
-			Param:   "3",
-			Message: "must be at least 3 characters",
+			Path:  path("tenantId"),
+			In:    "body",
+			Rule:  "string.min_len",
+			Param: "3",
 		}}, failure(t, s.Validate(t.Context(), m)))
 	})
 
@@ -81,14 +80,8 @@ func TestModuleBesideCore(t *testing.T) {
 		)
 
 		assert.Equal(t, []httpvalidation.FieldError{
-			{Field: "owner", In: "body", Rule: "owner.team"},
-			{
-				Field:   "tenantId",
-				In:      "body",
-				Rule:    "string.min_len",
-				Param:   "3",
-				Message: "must be at least 3 characters",
-			},
+			{Path: path("owner"), In: "body", Rule: "owner.team"},
+			{Path: path("tenantId"), In: "body", Rule: "string.min_len", Param: "3"},
 		}, failure(t, s.Validate(t.Context(), m)))
 	})
 }

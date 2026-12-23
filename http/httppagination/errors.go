@@ -31,7 +31,7 @@ func (e *statusError) Code() string {
 var (
 	// ErrPerPageTooLarge is a page size above the endpoint's cap. The error a request resolves to renders through
 	// http/httpproblem as http/httpvalidation's failures do: a 422 problem with code validation_failed and an errors
-	// member naming per_page, in query, with rule lte and the cap as its param.
+	// member with one entry whose path is ["per_page"], in query, with rule lte and the cap as its param.
 	ErrPerPageTooLarge error = &statusError{
 		msg:    "page size too large",
 		status: http.StatusUnprocessableEntity,
@@ -70,7 +70,7 @@ func (*perPageError) Code() string {
 // Extensions returns the errors member, with one entry shaped like http/httpvalidation's FieldError.
 func (e *perPageError) Extensions() map[string]any {
 	return map[string]any{
-		"errors": []fieldError{{Field: paramPerPage, In: "query", Rule: "lte", Param: strconv.Itoa(e.limit)}},
+		"errors": []fieldError{{Path: []string{paramPerPage}, In: "query", Rule: "lte", Param: strconv.Itoa(e.limit)}},
 	}
 }
 
@@ -82,8 +82,8 @@ func (*perPageError) Unwrap() error {
 // fieldError is one entry of a validation_failed problem's errors member, encoded as http/httpvalidation encodes its
 // FieldError.
 type fieldError struct {
-	Field string `json:"field"`
-	In    string `json:"in"`
-	Rule  string `json:"rule"`
-	Param string `json:"param"`
+	Path  []string `json:"path"`
+	In    string   `json:"in"`
+	Rule  string   `json:"rule"`
+	Param string   `json:"param"`
 }

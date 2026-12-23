@@ -10,6 +10,8 @@ Cursors are signed for the crypt purpose `httppagination`. It's reserved: don't 
 
 Cursors issued before 0.4.0 used another format and httppagination's own keys. During a rolling deploy, a replica on either version rejects cursors issued by the other as a 400 invalid_cursor, so a client mid-scroll can get it more than once until every replica runs 0.4.0; each time it starts again from the first page. Drop the old pagination keys rather than moving them into crypt's list, where they would also sign and encrypt every other crypt value.
 
+Upgrading to 0.5.0: the 422 for a `per_page` above the cap names the parameter by `path`, as http/httpvalidation 0.5.0's entries do: its one entry is `{"path":["per_page"],"in":"query","rule":"lte","param":"100"}`, in place of `"field":"per_page"`. A client reading `field` reads `path` instead.
+
 ## Exported Members
 
 | Name | Description |
@@ -76,7 +78,7 @@ Cursors issued before 0.4.0 used another format and httppagination's own keys. D
 | HeaderTotalPages | Pagination-Total-Pages, the header's name. |
 | HeaderPrevCursor | Pagination-Prev-Cursor, the header's name. |
 | HeaderNextCursor | Pagination-Next-Cursor, the header's name. |
-| ErrPerPageTooLarge | A page size above the endpoint's cap. Renders through http/httpproblem as http/httpvalidation's failures do: a 422 with code validation_failed and one errors entry for per_page, in query, rule lte, the cap as its param. |
+| ErrPerPageTooLarge | A page size above the endpoint's cap. Renders through http/httpproblem as http/httpvalidation's failures do: a 422 with code validation_failed and one errors entry whose path is per_page alone, in query, rule lte, the cap as its param. |
 | ErrInvalidCursor | A cursor that doesn't decode, fails its signature, was issued for another listing, or doesn't fit the key type. Renders as a 400 with code invalid_cursor, never saying which check failed. |
 
 ## Usage

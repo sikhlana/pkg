@@ -1,0 +1,62 @@
+// Package config holds the operator config: every value an operator can change through the config file or the
+// environment, and nothing else.
+package config
+
+import (
+	"errors"
+
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/telemetry"
+
+	"{{MODULE}}/internal/private"
+	"{{MODULE}}/internal/public"
+)
+
+// Config is the program's operator config. It embeds fx.Out, so each section reaches its module as that module's own
+// Config type.
+type Config struct {
+	fx.Out
+
+	Public    public.Config     `mapstructure:"public"`
+	Private   private.Config    `mapstructure:"private"`
+	Health    httphealth.Config `mapstructure:"health"`
+	Telemetry telemetry.Config  `mapstructure:"telemetry"`
+}
+
+// Validate owns the whole tree's checks: configvalidator calls only the outermost Validate in each branch, so this one
+// runs every section's own through ValidateField, and a section added to Config must be listed here too. It also
+// returns ErrSharedPort under the later key when two listeners share a port; port 0 picks a free one and never clashes.
+func (c Config) Validate() error {
+	errs := []error{
+		configvalidator.ValidateField(&c, &c.Public),
+		configvalidator.ValidateField(&c, &c.Private),
+		configvalidator.ValidateField(&c, &c.Health),
+		configvalidator.ValidateField(&c, &c.Telemetry),
+	}
+
+	seen := map[int]bool{}
+
+	for _, l := range []struct {
+		key  string
+		port int
+	}{
+		{"public.port", c.Public.Port},
+		{"private.port", c.Private.Port},
+		{"health.port", c.Health.Port},
+	} {
+		if l.port == 0 {
+			continue
+		}
+
+		if seen[l.port] {
+			errs = append(errs, &configvalidator.Error{Key: l.key, Err: ErrSharedPort})
+		}
+
+		seen[l.port] = true
+	}
+
+	return errors.Join(errs...)
+}

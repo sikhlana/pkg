@@ -1,6 +1,7 @@
 package protobuf_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -42,13 +43,19 @@ func TestProtobufViolatedConstraint(t *testing.T) {
 	m := valid()
 	m.TenantId = "ab"
 
+	got := fields(t, m)
+
 	assert.Equal(t, []httpvalidation.FieldError{{
-		Field:   "tenantId",
-		In:      "body",
-		Rule:    "string.min_len",
-		Param:   "3",
-		Message: "must be at least 3 characters",
-	}}, fields(t, m))
+		Path:  path("tenantId"),
+		In:    "body",
+		Rule:  "string.min_len",
+		Param: "3",
+	}}, got)
+
+	b, err := json.Marshal(got)
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"path":["tenantId"],"in":"body","rule":"string.min_len","param":"3"}]`, string(b))
 }
 
 func TestProtobufNotPluggedIn(t *testing.T) {
@@ -70,20 +77,32 @@ func TestProtobufNotPluggedIn(t *testing.T) {
 func TestProtobufFieldNames(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mutate func(*CreateOrderRequest)
-		field  string
+		path   httpvalidation.Path
 	}{
-		"explicit json_name": {func(m *CreateOrderRequest) { m.Display = "toolong" }, "shownAs"},
+		"computed json name": {func(m *CreateOrderRequest) { m.TenantId = "ab" }, path("tenantId")},
+		"explicit json_name": {func(m *CreateOrderRequest) { m.Display = "toolong" }, path("shownAs")},
 		"list element": {
 			func(m *CreateOrderRequest) { m.LineItems = []*LineItem{{Qty: 1}, {Qty: 0}} },
-			"lineItems[1].qty",
+			path("lineItems", 1, "qty"),
 		},
-		"string map key": {func(m *CreateOrderRequest) { m.Labels = map[string]string{"env": "production"} }, "labels[env]"},
+		"string map key": {
+			func(m *CreateOrderRequest) { m.Labels = map[string]string{"env": "production"} },
+			path("labels", "env"),
+		},
+		"dotted map key": {
+			func(m *CreateOrderRequest) { m.Labels = map[string]string{"app.kubernetes.io/name": "production"} },
+			path("labels", "app.kubernetes.io/name"),
+		},
 		"int map key": {
 			func(m *CreateOrderRequest) { m.ByNumber = map[int32]*LineItem{7: {}} },
-			"byNumber[7].qty",
+			path("byNumber", "7", "qty"),
 		},
-		"bool map key":   {func(m *CreateOrderRequest) { m.Flags = map[bool]string{true: ""} }, "flags[true]"},
-		"required oneof": {func(m *CreateOrderRequest) { m.Contact = nil }, "contact"},
+		"negative int map key": {
+			func(m *CreateOrderRequest) { m.ByNumber = map[int32]*LineItem{-7: {}} },
+			path("byNumber", "-7", "qty"),
+		},
+		"bool map key":   {func(m *CreateOrderRequest) { m.Flags = map[bool]string{true: ""} }, path("flags", "true")},
+		"required oneof": {func(m *CreateOrderRequest) { m.Contact = nil }, path("contact")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := valid()
@@ -92,7 +111,7 @@ func TestProtobufFieldNames(t *testing.T) {
 			got := fields(t, m)
 
 			require.Len(t, got, 1)
-			assert.Equal(t, tc.field, got[0].Field)
+			assert.Equal(t, tc.path, got[0].Path)
 			assert.Equal(t, "body", got[0].In)
 		})
 	}
@@ -102,23 +121,14 @@ func TestProtobufMessageRuleNamesNoField(t *testing.T) {
 	m := valid()
 	m.EndsAt = 0
 
-	assert.Equal(t, []httpvalidation.FieldError{{
-		In:      "body",
-		Rule:    "order.window",
-		Message: "ends_at must be after starts_at",
-	}}, fields(t, m))
+	assert.Equal(t, []httpvalidation.FieldError{{In: "body", Rule: "order.window"}}, fields(t, m))
 }
 
 func TestProtobufCustomExpression(t *testing.T) {
 	m := valid()
 	m.Code = "abc"
 
-	assert.Equal(t, []httpvalidation.FieldError{{
-		Field:   "code",
-		In:      "body",
-		Rule:    "code.upper",
-		Message: "code must be upper case",
-	}}, fields(t, m))
+	assert.Equal(t, []httpvalidation.FieldError{{Path: path("code"), In: "body", Rule: "code.upper"}}, fields(t, m))
 }
 
 func TestProtobufParams(t *testing.T) {
@@ -144,7 +154,6 @@ func TestProtobufParams(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, tc.rule, got[0].Rule)
 			assert.Equal(t, tc.param, got[0].Param)
-			assert.NotEmpty(t, got[0].Message)
 		})
 	}
 }

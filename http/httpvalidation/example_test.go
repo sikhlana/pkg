@@ -65,5 +65,5 @@ func Example() {
 	fmt.Println(rec.Body.String())
 	// Output:
 	// 422
-	// {"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"field":"items[1].qty","in":"body","rule":"gte","param":"1"},{"field":"sku","in":"body","rule":"sku"}]}
+	// {"type":"about:blank","code":"validation_failed","title":"Unprocessable Entity","status":422,"instance":"/orders","errors":[{"path":["items",1,"qty"],"in":"body","rule":"gte","param":"1"},{"path":["sku"],"in":"body","rule":"sku"}]}
 }

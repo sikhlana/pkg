@@ -1,0 +1,30 @@
+// Package greeting is the domain: it builds greetings and knows nothing about HTTP.
+package greeting
+
+import "context"
+
+// DefaultName is who Greet greets when given no name.
+const DefaultName = "world"
+
+// Service builds greetings.
+type Service struct{}
+
+// New returns a Service.
+func New() *Service {
+	return &Service{}
+}
+
+// Greet returns the greeting for name, or for DefaultName when name is empty.
+func (*Service) Greet(name string) string {
+	if name == "" {
+		name = DefaultName
+	}
+
+	return "Hello, " + name + "!"
+}
+
+// Ready reports whether the Service can serve, for the app's readiness check. It needs nothing, so it's always ready:
+// a real domain module reports its dependency's state here, such as its database client's ping.
+func (*Service) Ready(context.Context) error {
+	return nil
+}

@@ -1,0 +1,47 @@
+// Package public declares the public server, the routed API, with every handler it serves. Commands opt in to running
+// it with httpserver.ProvideRunner(Name).
+package public
+
+import (
+	"time"
+
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver"
+
+	"{{MODULE}}/internal/hello"
+)
+
+const (
+	// Name is the public server's name.
+	Name = "public"
+
+	// DefaultPort is the public server's port.
+	DefaultPort = 8080
+
+	// DrainDelay is how long the public server keeps accepting once told to stop, while readiness fails, so the
+	// orchestrator stops routing to it before it drains. With httpserver's default 10s shutdown timeout it stays
+	// under Kubernetes' 30s grace period.
+	DrainDelay = 5 * time.Second
+)
+
+// Config is the public server's operator config: its router's settings, its listener's among them. A type of its
+// own, so it reaches this package through internal/config's fx.Out apart from the private server's.
+type Config struct {
+	httprouter.Config `mapstructure:",squash"`
+}
+
+// Module declares the public server, built only in the commands that run or inject it, from the operator's Config
+// and its developer Settings.
+var Module = fx.Module("public",
+	httprouter.ProvideServer(Name,
+		func(c Config) httprouter.Spec {
+			return httprouter.Spec{
+				Config:   c.Config,
+				Settings: httprouter.Settings{Settings: httpserver.Settings{DrainDelay: DrainDelay}},
+			}
+		},
+		hello.NewHandler,
+	),
+)

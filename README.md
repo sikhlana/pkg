@@ -34,9 +34,9 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [http/httpproblem](./http/httpproblem) | RFC 9457 problem details for routers and plain net/http middleware alike: errors opt in to every member a client sees, carry their own type, code and extension members, and extractors add members to every problem |
 | [http/httpratelimit](./http/httpratelimit) | Token-bucket rate limits that handlers attach to their own httprouter routes as Echo middleware: limits the operator sets per named limiter, buckets keyed by a developer's function and kept in a cache instance the operator names so every replica shares them, time on the store's clock, 429 problems with Retry-After and X-RateLimit headers, and requests let through when the cache fails |
 | [http/httprestclient](./http/httprestclient) | resty REST clients for fx apps, declared in one call over an httpclient client of the same name: a base URL, and retry on network errors, 429 and 5xx with backoff and Retry-After |
-| [http/httprouter](./http/httprouter) | Echo v5 routers for httpserver servers, declared with their routes in one call: per-handler middleware scopes, opt-in CORS and CSRF, RFC 9457 errors and the route on the request's span |
+| [http/httprouter](./http/httprouter) | Echo v5 routers for httpserver servers, declared with their routes in one call: per-handler middleware scopes, opt-in CORS and CSRF, RFC 9457 errors, the route on the request's span, and Laravel-style precognitive requests validated without running the handler |
 | [http/httpserver](./http/httpserver) | Named HTTP servers for fx apps: bound and served only by the commands that run them, with per-server ordered middleware, client IP resolution through trusted proxies, graceful shutdown and rotating TLS with HTTP/2 |
-| [http/httpvalidation](./http/httpvalidation) | Request validation for routers and plain net/http handlers: structs checked against their tags and app-wide custom rules, proto messages against protovalidate constraints when plugged in, and failures rendered as a 422 problem naming each field as the client sent it |
+| [http/httpvalidation](./http/httpvalidation) | Request validation for routers and plain net/http handlers: structs checked against their tags and app-wide custom rules, proto messages against protovalidate constraints when plugged in, and failures rendered as a 422 problem naming each field by its path, as the client sent it, with codes the client translates |
 | [kernel](./kernel) | Turns cobra commands into fx apps run by kernelrun, with the logging flags, the event logger, opt-in config loading through Options.Config, and failures reported once in the log's format |
 | [kernelrun](./kernelrun) | Runs an fx app's named runners between its start and stop: the first to return stops the rest, panics become crashes, and OnStop hooks see the outcome |
 | [llm/llmclient](./llm/llmclient) | Named model clients over providers registered by name, openai and anthropic built in: completion, streaming, structured answers validated against their full schema with one retry carrying the violations, embeddings, every attempt's usage recorded through OpenTelemetry and an app Recorder, per-call failures carrying a faults category, client-side pacing, HTTP through httpclient, and API keys re-read as they rotate, never from the environment |
@@ -57,6 +57,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [redis/redisclient](./redis/redisclient) | Named Redis clients for fx apps, single node, cluster or Sentinel as the config says: built only where injected, pinged at start, configured from separate fields rather than a URL, with a password re-read per connection, rotating TLS and commands bounded by their context's deadline alone on a single node, and by a 30s socket timeout too on a cluster or Sentinel unless the config sets one |
 | [redis/redisfaults](./redis/redisfaults) | Turns Redis error replies and go-redis's nil reply and failed transaction into faults: a named sentinel per common reply, matched by its exact code word, a category saying how to retry, and a message that never repeats the reply's text |
 | [redis/redislock](./redis/redislock) | A lock store over Redis on single node, Sentinel or cluster: one single-key Lua script each for owner-checked acquire, refresh and release, keys namespaced by a required prefix so services sharing one Redis never contend for each other's names, and leases expiring on Redis's own clock |
+| [schedule](./schedule) | Runs a service's cron jobs, fixed in code or listed as keyed entries by the app's own sources, once per tick across its replicas through lock: each tick claimed under the instant its clock time first occurs in its IANA timezone, so a late replica, a repeated daylight-saving hour or a timezone change that keeps the tick on the same instant never runs it twice, runs capped per replica, overlapping runs skipped unless a job allows them, the tick on the run's context for idempotent work, and spans and metrics by injection |
 | [telemetry](./telemetry) | Sets OpenTelemetry up through fx: resource, W3C propagation and OTLP trace and metric export over HTTP or gRPC, configured from operator config over the OTEL_* variables, and off until an endpoint is set |
 | [testing/broadcasttest](./testing/broadcasttest) | Test doubles for code that uses broadcast: a spy Sender that records broadcasts and fails them on demand, and an in-memory hub whose backend links several apps in one test as replicas through broadcast's real core |
 | [testing/cachetest](./testing/cachetest) | Test helpers for cache: a conformance suite that proves a store honours cache's store contract, and a fake store that keeps values in-process and lets a test make the store fail |
@@ -78,6 +79,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/auth.md](./docs/auth.md) says why httpauth and httpopenapi's Guarded make the promises they do.
 [docs/grpc.md](./docs/grpc.md) says why grpcserver and httpserver's unencrypted HTTP/2 and shutdown signal make the promises they do.
 [docs/wiring.md](./docs/wiring.md) says why fxwiring wires modules the way it does.
+[docs/schedule.md](./docs/schedule.md) says why schedule makes the promises it does.
 
 ## Installation
 
@@ -97,6 +99,18 @@ Agent skills that build on these modules, installable with the [skills CLI](http
 
 ```bash
 npx skills add sikhlana/pkg --skill create-go-project
+```
+
+## Commands
+
+Released commands built on these modules, run straight from the module proxy with only Go installed.
+
+| Command | Description |
+|---------|-------------|
+| [pkg](./cmd/pkg) | Writes create-go-project scaffolds, prints a module's recipes at the version a project uses, and checks module READMEs against their outline |
+
+```bash
+go run go.saifmahmud.name/pkg/cmd/pkg@latest --help
 ```
 
 ## How a module is shaped
@@ -139,16 +153,17 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
 
 ## Adding a module
 
-1. Create the directory with a `go.mod` for `go.saifmahmud.name/pkg/<dir>`, a `VERSION` containing `0.1.0`, a `README.md`, and a two-line `Makefile` including the shared targets:
+1. Create the directory with a `go.mod` for `go.saifmahmud.name/pkg/<dir>`, a `VERSION` containing `0.1.0`, and a two-line `Makefile` including the shared targets:
 
    ```make
    REPO_ROOT := $(shell git rev-parse --show-toplevel)
    include $(REPO_ROOT)/make/module.mk
    ```
 
-2. Run `make gowork`, which rewrites the root `go.work` to list every module directory.
-3. Add a row to the [Modules](#modules) table.
-4. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
+2. Write its `README.md` from the outline with `go run ./cmd/pkg readme new <dir>`, then replace each TODO; `make lint` checks it against the outline.
+3. Run `make gowork`, which rewrites the root `go.work` to list every module directory and regenerates `cmd/pkg`'s module index, then bump `cmd/pkg/VERSION` by a patch.
+4. Add a row to the [Modules](#modules) table, or to [Commands](#commands) for a command under `cmd/`.
+5. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
 
 ## Working in this repo
 

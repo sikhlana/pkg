@@ -1,0 +1,12 @@
+package hello
+
+import (
+	"go.uber.org/fx"
+
+	"{{MODULE}}/internal/greeting"
+)
+
+// Module binds the domain's Service as the runner's Greeter.
+var Module = fx.Module("hello",
+	fx.Provide(func(s *greeting.Service) Greeter { return s }),
+)

@@ -1,0 +1,39 @@
+# direnv: .envrc is local; each unit commits an .envrc.example
+.envrc
+
+# Editor / OS noise
+**/.DS_Store
+**/.idea/
+**/.vscode/
+**/*.swp
+**/*.swo
+
+# Logs and runtime droppings
+**/*.log
+/tmp/
+
+# Tooling caches (containerised toolchains write here)
+.cache/
+
+# Build outputs: anchored to the root, so a Go package such as internal/build is still committed.
+/dist/
+/build/
+/out/
+
+# Go: go.work is committed, go.work.sum is local-only
+go.work.sum
+vendor/
+*.test
+*.out
+
+# Local-only agent files and secrets: never committed.
+CLAUDE.local.md
+AGENTS.local.md
+.claude/settings.local.json
+*.pem
+*.p12
+.envrc*
+!.envrc.example
+
+# The binary `go build .` leaves in the root.
+/{{BINARY}}

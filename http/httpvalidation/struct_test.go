@@ -20,7 +20,7 @@ func TestStructMissingRequiredField(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "name", In: "body", Rule: "required"}},
+		[]httpvalidation.FieldError{{Path: path("name"), In: "body", Rule: "required"}},
 		fields(t, &request{}),
 	)
 }
@@ -58,7 +58,7 @@ func TestStructRequiredStructField(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "address", In: "body", Rule: "required"}},
+		[]httpvalidation.FieldError{{Path: path("address"), In: "body", Rule: "required"}},
 		fields(t, request{}),
 	)
 }
@@ -70,8 +70,8 @@ func TestStructRuleParam(t *testing.T) {
 	}
 
 	assert.Equal(t, []httpvalidation.FieldError{
-		{Field: "qty", In: "body", Rule: "gte", Param: "1"},
-		{Field: "name", In: "body", Rule: "required"},
+		{Path: path("qty"), In: "body", Rule: "gte", Param: "1"},
+		{Path: path("name"), In: "body", Rule: "required"},
 	}, fields(t, request{}))
 }
 
@@ -88,14 +88,14 @@ func TestStructBindingTags(t *testing.T) {
 	}
 
 	assert.Equal(t, []httpvalidation.FieldError{
-		{Field: "store_id", In: "path", Rule: "required"},
-		{Field: "limit", In: "query", Rule: "lte", Param: "100"},
-		{Field: "page", In: "body", Rule: "lte", Param: "100"},
-		{Field: "Name", In: "body", Rule: "required"},
-		{Field: "X-Token", In: "header", Rule: "required"},
-		{Field: "email", In: "form", Rule: "required"},
-		{Field: "skipped", In: "query", Rule: "required"},
-		{Field: "omitted", In: "query", Rule: "required"},
+		{Path: path("store_id"), In: "path", Rule: "required"},
+		{Path: path("limit"), In: "query", Rule: "lte", Param: "100"},
+		{Path: path("page"), In: "body", Rule: "lte", Param: "100"},
+		{Path: path("Name"), In: "body", Rule: "required"},
+		{Path: path("X-Token"), In: "header", Rule: "required"},
+		{Path: path("email"), In: "form", Rule: "required"},
+		{Path: path("skipped"), In: "query", Rule: "required"},
+		{Path: path("omitted"), In: "query", Rule: "required"},
 	}, fields(t, request{Limit: 500, Page: 500}))
 }
 
@@ -111,31 +111,81 @@ func TestStructNestedFields(t *testing.T) {
 	type request struct {
 		Items  []item            `json:"items"  validate:"dive"`
 		Labels map[string]string `json:"labels" validate:"dive,max=8"`
+		Slots  map[int]string    `json:"slots"  validate:"dive,max=8"`
 		Counts map[int]*item     `json:"counts" validate:"dive"`
+		Grid   [2][]item         `json:"grid"   validate:"dive,dive"`
 		Filter *filter           `                                    query:"filter"`
 	}
 
 	assert.Equal(t, []httpvalidation.FieldError{
-		{Field: "items[1].qty", In: "body", Rule: "gte", Param: "1"},
-		{Field: "labels[env]", In: "body", Rule: "max", Param: "8"},
-		{Field: "counts[7].qty", In: "body", Rule: "gte", Param: "1"},
-		{Field: "filter.limit", In: "query", Rule: "lte", Param: "100"},
+		{Path: path("items", 1, "qty"), In: "body", Rule: "gte", Param: "1"},
+		{Path: path("labels", "env"), In: "body", Rule: "max", Param: "8"},
+		{Path: path("slots", "3"), In: "body", Rule: "max", Param: "8"},
+		{Path: path("counts", "7", "qty"), In: "body", Rule: "gte", Param: "1"},
+		{Path: path("grid", 1, 0, "qty"), In: "body", Rule: "gte", Param: "1"},
+		{Path: path("filter", "limit"), In: "query", Rule: "lte", Param: "100"},
 	}, fields(t, request{
 		Items:  []item{{Qty: 1}, {Qty: 0}},
 		Labels: map[string]string{"env": "production"},
+		Slots:  map[int]string{3: "production"},
 		Counts: map[int]*item{7: {}},
+		Grid:   [2][]item{{{Qty: 1}}, {{Qty: 0}}},
 		Filter: &filter{Limit: 500},
 	}))
 }
 
-func TestStructDottedMapKey(t *testing.T) {
-	type request struct {
-		Labels map[string]string `json:"labels" validate:"dive,max=1"`
+func TestStructBindingNameHoldingBracketOrDot(t *testing.T) {
+	type inner struct {
+		X string `json:"x" validate:"required"`
 	}
 
+	type request struct {
+		Filter string `query:"filter[status]" validate:"required"`
+		IDs    []int  `query:"ids[]"          validate:"dive,gte=1"`
+		A      inner  `                                             json:"a.b"`
+	}
+
+	assert.Equal(t, []httpvalidation.FieldError{
+		{Path: path("filter[status]"), In: "query", Rule: "required"},
+		{Path: path("ids[]", 1), In: "query", Rule: "gte", Param: "1"},
+		{Path: path("a.b", "x"), In: "body", Rule: "required"},
+	}, fields(t, request{IDs: []int{1, 0}}))
+}
+
+func TestStructMapKeys(t *testing.T) {
+	type item struct {
+		Qty int `json:"qty" validate:"gte=1"`
+	}
+
+	type request struct {
+		Labels map[string]string `json:"labels" validate:"dive,max=1"`
+		Items  map[string]item   `json:"items"  validate:"dive"`
+	}
+
+	for _, key := range []string{"app.kubernetes.io/name", "a]b", "a[b", "[x]", "a.b[c]", ""} {
+		t.Run(key, func(t *testing.T) {
+			assert.Equal(t,
+				[]httpvalidation.FieldError{{Path: path("labels", key), In: "body", Rule: "max", Param: "1"}},
+				fields(t, request{Labels: map[string]string{key: "long"}}),
+			)
+			assert.Equal(t,
+				[]httpvalidation.FieldError{{Path: path("items", key, "qty"), In: "body", Rule: "gte", Param: "1"}},
+				fields(t, request{Items: map[string]item{key: {}}}),
+			)
+		})
+	}
+}
+
+func TestStructAnonymousType(t *testing.T) {
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "labels[a.b]", In: "body", Rule: "max", Param: "1"}},
-		fields(t, request{Labels: map[string]string{"a.b": "long"}}),
+		[]httpvalidation.FieldError{{Path: path("items", 0, "qty"), In: "body", Rule: "gte", Param: "1"}},
+		fields(t, &struct {
+			Items []struct {
+				Qty int `json:"qty" validate:"gte=1"`
+			} `json:"items" validate:"dive"`
+		}{Items: make([]struct {
+			Qty int `json:"qty" validate:"gte=1"`
+		}, 1)}),
 	)
 }
 
@@ -158,9 +208,9 @@ func TestStructEmbeddedStruct(t *testing.T) {
 	}
 
 	assert.Equal(t, []httpvalidation.FieldError{
-		{Field: "id", In: "path", Rule: "required"},
-		{Field: "meta.owner", In: "body", Rule: "required"},
-		{Field: "name", In: "body", Rule: "required"},
+		{Path: path("id"), In: "path", Rule: "required"},
+		{Path: path("meta", "owner"), In: "body", Rule: "required"},
+		{Path: path("name"), In: "body", Rule: "required"},
 	}, fields(t, request{Meta: &Meta{}}))
 }
 
@@ -176,7 +226,7 @@ func TestStructNeverRevealsGoTypeNames(t *testing.T) {
 
 	_, p := writeProblem(t, err)
 
-	assert.Equal(t, []httpvalidation.FieldError{{Field: "name", In: "body", Rule: "required"}}, p.Errors)
+	assert.Equal(t, []httpvalidation.FieldError{{Path: path("name"), In: "body", Rule: "required"}}, p.Errors)
 }
 
 func TestStructSupports(t *testing.T) {
@@ -275,7 +325,7 @@ func TestStructNestedTagsThroughSet(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]httpvalidation.FieldError{{Field: "inner.name", In: "body", Rule: "required"}},
+		[]httpvalidation.FieldError{{Path: path("inner", "name"), In: "body", Rule: "required"}},
 		failure(t, httpvalidation.NewSet(newStructValidator(t)).Validate(t.Context(), outer{})),
 	)
 }
@@ -300,7 +350,7 @@ func TestStructInterfaceField(t *testing.T) {
 
 			assert.True(t, sv.Supports(v))
 			assert.Equal(t,
-				[]httpvalidation.FieldError{{Field: "payload.name", In: "body", Rule: "required"}},
+				[]httpvalidation.FieldError{{Path: path("payload", "name"), In: "body", Rule: "required"}},
 				failure(t, httpvalidation.NewSet(sv).Validate(t.Context(), v)),
 			)
 		})
@@ -313,14 +363,15 @@ func TestStructProtoOneofSkipped(t *testing.T) {
 
 func TestBindingAgreesWithEntries(t *testing.T) {
 	type request struct {
-		Page int    `query:"page,omitempty" validate:"required"`
-		ID   string `                       validate:"required" json:"id" param:"siteId"`
+		Page   int    `query:"page,omitempty" validate:"required"`
+		ID     string `                       validate:"required" json:"id" param:"siteId"`
+		Filter string `query:"filter[status]" validate:"required"`
 	}
 
 	entries := fields(t, request{})
-	require.Len(t, entries, 2)
+	require.Len(t, entries, 3)
 
-	for i, goName := range []string{"Page", "ID"} {
+	for i, goName := range []string{"Page", "ID", "Filter"} {
 		t.Run(goName, func(t *testing.T) {
 			f, ok := reflect.TypeFor[request]().FieldByName(goName)
 			require.True(t, ok)
@@ -328,7 +379,7 @@ func TestBindingAgreesWithEntries(t *testing.T) {
 			name, in, bound := httpvalidation.Binding(f)
 
 			require.True(t, bound)
-			assert.Equal(t, entries[i].Field, name)
+			assert.Equal(t, httpvalidation.Path{httpvalidation.NameSegment(name)}, entries[i].Path)
 			assert.Equal(t, entries[i].In, in)
 		})
 	}

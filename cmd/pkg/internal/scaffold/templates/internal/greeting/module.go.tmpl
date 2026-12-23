@@ -1,0 +1,8 @@
+package greeting
+
+import "go.uber.org/fx"
+
+// Module provides the Service.
+var Module = fx.Module("greeting",
+	fx.Provide(New),
+)

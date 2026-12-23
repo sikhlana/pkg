@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	"buf.build/go/protovalidate"
@@ -42,13 +41,14 @@ func (v *Validator) Supports(value any) bool {
 	return ok
 }
 
-// Validate checks v when it's a proto.Message, and returns an *httpvalidation.Error with an entry per violation, or
-// nil. Each entry names its field by its full path, each field by its proto3 JSON name and each oneof by its proto
-// name, with an index as [1] and a map key unquoted as [env], and leaves the field out for a rule on the message as a
-// whole. Its in is body, its rule the constraint's id, its message the constraint's message, and its param the
-// constraint's value when that's a single number or string, or bool.const's bool; a flag constraint such as required
-// carries none. A constraint that can't be compiled or evaluated is returned as protovalidate reported it, so it
-// renders as a 500. ctx isn't used: protovalidate takes none.
+// Validate checks v when it's a [proto.Message], and returns an [*httpvalidation.Error] with an entry per violation, or
+// nil. Each entry names its field by its full path: a name segment for each field, by its proto3 JSON name, and each
+// oneof, by its proto name; an index segment for each list index; and a name segment for each map key, a string key
+// as it is, an integer key in decimal and a bool key as true or false. It leaves the path out for a rule on the
+// message as a whole. Its in is body, its rule the constraint's id, and its param the constraint's value when that's a
+// single number or string, or bool.const's bool; a flag constraint such as required carries none. The constraint's
+// message is left out: a client translates the rule. A constraint that can't be compiled or evaluated is returned as
+// protovalidate reported it, so it renders as a 500. ctx isn't used: protovalidate takes none.
 func (v *Validator) Validate(_ context.Context, value any) error {
 	m, ok := value.(proto.Message)
 
@@ -69,67 +69,63 @@ func (v *Validator) Validate(_ context.Context, value any) error {
 
 	for _, violation := range verr.Violations {
 		fields = append(fields, httpvalidation.FieldError{
-			Field:   fieldPath(md, violation.Proto.GetField().GetElements()),
-			In:      httpvalidation.InBody,
-			Rule:    violation.Proto.GetRuleId(),
-			Param:   param(violation.RuleValue, violation.RuleDescriptor),
-			Message: violation.Proto.GetMessage(),
+			Path:  fieldPath(md, violation.Proto.GetField().GetElements()),
+			In:    httpvalidation.InBody,
+			Rule:  violation.Proto.GetRuleId(),
+			Param: param(violation.RuleValue, violation.RuleDescriptor),
 		})
 	}
 
 	return &httpvalidation.Error{Fields: fields}
 }
 
-// fieldPath names the field a violation's path elements lead to from a message of type md.
-func fieldPath(md protoreflect.MessageDescriptor, elements []*validate.FieldPathElement) string {
-	var b strings.Builder
+// fieldPath builds the path a violation's path elements lead to from a message of type md.
+func fieldPath(md protoreflect.MessageDescriptor, elements []*validate.FieldPathElement) httpvalidation.Path {
+	var path httpvalidation.Path
 
-	for i, el := range elements {
-		if i > 0 {
-			b.WriteByte('.')
-		}
-
+	for _, el := range elements {
 		var fd protoreflect.FieldDescriptor
 
 		if md != nil && el.HasFieldNumber() {
 			fd = md.Fields().ByNumber(protoreflect.FieldNumber(el.GetFieldNumber()))
 		}
 
+		name := el.GetFieldName()
+
 		if fd != nil {
-			b.WriteString(fd.JSONName())
-		} else {
-			b.WriteString(el.GetFieldName())
+			name = fd.JSONName()
 		}
 
+		path = append(path, httpvalidation.NameSegment(name))
+
 		if el.HasSubscript() {
-			b.WriteByte('[')
-			b.WriteString(subscript(el))
-			b.WriteByte(']')
+			path = append(path, subscript(el))
 		}
 
 		md = next(fd, el.HasSubscript())
 	}
 
-	return b.String()
+	return path
 }
 
-// subscript formats el's index or map key as go-playground formats one, unquoted.
-func subscript(el *validate.FieldPathElement) string {
+// subscript returns el's list index as an index segment, or its map key as a name segment: a string key as it is, an
+// integer key in decimal and a bool key as true or false.
+func subscript(el *validate.FieldPathElement) httpvalidation.Segment {
 	switch el.WhichSubscript() {
 	case validate.FieldPathElement_Index_case:
-		return strconv.FormatUint(el.GetIndex(), 10)
+		return httpvalidation.IndexSegment(int(el.GetIndex())) //nolint:gosec // a list index fits an int
 	case validate.FieldPathElement_BoolKey_case:
-		return strconv.FormatBool(el.GetBoolKey())
+		return httpvalidation.NameSegment(strconv.FormatBool(el.GetBoolKey()))
 	case validate.FieldPathElement_IntKey_case:
-		return strconv.FormatInt(el.GetIntKey(), 10)
+		return httpvalidation.NameSegment(strconv.FormatInt(el.GetIntKey(), 10))
 	case validate.FieldPathElement_UintKey_case:
-		return strconv.FormatUint(el.GetUintKey(), 10)
+		return httpvalidation.NameSegment(strconv.FormatUint(el.GetUintKey(), 10))
 	case validate.FieldPathElement_StringKey_case:
-		return el.GetStringKey()
+		return httpvalidation.NameSegment(el.GetStringKey())
 	case validate.FieldPathElement_Subscript_not_set_case:
 	}
 
-	return ""
+	return httpvalidation.NameSegment("")
 }
 
 // next returns the message type a path continues into past field fd, through its element when subscripted, or nil

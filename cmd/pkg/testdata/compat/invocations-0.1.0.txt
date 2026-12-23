@@ -1,0 +1,17 @@
+# The invocations of pkg 0.1.0 that the create-go-project skill uses. Every later release accepts each with the same
+# meaning, since installed copies of the skill run the newest release. Each line runs in a fresh git repository whose
+# go.work uses a local httphealth, with {dir} a fresh directory inside it.
+version
+new --type http-service --layout standalone --name demo-app --module example.com/acme/demo-app --dir {dir} --json
+new --type cli-tool --layout standalone --name demo-app --module example.com/acme/demo-app --dir {dir} --description Demo. --json
+new --type http-service --layout unit --name demo-app --module example.com/acme/mono/demo-app --json
+new --type cli-tool --layout unit --name demo-app --module example.com/acme/mono/demo-app --dir apps/demo-app --json
+new --type http-service --name demo-app --module example.com/acme/demo-app --dir {dir}
+docs
+docs layout
+docs httphealth
+docs go.saifmahmud.name/pkg/http/httphealth
+docs httphealth with-fx
+docs httphealth --section configuration
+docs httphealth --section exported-members
+docs httphealth --section test-helpers

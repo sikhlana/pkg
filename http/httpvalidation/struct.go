@@ -1,6 +1,7 @@
 package httpvalidation
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
@@ -143,10 +144,11 @@ func (s *StructValidator) reaches(t reflect.Type, visited map[reflect.Type]struc
 	return false
 }
 
-// Validate checks v, handing ctx to the rules it runs, and returns an *Error listing every failure, or nil. Each
-// entry names its field by its full path from v, each segment by the field's first json, param, query, form or
-// header name, or its Go name with none, leaving out an embedded struct without one. Its in comes from the binding
-// tag of the outermost field on the path that isn't such an embedded struct.
+// Validate checks v, handing ctx to the rules it runs, and returns an [*Error] listing every failure, or nil. Each
+// entry names its field by its full path from v: a name segment for each field, by its first json, param, query, form
+// or header name, or its Go name with none, leaving out an embedded struct without one; an index segment for each
+// slice or array subscript; and a name segment holding each map key's text, whatever the key's type. Its in comes from
+// the binding tag of the outermost field on the path that isn't such an embedded struct.
 func (s *StructValidator) Validate(ctx context.Context, v any) error {
 	err := s.validate.StructCtx(ctx, v)
 
@@ -177,12 +179,12 @@ func fieldName(f reflect.StructField) string {
 	return f.Name
 }
 
-// Binding returns the name f binds from and where its value comes from (InBody, InPath, InQuery, InForm or
-// InHeader), taken from the first of its json, param, query, form and header tags that names it. For a top-level
-// field that isn't an untagged embedded struct, that's the name and location a validation entry for f carries; a
-// nested field's entry carries its full path and the outermost field's location instead. It reports false when no binding tag names f, a tag whose name is empty
-// or - not counting, leaving the caller to apply its own fallback; a validation entry falls back to the Go name, in
-// the body.
+// Binding returns the name f binds from and where its value comes from ([InBody], [InPath], [InQuery], [InForm]
+// or [InHeader]), taken from the first of its json, param, query, form and header tags that names it. For a top-level
+// field that isn't an untagged embedded struct, that's the name a validation entry for f carries as its whole path,
+// and its location; a nested field's entry carries its full path and the outermost field's location instead. It
+// reports false when no binding tag names f, a tag whose name is empty or - not counting, leaving the caller to apply
+// its own fallback; a validation entry falls back to the Go name, in the body.
 func Binding(f reflect.StructField) (string, string, bool) {
 	for _, b := range bindingTags {
 		tagged, _, _ := strings.Cut(f.Tag.Get(b.tag), ",")
@@ -203,129 +205,193 @@ func fieldError(root reflect.Type, fe validator.FieldError) FieldError {
 		return entry
 	}
 
-	entry.Field, entry.In = path(root, splitPath(fe.Namespace()), splitPath(fe.StructNamespace()))
+	entry.Path, entry.In = fieldPath(root, fe.Namespace(), fe.StructNamespace())
 
 	return entry
 }
 
-// segment is one step of a go-playground namespace: a field name followed by its subscripts, such as items[1].
-type segment struct {
-	name       string
-	subscripts string
-}
+// fieldPath builds a field's path from go-playground's namespace for it, with binding names, and its struct
+// namespace, with Go names, and reports where its value came from. It walks the struct namespace's Go names over
+// root's fields, leaving out embedded structs without a binding tag, and splits each field's subscripts by the levels
+// its type has, since go-playground writes map keys unescaped. Past the fields the walk knows, as a struct rule may
+// report, the rest parses with [ParsePath]. Text neither can split becomes one name segment, so a path never fails
+// validation.
+func fieldPath(root reflect.Type, ns, structNs string) (Path, string) {
+	root = deref(root)
 
-// splitPath splits a go-playground namespace at the dots outside its subscripts.
-func splitPath(ns string) []segment {
-	var (
-		segments []segment
-		start    int
-		depth    int
-	)
-
-	for i, r := range ns {
-		switch {
-		case r == '[':
-			depth++
-		case r == ']' && depth > 0:
-			depth--
-		case r == '.' && depth == 0:
-			segments = append(segments, newSegment(ns[start:i]))
-			start = i + 1
-		}
+	// go-playground starts both namespaces with the validated type's name, unless it has none.
+	if name := root.Name(); name != "" {
+		ns = strings.TrimPrefix(ns, name+".")
+		structNs = strings.TrimPrefix(structNs, name+".")
 	}
 
-	return append(segments, newSegment(ns[start:]))
-}
-
-// newSegment splits s into its name and its subscripts.
-func newSegment(s string) segment {
-	if i := strings.IndexByte(s, '['); i >= 0 {
-		return segment{name: s[:i], subscripts: s[i:]}
-	}
-
-	return segment{name: s}
-}
-
-// path names a field from its namespace and struct namespace, both starting with the validated type's name, and
-// reports where its value came from. It walks the struct namespace's Go names over root, leaving out embedded
-// structs without a binding tag; past a name root doesn't have, as a struct rule may report, the rest is kept as
-// given.
-func path(root reflect.Type, names, goNames []segment) (string, string) {
 	var (
-		parts []string
-		in    string
+		path Path
+		in   string
 	)
 
 	t := root
 
-	for i := 1; i < len(names); i++ {
-		f, ok := structField(t, goNames, i)
+	for {
+		goName := fieldToken(structNs)
+
+		f, ok := structField(t, goName)
 
 		if !ok {
-			for _, s := range names[i:] {
-				parts = append(parts, s.name+s.subscripts)
-			}
-
 			break
 		}
 
-		_, bound, tagged := Binding(f)
+		name := boundName(ns, f)
+		ns, structNs = ns[len(name):], structNs[len(goName):]
 
-		if f.Anonymous && !tagged {
-			t = f.Type
-
-			continue
-		}
-
-		if in == "" {
-			in = InBody
-
-			if tagged {
-				in = bound
+		if _, bound, tagged := Binding(f); !f.Anonymous || tagged {
+			if in == "" {
+				in = cmp.Or(bound, InBody)
 			}
+
+			subs, n, next, split := subscripts(f.Type, ns)
+			path = append(append(path, NameSegment(name)), subs...)
+
+			if !split {
+				return append(path, NameSegment(ns[n:])), in
+			}
+
+			ns, structNs, t = ns[n:], strings.TrimPrefix(structNs, ns[:n]), next
+		} else {
+			t = f.Type
 		}
 
-		parts = append(parts, names[i].name+names[i].subscripts)
-		t = elem(f.Type, strings.Count(names[i].subscripts, "["))
+		rest, dotted := strings.CutPrefix(ns, ".")
+
+		if !dotted {
+			break
+		}
+
+		ns, structNs = rest, strings.TrimPrefix(structNs, ".")
 	}
 
-	if in == "" {
-		in = InBody
+	if ns != "" {
+		rest, err := ParsePath(ns)
+		if err != nil {
+			rest = Path{NameSegment(ns)}
+		}
+
+		path = append(path, rest...)
 	}
 
-	return strings.Join(parts, "."), in
+	return path, cmp.Or(in, InBody)
 }
 
-// structField returns the field of struct type t, or of the struct it points to, named by goNames[i].
-func structField(t reflect.Type, goNames []segment, i int) (reflect.StructField, bool) {
-	if t == nil || i >= len(goNames) {
-		return reflect.StructField{}, false
+// boundName returns the name at the start of namespace ns for field f: f's binding name whole, when ns starts with it
+// followed by a subscript, a dot or nothing, since a binding name may hold a dot or a bracket (filter[status]); and
+// otherwise, as when a struct rule reports a name of its own, the text up to the first subscript or dot.
+func boundName(ns string, f reflect.StructField) string {
+	name := fieldName(f)
+
+	if rest, ok := strings.CutPrefix(ns, name); ok && (rest == "" || rest[0] == '.' || rest[0] == '[') {
+		return name
 	}
 
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	return fieldToken(ns)
+}
+
+// fieldToken returns the field name at the start of a namespace, up to its first subscript or dot.
+func fieldToken(ns string) string {
+	if i := strings.IndexAny(ns, ".["); i >= 0 {
+		return ns[:i]
 	}
+
+	return ns
+}
+
+// structField returns the field named goName of struct type t, or of the struct it points to.
+func structField(t reflect.Type, goName string) (reflect.StructField, bool) {
+	t = deref(t)
 
 	if t.Kind() != reflect.Struct {
 		return reflect.StructField{}, false
 	}
 
-	return t.FieldByName(goNames[i].name)
+	return t.FieldByName(goName)
 }
 
-// elem returns the type reached from t through n subscripts, each into a slice, array or map's elements.
-func elem(t reflect.Type, n int) reflect.Type {
-	for range n {
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
+// subscripts reads the subscripts at the start of s into segments, one per level of t they index: an index into a
+// slice or array, and a name holding the key's text into a map, whatever the key's type. It returns the segments, the
+// bytes read and the type they reach, and stops at text that opens no subscript, or one t has no level for. It reports
+// false when a subscript can't be split, the bytes read ending before it.
+func subscripts(t reflect.Type, s string) (Path, int, reflect.Type, bool) {
+	var (
+		segments Path
+		n        int
+	)
+
+	for strings.HasPrefix(s[n:], "[") {
+		t = deref(t)
+
+		var end int
 
 		switch t.Kind() { //nolint:exhaustive // Only these kinds take a subscript.
-		case reflect.Slice, reflect.Array, reflect.Map:
-			t = t.Elem()
+		case reflect.Slice, reflect.Array:
+			end = strings.IndexByte(s[n:], ']')
+
+			if end < 0 {
+				return segments, n, t, false
+			}
+
+			i, ok := index(s[n+1 : n+end])
+
+			if !ok {
+				return segments, n, t, false
+			}
+
+			segments = append(segments, IndexSegment(i))
+		case reflect.Map:
+			end = keyEnd(s[n:], nests(t.Elem()))
+
+			if end < 0 {
+				return segments, n, t, false
+			}
+
+			segments = append(segments, NameSegment(s[n+1:n+end]))
 		default:
-			return nil
+			return segments, n, t, true
 		}
+
+		n += end + 1
+		t = t.Elem()
+	}
+
+	return segments, n, t, true
+}
+
+// keyEnd returns the index of the bracket closing the map key s opens with: the first ] ending s or followed by a
+// dot, or by another subscript when nested. go-playground writes keys unescaped, so a ] inside a key is told apart
+// only by what follows it. It returns -1 when no ] qualifies.
+func keyEnd(s string, nested bool) int {
+	for i := 1; i < len(s); i++ {
+		if s[i] == ']' && (i+1 == len(s) || s[i+1] == '.' || (nested && s[i+1] == '[')) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// nests reports whether a value of type t may take a subscript of its own: a slice, array or map, or an interface,
+// whose dynamic value may be one.
+func nests(t reflect.Type) bool {
+	switch deref(t).Kind() { //nolint:exhaustive // Only these kinds take a subscript.
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.Interface:
+		return true
+	default:
+		return false
+	}
+}
+
+// deref returns the type t points to, through any number of pointers.
+func deref(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
 
 	return t

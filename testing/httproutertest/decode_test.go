@@ -95,7 +95,30 @@ func TestValidationErrorsReadsTheEntries(t *testing.T) {
 
 	fields := env.ValidationErrors(t, env.Do(t, http.MethodPost, "/sites", site{}))
 
-	assert.Equal(t, []httpvalidation.FieldError{{Field: "domain", In: "body", Rule: "required"}}, fields)
+	assert.Equal(t, []httpvalidation.FieldError{
+		{Path: httpvalidation.Path{httpvalidation.NameSegment("domain")}, In: "body", Rule: "required"},
+	}, fields)
+}
+
+func TestValidationErrorsReadsANestedEntry(t *testing.T) {
+	t.Parallel()
+
+	env := httproutertest.New(t, "api", apiApp(apiConfig{}))
+
+	fields := env.ValidationErrors(
+		t,
+		env.Do(t, http.MethodPost, "/sites", site{Domain: "new.test", Items: []siteItem{{Qty: 1}, {Qty: 0}}}),
+	)
+
+	require.Len(t, fields, 1)
+	assert.Equal(t, httpvalidation.Path{
+		httpvalidation.NameSegment("items"), httpvalidation.IndexSegment(1), httpvalidation.NameSegment("qty"),
+	}, fields[0].Path)
+
+	index, isIndex := fields[0].Path[1].Index()
+
+	assert.True(t, isIndex, "the index reads back as an index")
+	assert.Equal(t, 1, index)
 }
 
 func TestValidationErrorsFailsOnAnotherProblem(t *testing.T) {

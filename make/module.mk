@@ -30,6 +30,8 @@ endif
 
 # Absolute paths, so CI's problem matcher (.github/matchers) annotates the right file whatever the module.
 # go mod tidy -diff prints what tidy would change and fails without writing; make fix applies it.
+# The README check runs the checkout's cmd/pkg, built against its own go.mod, so it reads a README the way pkg docs
+# does; it accepts a tool's README as it is.
 lint:
 	golangci-lint run --path-mode=abs ./...
 ifeq ($(GOWORK),off)
@@ -37,6 +39,7 @@ ifeq ($(GOWORK),off)
 else
 	@echo "go mod tidy -diff skipped: GOWORK=$(GOWORK), and tidy ignores go.work"
 endif
+	go run -C $(REPO_ROOT)/cmd/pkg . readme lint $(CURDIR)
 
 test:
 	go test -race -count=1 ./...

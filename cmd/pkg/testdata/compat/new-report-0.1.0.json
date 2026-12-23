@@ -1,0 +1,176 @@
+{
+  "type": "http-service",
+  "layout": "unit",
+  "dir": "/path/to/repo/services/demo-app",
+  "root": "/path/to/repo",
+  "name": "demo-app",
+  "module": "example.com/acme/demo",
+  "binary": "demo",
+  "written": [
+    "go.mod",
+    ".dockerignore",
+    ".envrc.example",
+    "Makefile",
+    "Dockerfile",
+    "main.go",
+    "cmd/root.go",
+    "cmd/serve.go",
+    "cmd/export_test.go",
+    "cmd/serve_test.go",
+    "internal/app/app.go",
+    "internal/config/config.go",
+    "internal/config/errors.go",
+    "internal/config/defaults.go",
+    "internal/config/module.go",
+    "internal/config/configtest/configtest.go",
+    "internal/config/config_test.go",
+    "internal/public/module.go",
+    "internal/public/config_test.go",
+    "internal/public/module_test.go",
+    "internal/private/module.go",
+    "internal/private/module_test.go",
+    "internal/greeting/greeting.go",
+    "internal/greeting/module.go",
+    "internal/greeting/greeting_test.go",
+    "internal/hello/handler.go",
+    "internal/hello/module.go",
+    "internal/hello/handler_test.go"
+  ],
+  "skipped": [
+    "README.md"
+  ],
+  "root_additions": [
+    {
+      "file": ".gitignore",
+      "lines": [
+        "/services/demo-app/demo"
+      ],
+      "command": "",
+      "note": "The binary go build . leaves in the unit's directory."
+    },
+    {
+      "file": ".gitattributes",
+      "lines": [
+        "mock_*_test.go linguist-generated=true"
+      ],
+      "command": "",
+      "note": "mockgen's output, collapsed in diffs."
+    },
+    {
+      "file": "go.work",
+      "lines": [
+        "./services/demo-app"
+      ],
+      "command": "go work use ./services/demo-app",
+      "note": "Register the unit with the repository's own target for go.work if it has one, which keeps the use list ordered and complete; otherwise run the command from the repository root."
+    },
+    {
+      "file": ".golangci.yml",
+      "lines": [
+        "example.com/acme/demo"
+      ],
+      "command": "",
+      "note": "An entry of formatters.settings.goimports.local-prefixes, unless one already covers the module path."
+    }
+  ],
+  "notes": [
+    "The binary is demo, not demo-app: go build . names it after the module path's last element, and the scaffold's ignore lines name demo.",
+    "Skipped files already existed and are unchanged: merge the scaffold's lines into each rather than replacing it.",
+    "Apply the root additions, following the repository's own conventions, before the steps.",
+    "Run make through direnv (direnv exec . make <target>) once the project has an .envrc.",
+    "If a template no longer compiles against a newer module release, read that module's recipe with pkg docs <module>, fix the scaffold, and tell the user which template drifted."
+  ],
+  "steps": [
+    {
+      "name": "tools",
+      "dir": "/path/to/repo",
+      "commands": [
+        "mise install"
+      ],
+      "note": "Installs Go from .go-version, then golangci-lint and modernize from mise.toml. Never run mise trust (or mise install -y on an untrusted config) or direnv allow yourself: if mise reports mise.toml untrusted, tell the user and stop."
+    },
+    {
+      "name": "fetch",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "export GOTOOLCHAIN=local",
+        "go get go.saifmahmud.name/pkg/cli@latest go.saifmahmud.name/pkg/kernel@latest go.saifmahmud.name/pkg/kernelrun@latest go.saifmahmud.name/pkg/log@latest go.saifmahmud.name/pkg/config/configloader@latest go.saifmahmud.name/pkg/config/configvalidator@latest go.saifmahmud.name/pkg/http/httpserver@latest go.saifmahmud.name/pkg/http/httprouter@latest go.saifmahmud.name/pkg/http/httphealth@latest go.saifmahmud.name/pkg/http/httpnegotiation@latest go.saifmahmud.name/pkg/http/httpvalidation@latest go.saifmahmud.name/pkg/telemetry@latest",
+        "go get -tool go.uber.org/mock/mockgen@v0.6.0",
+        "go get -tool golang.org/x/vuln/cmd/govulncheck@v1.10.0",
+        "go mod tidy"
+      ],
+      "note": "The only step with network, besides make vulncheck. GOTOOLCHAIN=local keeps Go on the version mise installed, as make and CI do. Later fetches are make tidy and make install."
+    },
+    {
+      "name": "generate",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make generate"
+      ],
+      "note": "Generates the mocks, offline."
+    },
+    {
+      "name": "fix",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make fix"
+      ],
+      "note": "Runs modernize -fix, then golangci-lint run --fix. Fix code that fights a rule; //nolint only for a genuine false positive, with the linter and the reason."
+    },
+    {
+      "name": "lint",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make lint"
+      ],
+      "note": "The no-fix run is the source of truth."
+    },
+    {
+      "name": "test",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make build test",
+        "make test-short"
+      ],
+      "note": "Offline. Confirm the tests ran (go test -v shows each), not just compiled. make test includes the drain test, which waits out the 5s drain delay."
+    },
+    {
+      "name": "scan",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make vulncheck"
+      ],
+      "note": "Finds no vulnerability."
+    },
+    {
+      "name": "smoke",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "bin=\"$(mktemp -d)/app\" && go build -o \"$bin\" .",
+        "\"$bin\" serve",
+        "curl -i localhost:9090/healthz",
+        "curl -i localhost:9090/readyz",
+        "curl -i 'localhost:8080/hello?name=x'",
+        "curl -i localhost:8080/missing"
+      ],
+      "note": "make build proves compilation only. Run serve in the background or another terminal: /healthz and /readyz answer 200, /hello answers JSON, and a missing path on 8080 answers a 404 with application/problem+json. Ctrl-C must keep serving for the 5s drain delay while /readyz answers 503, then drain and exit 0."
+    },
+    {
+      "name": "tidy",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "make tidy",
+        "git status --short"
+      ],
+      "note": "make tidy leaves no diff, and git status shows only the scaffold."
+    },
+    {
+      "name": "report",
+      "dir": "/path/to/repo/services/demo-app",
+      "commands": [
+        "go list -m -f '{{.Path}} {{.Version}}' go.saifmahmud.name/pkg/..."
+      ],
+      "note": "Tell the user what was generated, the module versions pinned (the command lists them), which steps ran and passed, and the next steps: replace greeting and hello with the first real module, and its readiness check with a real dependency's ping; add handlers by listing their constructors in the ProvideServer call of the server package that serves them; add a server as a package of its own, as internal/public is; add a command with its own runners and its graph test. pkg docs <module> [topic] and pkg docs layout give the recipes at the versions the project pins."
+    }
+  ]
+}

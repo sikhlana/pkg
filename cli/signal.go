@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// signalExitBase is what a shell adds to a signal's number to report a process the signal ended.
+const signalExitBase = 128
+
 // SignalError is the cause of a context that SignalContext cancelled because a signal arrived. errors.Is matches it
 // against context.Canceled, as it does the context's Err.
 type SignalError struct {
@@ -22,6 +25,18 @@ func (e *SignalError) Error() string {
 // Is reports whether target is context.Canceled.
 func (e *SignalError) Is(target error) bool {
 	return target == context.Canceled
+}
+
+// exitCode returns 128 plus the signal's number, as a shell reports a process the signal ended, or 1 for a signal
+// with no number. SignalContext only sets SIGINT and SIGTERM, which have numbers on every platform.
+func (e *SignalError) exitCode() int {
+	sig, ok := e.Signal.(syscall.Signal)
+
+	if !ok {
+		return 1
+	}
+
+	return signalExitBase + int(sig)
 }
 
 // SignalContext returns a copy of parent that's cancelled on the first SIGINT or SIGTERM, when parent is done, or

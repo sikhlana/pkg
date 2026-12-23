@@ -40,6 +40,8 @@ Config problems are reported as httpserver reports them: every validate tag's to
 
 **Keep ContextTimeout below WriteTimeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising ContextTimeout past WriteTimeout lets net/http cut a response the handler is still writing; the check doesn't couple the two, since streaming handlers extend their own deadlines.
 
+Upgrading to 0.16.0: the router requires http/httpvalidation 0.5.0 and http/httppagination 0.5.0, so every 422 validation problem's entries, the page-size cap's included, name their field by `path`, an array of segments (`["items", 1, "qty"]`), in place of `field`, carry no `message`, and merge in path order. A frontend reading `field` or `message`, and a handler test asserting on `FieldError.Field`, change as [httpvalidation's 0.5.0 note](../httpvalidation/README.md#configuration) says. The new precognition package changes nothing for a route that doesn't use For.
+
 Upgrading to 0.15.0: `body_limit`, `context_timeout`, `cors.allow_methods`, `cors.allow_headers`, `cors.allow_credentials`, `cors.expose_headers`, `cors.max_age`, `csrf.enabled`, `csrf.token_length`, `csrf.token_lookup`, `csrf.context_key`, `csrf.cookie_name`, `csrf.cookie_path`, `csrf.cookie_max_age`, `csrf.cookie_http_only` and `csrf.cookie_same_site` are no longer operator config: each is the Settings field of the same name in Go (`Settings.BodyLimit`, `Settings.ContextTimeout`, `Settings.CORS.AllowMethods` and so on, `Settings.CSRF.Enabled` and so on), set in code in the server's Spec, and httpserver 0.11.0's moved keys, `read_timeout`, `read_header_timeout`, `write_timeout` and `idle_timeout`, are fields of its embedded Settings. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_API_BODY_LIMIT`: a stale variable is ignored without a word, and the router falls back to its Settings or the defaults, so CSRF set on through the environment is off. `CORSConfig` keeps only `Enabled` and `AllowOrigins`, beside a new `CORSSettings`, and `CSRFConfig` keeps only `CookieDomain`, `CookieSecure` and `TrustedOrigins`, beside a new `CSRFSettings`; trusted origins are now checked whether or not CSRF is on, and the cross-field and CSRF checks fail the router's build rather than the config's load. A `ProvideServer` constructor returns an `httprouter.Spec` instead of an `httprouter.Config`, and one still returning a Config fails startup with ErrInvalidBuild; the Provider takes the Spec. Server names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName.
 
 ## Exported Members
@@ -107,6 +109,15 @@ Upgrading to 0.15.0: `body_limit`, `context_timeout`, `cors.allow_methods`, `cor
 
 Every helper returns the errors it meets unchanged: resolving the page (a per_page above the cap, an invalid cursor), the handler's queries, building the cursors and responding. One before responding writes no pagination headers; a failure in Respond, such as a 406, keeps them.
 
+### httprouter/precognition
+
+| Name | Description |
+|------|-------------|
+| For | Route middleware answering precognitive requests for a route whose handler binds into the type it names, given without its pointer. A request sending Precognition: true is bound into a new value of the type and validated through the router's binder and validators, then answered with Precognition: true and without calling the rest of the chain: a 204 with Precognition-Success: true when it's valid, and otherwise the binding error, a validator's own fault, or the validation failure with only the entries Precognition-Validate-Only lists. Any other request goes on with its body unread. Every response passing through lists Precognition in Vary, beside the handler's own values, appended when its status is written; when the response doesn't unwrap to an echo.Response, it's added before the handler runs, and a handler setting Vary with Header().Set erases it. Panics for a pointer type, naming it, which fails the router's build with ErrRouteRegistration. List it last among a route's middleware. |
+| Requested | Reports whether a request asks for precognition, its Precognition header being exactly true, for middleware before the route's, such as a rate limiter's key function. |
+| IsPrecognitive | Reports whether a context belongs to a precognitive validation: true in the rules For's validation runs, and false in every other validation, the handler's included. |
+| ErrInvalidValidateOnly | A Precognition-Validate-Only pattern that isn't a dot or bracket path, such as one with an empty segment or an unclosed bracket. Renders as a 400 problem with code invalid_validate_only, its detail naming the pattern, and nothing is validated. |
+
 ## Usage
 
 Every router handles requests the same way, whatever its handlers:
@@ -161,7 +172,7 @@ List [httpnegotiation.Module](../httpnegotiation/README.md#with-fx) once, plus h
 
 ### Validation
 
-Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): every validator in the app's group that supports v, the struct validator from httpvalidation.Module with the app's rules among them, and others such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s, their failures merged in field order. Without httpvalidation.Module, validate tags go unchecked, silently. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member naming each failing field, and a validator's own fault as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
+Handlers validate explicitly, after binding: c.Bind never validates. c.Validate(v) and c.ValidateCtx(v) check v through [http/httpvalidation](../httpvalidation/README.md): every validator in the app's group that supports v, the struct validator from httpvalidation.Module with the app's rules among them, and others such as [httpvalidation/protobuf.Module](../httpvalidation/README.md#with-fx)'s, their failures merged in path order. Without httpvalidation.Module, validate tags go unchecked, silently. Use c.ValidateCtx when a rule reads the request's context; c.Validate hands rules none. A failure renders as a 422 problem with code validation_failed and an errors member of path entries, each naming its field by path (["items", 1, "qty"]) beside in, rule and param, and leaving the path out for a rule on the value as a whole; a validator's own fault renders as a 500. From 0.6.0, c.Validate validates; before, every router answered it with Echo's ErrValidatorNotRegistered, a 500.
 
 ```go
 var req CreateOrder
@@ -279,6 +290,86 @@ return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, orderKeyOf,
 ```
 
 Without an option the body is the rows as they are; given several, the last applies. A handler that needs another status or extra headers writes the steps itself with httppagination.
+
+### Precognition
+
+A form can ask the server to validate what the user has entered so far, with no second copy of the rules in the frontend, through the protocol of [Laravel's Precognition](https://laravel.com/docs/precognition). The precognition package's For is route middleware naming the type the route's handler binds into: a request sending `Precognition: true` is bound and validated as the handler would bind and validate it, through the router's binder and validators, and answered without running the handler. Any other request reaches the handler with its body unread, so each request is decoded once.
+
+```go
+func (h *OrdersHandler) Register(g *echo.Group) {
+	g.POST("/orders", h.create, h.limiter.Middleware(formKey), precognition.For[CreateOrder]())
+}
+
+func (h *OrdersHandler) create(c *echo.Context) error {
+	var req CreateOrder
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+
+	if err := c.ValidateCtx(&req); err != nil {
+		return err
+	}
+
+	// The action: a precognitive request never gets here.
+}
+```
+
+List For last among the route's middleware: it never calls the rest of the chain for a precognitive request, so a limiter or an authorisation check listed after it would silently stop applying to precognitive requests. The router's own middleware and the group's, such as authentication and CSRF, run before it, as Laravel runs every middleware, so an unauthenticated client can't probe the rules. The type is named twice, on the route and in the handler, and a route test sending a precognitive request catches the two drifting apart. Give For the type, not a pointer to it: For[*CreateOrder] fails the router's build. A proto request is given as its message type, For[acmev1.CreateOrderRequest].
+
+| Request | Response |
+|---------|----------|
+| No Precognition header, or anything but exactly true | The handler's |
+| Precognition: true, valid | 204 with no body and Precognition-Success: true |
+| Precognition: true, invalid | httpvalidation's 422 problem with code validation_failed |
+| Precognition: true, a body that won't bind | The binder's 400 or 415 problem |
+| Precognition: true, a malformed Validate-Only pattern | 400 problem with code invalid_validate_only, naming the pattern |
+| Precognition: true, a validator's own fault | 500 problem |
+
+Every response For answers carries `Precognition: true`, which Laravel's client checks for, and every response passing through For lists Precognition in Vary, beside the handler's own values, unless the response doesn't unwrap to an echo.Response and the handler sets Vary with Header().Set. The 422 is the one every handler renders, not Laravel's errors body, so a form maps the entries by path itself.
+
+Precognition-Validate-Only, a comma-separated list of field patterns in dot or bracket syntax (items.0.qty, items[0].qty, labels[app.kubernetes.io/name]), limits the answer to the entries whose path a pattern matches: one of the same length, segment by segment, `*` matching any one segment. A whole `*` segment is always the wildcard, so, as in Laravel, a pattern can't name a map key that is literally `*`: labels[*] matches every key. items.*.qty matches every line's qty, and items alone matches none of them; an entry without a path matches nothing. Filtering happens after validation, so every rule still runs. An empty header filters everything out and answers the 204, as Laravel does, and a pattern that isn't a path is the client's 400.
+
+A rule with a costly lookup can skip it during a precognitive validation, and run it when the form is submitted:
+
+```go
+httpvalidation.ProvideRule(func(skus *catalog.SKUs) httpvalidation.Rule {
+	return httpvalidation.FieldRule("sku", func(ctx context.Context, fl validator.FieldLevel) bool {
+		if precognition.IsPrecognitive(ctx) {
+			return true
+		}
+
+		return skus.Exists(ctx, fl.Field().String())
+	})
+})
+```
+
+A precognitive request counts against a limiter listed before For like any other. Middleware before the route's runs before For marks anything, so a limiter's key function reads the request with Requested to give precognitive requests buckets of their own:
+
+```go
+formKey := func(ctx context.Context, r *http.Request) string {
+	key := httpratelimit.ByClientIP(ctx, r)
+	if key != "" && precognition.Requested(r) {
+		return "precognition:" + key
+	}
+
+	return key
+}
+```
+
+Middleware before For runs on every precognitive request, once per field the user edits, so its side effects, such as a counter, an audit record or a limiter's token, happen for each; such middleware can check Requested to skip them or count them apart. A response that middleware answers itself, such as authentication's 401, CSRF's 403 or a limiter's 429, carries no `Precognition: true`, and Laravel's client throws on it rather than calling its handler for the status, so the frontend handles those statuses itself.
+
+A frontend on another origin reads the headers only through CORS. List Precognition and Precognition-Success in the router's Settings.CORS.ExposeHeaders, or Laravel's client throws "Did not receive a Precognition response", an error that doesn't point at CORS. A router that sets Settings.CORS.AllowHeaders lists Precognition and Precognition-Validate-Only there too; left empty, it echoes the headers the preflight asks for. For changes no CORS setting.
+
+```go
+Settings: httprouter.Settings{
+	CORS: httprouter.CORSSettings{
+		ExposeHeaders: []string{"Precognition", "Precognition-Success"},
+		AllowHeaders:  []string{"Content-Type", "Precognition", "Precognition-Validate-Only"},
+	},
+},
+```
+
+A body that won't decode into the request type is the binder's 400 malformed_body for the whole form, naming no field, so nothing validates until every typed input decodes. An empty number input sending "" for an int field fails the whole form that way; Laravel validates raw strings, so there it's one field's failure. Send null for an empty typed input or leave it out of the body, or bind such inputs into string fields and validate them as numbers. Files aren't checked: a multipart body binds as Echo binds it, and Laravel's client leaves files out of precognitive requests.
 
 ### Standalone
 

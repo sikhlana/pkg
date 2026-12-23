@@ -1,0 +1,47 @@
+// Package hello serves the greeting: a handler internal/public lists with the public server.
+package hello
+
+//go:generate go tool mockgen -destination=mock_greeter_test.go -package=hello_test . Greeter
+
+import (
+	"net/http"
+
+	"github.com/labstack/echo/v5"
+	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httprouter"
+)
+
+// Greeter builds the greeting the handler returns.
+type Greeter interface {
+	Greet(name string) string
+}
+
+// HandlerParams is what NewHandler takes from the graph.
+type HandlerParams struct {
+	fx.In
+
+	Greeter Greeter
+}
+
+type handler struct {
+	greeter Greeter
+}
+
+// NewHandler returns the handler serving GET /hello?name=, for a server to list with httprouter.ProvideServer.
+func NewHandler(p HandlerParams) httprouter.Handler {
+	return &handler{greeter: p.Greeter}
+}
+
+func (h *handler) Register(g *echo.Group) {
+	g.GET("/hello", h.hello)
+}
+
+type response struct {
+	Message string `json:"message"`
+}
+
+func (h *handler) hello(c *echo.Context) error {
+	return httpnegotiation.Respond(c, http.StatusOK, response{Message: h.greeter.Greet(c.QueryParam("name"))})
+}

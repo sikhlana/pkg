@@ -51,7 +51,9 @@ func (e *ExitError) exitCode() int {
 }
 
 // Execute runs cmd's root command with ctx and returns the process exit code for the result: 0 on success, the Code
-// of the first *ExitError in the error chain, and 1 for any other error.
+// of the first [*ExitError] in the error chain, 128 plus the signal's number when the chain holds a [*SignalError] but
+// no *ExitError, as a shell reports a process the signal ended (130 for SIGINT, 143 for SIGTERM), and 1 for any other
+// error.
 //
 // Every command in the tree gets ctx before the run, so a tree that's executed more than once, as in tests, never
 // hands a command an earlier run's context.
@@ -70,6 +72,10 @@ func Execute(ctx context.Context, cmd *cobra.Command) int {
 
 	if exitErr, ok := errors.AsType[*ExitError](err); ok {
 		return exitErr.exitCode()
+	}
+
+	if sigErr, ok := errors.AsType[*SignalError](err); ok {
+		return sigErr.exitCode()
 	}
 
 	return 1

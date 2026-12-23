@@ -72,10 +72,12 @@ jobs:
         with:
           job: lint
           tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint
-      # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did.
+      # Annotates the pull request's lines with the failures, as golangci-lint-action and setup-go did, and the README's
+      # departures from its outline.
       - name: Register Problem Matchers
         run: |
           echo "::add-matcher::.github/matchers/golangci-lint.json"
+          echo "::add-matcher::.github/matchers/readme.json"
       - name: Run golangci-lint and Check Tidiness
         run: make -C "${MODULE}" lint
         env:
@@ -247,6 +249,42 @@ jobs:
       - name: Check Generated Protobuf Code
         run: make check-generated
 
+  # Every pull request, whatever it changes: the scaffold builds on more modules than it names, and the README outline
+  # lives in cmd/pkg, so a change anywhere can break a template or a README of a module the plan doesn't select.
+  scaffold:
+    name: Check Scaffold and READMEs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache Go and golangci-lint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: scaffold-${{ runner.os }}-${{ hashFiles('**/go.sum', '.go-version', 'mise.toml') }}
+          restore-keys: |
+            scaffold-${{ runner.os }}-
+      - name: Install Tools
+        id: tools
+        uses: ./.github/actions/mise-tools
+        with:
+          job: scaffold
+          tools: go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint go:golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize
+      # Annotates the README lines that depart from their outline.
+      - name: Register Problem Matchers
+        run: |
+          echo "::add-matcher::.github/matchers/readme.json"
+      - name: Check Every Module's README
+        run: make check-readmes
+      - name: Build and Test Every Scaffold Against the Modules' Sources
+        run: make check-scaffold
+
   scan-tools:
     name: Scan Bumped Tools
     needs: plan
@@ -292,7 +330,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [plan, lint, test, vulncheck, release-check, tools-release, generated, scan-tools, lint-ci]
+    needs: [plan, lint, test, vulncheck, release-check, tools-release, generated, scaffold, scan-tools, lint-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

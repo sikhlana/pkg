@@ -6,6 +6,8 @@ Serves an fx app's [http/httprouter](../../http/httprouter/README.md) servers in
 
 None. The harness takes no settings of its own: the server's Config is whatever the test supplies to the server's module, as the app's config loader would.
 
+Upgrading to 0.4.0: the harness requires http/httpvalidation 0.5.0, so ValidationErrors returns entries with `Path` in place of `Field` and without `Message`. A test asserting on `fields[0].Field` stops compiling: assert on `fields[0].Path`, built from `httpvalidation.NameSegment` and `httpvalidation.IndexSegment`, or on `fields[0].Path.String()` (`items.1.qty`), as [httpvalidation's 0.5.0 note](../../http/httpvalidation/README.md#configuration) says.
+
 Upgrading to 0.3.0: the harness runs on httprouter 0.15.0 and httpserver 0.11.0, whose ProvideServer constructors return a Spec rather than a Config, and whose Provider takes the Spec. NewHandler's server is built from a zero httprouter.Spec, an empty Config with default Settings, and a server of the same name among its options fails startup on fx's error that the name is already wired.
 
 ## Exported Members
@@ -18,7 +20,7 @@ Upgrading to 0.3.0: the harness runs on httprouter 0.15.0 and httpserver 0.11.0,
 | Env.Do | Sends a request and returns its httptest.ResponseRecorder. The request carries the calling test's context values, without its cancellation so a request from t.Cleanup arrives live, and the server's client IP resolver. It arrives over TLS only when the server's Config enables it, whatever the target's scheme, with the host, minus any port, as the TLS server name, or none for an IP address. A nil body sends none, with no Content-Type. A string, []byte or io.Reader body is sent unchanged, under the content type WithContentType sets, if any; a *bytes.Buffer's, *bytes.Reader's or *strings.Reader's length is sent, and any other reader's is left unknown. Any other body is encoded by the first app codec, in chain order, that can encode it, under its content type, or by the first claiming the content type WithContentType sets; a body no codec can encode fails the test, naming its type. An encoded body is set after the options run, so no option can change it. Accept stays unset unless WithAccept sets it. |
 | Env.Decode | Decodes a response's body into a target through the first app codec claiming its content type that can decode into the target, leaving the body unread. A missing or unclaimed content type, claiming codecs that can't decode into the target, and a decode error each fail the test, showing the status and the body. |
 | Env.Problem | Checks a response is application/problem+json and returns its httpproblem.Details. Any other response fails the test, showing the status and the body. |
-| Env.ValidationErrors | Checks a response is a problem with code validation_failed and an errors member that isn't null, and returns the member as []httpvalidation.FieldError. Any other response fails the test, showing the status and the body. |
+| Env.ValidationErrors | Checks a response is a problem with code validation_failed and an errors member that isn't null, and returns the member as []httpvalidation.FieldError, each path segment keeping its kind, a name or an index. Any other response fails the test, showing the status and the body. |
 | RequestOption | Adjusts a request Do sends, after Do has built it, so a header an option sets wins over Do's own. A body Do encodes is set after the options, so an option can't change it; WithContentType still picks its codec. |
 | WithHeader | Sets a header, replacing any value it had. Host sets the request's host, where net/http keeps it and a router reads it. |
 | WithCookie | Adds a cookie to the request. |
@@ -87,7 +89,7 @@ p := env.Problem(t, env.Do(t, http.MethodPost, "/sites", CreateSite{Domain: "tak
 assert.Equal(t, "site_exists", p.Code)
 
 fields := env.ValidationErrors(t, env.Do(t, http.MethodPost, "/sites", CreateSite{}))
-assert.Equal(t, "domain", fields[0].Field)
+assert.Equal(t, "domain", fields[0].Path.String())
 ```
 
 Requests can carry headers, cookies, a chosen content type or Accept, and a remote address for the trusted-proxy path:

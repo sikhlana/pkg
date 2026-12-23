@@ -3,6 +3,7 @@ package kernelrun_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -211,6 +212,151 @@ func TestOutcome(t *testing.T) {
 	})
 }
 
+func TestCrashesAreJoined(t *testing.T) {
+	apiCrash, workerCrash := errors.New("binding"), errors.New("draining")
+
+	err := run(t, kernelrun.Options{},
+		kernelrun.WithRunner("api", func(context.Context) error { return apiCrash }),
+		kernelrun.WithRunner("worker", func(ctx context.Context) error {
+			<-ctx.Done()
+
+			return workerCrash
+		}),
+	)
+
+	require.ErrorIs(t, err, apiCrash)
+	require.ErrorIs(t, err, workerCrash)
+	require.ErrorContains(t, err, "running api: binding")
+	assert.ErrorContains(t, err, "running worker: draining")
+}
+
+func TestOneShotRunner(t *testing.T) {
+	signal := errors.New("interrupt signal received")
+
+	// interrupting returns a runner that cancels the caller's context with cause, waits for its own context to end,
+	// and returns then's result.
+	interrupting := func(cancel context.CancelCauseFunc, cause error, then kernelrun.Func) kernelrun.Func {
+		return func(ctx context.Context) error {
+			cancel(cause)
+
+			<-ctx.Done()
+
+			return then(ctx)
+		}
+	}
+
+	returnCause := func(ctx context.Context) error {
+		<-ctx.Done()
+
+		return fmt.Errorf("publishing: %w", context.Cause(ctx))
+	}
+
+	t.Run("interrupted by the caller", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		logger, rec := withRecorder()
+
+		err := runContext(ctx, kernelrun.Options{},
+			logger,
+			kernelrun.WithOneShot("publish", interrupting(cancel, signal, waitDone)),
+		)
+
+		require.ErrorIs(t, err, kernelrun.ErrInterrupted)
+		require.ErrorIs(t, err, signal)
+		require.EqualError(t, err, "running publish: interrupted (interrupt signal received): context canceled")
+
+		crashed, ok := rec.find("runner crashed")
+		require.True(t, ok)
+		assert.Equal(t, "ERROR", crashed.Level.String())
+		assert.Equal(t, "publish", crashed.Attrs["runner"])
+		assert.Contains(t, crashed.Attrs["error"], "interrupt signal received")
+	})
+
+	t.Run("the caller's deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+
+		err := runContext(ctx, kernelrun.Options{}, kernelrun.WithOneShot("publish", waitDone))
+
+		require.ErrorIs(t, err, kernelrun.ErrInterrupted)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.ErrorContains(t, err, "running publish: ")
+	})
+
+	t.Run("interrupted, returning its own error", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		own := errors.New("publishing logger: request cancelled")
+
+		err := runContext(ctx, kernelrun.Options{},
+			kernelrun.WithOneShot("publish", interrupting(cancel, signal, func(context.Context) error { return own })),
+		)
+
+		require.ErrorIs(t, err, kernelrun.ErrInterrupted)
+		require.ErrorIs(t, err, own)
+	})
+
+	t.Run("finished despite the interruption", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		err := runContext(ctx, kernelrun.Options{},
+			kernelrun.WithOneShot("publish", interrupting(cancel, signal, returnNil)),
+		)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("stopped by another runner", func(t *testing.T) {
+		err := run(t, kernelrun.Options{},
+			kernelrun.WithRunner("api", returnNil),
+			kernelrun.WithOneShot("publish", waitDone),
+		)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("stopped by another runner, returning the cause", func(t *testing.T) {
+		err := run(t, kernelrun.Options{},
+			kernelrun.WithRunner("api", returnNil),
+			kernelrun.WithOneShot("publish", returnCause),
+			kernelrun.WithRunner("worker", returnCause),
+		)
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("a panic during an interruption", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		err := runContext(
+			ctx,
+			kernelrun.Options{},
+			kernelrun.WithOneShot(
+				"publish",
+				interrupting(cancel, signal, func(context.Context) error { panic("boom") }),
+			),
+		)
+
+		require.ErrorIs(t, err, kernelrun.ErrPanicked)
+		assert.NotErrorIs(t, err, kernelrun.ErrInterrupted)
+	})
+
+	t.Run("a plain runner keeps its clean ending", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		err := runContext(ctx, kernelrun.Options{},
+			kernelrun.WithRunner("api", interrupting(cancel, signal, waitDone)),
+		)
+
+		assert.NoError(t, err)
+	})
+}
+
 func TestPanickingRunner(t *testing.T) {
 	logger, rec := withRecorder()
 
@@ -413,6 +559,33 @@ func TestCallersDeadlineDuringStartIsClean(t *testing.T) {
 	)
 
 	require.NoError(t, err)
+	assert.False(t, ran, "a runner started")
+}
+
+func TestCancelledDuringStartWithAOneShotRunner(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+
+	signal := errors.New("interrupt signal received")
+
+	var ran bool
+
+	err := runContext(ctx, kernelrun.Options{},
+		hooks(func(hookCtx context.Context) error {
+			cancel(signal)
+
+			return waitDone(hookCtx)
+		}, nil),
+		kernelrun.WithOneShot("publish", func(context.Context) error {
+			ran = true
+
+			return nil
+		}),
+	)
+
+	require.ErrorIs(t, err, kernelrun.ErrInterrupted)
+	require.ErrorIs(t, err, signal)
+	require.EqualError(t, err, "starting the app: interrupted (interrupt signal received)")
 	assert.False(t, ran, "a runner started")
 }
 

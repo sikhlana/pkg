@@ -1,0 +1,23 @@
+// Package cmd wires the command tree. Commands only pick the runners their app runs; behaviour lives in internal/.
+package cmd
+
+import (
+	"github.com/spf13/cobra"
+
+	"go.saifmahmud.name/pkg/cli"
+
+	"{{MODULE}}/internal/app"
+)
+
+// Root returns the program's command tree.
+func Root() *cobra.Command {
+	k := app.New()
+
+	root := k.RootCommand(app.Name, "TODO: one-line description")
+	root.AddCommand(
+		cli.NewVersionCommand(),
+		newServeCommand(k),
+	)
+
+	return root
+}

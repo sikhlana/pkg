@@ -70,9 +70,10 @@ func TestCursorQueryAboveCap(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Equal(
 		t,
-		[]fieldEntry{{Field: "per_page", In: "query", Rule: "lte", Param: "100"}},
+		[]fieldEntry{{Path: []string{"per_page"}, In: "query", Rule: "lte", Param: "100"}},
 		decodeProblem(t, rec).Errors,
 	)
+	assert.JSONEq(t, `[{"path":["per_page"],"in":"query","rule":"lte","param":"100"}]`, rawErrors(t, rec))
 }
 
 func TestCursorQueryInvalidCursor(t *testing.T) {

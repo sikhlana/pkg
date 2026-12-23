@@ -8,6 +8,7 @@ use (
 	./cache
 	./cache/cachetiered
 	./cli
+	./cmd/pkg
 	./codec
 	./config/configloader
 	./config/configsize
@@ -50,6 +51,7 @@ use (
 	./redis/redisclient
 	./redis/redisfaults
 	./redis/redislock
+	./schedule
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest

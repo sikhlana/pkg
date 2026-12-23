@@ -1,0 +1,37 @@
+package hello_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
+	"go.saifmahmud.name/pkg/http/httprouter"
+
+	"{{MODULE}}/internal/hello"
+)
+
+func TestHello(t *testing.T) {
+	greeter := NewMockGreeter(gomock.NewController(t))
+	greeter.EXPECT().Greet("Ada").Return("Hi, Ada")
+
+	provider := httprouter.NewProvider(httprouter.ProviderParams{
+		Codecs: []httpnegotiation.Codec{httpnegotiation.JSON{}},
+	})
+
+	e, err := provider(
+		httprouter.Spec{},
+		[]httprouter.Handler{hello.NewHandler(hello.HandlerParams{Greeter: greeter})},
+	)
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/hello?name=Ada", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"message":"Hi, Ada"}`, rec.Body.String())
+}

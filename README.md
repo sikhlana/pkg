@@ -169,6 +169,10 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
 
 Every tool is pinned in [mise.toml](./mise.toml): run `mise install` once, then `make -C <module> fix lint test`, or `make sweep` across every module. Changes are spec-driven with [OpenSpec](https://github.com/Fission-AI/OpenSpec): each module's behavioural guarantees live in `openspec/specs/<module>/spec.md`, and changes are proposed, applied and archived under `openspec/changes/`. [AGENTS.md](./AGENTS.md) is the entry point for AI agents (CLAUDE.md links to it).
 
+## Security
+
+Report a vulnerability privately, as the [security policy](./.github/SECURITY.md) describes, not in a public issue.
+
 ## License
 
 [MIT](./LICENSE)

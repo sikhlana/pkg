@@ -1,7 +1,8 @@
 version: 2
 
-# New releases wait 7 days before a PR, so a bad or hijacked release has time to be pulled; security updates skip
-# the wait. Library modules are left out: a dependency bump there needs a VERSION bump, which Dependabot can't make.
+# New releases wait 7 days before a PR, so a bad or hijacked release has time to be pulled. Library modules are left
+# out: a dependency bump there needs a VERSION bump, which Dependabot can't make. Security updates are off in the
+# repository's settings for the same reason; the weekly govulncheck scan reports the vulnerabilities instead.
 updates:
   # "/" covers .github/workflows; local composite actions are listed too.
   - package-ecosystem: github-actions

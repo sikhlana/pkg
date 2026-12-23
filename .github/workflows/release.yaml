@@ -56,6 +56,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    # Every job on main can write its caches and nothing checks them, so the job that can release restores none and
+    # builds the release tool itself.
+    cache-mode: none
     steps:
       - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

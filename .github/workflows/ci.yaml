@@ -322,8 +322,8 @@ jobs:
         uses: ./.github/actions/mise-tools
         with:
           job: lint-ci
-          tools: go:github.com/rhysd/actionlint/cmd/actionlint shellcheck
-      - name: Run actionlint and shellcheck
+          tools: go:github.com/rhysd/actionlint/cmd/actionlint shellcheck zizmor
+      - name: Run actionlint, zizmor and shellcheck
         run: make lint-ci
 
   # The one check branch protection requires, by its name, CI OK. Skipped jobs count as passing.

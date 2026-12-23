@@ -58,8 +58,11 @@ check-readmes:
 	echo "$$count README(s) checked"; \
 	exit $$status
 
+# zizmor audits the workflows, local actions and Dependabot config for security holes. Offline, so a GitHub token in the
+# environment doesn't change what it reports; its low findings are style.
 lint-ci:
 	actionlint
+	zizmor --offline --no-progress --min-severity=medium .github
 	set -euo pipefail; git ls-files -z --cached --others --exclude-standard -- '*.sh' | xargs -0 -r shellcheck
 
 # name=path for every tool mise.toml pins whose binary is Go-built (so govulncheck can scan it), named as the release

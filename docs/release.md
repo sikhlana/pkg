@@ -175,6 +175,23 @@ The tests build throwaway git repositories, and the gorelease tests make the go 
 ## CI layout
 
 - **Two required checks.** The default branch's ruleset requires CI OK, a job that needs every other job and fails only on a failure or cancellation. Skipped matrices count as passing, so a PR touching no module still merges. It also requires PR Title, from its own workflow. That workflow also runs on title edits, and running all of CI on every edit would be wasteful. Skipping CI's jobs on edits would be worse: CI OK would pass for a head commit whose lint had failed.
-- **Cached binaries.** Jobs restore the release tool from a cache keyed on everything it's built from, the composite action included, instead of compiling in every job. The tools come from mise, through the `mise-tools` composite action every job and the release-tool action use: it sets mise up, asks it for the newest Go patch matching `.go-version`, restores mise's data directory from a cache keyed on that patch, the job's tools and `mise.toml`, and installs exactly that Go and what it runs, so a new Go patch rebuilds the `go:` tools with it.
+- **Cached binaries.** Jobs, except publish ([below](#untrusted-code-stays-away-from-releases)), restore the release tool from a cache keyed on everything it's built from, the composite action included, instead of compiling in every job. The tools come from mise, through the `mise-tools` composite action every job and the release-tool action use: it sets mise up, asks it for the newest Go patch matching `.go-version`, restores mise's data directory from a cache keyed on that patch, the job's tools and `mise.toml`, and installs exactly that Go and what it runs, so a new Go patch rebuilds the `go:` tools with it.
 - **One publish at a time.** Publishes run one after another, and `concurrency.queue: max` keeps every waiting run. With the default, a third quick merge would replace the second's pending publish.
 - **Timeouts.** Every job has a timeout, and so does each gorelease run, so a stalled download can't hold the required check for hours.
+
+## Untrusted code stays away from releases
+
+Anyone can open a pull request, and CI runs its code. So the jobs that run it hold nothing worth stealing: a read-only token, no secrets, and a GitHub-hosted runner that's thrown away. The workflow files add two guards:
+
+- **Publish restores no cache.** Every job on `main` can write `main`'s caches, and nothing signs or checks an entry. A compromised tool in a read-only job could leave a fake release tool there for publish, which holds `contents: write`, to run. So publish sets `cache-mode: none` and builds the tool itself, which costs it a compile. A pull request's caches were never a way in: only that pull request can restore them.
+- **zizmor audits the workflows.** `make lint-ci` fails on a finding of medium severity or above, such as a pull request title interpolated into a script. Its low findings are style.
+
+The rest are repository settings:
+
+- **Private vulnerability reporting is on.** [SECURITY.md](../.github/SECURITY.md) links to its form, which doesn't work without it.
+- **Every outside contributor's workflow runs wait for approval.** GitHub's default stops asking after one merged pull request, and a typo fix is enough to earn that. Unapproved runs could use up the runners or push `main`'s caches out.
+- **Only listed actions run, pinned by commit SHA:** GitHub's own, `jdx/mise-action` and `amannn/action-semantic-pull-request`. A workflow using another fails until it's added to the list.
+- **`main` changes only through a pull request.** It needs no approval, since a sole maintainer can't approve their own.
+- **A squash merge takes the pull request's title and body.** GitHub's default takes a single-commit pull request's subject from the commit, which PR Title never checked.
+
+One thing no setting covers: a pull request runs its own copy of the workflows, the Makefiles and the release tool, so it can make CI OK pass. On an outside pull request, read any change to `.github/`, `make/`, `mise.toml`, `tools/release` or a Makefile before trusting the check.

@@ -1,5 +1,6 @@
 paths:
   .github/workflows/release.yaml:
     ignore:
-      # GitHub supports concurrency.queue; actionlint v1.7.12 doesn't know it yet.
+      # GitHub supports concurrency.queue and a job's cache-mode; actionlint v1.7.12 doesn't know them yet.
       - 'unexpected key "queue" for "concurrency" section'
+      - 'unexpected key "cache-mode" for "job" section'

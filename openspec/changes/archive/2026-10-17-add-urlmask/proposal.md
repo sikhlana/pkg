@@ -1,6 +1,6 @@
 ## Why
 
-Any module that logs a URL (an access log, an HTTP client, a webhook sender) can leak secrets in it: passwords in the user information, tokens in query values, session IDs in path parameters, OAuth tokens in the fragment. go-modules masks URLs twice, with two policies that have drifted apart: `http/client`'s `sanitizeURL` and `http/accesslog`'s stricter `maskQuery` and `maskReferer`. Neither can be reused by the other. Both have gaps. A token can leak through a query key when `;` separates entries, and neither masks path parameters. Rebuilding the policy here as one small module, before `http/accesslog` and `http/httpclient` arrive, gives every module that logs a URL the same masking.
+Any module that logs a URL (an access log, an HTTP client, a webhook sender) can leak secrets in it: passwords in the user information, tokens in query values, session IDs in path parameters, OAuth tokens in the fragment. The earlier library masks URLs twice, with two policies that have drifted apart: `http/client`'s `sanitizeURL` and `http/accesslog`'s stricter `maskQuery` and `maskReferer`. Neither can be reused by the other. Both have gaps. A token can leak through a query key when `;` separates entries, and neither masks path parameters. Rebuilding the policy here as one small module, before `http/accesslog` and `http/httpclient` arrive, gives every module that logs a URL the same masking.
 
 ## What Changes
 
@@ -15,7 +15,7 @@ Any module that logs a URL (an access log, an HTTP client, a webhook sender) can
   - **Unusual input is masked, not echoed.** An opaque URL (`mailto:…`, `https:user:pass@host`) becomes `scheme:***`. An unparseable string becomes `***`. A nil or empty URL becomes `""`.
   - **What isn't guaranteed is stated.** Query keys, parameter names and path segments outside parameters are logged as written. A secret placed there isn't masked.
   - **Entry points:** `URL` for a `*url.URL`, `Raw` for a URL string (a Referer or Location header), `Query` for a bare raw query, and `Value`, an `slog.LogValuer` that masks only when a record is actually emitted. `Masked` exports the `***` placeholder.
-- How it differs from go-modules:
+- How it differs from the earlier library:
   - One shared module instead of two private copies.
   - Keys aren't sorted, unescaped or re-escaped. Sorting was left over from `url.Values` being a map. Dropping it keeps the query's shape and removes the "undecodable key masks the whole query" path.
   - Bare entries stay in place rather than moving to the end.

@@ -2,7 +2,7 @@
 
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task. httpclient isn't changed, so it gets no bump either. No mocked interface is involved, so there's no go generate task. Nothing is copied from go-modules' `http/client`.
+The module is new, so it starts at 0.1.0 with no bump task. httpclient isn't changed, so it gets no bump either. No mocked interface is involved, so there's no go generate task. Nothing is copied from the earlier library's `http/client`.
 
 - [x] 1.1 Run `git fetch`, then branch `add-httprestclient` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-httprestclient`). Done when `git log -1` shows `origin/main`'s head.
 - [x] 1.2 Create `http/httprestclient/` with:

@@ -1,6 +1,6 @@
 ## Why
 
-Every stateful module still to come takes an injected `*slog.Logger`, so apps need one built the same way, and request-scoped values such as a request id need a way onto every record without each module reading them by hand. go-modules' `logger` builds the logger, but it reads its format from operator config, writes to stdout, drops every record under quiet (errors included), and ties the text format to charm, whose terminal stack reaches anything that imports the module: `ssh` pulls it in just for `NewWriter`. Nothing carries attributes from the context onto records either; `accesslog` and `problem` each call `requestid.From` themselves. It's rebuilt here as `log` rather than copied.
+Every stateful module still to come takes an injected `*slog.Logger`, so apps need one built the same way, and request-scoped values such as a request id need a way onto every record without each module reading them by hand. The earlier library's `logger` builds the logger, but it reads its format from operator config, writes to stdout, drops every record under quiet (errors included), and ties the text format to charm, whose terminal stack reaches anything that imports the module: `ssh` pulls it in just for `NewWriter`. Nothing carries attributes from the context onto records either; `accesslog` and `problem` each call `requestid.From` themselves. It's rebuilt here as `log` rather than copied.
 
 ## What Changes
 
@@ -15,7 +15,7 @@ Every stateful module still to come takes an injected `*slog.Logger`, so apps ne
   - **Groups with the same key merge.** After the chain, core merges groups that share a key, recursively, including groups passed to `With`. A middleware adding `http.request_id` and accesslog's own `http` group become one `http` object instead of two duplicate keys.
   - **fx events.** An exported constructor for `fx.WithLogger` routes fx's events through the logger at Debug and its failures at Error, so the level decides what shows.
   - **Writer.** An `io.WriteCloser` that logs each line written to it, for subprocess output. Records carry the location that created the writer, lines longer than 64 KiB are split rather than buffered without bound, and the level is checked before a line becomes a string. Each record goes to the logger's handler with the writer's context, so middleware runs on it like any other record. The module also provides a writer provider: a module that runs subprocesses takes it from the graph instead of the logger, and creates writers with a level, a context and typed attributes for every record, each reporting where it was created.
-- How it differs from go-modules' `logger`:
+- How it differs from the earlier library's `logger`:
   - Renamed `log`; `Verbose` becomes debug.
   - No Config: `Format`, `ErrUnknownFormat` and `Config.Validate` go. Format, level and destination are wiring.
   - Quiet raises the level to Warn instead of discarding every record.

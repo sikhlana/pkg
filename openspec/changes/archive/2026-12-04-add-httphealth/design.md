@@ -1,6 +1,6 @@
 ## Context
 
-See proposal.md for why. The source is go-modules' `healthcheck` (origin/main): a health-go `HealthCheck` fed by the `healthcheck:check` group, a stdlib `Handler` serving `/healthz` and `/readyz`, and a server provided through go-modules' `server.ProvideServer` and run by `ProvideRunner()`. It couldn't see its sibling servers' lifecycles.
+See proposal.md for why. The source is the earlier library's `healthcheck`: a health-go `HealthCheck` fed by the `healthcheck:check` group, a stdlib `Handler` serving `/healthz` and `/readyz`, and a server provided through that library's `server.ProvideServer` and run by `ProvideRunner()`. It couldn't see its sibling servers' lifecycles.
 
 Shutdown today, per server: kernelrun cancels every runner's context at once when the caller's context ends or the first runner returns (`kernelrun/kernelrun.go`, `runAll`). httpserver's `Serve` registers `context.AfterFunc(ctx, drain)`, so the drain, `http.Server.Shutdown`, starts the moment the context ends, and new connections are refused straight away. OnStop hooks run only after every runner has returned. `Server` already has a state machine: built, listening, serving, closed.
 
@@ -13,7 +13,7 @@ Per-build developer settings reach fx-built servers through a decoration of the 
 - Readiness that fails until every server the command runs is serving, and from the moment they start draining, with no per-app wiring beyond listing the module.
 - A drain window in which a server keeps accepting while the platform stops routing to it, owned by httpserver.
 - Probes answered, as 503, for the whole drain, never refused while another server still serves.
-- go-modules' probe behaviour and response kept, so dashboards and probe configs carry over.
+- The earlier library's probe behaviour and response kept, so dashboards and probe configs carry over.
 
 **Non-Goals:**
 
@@ -54,20 +54,20 @@ The constitution says a new group ships a `ProvideX` helper. This group delibera
 
 ### 5. httphealth is a singleton with its own server, outside the app's Provider
 
-- `New(Params) (*Checker, error)`: a health-go `*health.Health` built with go-modules' options (system info, `WithMaxConcurrent(1)`, component), registering each check from the `httphealth:check` group. `Checker.Follow(running ...httpserver.Running) error` registers one `httpserver:<name>` check per server, through health-go's `Register`. Under fx the Checker doesn't take the running group, which would close a cycle when the probes are mounted on a server the command runs (Decision 10): the Module provides a private holder with no dependencies, an `fx.Invoke` takes the holder and the group and stores the group in it, and the Module's Checker constructor takes the holder and calls `Follow` once, on the first readiness request, through a `sync.Once`. The invoke never builds the Checker, so a command that serves no probes builds neither it nor its check constructors.
+- `New(Params) (*Checker, error)`: a health-go `*health.Health` built with the earlier library's options (system info, `WithMaxConcurrent(1)`, component), registering each check from the `httphealth:check` group. `Checker.Follow(running ...httpserver.Running) error` registers one `httpserver:<name>` check per server, through health-go's `Register`. Under fx the Checker doesn't take the running group, which would close a cycle when the probes are mounted on a server the command runs (Decision 10): the Module provides a private holder with no dependencies, an `fx.Invoke` takes the holder and the group and stores the group in it, and the Module's Checker constructor takes the holder and calls `Follow` once, on the first readiness request, through a `sync.Once`. The invoke never builds the Checker, so a command that serves no probes builds neither it nor its check constructors.
 - `NewHandler(HandlerParams) *Handler`: an `http.ServeMux` with `GET /healthz` (200, `OK`) and `GET /readyz` (health-go's handler), plus `Handler.Liveness()` and `Handler.Readiness()` returning each probe as a plain `http.Handler` (Decision 10).
-- The server: provided by the Module but built only when `ProvideRunner` injects it, so a command that doesn't run it never builds it and needs no `Config`. It's built from `Config`, which embeds `httpserver.Config` with `mapstructure:",squash"` as httprouter's does (go-modules nested it under `http`; this repo squashes), through `httpserver.NewProvider(httpserver.ProviderParams{Logger: p.Logger})` constructed on the spot, with `WithName("httphealth")`. It isn't the graph's `httpserver.Provider`, so no app-wide decoration reaches it: no otelhttp span for every kubelet probe, and no app middleware that might reject a probe. It isn't provided through `httpserver.ProvideServer`, so `ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`, and it never joins the running group.
+- The server: provided by the Module but built only when `ProvideRunner` injects it, so a command that doesn't run it never builds it and needs no `Config`. It's built from `Config`, which embeds `httpserver.Config` with `mapstructure:",squash"` as httprouter's does (the earlier library nested it under `http`; this repo squashes), through `httpserver.NewProvider(httpserver.ProviderParams{Logger: p.Logger})` constructed on the spot, with `WithName("httphealth")`. It isn't the graph's `httpserver.Provider`, so no app-wide decoration reaches it: no otelhttp span for every kubelet probe, and no app middleware that might reject a probe. It isn't provided through `httpserver.ProvideServer`, so `ProvideMiddleware("httphealth", ...)` fails with `ErrUnknownServer`, and it never joins the running group.
 - `ProvideRunner()` registers the kernelrun runner `DefaultRunnerName` (`httphealth`): Listen in OnStart, Close in OnStop, and the runner of Decision 7.
 
 httphealth imports httpserver as a layer over it, the constitution's exception, as httprouter does. It doesn't import httprouter or Echo.
 
-### 6. health-go, as in go-modules
+### 6. health-go, as in the earlier library
 
-`github.com/hellofresh/health-go/v5` aggregates the checks, enforces timeouts, renders the JSON body, and traces when given a tracer provider. It beats hand-rolled code because it's the shape go-modules' consumers already probe and parse, and the timeout, concurrency limit and body are already tested there. Its root package imports only OpenTelemetry's trace API; the database drivers in its `go.mod` belong to its `checks/` subpackages, which httphealth doesn't import, so they reach go.sum but not the build. Its default tracer provider is a no-op, not OpenTelemetry's global one.
+`github.com/hellofresh/health-go/v5` aggregates the checks, enforces timeouts, renders the JSON body, and traces when given a tracer provider. It beats hand-rolled code because it's the shape the earlier library's consumers already probe and parse, and the timeout, concurrency limit and body are already tested there. Its root package imports only OpenTelemetry's trace API; the database drivers in its `go.mod` belong to its `checks/` subpackages, which httphealth doesn't import, so they reach go.sum but not the build. Its default tracer provider is a no-op, not OpenTelemetry's global one.
 
-Kept from go-modules: `WithMaxConcurrent(1)`, system info on, a 5s default timeout per check (`DefaultCheckTimeout`, overriding health-go's 2s). health-go's own timeout abandons a check without cancelling its context, so each registered check runs under `context.WithTimeout` of its own timeout, and a check that honours its context stops rather than running on until the request ends.
+Kept from the earlier library: `WithMaxConcurrent(1)`, system info on, a 5s default timeout per check (`DefaultCheckTimeout`, overriding health-go's 2s). health-go's own timeout abandons a check without cancelling its context, so each registered check runs under `context.WithTimeout` of its own timeout, and a check that honours its context stops rather than running on until the request ends.
 
-The body is health-go's JSON, not an RFC 9457 problem: probes and dashboards read go-modules' shape, and a probe body has no client to hand a problem to.
+The body is health-go's JSON, not an RFC 9457 problem: probes and dashboards read the earlier library's shape, and a probe body has no client to hand a problem to.
 
 ### 7. The health runner stops last
 
@@ -84,19 +84,19 @@ The constitution has a loop serve "until the runner's context is cancelled". Thi
 
 Alternative: serving until the process exits. Rejected: it breaks the OnStart and OnStop pairing, and leaks a bound listener and a goroutine across in-process `kernelrun.Run` tests.
 
-### 8. Checks: go-modules' helper, names under the instance-name rule
+### 8. Checks: the earlier library's helper, names under the instance-name rule
 
 `ProvideCheck(name, constructor, opts ...CheckOption)` provides the constructor's `CheckFunc` under `CheckNameTag(name)` (`name:"httphealth:check:<name>"`) and wraps it into a `Check{Name, Timeout, CheckFunc}` in `CheckGroup` (`group:"httphealth:check"`). A nil `CheckFunc` is skipped. A name provided twice fails startup with fx's duplicate-tag error, which names the tag, and therefore the check. Check names follow the instance-name rule (`ErrInvalidName`), so the built-in `httpserver:<name>` checks can't collide with an app's.
 
-go-modules' `<module>/health` subpackages aren't ported: a module doesn't import a sibling to integrate with it. A module exposes its ping, and the app wires `ProvideCheck("db", func(c *Client) httphealth.CheckFunc { return c.Ping })`.
+The earlier library's `<module>/health` subpackages aren't ported: a module doesn't import a sibling to integrate with it. A module exposes its ping, and the app wires `ProvideCheck("db", func(c *Client) httphealth.CheckFunc { return c.Ping })`.
 
 ### 9. Component and tracing: developer wiring with AsX/WithX pairs
 
-`AsComponentName`/`WithComponentName` and `AsComponentVersion`/`WithComponentVersion`, both optional, empty when unset (go-modules required them). `AsTracing`/`WithTracing(enabled ...bool)` opts in. With tracing on, the module passes the graph's `trace.TracerProvider` to health-go. On with none in the graph fails startup with `ErrNoTracerProvider`, rather than silently tracing nothing.
+`AsComponentName`/`WithComponentName` and `AsComponentVersion`/`WithComponentVersion`, both optional, empty when unset (the earlier library required them). `AsTracing`/`WithTracing(enabled ...bool)` opts in. With tracing on, the module passes the graph's `trace.TracerProvider` to health-go. On with none in the graph fails startup with `ErrNoTracerProvider`, rather than silently tracing nothing.
 
 ### 10. Probes on the app's servers: httprouter.Mount, listed by the app
 
-Apps can serve the probes from their own routers as well as, or instead of, the dedicated server. httprouter's routes stay private to each server's `ProvideServer` (docs/http.md, "Handlers are private to their server"), so httphealth doesn't offer a `ProvideHandler(server, prefix)` that injects routes from outside. That would bring back go-modules' route injection, which add-httprouter rejected because routes spread across modules and a mistyped server name contributes to a server that doesn't exist. It would also make httphealth import httprouter, and with it Echo, httpnegotiation, httpvalidation and httpproblem: a sibling import only to integrate, against the constitution.
+Apps can serve the probes from their own routers as well as, or instead of, the dedicated server. httprouter's routes stay private to each server's `ProvideServer` (docs/http.md, "Handlers are private to their server"), so httphealth doesn't offer a `ProvideHandler(server, prefix)` that injects routes from outside. That would bring back the earlier library's route injection, which add-httprouter rejected because routes spread across modules and a mistyped server name contributes to a server that doesn't exist. It would also make httphealth import httprouter, and with it Echo, httpnegotiation, httpvalidation and httpproblem: a sibling import only to integrate, against the constitution.
 
 Instead, httprouter gains two generic pieces, and the app lists the probes in each server's declaration:
 
@@ -116,9 +116,9 @@ Alternatives:
 ## Risks / Trade-offs
 
 - [Drain delay plus shutdown timeout exceeds the orchestrator's grace period, so the process is SIGKILLed mid-drain] → the httpserver README states the sum must stay under `terminationGracePeriodSeconds`; nothing can check it in code.
-- [`WithMaxConcurrent(1)` and health-go's mutex serialise checks and probes, so slow checks add up and can exceed the kubelet's probe timeout] → kept from go-modules by choice; the README tells apps to keep check timeouts short and set `timeoutSeconds` accordingly. A timed-out probe counts as not ready, the same outcome as a 503.
+- [`WithMaxConcurrent(1)` and health-go's mutex serialise checks and probes, so slow checks add up and can exceed the kubelet's probe timeout] → kept from the earlier library by choice; the README tells apps to keep check timeouts short and set `timeoutSeconds` accordingly. A timed-out probe counts as not ready, the same outcome as a 503.
 - [The state change in `Serve` regresses shutdown] → the existing shutdown scenarios stay in the spec; tests cover the delay, a listener failure during the delay, and the drain's timeout with a delay.
-- [System info and check errors in the body expose runtime figures and hostnames] → the dedicated health port is internal; kept from go-modules. Mounted on an app router, the README recommends an internal server, never a public one.
+- [System info and check errors in the body expose runtime figures and hostnames] → the dedicated health port is internal; kept from the earlier library. Mounted on an app router, the README recommends an internal server, never a public one.
 - [Probes mounted on an app router pass through its middleware and context timeout] → the README lists what runs; the dedicated server avoids all of it.
 - [health-go's go.mod pulls many driver modules into go.sum] → they're never built or linked; govulncheck scans only reachable code.
 

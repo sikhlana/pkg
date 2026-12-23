@@ -1,6 +1,6 @@
 ## 1. kernelrun scaffold
 
-Sections 1 to 6 are the first pull request. `kernelrun` and `kernel` are new, so each starts at 0.1.0 with no bump task, and no other module changes. Neither has mocked interfaces, so there's no go generate task. Nothing is copied from go-modules' `kernel`: code, godoc and comments are all written here, from what this code does.
+Sections 1 to 6 are the first pull request. `kernelrun` and `kernel` are new, so each starts at 0.1.0 with no bump task, and no other module changes. Neither has mocked interfaces, so there's no go generate task. Nothing is copied from the earlier library's `kernel`: code, godoc and comments are all written here, from what this code does.
 
 - [x] 1.1 Branch `add-kernelrun` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `kernelrun/`:

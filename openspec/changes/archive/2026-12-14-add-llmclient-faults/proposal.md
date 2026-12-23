@@ -2,7 +2,7 @@
 
 ## Why
 
-A queue consumer calling a model has to tell failures that won't change on retry, such as a refusal, an invalid answer or a rejected request, from outages that will recover, so it dead-letters the first and requeues the second. In this repo that decision is a `faults.Category`, which `queue` reads with `faults.CategoryOf`. llmclient's errors carry none today, and provider failures surface as raw SDK errors, which a caller can only read by importing that provider's SDK. Mercator solved this with a separate llmfaults module that imported both SDKs. llmclient creates its own errors, so it can categorise them where they're made.
+A queue consumer calling a model has to tell failures that won't change on retry, such as a refusal, an invalid answer or a rejected request, from outages that will recover, so it dead-letters the first and requeues the second. In this repo that decision is a `faults.Category`, which `queue` reads with `faults.CategoryOf`. llmclient's errors carry none today, and provider failures surface as raw SDK errors, which a caller can only read by importing that provider's SDK. An earlier client solved this with a separate llmfaults module that imported both SDKs. llmclient creates its own errors, so it can categorise them where they're made.
 
 Consumers also need a fake provider host to test against. That's this wave's third tier, alongside the change above.
 
@@ -20,7 +20,7 @@ Consumers also need a fake provider host to test against. That's this wave's thi
   - **New sentinels:** `ErrRejected`, `ErrModelNotFound`, `ErrDenied`, `ErrRateLimited`, `ErrOverloaded`, `ErrProviderUnavailable` and `ErrProviderTimeout`.
   - **OpenAI prompt-side refusal:** OpenAI's prompt-side content-filter refusal (a 400 with code `content_filter`) becomes `ErrContentFiltered`, so `errors.Is(err, ErrContentFiltered)` answers "was the input at fault?" on both providers.
 - New module `testing/llmclienttest`: provider-shaped answers and path patterns for testing/httpclienttest's fake. OpenAI Chat Completions, embeddings and Anthropic Messages responses, refusals, streams and error bodies, with every error answer telling the SDKs not to retry it.
-- Mercator's llmfaults isn't ported: its job lives in llmclient's errors.
+- The earlier llmfaults module isn't ported: its job lives in llmclient's errors.
 - Docs:
   - **`docs/llm.md`:** why llmclient categorises its own errors.
   - **`docs/faults.md`:** its "Translation is explicit" section gains the llmclient exception.

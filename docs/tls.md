@@ -27,7 +27,7 @@ Key pairs and CAs given as files, on both sides, are re-read during a handshake,
 The certificate, key and CAs are each set one way: `cert`, `key`, `ca` and `client_ca` take inline PEM or a `file:` URI. The earlier `_file` keys were dropped rather than kept as deprecated aliases, because two ways to set one setting needed a both-set error, doubled every check that a pair is complete, and split log queries across two attribute names. An old key fails the load as unknown, so a missed migration stops at startup.
 
 - **There's nothing to run.** A watcher needs a loop, so every consumer would have to remember to start one, and a forgotten one fails silently with a stale certificate. Under the constitution's runner rule it would also need its own `ProvideRunner`. A check inside the handshake runs whenever the certificate is needed, which is exactly when it matters.
-- **A watcher wasn't the real guarantee anyway.** go-modules' fsnotify reloader also ran a safety-net ticker, because events get lost on atomic renames and network filesystems, and the ticker is what actually made rotation reliable. Kubernetes secret updates lag by about a minute too, so a 30-second check costs nothing an operator would notice.
+- **A watcher wasn't the real guarantee anyway.** An fsnotify reloader also needs a safety-net ticker, because events get lost on atomic renames and network filesystems, and the ticker is what actually makes rotation reliable. Kubernetes secret updates lag by about a minute too, so a 30-second check costs nothing an operator would notice.
 - **It costs one handshake per interval.** The handshake that finds the interval passed takes a lock with `TryLock`, re-reads the files and compares their SHA-256 digests with the last ones seen; others keep the current value and don't wait. Reading two small PEM files takes microseconds.
 
 Contents are compared rather than modification times, by digest so that a second plaintext copy of a private key isn't kept for the life of the process, and because Kubernetes swaps a `..data` symlink and a file's own mtime can stay the same. Contents that fail to parse are remembered as seen, so a half-written pair (the certificate replaced before the key) keeps the last good one and warns once, then swaps when the key catches up.
@@ -36,7 +36,7 @@ Contents are compared rather than modification times, by digest so that a second
 
 Each value is logged at Info when it's first loaded and whenever it's swapped, and a key pair's records name its leaf by subject, serial and expiry. During a rotation incident the first questions are which certificate a process is using and when it expires, and the log answers both without anything secret in it.
 
-Rotation lives behind `TLSConfig` rather than in each server module, as go-modules had it in `http/server`, so a second server module, or any client, gets it by calling `TLSConfig` instead of writing it again.
+Rotation lives behind `TLSConfig` rather than in each server module, so a second server module, or any client, gets it by calling `TLSConfig` instead of writing it again.
 
 A client's key pair refreshes the same way, through `GetClientCertificate`, which crypto/tls calls on every handshake in which the server asks for a certificate. Without it, mutual TLS against a cert-manager issuer would fail once the client's first certificate expired, and gradually, as kept-alive connections were recycled, so it would look like a flaky network.
 

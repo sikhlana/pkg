@@ -121,7 +121,7 @@ A program with `configloader.Provide` in `Options.Shared` keeps compiling with `
 
 ## Migration Plan
 
-Three pull requests, in the order of decision 5. Step 3 waits for `cli/v0.3.0` to be published, since `kernel`'s go.mod requires it. The merges publish `kernel/v0.2.0`, `cli/v0.3.0` with `config/configloader/v0.1.1`, and `kernel/v0.2.1`. go-modules is unaffected.
+Three pull requests, in the order of decision 5. Step 3 waits for `cli/v0.3.0` to be published, since `kernel`'s go.mod requires it. The merges publish `kernel/v0.2.0`, `cli/v0.3.0` with `config/configloader/v0.1.1`, and `kernel/v0.2.1`. The earlier library is unaffected.
 
 ## What actually happened
 

@@ -2,7 +2,7 @@
 
 See proposal.md for why. httprouter sets no `echo.Validator`, so `c.Validate` returns `ErrValidatorNotRegistered`, a plain error httpproblem renders as a 500. Echo v5 calls the validator only when a handler asks: `c.Validate(i)` calls `Validate(i any) error`, and `c.ValidateCtx(i)` calls `ValidateCtx(ctx, i)` with the request's context when the validator has it, falling back to `Validate`. Binding never validates.
 
-The source is go-modules' `http/validation` and `http/router/validator.go` (origin/main 818d5f2). There the router owned the `Validator` interface, validation modules imported the router, validators were wired per server, and the router's adapter wrapped the first failure in a 400 `*echo.HTTPError`.
+The source is the earlier library's `http/validation` and its router's validator. There the router owned the `Validator` interface, validation modules imported the router, validators were wired per server, and the router's adapter wrapped the first failure in a 400 `*echo.HTTPError`.
 
 go-playground/validator v10 is already linked into every router app, through configvalidator. httpproblem renders any error implementing its interfaces, so a validation failure needs no adapter in httprouter.
 
@@ -29,11 +29,11 @@ httpvalidation's core package defines `Validator`, imports neither Echo nor a ro
 
 `Validator` is `Validate(ctx context.Context, v any) error`: one context-aware method, since go-playground (`StructCtx`) and Echo (`ValidateCtx`) both pass a context. httprouter's adapter implements Echo's `Validate(i)` by calling it with `context.Background()` and `ValidateCtx(ctx, i)` by passing the request's context through. A rule that reads the context needs `c.ValidateCtx`; the README says so.
 
-Alternative: go-modules' shape, the router owning the interface and validation modules importing the router. Rejected for the reason httpnegotiation gave: a validator reaching every router without naming one only works if the router collects the group.
+Alternative: the earlier library's shape, the router owning the interface and validation modules importing the router. Rejected for the reason httpnegotiation gave: a validator reaching every router without naming one only works if the router collects the group.
 
 ### 2. Built in: the struct validator; plugged in: everything else
 
-A `Set` runs the built-in struct validator first, then the plugged-in validators in the order given, and returns the first failure. Validators pass values they don't own: go-playground passes non-structs and structs without `validate` tags (its `InvalidValidationError` is treated as a pass), and the protobuf validator passes anything that isn't a `proto.Message`. That is what makes app-wide wiring safe: go-modules moved to per-server wiring because binders leaked content types between servers, which validators can't do. A nil validator, or a nil pointer behind one, is left out, as httpnegotiation leaves out a nil codec.
+A `Set` runs the built-in struct validator first, then the plugged-in validators in the order given, and returns the first failure. Validators pass values they don't own: go-playground passes non-structs and structs without `validate` tags (its `InvalidValidationError` is treated as a pass), and the protobuf validator passes anything that isn't a `proto.Message`. That is what makes app-wide wiring safe: the earlier library moved to per-server wiring because binders leaked content types between servers, which validators can't do. A nil validator, or a nil pointer behind one, is left out, as httpnegotiation leaves out a nil codec.
 
 The struct validator is built with `validator.WithRequiredStructEnabled()`, as configvalidator's is, so `required` on a struct field fails at its zero value (go-playground's planned v11 default).
 
@@ -55,11 +55,11 @@ Alternative: letting an app replace the built-in validator with its own go-playg
 
 ### 4. The failure: a 422 problem through httpproblem's interfaces, no wrapper
 
-`*Error` holds `Fields []FieldError` and implements `StatusCode() int` (422), `Code() string` (`validation_failed`) and `Extensions()` (`{"errors": Fields}`), the shapes httpproblem reads, without importing it. It implements no `Detailer` or `Titler`: the title is the status's text, and go-modules' fixed "Validation failed" detail repeated it. `Error()` lists the failing fields, for logs and spans.
+`*Error` holds `Fields []FieldError` and implements `StatusCode() int` (422), `Code() string` (`validation_failed`) and `Extensions()` (`{"errors": Fields}`), the shapes httpproblem reads, without importing it. It implements no `Detailer` or `Titler`: the title is the status's text, and the earlier library's fixed "Validation failed" detail repeated it. `Error()` lists the failing fields, for logs and spans.
 
 `FieldError` carries `field`, `in`, `rule`, `param` and `message`, with `field`, `param` and `message` left out when empty.
 
-422 over go-modules' 400: RFC 9110 defines 422 for content the server understood but can't process, and it separates the stages: binding failures (malformed JSON, `abc` into an int) stay 400, validation failures are 422, and clients can tell them apart by status alone. go-modules' 400 `HTTPError` wrapper is dropped: httprouter renders through httpproblem, which reads the error's own members.
+422 over the earlier library's 400: RFC 9110 defines 422 for content the server understood but can't process, and it separates the stages: binding failures (malformed JSON, `abc` into an int) stay 400, validation failures are 422, and clients can tell them apart by status alone. The earlier library's 400 `HTTPError` wrapper is dropped: httprouter renders through httpproblem, which reads the error's own members.
 
 A validator's own fault (a protovalidate constraint that won't compile) is returned as it is, so it renders as a 500.
 
@@ -91,7 +91,7 @@ The proto3 JSON name is what protojson, the mfridman go-json plugin and protobuf
 
 - Per-server validator wiring (`ProvideDefaultValidator(name)`, `protobuf.ProvideValidator(name)`): app-wide is safe (Decision 2).
 - The 400 `*echo.HTTPError` wrapper and its fixed detail (Decision 4).
-- go-modules' `failed on 'x' tag` messages (Decision 5).
+- The earlier library's `failed on 'x' tag` messages (Decision 5).
 
 ### Dependencies
 
@@ -135,7 +135,7 @@ Decisions 1, 2, 3, 4, 5 and 6 are durable rationale: a new section, "httpvalidat
 - [An unknown tag panics at validation time, not at startup] → go-playground's behaviour; Recover turns it into a 500 with the panic logged, and a handler test that validates its request catches it.
 - [`c.Validate` gives rules no request context] → `c.ValidateCtx` does; the README says which to call.
 - [A proto message encoded by plain encoding/json, without a JSON plugin, sees proto names, but entries carry JSON names] → protobuf's docs say not to use that tag for JSON; a proto-names switch can be added later as developer wiring.
-- [Clients ported from go-modules see 422 where they saw 400, and field names change] → `code: validation_failed` is unchanged; a minor bump and the README call it out.
+- [Clients ported from the earlier library see 422 where they saw 400, and field names change] → `code: validation_failed` is unchanged; a minor bump and the README call it out.
 
 ## Migration Plan
 

@@ -14,7 +14,7 @@ kernel      cobra, cli, log, log/tint, kernelrun
   app
 ```
 
-Every server and receiver registers a runner, so whatever holds the runner contract is imported by all of them. go-modules kept it in the same module as everything else the kernel did, so one import would have pulled cobra, viper and log into every loop module. Here the contract and the lifecycle live in `kernelrun`, which needs only fx. The wiring of flags and logging lives in `kernel`, which only apps import, and which changes whenever `cli` or `log` do.
+Every server and receiver registers a runner, so whatever holds the runner contract is imported by all of them. If the contract sat in the same module as everything else the kernel does, that import would pull cobra, viper and log into every loop module. So the contract and the lifecycle live in `kernelrun`, which needs only fx. The wiring of flags and logging lives in `kernel`, which only apps import, and which changes whenever `cli` or `log` do.
 
 The run's outcome, `kernelrun/runerr`, is a package inside `kernelrun` rather than a module of its own. Its readers are OnStop hooks, which already depend on fx, and the lifecycle that writes it lives beside it.
 
@@ -32,7 +32,7 @@ Calling `configloader` from the kernel would have built viper's tree into every 
 
 ## Clean or crash
 
-An ordinary runner's ending is clean only when it reports the context's own ending: nil, or the runner's context error once that context is done, whether the first return cancelled it, the caller cancelled it, or the caller's deadline passed. The caller chose the deadline, so reaching it is a planned stop. The same error returned while the context is live is a crash, which go-modules hid by treating every `context.Canceled` as clean.
+An ordinary runner's ending is clean only when it reports the context's own ending: nil, or the runner's context error once that context is done, whether the first return cancelled it, the caller cancelled it, or the caller's deadline passed. The caller chose the deadline, so reaching it is a planned stop. The same error returned while the context is live is a crash, which treating every `context.Canceled` as clean would hide.
 
 A one-shot runner is the exception, since its work only succeeds by finishing: a `publish` that a signal cuts short hasn't published, and exiting 0 would say it had. Who stopped it decides. When the caller's context ended first, by a signal, a cancel or a deadline, anything but nil is a crash matching `ErrInterrupted`. When another runner's return stopped it, the ordinary rule applies, so one returning its context's error after a sibling finished stays clean. `Run` tells the two apart by the cause it cancels the runners' context with: a sibling's return sets a cause of an unexported type, and any other cause came from the caller, since a child context reports its parent's. Checking that cause, rather than whether the caller's context is done, keeps a signal that lands while the rest wind down from turning a sibling-stopped runner into an interrupted one. A panic or a `runtime.Goexit` in an interrupted one-shot runner stays a plain crash: it's a bug, not an interruption, and shouldn't take the signal's exit code.
 

@@ -2,7 +2,7 @@
 
 ## Why
 
-Services built on this repo talk to Postgres, MySQL and Redis, and each one wires its own pool: endpoint, credentials, TLS, pool limits, health and telemetry. `idio/go-modules` had providers for these, but without OpenTelemetry, with DSN/URL fields that inlined passwords, and with defaults that differed per client. Now that telemetry provides injected tracer and meter providers (`add-metric`, `auto-instrument-http`), the clients can follow the same rules as the HTTP modules: one config shape, rotating credentials, and instrumentation whenever the app has telemetry.
+Services built on this repo talk to Postgres, MySQL and Redis, and each one wires its own pool: endpoint, credentials, TLS, pool limits, health and telemetry. An earlier private library had providers for these, but without OpenTelemetry, with DSN/URL fields that inlined passwords, and with defaults that differed per client. Now that telemetry provides injected tracer and meter providers (`add-metric`, `auto-instrument-http`), the clients can follow the same rules as the HTTP modules: one config shape, rotating credentials, and instrumentation whenever the app has telemetry.
 
 ## What Changes
 

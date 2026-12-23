@@ -1,6 +1,6 @@
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task. It has no mocked interface, so there's no go generate task. Nothing is copied from go-modules' `sanitizeURL` or `accesslog` maskers: code, godoc and comments are all written here, from what this code does.
+The module is new, so it starts at 0.1.0 with no bump task. It has no mocked interface, so there's no go generate task. Nothing is copied from the earlier library's `sanitizeURL` or `accesslog` maskers: code, godoc and comments are all written here, from what this code does.
 
 - [x] 1.1 Branch `add-urlmask` off `origin/main` after `git fetch`, carrying this change's artifacts over.
 - [x] 1.2 Create `url/urlmask/` with:

@@ -24,7 +24,7 @@ Run against a throwaway repo with a module in a subdirectory tagged `logger/v0.1
 
 The suggested version always matched the constitution's bump rules, including dependency updates being a patch. At v0, though, gorelease's exit status accepts any bump. A module with no tags needs `-base=none`. The only output noise was a "-d flag is deprecated" warning from its internal `go get`.
 
-Running it in isolation took more setup than expected. A developer's global `go env` (here, `GONOSUMDB=github.com/idio/*`) overrides `GOPRIVATE`'s defaults, so the test harness must set `GOENV=off`. The harness also needs: a temporary `GIT_CONFIG_GLOBAL` with a `url.<file://repo>.insteadOf` rule; `GOPRIVATE`, `GONOSUMDB` and `GONOPROXY` for the module path; and `GIT_ALLOW_PROTOCOL=file`.
+Running it in isolation took more setup than expected. A developer's global `go env` (such as a `GONOSUMDB` pattern for private modules) overrides `GOPRIVATE`'s defaults, so the test harness must set `GOENV=off`. The harness also needs: a temporary `GIT_CONFIG_GLOBAL` with a `url.<file://repo>.insteadOf` rule; `GOPRIVATE`, `GONOSUMDB` and `GONOPROXY` for the module path; and `GIT_ALLOW_PROTOCOL=file`.
 
 ## Goals / Non-Goals
 
@@ -76,7 +76,7 @@ One known hole in "same VERSION, same contents": the root LICENSE. go copies it 
 
 `publish` reads VERSION files from the working tree and tags HEAD, so it refuses to run when tracked files differ from HEAD. There's no flag to tag another commit: a `--sha` that didn't match the checkout would tag one commit with another commit's VERSION.
 
-- *Alternative: diff against `github.event.before` (go-modules).* Rejected: a run that fails partway isn't repaired by re-running or by later pushes.
+- *Alternative: diff against `github.event.before` (the earlier library).* Rejected: a run that fails partway isn't repaired by re-running or by later pushes.
 
 ### 3a. Tags and majors follow the go command
 

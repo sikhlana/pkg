@@ -1,6 +1,6 @@
 ## Context
 
-See proposal.md for why. The source is go-modules' `http/router` (Echo v4): `router.New` builds the Echo instance with a fixed middleware stack, `router.ProvideServer(name, extractor, opts...)` builds a go-modules server from a handler group filled by `ProvideHandler`, and the router reports the route and error to `http/accesslog`, takes request ids, renders through `http/problem` and negotiates through `http/negotiation`.
+See proposal.md for why. The source is the earlier library's `http/router` (Echo v4): `router.New` builds the Echo instance with a fixed middleware stack, `router.ProvideServer(name, extractor, opts...)` builds one of that library's servers from a handler group filled by `ProvideHandler`, and the router reports the route and error to `http/accesslog`, takes request ids, renders through `http/problem` and negotiates through `http/negotiation`.
 
 This repo differs in ways that reshape the port:
 
@@ -51,13 +51,13 @@ The Provider builds Echo with `echo.NewWithConfig(echo.Config{NoGroupAutoRegiste
 
 This supersedes the round-one reasoning for leaving the flag unset, which was that it would stop group middleware such as CORS running on unmatched paths. That doesn't apply here: CORS is router-wide (`e.Use`, Decision 5), so it still runs on unmatched paths and preflights. *Review fix (planning review 2, Finding E): accepted by Saif on 2026-12-02.*
 
-Rejected: `Register(e *echo.Echo)`, as in go-modules. A handler's `e.Use` or `e.Pre` would apply to every route on the server, innermost, in dig's order, and a handler could replace the server's error handler or IP extractor. *Review fix (planning review, Finding A): accepted by Saif on 2026-12-02.*
+Rejected: `Register(e *echo.Echo)`, as in the earlier library. A handler's `e.Use` or `e.Pre` would apply to every route on the server, innermost, in dig's order, and a handler could replace the server's error handler or IP extractor. *Review fix (planning review, Finding A): accepted by Saif on 2026-12-02.*
 
 `ProvideServer` takes no `anns ...fx.Annotation`: the variadic holds the handlers, and an annotation would have no single constructor to apply to. A handler or config constructor that needs a tagged dependency takes an `fx.In` struct with static tags, which the constitution already allows. The constitution's rule on forwarding annotations gains this exception.
 
 Alternatives considered:
 
-- **go-modules' exported `ProvideHandler(name, ctor)` group.** Routes spread across modules, and a typo in a name contributes to a server that doesn't exist. Rejected; an exported `HandlerGroup(name)` with `ProvideHandler` is additive if another module ever needs to add routes.
+- **The earlier library's exported `ProvideHandler(name, ctor)` group.** Routes spread across modules, and a typo in a name contributes to a server that doesn't exist. Rejected; an exported `HandlerGroup(name)` with `ProvideHandler` is additive if another module ever needs to add routes.
 - **A constructor returning `httprouter.Spec{Config, Handlers}`.** Type-checked at compile time, but every handler appears as a parameter and again in the slice. Rejected at the user's request.
 
 ### 3. The Config embeds httpserver's
@@ -66,13 +66,13 @@ Alternatives considered:
 
 Embedding gives `Config` httpserver's `Validate`, which would hide httprouter's own checks, so `Config.Validate` joins `configvalidator.ValidateField(&c, &c.Config)` with the router's checks, the pattern the httpserver README documents.
 
-Body limit and context timeout were go-modules options (`WithBodyLimit`, `WithContextTimeout`). An operator could tune both, and `ProvideServer` has no slot left for options, so they're Config, per the constitution's test. The 2.5s context timeout sits below httpserver's 10s write timeout deliberately: the handler gives up and renders a 503 before net/http cuts the connection. The README says so.
+Body limit and context timeout were options in the earlier library (`WithBodyLimit`, `WithContextTimeout`). An operator could tune both, and `ProvideServer` has no slot left for options, so they're Config, per the constitution's test. The 2.5s context timeout sits below httpserver's 10s write timeout deliberately: the handler gives up and renders a 503 before net/http cuts the connection. The README says so.
 
-CORS drops go-modules' `UnsafeWildcardOriginWithAllowCredentials`: Echo v5 refuses `*` with credentials and offers only a custom origin function as the escape, which is developer wiring, not config. `Validate` reports v5's refusals (no origin, `*` with credentials, and an origin that isn't `scheme://host[:port]`) as sentinels at load time, so they don't first surface when the Provider builds the middleware. CSRF keeps go-modules' fields and checks (SameSite mode, `none` without Secure, token lookup syntax) and `trusted_origins`, whose origins it checks the same way; its token lookup accepts `param` beside `header`, `query` and `form`, and refuses `cookie`, which would check the token against the cookie it came from. *Code review fixes (Findings 1 and 3): origins weren't checked, so a malformed one failed startup with Echo's unkeyed error, and `param` was refused although Echo reads it.*
+CORS drops the earlier library's `UnsafeWildcardOriginWithAllowCredentials`: Echo v5 refuses `*` with credentials and offers only a custom origin function as the escape, which is developer wiring, not config. `Validate` reports v5's refusals (no origin, `*` with credentials, and an origin that isn't `scheme://host[:port]`) as sentinels at load time, so they don't first surface when the Provider builds the middleware. CSRF keeps the earlier library's fields and checks (SameSite mode, `none` without Secure, token lookup syntax) and `trusted_origins`, whose origins it checks the same way; its token lookup accepts `param` beside `header`, `query` and `form`, and refuses `cookie`, which would check the token against the cookie it came from. *Code review fixes (Findings 1 and 3): origins weren't checked, so a malformed one failed startup with Echo's unkeyed error, and `param` was refused although Echo reads it.*
 
 ### 4. A Provider builds every router
 
-`Provider` is `func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)`, closing over the logger; `WithName` puts `server=<name>` on its records. It validates the Config it's handed, as the constitution asks of Provider closures, and builds the middleware through Echo's `ToMiddleware()` so configuration errors return rather than panic. `ProvideServer` builds each router through the graph's Provider with `WithName(name)`, per the constitution's rule for named instances. That keeps the standalone path and lets an `fx.Decorate` of the Provider at the app's root add Echo middleware to every router, which replaces go-modules' `WithMiddleware` and `WithConfigure`.
+`Provider` is `func(cfg Config, handlers []Handler, opts ...Option) (*echo.Echo, error)`, closing over the logger; `WithName` puts `server=<name>` on its records. It validates the Config it's handed, as the constitution asks of Provider closures, and builds the middleware through Echo's `ToMiddleware()` so configuration errors return rather than panic. `ProvideServer` builds each router through the graph's Provider with `WithName(name)`, per the constitution's rule for named instances. That keeps the standalone path and lets an `fx.Decorate` of the Provider at the app's root add Echo middleware to every router, which replaces the earlier library's `WithMiddleware` and `WithConfigure`.
 
 A decoration's `e.Use` runs innermost. The inner Provider has already installed the standard stack, and Echo appends a later `Use` to the end of the chain (`echo.go`, `Use`), so decorated middleware runs after CORS, CSRF, the body limit and the context timeout, just before the handler, and inside `report` and Recover: its panics are recovered, rendered and reported like a handler's. Middleware that has to run before CORS or CSRF (auth that must see a preflight, say) belongs in httpserver's chain instead. *Review fix (planning review, Finding C): the decoration's position wasn't stated.*
 
@@ -97,13 +97,13 @@ error -> echo.ProblemDetailsHTTPErrorHandler(false)
 
 ### 6. Errors render through Echo's RFC 9457 handler
 
-`e.HTTPErrorHandler` is `echo.ProblemDetailsHTTPErrorHandler(false)`: an `*echo.HTTPError`'s message becomes the detail, a `*echo.ProblemError` or `ProblemErrorer` is used as is, and any other error is a 500 whose detail doesn't reveal its message. This replaces go-modules' `http/problem` module and its per-server writer. The README's examples return `echo.NewHTTPError` or `*echo.ProblemError` from handlers.
+`e.HTTPErrorHandler` is `echo.ProblemDetailsHTTPErrorHandler(false)`: an `*echo.HTTPError`'s message becomes the detail, a `*echo.ProblemError` or `ProblemErrorer` is used as is, and any other error is a 500 whose detail doesn't reveal its message. This replaces the earlier library's `http/problem` module and its per-server writer. The README's examples return `echo.NewHTTPError` or `*echo.ProblemError` from handlers.
 
 ### 7. Route conflicts fail startup
 
 Echo v5's `e.GET` and friends panic on a duplicate method and path, or a malformed route. The Provider recovers around each handler's `Register` and returns `ErrRouteRegistration`, wrapping the panic and naming the handler's type; `ProvideServer` wraps it with the server's name. fx doesn't recover constructor panics by default, so without this a typo'd route would crash the process instead of failing startup with a message.
 
-`Handler.Register(g *echo.Group)` has no error return, like go-modules' `Register(e *echo.Echo)`: handlers call `g.GET` and `g.Group`, and the recovery covers what they'd otherwise return. The recovery also catches unrelated panics in `Register`, such as a nil dereference, and wraps them the same way. That's acceptable: either way the server can't be built, and the error names the handler.
+`Handler.Register(g *echo.Group)` has no error return, like the earlier library's `Register(e *echo.Echo)`: handlers call `g.GET` and `g.Group`, and the recovery covers what they'd otherwise return. The recovery also catches unrelated panics in `Register`, such as a nil dereference, and wraps them the same way. That's acceptable: either way the server can't be built, and the error names the handler.
 
 ### 8. The router reports the route to the active span; otelhttp owns the span
 
@@ -132,7 +132,7 @@ Alternatives considered:
 
 ### 9. Client IP stays the remote address
 
-The Provider leaves `e.IPExtractor` unset, so `c.RealIP()` is the remote address's host, which trusts no header. A later httpserver middleware will resolve the client IP through trusted proxies; httprouter will then set `e.IPExtractor` to read it, an additive change. go-modules' `trusted_proxies` and `server.ClientIP` aren't ported.
+The Provider leaves `e.IPExtractor` unset, so `c.RealIP()` is the remote address's host, which trusts no header. A later httpserver middleware will resolve the client IP through trusted proxies; httprouter will then set `e.IPExtractor` to read it, an additive change. The earlier library's `trusted_proxies` and `server.ClientIP` aren't ported.
 
 ### 10. Names are checked before tags are built
 
@@ -140,7 +140,7 @@ The Provider leaves `e.IPExtractor` unset, so `c.RealIP()` is the remote address
 
 ### Dependencies
 
-- **`github.com/labstack/echo/v5`.** Routing with templates, binding, CORS, CSRF, body limits and RFC 9457 rendering are solved, fiddly problems; Echo is what go-modules used, and v5 is its current major.
+- **`github.com/labstack/echo/v5`.** Routing with templates, binding, CORS, CSRF, body limits and RFC 9457 rendering are solved, fiddly problems; Echo is what the earlier library used, and v5 is its current major.
 - **`go.opentelemetry.io/otel/trace` and `go.opentelemetry.io/otel/semconv`.** The span API and the `http.route` key, rather than a hand-typed attribute name.
 - **In-repo:** `http/httpserver` (published) and `config/configvalidator` (published).
 
@@ -178,7 +178,7 @@ Review of commit 9646971, approved by Saif on 2026-12-02. Each fix has a test th
 
 ## Migration Plan
 
-New module; nothing migrates. The constitution amendments and the `docs/http.md` section land in the same pull request. Merging publishes `http/httprouter/v0.1.0`. go-modules consumers moving over replace `router.ProvideHandler` calls with handlers listed in `httprouter.ProvideServer`, the problem module with returned `*echo.HTTPError` or `*echo.ProblemError`, and request-id and access-log reliance with otelhttp and trace-correlated logs.
+New module; nothing migrates. The constitution amendments and the `docs/http.md` section land in the same pull request. Merging publishes `http/httprouter/v0.1.0`. Services moving over from the earlier library replace `router.ProvideHandler` calls with handlers listed in `httprouter.ProvideServer`, the problem module with returned `*echo.HTTPError` or `*echo.ProblemError`, and request-id and access-log reliance with otelhttp and trace-correlated logs.
 
 ## Archive record
 

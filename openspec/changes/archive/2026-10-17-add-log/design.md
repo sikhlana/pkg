@@ -1,19 +1,19 @@
 ## Context
 
-The source is `logger` in idio/go-modules (0.5.0 there): a `Config` with a `Format` string, a `Destination` interface replaced with `fx.Decorate`, quiet and verbose flags under exported tag constants, charm as the only text handler, a line-writer and a JSON spy. See proposal.md for why it's rebuilt as `log` rather than copied; the requirements are in specs/log/spec.md. This document covers how they're met and what was rejected.
+The source is `logger` in an earlier private library: a `Config` with a `Format` string, a `Destination` interface replaced with `fx.Decorate`, quiet and verbose flags under exported tag constants, charm as the only text handler, a line-writer and a JSON spy. See proposal.md for why it's rebuilt as `log` rather than copied; the requirements are in specs/log/spec.md. This document covers how they're met and what was rejected.
 
 Facts that shape the approach, checked against sources:
 
 - **slog never merges groups, and its JSON handler writes duplicate keys.** Two `http` groups on one record print as two `"http"` keys, and most JSON parsers keep the last.
 - **Attributes added to a record land in the innermost open group.** After `logger.WithGroup("http")`, a handler that calls `r.AddAttrs` puts the attribute under `http`.
-- **`slog.Logger.Log` and `LogAttrs` always record their own caller.** There's no public way to hand them a PC; a caller that wants another source builds the record and calls `Handler().Handle`, as go-modules' `accesslog` does.
+- **`slog.Logger.Log` and `LogAttrs` always record their own caller.** There's no public way to hand them a PC; a caller that wants another source builds the record and calls `Handler().Handle`, as the earlier library's `accesslog` does.
 - **dig shuffles value groups on purpose** (`shuffledCopy` in dig's scope.go), so a group's order differs from run to run.
 - **charm's slog adapter turns `WithGroup` into the message prefix** (`WithGroup` calls `WithPrefix`), so grouped keys lose their qualification. It skips the caller when a record's PC is zero.
 - **tint has no dependencies and doesn't detect terminals;** the caller decides `NoColor`.
 - **`fx.WithLogger` inside an `fx.Module` only covers that module's events,** so the app-wide event logger has to be wired at the top level.
 - **pflag v1.0.9, which `cli` already requires, has `TextVar`,** so a flag can parse any `encoding.TextUnmarshaler`.
 - **recvcheck exempts `UnmarshalText` and the other decode methods by default,** since they need pointer receivers.
-- **In go-modules,** `ssh` imports `logger` only for `NewWriter`, nothing calls `WithGroup`, `accesslog` and `problem` read the request id by hand, and every test that captures logs builds its own JSON handler over a buffer.
+- **In the earlier library,** `ssh` imports `logger` only for `NewWriter`, nothing calls `WithGroup`, `accesslog` and `problem` read the request id by hand, and every test that captures logs builds its own JSON handler over a buffer.
 
 ## Goals / Non-Goals
 
@@ -117,7 +117,7 @@ base:    FormatJSON → slog.NewJSONHandler(w, {Level, AddSource: true})
 logger:  slog.New(core handler{level, base, middleware sorted by Order})
 ```
 
-- **Quiet is Warn, not a discard handler.** go-modules returned `slog.DiscardHandler`, which dropped errors with everything else.
+- **Quiet is Warn, not a discard handler.** The earlier library returned `slog.DiscardHandler`, which dropped errors with everything else.
 - **A nil destination means standard error,** and so does a nil pointer, map, slice, channel or function of a writer type, found with reflection: a `(*os.File)(nil)` would fail every write and lose every record, and a nil `*bytes.Buffer` would panic. `WithDestination` supplies nothing for either, since `fx.Supply` panics on an untyped nil.
 - **Text shows the source only under debug.** An operator tool's normal output stays clean; JSON always carries it for the log pipeline.
 - **The core handler enforces the level in `Enabled` itself,** before asking the base. A text handler that ignores `opts.Level` can't leak records below it.
@@ -127,7 +127,7 @@ logger:  slog.New(core handler{level, base, middleware sorted by Order})
 
 A middleware receives each enabled record with the caller's context and calls `next` to pass it on, changed or not; not calling it drops the record.
 
-- **Why not `func(slog.Handler) slog.Handler`:** every such middleware has to re-wrap itself in `WithAttrs` and `WithGroup`, and one that forgets makes every `logger.With(...)` skip it silently. `With` is everywhere in go-modules (`http/server`, `http/client`, `accesslog`). The core handler owns the `slog.Handler` contract once, and middleware never sees it.
+- **Why not `func(slog.Handler) slog.Handler`:** every such middleware has to re-wrap itself in `WithAttrs` and `WithGroup`, and one that forgets makes every `logger.With(...)` skip it silently. `With` is everywhere in the earlier library (`http/server`, `http/client`, `accesslog`). The core handler owns the `slog.Handler` contract once, and middleware never sees it.
 - **Why not attribute extractors (`func(ctx) []slog.Attr`):** they can't drop or rewrite a record, so samplers and redactors would need a second mechanism. A record step covers attribute injection as well.
 - **Why the signature is standard-library only:** `next` is an unnamed function type, so a sibling module can export a matching function, satisfying the `Middleware` type by assignability, without importing `log`. The app registers it with `log.WithMiddleware(order, requestid.LogAttrs)`.
 - **Why the order is given at registration, not by a method:** modules can't see each other's numbers or any constant in `log` without importing it, so an `Order()` method means picking numbers blind. The app sees the whole composition. Lower runs first, nearest the caller; the base handler is last. The README suggests bands: samplers low, injectors in the middle, redactors high.
@@ -191,7 +191,7 @@ log/          core: never imports tint/ or charm/
 | default | hidden | shown |
 | quiet | hidden | shown |
 
-go-modules' kernel chose between `SlogLogger` and `fx.NopLogger` on its verbose flag, which hid fx's failures outside verbose mode. Here the level decides, and failures always show.
+The earlier library's kernel chose between `SlogLogger` and `fx.NopLogger` on its verbose flag, which hid fx's failures outside verbose mode. Here the level decides, and failures always show.
 
 ### 8. Writer reports where it was created
 
@@ -200,9 +200,9 @@ go-modules' kernel chose between `SlogLogger` and `fx.NopLogger` on its verbose 
 - **Considered: carrying the PC in the context and having a built-in middleware set it.** Rejected because it works only under the core handler (a bare `slog.New(slog.NewJSONHandler(…))` would report `writer.go` again), costs every record in the app a context lookup, and throws away the caller lookup `Logger.Log` does anyway.
 - **Line cap:** every run of 64 KiB without a newline becomes a record, cut after its last complete UTF-8 sequence, whether it arrives in one write or many, so a split never cuts a rune and never depends on how the producer chunks its output. Complete lines are logged straight from the bytes written; only a trailing partial line is buffered, so the buffer never holds more than one run, whatever the size of a single write.
 - **WriterProvider, added after review:** `Module` provides a `WriterProvider`, so a module that runs subprocesses takes it from the graph instead of the logger. It's the constitution's Provider shape: a function type that builds the same kind of value per call, from a constructor taking a params struct. fx builds it only when something asks for one.
-  - **Variadic typed attributes** go on every record from the writer, as go-modules' ssh tagged its writers with `stream=stdout`. Binding the graph's logger would otherwise leave no way to do that. They're attached with `Handler().WithAttrs`, so `Writer` holds a handler rather than a logger, and they never pass through `...any`.
+  - **Variadic typed attributes** go on every record from the writer, as the earlier library's ssh tagged its writers with `stream=stdout`. Binding the graph's logger would otherwise leave no way to do that. They're attached with `Handler().WithAttrs`, so `Writer` holds a handler rather than a logger, and they never pass through `...any`.
   - **The closure captures its own caller's PC,** through the same unexported helper `NewWriter` uses. Calling `NewWriter` from the closure would make every provided writer report a line in `log` itself.
-- **Kept from go-modules:** `\r\n` is stripped, empty lines are skipped, `Close` flushes the rest, and every method holds a mutex. `Write` reports success whatever the handler returns, so a failing log destination never breaks the subprocess writing to it.
+- **Kept from the earlier library:** `\r\n` is stripped, empty lines are skipped, `Close` flushes the rest, and every method holds a mutex. `Write` reports success whatever the handler returns, so a failing log destination never breaks the subprocess writing to it.
 
 ### 9. Typed attributes, enforced
 
@@ -247,7 +247,7 @@ The core handler itself is hand-rolled: about a hundred lines for the fold, the 
 
 ## Migration Plan
 
-`log` is new, requires no sibling, and ships in one pull request. Merging publishes `log/v0.1.0`. go-modules is unaffected. The kernel, a later change, adds the flags, wires `fx.WithLogger(log.NewEventLogger)` and picks tint as the default text handler.
+`log` is new, requires no sibling, and ships in one pull request. Merging publishes `log/v0.1.0`. The earlier library is unaffected. The kernel, a later change, adds the flags, wires `fx.WithLogger(log.NewEventLogger)` and picks tint as the default text handler.
 
 ## Open Questions
 

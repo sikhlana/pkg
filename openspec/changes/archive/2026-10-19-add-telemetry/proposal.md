@@ -1,6 +1,6 @@
 ## Why
 
-Services and tools built on this repo have no way to follow one unit of work across processes, or to tie a log line to the request that produced it. go-modules solved part of that with `http/requestid`, a hand-rolled correlation id carried in `X-Request-ID`. OpenTelemetry already solves all of it: propagation between services, root spans for background work, ids on every log record, and backends that understand them. So `requestid` isn't ported. This change adds a `telemetry` module that sets OpenTelemetry up the way every other module here is set up: wired through fx, configured by the operator for a service or by the developer for a CLI tool, and silent unless something configures it.
+Services and tools built on this repo have no way to follow one unit of work across processes, or to tie a log line to the request that produced it. The earlier library solved part of that with `http/requestid`, a hand-rolled correlation id carried in `X-Request-ID`. OpenTelemetry already solves all of it: propagation between services, root spans for background work, ids on every log record, and backends that understand them. So `requestid` isn't ported. This change adds a `telemetry` module that sets OpenTelemetry up the way every other module here is set up: wired through fx, configured by the operator for a service or by the developer for a CLI tool, and silent unless something configures it.
 
 ## What Changes
 

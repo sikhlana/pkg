@@ -1,6 +1,6 @@
 ## 1. Scaffold
 
-Both modules are new, so they start at 0.1.0 with no bump task. Neither has a mocked interface, so there's no go generate task. Nothing is copied from go-modules' `tlsconfig` or `CertReloader`: code, godoc and comments are all written here, from what this code does.
+Both modules are new, so they start at 0.1.0 with no bump task. Neither has a mocked interface, so there's no go generate task. Nothing is copied from the earlier library's `tlsconfig` or `CertReloader`: code, godoc and comments are all written here, from what this code does.
 
 - [x] 1.1 Branch `add-tls` off `origin/main` after `git fetch`.
 - [x] 1.2 Create `tls/tlsclientconfig/` and `tls/tlsserverconfig/`, each with:

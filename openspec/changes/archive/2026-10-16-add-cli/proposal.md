@@ -1,6 +1,6 @@
 ## Why
 
-The repo has release CI but no library module, so `plan`, `check` and `publish` have only ever run against fixture repositories. `cli` is the smallest useful module in idio/go-modules, which makes it a good first release: small enough to review closely, and real enough to take the release flow end to end by hand. It's rebuilt rather than copied. Since the original was written, Go has started stamping version-control data into binaries. The original also has gaps: a nil-error panic, a second Ctrl-C that does nothing, and two version outputs that disagree.
+The repo has release CI but no library module, so `plan`, `check` and `publish` have only ever run against fixture repositories. `cli` is the smallest useful module in an earlier private library, which makes it a good first release: small enough to review closely, and real enough to take the release flow end to end by hand. It's rebuilt rather than copied. Since the original was written, Go has started stamping version-control data into binaries. The original also has gaps: a nil-error panic, a second Ctrl-C that does nothing, and two version outputs that disagree.
 
 ## What Changes
 
@@ -12,7 +12,7 @@ The repo has release CI but no library module, so `plan`, `check` and `publish` 
   - **A version subcommand.** It prints the same line as `--version`, taking the program name and version from the root command.
   - **Main.** Takes a function that builds the root command, and does everything a program's `main` otherwise repeats: starts the signal-aware context, builds and runs the tree with Execute, releases the handler, and exits with the code. It ships in 0.2.0, the follow-up release that also tests the bump rule (task section 10).
   - **Build info.** Values set with `-ldflags -X` take precedence, then whatever the go command stamped into the binary (main module version, VCS revision, commit time, modified flag), then `dev`.
-- How it differs from go-modules' `cli`:
+- How it differs from the earlier library's `cli`:
   - `SignalContext` takes a parent context, and a second signal kills the process.
   - `Exit(code, err)` replaces `Exit(code, text)` and `Exitf`, and returns `error`.
   - `--config` loses its `-c` shorthand.

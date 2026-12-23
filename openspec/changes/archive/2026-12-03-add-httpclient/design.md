@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for why. The shapes this change copies already exist: httpserver's named instances, its ordered middleware chain and its Provider ([docs/http.md](../../../docs/http.md), [docs/middleware.md](../../../docs/middleware.md)); tlsconfig's client TLS, which presents its key pair through `GetClientCertificate` and so rotates without rebuilding; and configvalue's `Reloader`, which refreshes lazily inside `Get` with no goroutine. go-modules' `http/client` is the predecessor in spirit only: it builds resty clients, logs every request and carries a Datadog span, none of which this module keeps.
+See proposal.md for why. The shapes this change copies already exist: httpserver's named instances, its ordered middleware chain and its Provider ([docs/http.md](../../../docs/http.md), [docs/middleware.md](../../../docs/middleware.md)); tlsconfig's client TLS, which presents its key pair through `GetClientCertificate` and so rotates without rebuilding; and configvalue's `Reloader`, which refreshes lazily inside `Get` with no goroutine. The earlier library's `http/client` is the predecessor in spirit only: it builds resty clients, logs every request and carries a Datadog span, none of which this module keeps.
 
 ## Goals / Non-Goals
 
@@ -17,7 +17,7 @@ See proposal.md for why. The shapes this change copies already exist: httpserver
 - A base URL, retry, request logging or tracing (see Decisions 6 and 9).
 - `ExpectContinueTimeout`, `DisableCompression`, `DisableKeepAlives` and the other rarer Transport fields: they keep the cloned defaults until someone needs one. Promoting a knob to Config later is cheap.
 - A cookie jar or a custom `CheckRedirect`: the returned client uses net/http's defaults (no jar, at most 10 redirects). An app needing either decorates the Provider.
-- Custom dialers (go-modules' SSH dialer). A later `WithDialContext` option can add one without changing Config.
+- Custom dialers (the earlier library's SSH dialer). A later `WithDialContext` option can add one without changing Config.
 - A push or event mechanism on configvalue. Decided in explore: consumers pull with `Get` at use time, and a real push is the parked watcher problem.
 
 ## Decisions
@@ -32,7 +32,7 @@ Alternative: the ecosystem's `func(http.RoundTripper) http.RoundTripper` as the 
 
 ### 2. Decorator adapts ecosystem wrappers, bound once
 
-Client-side middleware in the ecosystem is usually a constructor that wraps a round tripper: `otelhttp.NewTransport(base, opts...) *Transport`, go-modules' turnstile signing. Most do real setup when called: otelhttp builds its tracer, meter and instruments. Adapting one through `MiddlewareFunc` would call it per request.
+Client-side middleware in the ecosystem is usually a constructor that wraps a round tripper: `otelhttp.NewTransport(base, opts...) *Transport`, a request-signing transport. Most do real setup when called: otelhttp builds its tracer, meter and instruments. Adapting one through `MiddlewareFunc` would call it per request.
 
 `Decorator` is a named type of the shape `func(next http.RoundTripper) http.RoundTripper`. Constructors rarely match it exactly (otelhttp's is variadic and returns `*Transport`), so wiring one usually takes a one-line closure: `Decorator(func(next http.RoundTripper) http.RoundTripper { return otelhttp.NewTransport(next, otelhttp.WithTracerProvider(tp)) })`. The closure is the cost of a named type; without one, the setup would run per call. It implements `Middleware` (so `ProvideMiddleware` and `Ordered` accept it), and `Chain` recognises it, unwrapping `Ordered`, and calls it once with its position's `next`, splicing the result into the chain in place of a link. Its own `RoundTrip`, reached only if something calls it outside `Chain`, wraps per call, which is correct but slow; the godoc says so.
 

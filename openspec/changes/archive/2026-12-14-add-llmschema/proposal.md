@@ -8,7 +8,7 @@ Calling an LLM for structured output takes the same groundwork every time:
 - the keywords and formats each provider won't take removed from what's sent;
 - the answer checked afterwards against what the model wasn't made to enforce.
 
-Prompts that live in files need one rendering policy too. These are the first tier of the LLM modules being ported from mercator (llmschema and llmprompt here, then llmclient with testing/llmschematest, then llmfaults), so the client tier has a schema package to build on.
+Prompts that live in files need one rendering policy too. These are the first tier of the LLM modules being ported from an earlier private codebase (llmschema and llmprompt here, then llmclient with testing/llmschematest, then llmfaults), so the client tier has a schema package to build on.
 
 ## What Changes
 

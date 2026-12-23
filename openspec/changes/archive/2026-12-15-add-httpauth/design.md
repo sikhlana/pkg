@@ -15,7 +15,7 @@ httpopenapi records routes registered through its recording `Group`, which only 
 httprouter routers. `RouteOption` and `GroupOption` have unexported methods, so only httpopenapi can implement them.
 Security schemes are listed as "not documented yet", left for an auth module to plug into.
 
-mercator's `shared/go/authmiddleware` (Echo v4, mercator-specific) is the prior art. It verifies JWTs against a JWKS it
+An earlier private middleware (Echo v4, specific to its services) is the prior art. It verifies JWTs against a JWKS it
 fetches through its own cache, checks API keys by calling the auth service, which stores argon2id hashes and filters
 candidates by a stored 4-character prefix, and puts a fixed `Principal` on the context. See proposal.md for why a
 shared module replaces it.
@@ -58,7 +58,7 @@ from `Bearer `, and either way the client attempted a token.
 
 Alternatives considered:
 
-- A fixed `Principal` struct, as mercator had. Rejected: every app has its own identity shape.
+- A fixed `Principal` struct, as the earlier middleware had. Rejected: every app has its own identity shape.
 - An app-wide middleware in httprouter. Rejected: still parked, and the route should pick its guard, as it picks its
   limiter.
 
@@ -155,10 +155,10 @@ wire. Comparing by hash in the database leaks nothing through timing: an attacke
 
 Alternatives considered:
 
-- argon2id, as mercator's auth service used. Rejected. A slow hash protects low-entropy secrets that people choose, and
+- argon2id, as the earlier auth service used. Rejected. A slow hash protects low-entropy secrets that people choose, and
   178 random bits can't be brute-forced anyway. At password's defaults, every API request would hold 64 MiB for tens of
   milliseconds, behind the same semaphore as sign-ins, so a flood of fake keys becomes a free memory and CPU attack. A
-  salted hash also can't be looked up, which forced mercator's prefix-candidate scan.
+  salted hash also can't be looked up, which forced the earlier service's prefix-candidate scan.
 - HMAC-SHA256 with a pepper. Rejected: the entropy already makes a leaked table useless, and rotating the pepper would
   break the lookup, needing one query per key.
 
@@ -210,7 +210,7 @@ Alternatives considered:
 
 - `golang-jwt/jwt` plus `MicahParks/keyfunc`. Rejected: crypt already pins jwx v3, and one JOSE library in the repo
   means one set of algorithm checks to trust.
-- A hand-rolled JWKS fetcher on `jwk.Parse`, as mercator wrote. Rejected: httprc already handles caching headers and
+- A hand-rolled JWKS fetcher on `jwk.Parse`, as the earlier middleware had. Rejected: httprc already handles caching headers and
   background refresh. Decision 8 adds only what it lacks.
 
 ### 7. Claims reach `T` through a function the consumer passes
@@ -286,7 +286,7 @@ verifier, so a command that builds no router fetches nothing.
 
 Alternatives considered:
 
-- Block OnStart until the first fetch (mercator's choice, and httprc's `WithWaitReady`). Rejected: an
+- Block OnStart until the first fetch (the earlier middleware's choice, and httprc's `WithWaitReady`). Rejected: an
   identity-provider outage would stop every new replica from starting.
 - `golang.org/x/sync/singleflight` for the forced refresh. Rejected: the once-a-minute throttle already needs a mutex
   and a timestamp, and the same mutex makes it single-flight.
@@ -405,7 +405,7 @@ unknown key IDs, failed first fetches and the backoff, with time shortened throu
 One PR, two modules. `http/httpauth` is new, at 0.1.0. `http/httpopenapi` gets a minor bump. Neither imports the other,
 so there's no release order. Merging publishes both.
 
-mercator's services keep their own middleware; moving them is a change in mercator-v2, not here.
+Services with their own middleware keep it; moving them is a change in those services, not here.
 
 Rationale to roll into `docs/auth.md` at archive: Decisions 2 (matching by shape and issuer), 3 (refusals versus
 failures), 4 and 5 (the key format, SHA-256, and why not argon2 or a signed checksum), 7 (resolvers as functions), 8

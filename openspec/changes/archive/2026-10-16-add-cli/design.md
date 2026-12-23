@@ -1,6 +1,6 @@
 ## Context
 
-The source is `cli` in idio/go-modules: 117 lines over cobra, at 0.2.0 there, with no importers inside that repo. See proposal.md for why it's the first module here and why it's rebuilt rather than copied. The requirements are in specs/cli/spec.md. This document covers how they're met and what was rejected.
+The source is `cli` in an earlier private library: 117 lines over cobra, with no importers inside that repo. See proposal.md for why it's the first module here and why it's rebuilt rather than copied. The requirements are in specs/cli/spec.md. This document covers how they're met and what was rejected.
 
 Constraints that shape the approach:
 
@@ -160,9 +160,9 @@ Tests:
 
 ## Migration Plan
 
-There are no consumers of `github.com/sikhlana/pkg/cli`. Programs moving off `github.com/idio/go-modules/cli` change the import path and:
+There are no consumers of `github.com/sikhlana/pkg/cli`. Programs moving off the earlier library's `cli` change the import path and:
 
-| go-modules | here |
+| The earlier library | here |
 |---|---|
 | SignalContext() | SignalContext(context.Background()) |
 | Exit(code, text) | Exit(code, errors.New(text)) |

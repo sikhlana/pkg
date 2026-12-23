@@ -1,6 +1,6 @@
 ## Why
 
-A handler calling `c.Validate(&req)` on an httprouter router gets Echo's `ErrValidatorNotRegistered`, which renders as a bare 500: request validation has no home. go-modules' `http/validation` solved it, but it sat on top of the router, was wired per server, wrapped failures in an `HTTPError`, and reported fields by leaf name, by Go name for path and query values, and by proto name where clients see the proto3 JSON name. This change ports it as `http/httpvalidation`, shaped like httpnegotiation, and makes every router validate through it.
+A handler calling `c.Validate(&req)` on an httprouter router gets Echo's `ErrValidatorNotRegistered`, which renders as a bare 500: request validation has no home. The earlier library's `http/validation` solved it, but it sat on top of the router, was wired per server, wrapped failures in an `HTTPError`, and reported fields by leaf name, by Go name for path and query values, and by proto name where clients see the proto3 JSON name. This change ports it as `http/httpvalidation`, shaped like httpnegotiation, and makes every router validate through it.
 
 ## What Changes
 

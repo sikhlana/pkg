@@ -1,6 +1,6 @@
 ## Context
 
-The source is `configloader` in idio/go-modules (0.3.2 there): `Load`, `Validate`, an env-binding walk and fx glue in one module over viper and go-playground/validator. See proposal.md for why it's split and rebuilt rather than copied; the requirements are in specs/configvalidator/spec.md and specs/configloader/spec.md. This document covers how they're met and what was rejected.
+The source is `configloader` in an earlier private library: `Load`, `Validate`, an env-binding walk and fx glue in one module over viper and go-playground/validator. See proposal.md for why it's split and rebuilt rather than copied; the requirements are in specs/configvalidator/spec.md and specs/configloader/spec.md. This document covers how they're met and what was rejected.
 
 Facts that shape the approach, checked against the libraries' sources:
 

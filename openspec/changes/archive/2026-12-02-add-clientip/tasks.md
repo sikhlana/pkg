@@ -2,7 +2,7 @@
 
 ## 1. Branch and dependency
 
-No mocked interface changes, so there's no go generate task. Nothing is copied from go-modules: every block is rewritten, with fresh godoc and comments.
+No mocked interface changes, so there's no go generate task. Nothing is copied from the earlier library: every block is rewritten, with fresh godoc and comments.
 
 - [x] 1.1 add-configvalue's httpserver 0.3.0 is merged and tagged. Run `git fetch`, branch `add-clientip` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-clientip`), and move this change's directory onto it. Done when `git log -1` shows `origin/main`'s head, `cat http/httpserver/VERSION` reads 0.3.0, and `git ls-remote --tags origin http/httpserver/v0.3.0` lists the tag.
 - [x] 1.2 In `http/httpserver`, require `github.com/realclientip/realclientip-go` v1.0.0. Done when `go mod tidy` keeps it, which it does once 2.1 imports it, and `go build ./...` passes.
@@ -58,7 +58,7 @@ No mocked interface changes, so there's no go generate task. Nothing is copied f
   - the Cloudflare preconditions, enforced at the edge when its address never reaches the header;
   - what `private` still trusts (every pod and node), and the narrower `additional` range or NetworkPolicy that tightens it.
 
-  Nothing specific to Idio's deployment, its address blocks included. Add a pointer section to `docs/http.md`, and mention client IP in httpserver's row in the root `README.md`. Done when the three files are updated and every link resolves.
+  Nothing specific to one deployment, its address blocks included. Add a pointer section to `docs/http.md`, and mention client IP in httpserver's row in the root `README.md`. Done when the three files are updated and every link resolves.
 - [x] 3.7 Bump `http/httpserver/VERSION` by a minor version (new exports, new dependency), above the released 0.3.0. Done when `VERSION` reads 0.4.0.
 - [x] 3.8 Verify httpserver with the constitution's chain, run from `http/httpserver`: `modernize -fix ./...`, `golangci-lint run --fix ./...`, a re-run without `--fix` if files changed, `go test ./...`, then `govulncheck ./...` (with CI's pinned version). Done when every step passes with no new warnings.
 

@@ -4,7 +4,7 @@
 
 See proposal.md for why. The decisions below were settled with Saif in explore on 2026-12-07; where a default was proposed and not argued over, it says so.
 
-go-modules' `broadcast` (read from idio/go-modules origin/main) is the prior art, ported as an idea, not as code:
+The earlier library's `broadcast` is the prior art, ported as an idea, not as code:
 
 - `Config.Mode` switched between `noop`, `http` and `redis`, and both clients' Providers were optional dependencies wired just in case.
 - The HTTP mode resolved a headless service and POSTed JSON to every address, the sender's own included, with a plain-string pre-shared key and its own server on its own port. A failed handler answered 400 with the handler's error text.

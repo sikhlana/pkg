@@ -1,4 +1,4 @@
-Both modules are new, so they start at 0.1.0 with no bump tasks, and `cli` isn't touched. Neither has mocked interfaces, so there are no go generate tasks. Nothing is copied from go-modules' `configloader`: code, godoc and comments are written here, from what this code does.
+Both modules are new, so they start at 0.1.0 with no bump tasks, and `cli` isn't touched. Neither has mocked interfaces, so there are no go generate tasks. Nothing is copied from the earlier library's `configloader`: code, godoc and comments are written here, from what this code does.
 
 The change ships as two pull requests (design.md, Migration Plan). Sections 1 to 7 are the first, `config/configvalidator`; sections 8 to 16 are the second, `config/configloader`, started only after `config/configvalidator/v0.1.0` is published. Opening the pull requests and checking the releases aren't tasks; the Migration Plan covers them.
 

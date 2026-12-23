@@ -2,7 +2,7 @@
 
 ## 1. Scaffold
 
-The module is new, so it starts at 0.1.0 with no bump task. No sibling module changes, so none gets a bump. No mocked interface is involved, so there's no go generate task. Nothing is copied from go-modules' `http/client`; the middleware code follows httpserver's, rewritten for round trippers, with fresh godoc.
+The module is new, so it starts at 0.1.0 with no bump task. No sibling module changes, so none gets a bump. No mocked interface is involved, so there's no go generate task. Nothing is copied from the earlier library's `http/client`; the middleware code follows httpserver's, rewritten for round trippers, with fresh godoc.
 
 - [x] 1.1 Run `git fetch`, then branch `add-httpclient` off `origin/main` (`~/.ai/tools/branch_from_origin.py add-httpclient`). Done when `git log -1` shows `origin/main`'s head.
 - [x] 1.2 Create `http/httpclient/` with:

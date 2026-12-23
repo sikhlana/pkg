@@ -2,9 +2,9 @@
 
 ## Context
 
-See proposal.md for why. Both modules are ported from mercator-v2's `shared/go/llmschema` and `shared/go/llmprompt` at origin/master `924863c2`, about 500 and 45 lines, and reshaped to this repo's rules.
+See proposal.md for why. Both modules are ported from earlier private ones, about 500 and 45 lines, and reshaped to this repo's rules.
 
-Mercator's llmschema:
+The earlier llmschema:
 - memoizes schemas in a package-level map behind a mutex (`Build`), so callers must not modify the shared result;
 - leaves strictness to invopop's reflector defaults plus a test-time check (`llmschematest.AssertStrict`), which forbids length and range keywords in reflected schemas;
 - strips keywords only for Anthropic (`AnthropicWire`);
@@ -47,7 +47,7 @@ With `DoNotReference: true`, invopop recurses into a self-referencing type witho
 ```
 
 The signatures:
-- `Reflect[T any]() (*jsonschema.Schema, error)`. The `build` callback is gone: it only keyed mercator's cache, so the caller now modifies the returned schema directly.
+- `Reflect[T any]() (*jsonschema.Schema, error)`. The `build` callback is gone: it only keyed the earlier module's cache, so the caller now modifies the returned schema directly.
 - `protobuf.FromProto(desc protoreflect.MessageDescriptor, files *protoregistry.Files) (*jsonschema.Schema, error)`, where a nil `files` means no comments.
 - `StrictFragment(fragment jsontext.Value) (jsontext.Value, error)`. It takes and returns JSON text, so a published fragment keeps its declared property order.
 - `SetEnum(s *jsonschema.Schema, values []string, path ...string) error`, `Describe(s *jsonschema.Schema, description string, path ...string) error` and `SetProperty(s *jsonschema.Schema, name string, value *jsonschema.Schema) error`.
@@ -55,7 +55,7 @@ The signatures:
 - `Wire(provider string, schema any) (jsontext.Value, error)`, where the schema is a `*jsonschema.Schema` or a `jsontext.Value`; any other type is marshalled with `json.Deterministic(true)`.
 - `Validate(schema any, answer []byte) error`, taking the same schema types.
 
-Alternative considered: mercator's way, forbidding stripped keywords in the schema and checking those limits by hand at each call site. It splits one constraint between a struct tag that can't be used and code each caller must remember to write.
+Alternative considered: the earlier module's way, forbidding stripped keywords in the schema and checking those limits by hand at each call site. It splits one constraint between a struct tag that can't be used and code each caller must remember to write.
 
 ### 2. Strict when built
 
@@ -79,7 +79,7 @@ The strict pass accepts only an allowlist of keywords and fails on any other wit
 
 Runtime additions keep the shape. `SetProperty` lists the property as required. `Object` builds a closed, all-required object, properties in sorted name order, whose property schemas are the fragments made strict. Each fragment is kept in the node's `Extras`, one entry per top-level keyword of the strict fragment, each a `jsontext.Value`. It isn't unmarshalled into `jsonschema.Schema`, which would drop keywords invopop doesn't model, or into nested maps, which invopop's v1 marshalling would re-sort; `jsontext.Value` marshals byte for byte. The strict pass and the path walk treat such a node as already strict and opaque: they don't descend into it.
 
-Alternative considered: keeping strictness as a test-time assertion only, as mercator does. An answer type someone forgot to test would go out non-strict, and the provider would drop whole elements instead of failing.
+Alternative considered: keeping strictness as a test-time assertion only, as the earlier module does. An answer type someone forgot to test would go out non-strict, and the provider would drop whole elements instead of failing.
 
 ### 3. Proto messages: protobuf
 
@@ -112,7 +112,7 @@ The per-provider policy is an unexported table of keywords and allowed `format` 
 | openai | `minLength`, `maxLength`, `pattern`, `uniqueItems`, `minProperties`, `maxProperties`, `default` (and `oneOf` renamed `anyOf`) | `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6`, `uuid` |
 | anthropic | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties` (and `oneOf` renamed `anyOf`) | `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `uri`, `ipv4`, `ipv6`, `uuid` |
 
-Only limits are removed: keywords that bound a value the answer already has, and can be said in words. OpenAI documents length and pattern as supported. Removing them is policy: its strict mode cuts text to meet `maxLength`, which leaves junk, as mercator's 2026-10-06 probe found. Every other entry is a keyword or value the provider refuses.
+Only limits are removed: keywords that bound a value the answer already has, and can be said in words. OpenAI documents length and pattern as supported. Removing them is policy: its strict mode cuts text to meet `maxLength`, which leaves junk, as a probe on 2026-10-06 found. Every other entry is a keyword or value the provider refuses.
 
 A keyword that shapes the answer is never removed, because the model couldn't then produce what the full schema demands. `Wire` applies the same allowlist as the strict pass, for schemas that never went through it: a keyword outside it fails with `ErrUnsupportedKeyword`, naming its pointer, annotations it drops are dropped silently, and `x-` extensions are dropped silently.
 
@@ -154,7 +154,7 @@ Both modules use `encoding/json/v2` and `encoding/json/jsontext`. Go 1.27 enable
 
 - **Provider rules drift.** The table in decision 6 is dated knowledge. → Each entry and `docs/llm.md` carry the date it was checked. A provider that starts refusing another keyword surfaces as a 400 on the first call, and the fix is one table entry.
 - **Validation cost.** Compiling a schema on every call costs more than reflecting it. → It's still far below the LLM call it follows. If profiling ever shows otherwise, an exported compiled form can be added then.
-- **Strictness changes what mercator ports would see.** An `omitempty` field mercator sent as optional is now required and nullable, and a map field now fails generation. → This is the shape strict mode needs anyway. Non-strict output drops whole elements, and a closed map only ever comes back `{}`.
+- **Strictness changes what ported callers would see.** An `omitempty` field the earlier module sent as optional is now required and nullable, and a map field now fails generation. → This is the shape strict mode needs anyway. Non-strict output drops whole elements, and a closed map only ever comes back `{}`.
 - **sprig's age.** → As in decision 8.
 
 ## Migration Plan

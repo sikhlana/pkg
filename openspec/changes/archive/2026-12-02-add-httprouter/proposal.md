@@ -1,6 +1,6 @@
 ## Why
 
-httpserver serves any `http.Handler` but gives an app no router: no route templates, binding, CORS, CSRF or error rendering. go-modules has one in `http/router`, on Echo v4, wired through request-id, access-log, problem and negotiation modules this repo hasn't ported and, for request ids, decided against. This change ports it as `http/httprouter` on Echo v5, as a layer over httpserver: one call declares a server, its routes and its router config, and the router reports what OpenTelemetry needs to name each request's span.
+httpserver serves any `http.Handler` but gives an app no router: no route templates, binding, CORS, CSRF or error rendering. The earlier library has one in `http/router`, on Echo v4, wired through request-id, access-log, problem and negotiation modules this repo hasn't ported and, for request ids, decided against. This change ports it as `http/httprouter` on Echo v5, as a layer over httpserver: one call declares a server, its routes and its router config, and the router reports what OpenTelemetry needs to name each request's span.
 
 ## What Changes
 
@@ -12,7 +12,7 @@ httpserver serves any `http.Handler` but gives an app no router: no route templa
   - **The standard stack.** Trailing-slash removal, panic recovery that turns a panic into an error, optional CORS and CSRF, the body limit and the context timeout; errors render as RFC 9457 problem details through Echo's own handler.
   - **Tracing.** The router names the request's active span after its route template (`GET /users/:id`), sets `http.route`, and records the error a handler returns. It creates no span: otelhttp, wired as httpserver middleware, does.
   - **Failures fail startup.** An invalid Config, an invalid name, or a handler whose routes Echo rejects (a duplicate method and path) fails startup naming the server, rather than panicking.
-- Left behind from go-modules: the access-log reporter and its slot, request ids, the problem module (Echo v5 renders RFC 9457 itself), negotiation and the Responder, the validator and body-binder groups, `WithMiddleware`, `WithConfigure`, the exported handler group and `ProvideHandler`, and client-IP resolution through trusted proxies. Client IP returns as a later httpserver middleware the router plugs into; until then `RealIP` is the remote address.
+- Left behind from the earlier library: the access-log reporter and its slot, request ids, the problem module (Echo v5 renders RFC 9457 itself), negotiation and the Responder, the validator and body-binder groups, `WithMiddleware`, `WithConfigure`, the exported handler group and `ProvideHandler`, and client-IP resolution through trusted proxies. Client IP returns as a later httpserver middleware the router plugs into; until then `RealIP` is the remote address.
 - Constitution: a module that is a layer over a sibling (httprouter over httpserver) imports it, as an exception to the sibling-integration rule; and a helper whose variadic is taken by constructors it provides (handlers) takes no annotations.
 - `docs/http.md` gains a section on why httprouter is a layer over httpserver and where tracing is split between them.
 

@@ -4,7 +4,7 @@
 
 ## The core owns the policy; backends own mechanics
 
-What a handler's error means, how many attempts a message gets, how long between them and what happens at the end are decided once, in the core, the same whatever carries the messages. go-modules' messaging, the prior art, left "transient" to each backend: Storage Queue let a visibility timeout lapse, Service Bus abandoned, and AMQP nacked with requeue, which redelivers at once, so a failing handler spun. An app couldn't change mode without changing its failure behaviour.
+What a handler's error means, how many attempts a message gets, how long between them and what happens at the end are decided once, in the core, the same whatever carries the messages. Left to each backend, "transient" would mean something different on each: Storage Queue would let a visibility timeout lapse, Service Bus would abandon, and AMQP would nack with requeue, which redelivers at once, so a failing handler would spin. An app couldn't change mode without changing its failure behaviour.
 
 The policy is the developer's, not the operator's: global defaults in `queue.Settings`, and a handler's own, field by field over them, in the `queue.Policy` it's provided with. A handler's timeout and attempts follow from what the handler does, the same in every environment, so the operator keeps only what follows from the infrastructure: which backend carries messages and how many attempts a process runs at once.
 

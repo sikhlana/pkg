@@ -1,6 +1,6 @@
 ## Why
 
-`cli`'s `--config` flag carries a path that nothing reads, and every stateful module still to come has a Config that the constitution says is validated where it's loaded. go-modules' `configloader` does both jobs in one module, which is its main flaw: modules that only validate their own Config inherit viper's dependency tree (dialer, ssh, mysql and others list viper, fsnotify and afero in their go.mod for that reason alone). It's rebuilt here as two modules rather than copied, and the rebuild fixes gaps the original carries: env bindings silently missing for struct-shaped leaves such as `time.Time`, typos in the config file ignored, viper leaking into the public API, and a `required` ban that every module author pays for.
+`cli`'s `--config` flag carries a path that nothing reads, and every stateful module still to come has a Config that the constitution says is validated where it's loaded. The earlier library's `configloader` does both jobs in one module, which is its main flaw: modules that only validate their own Config inherit viper's dependency tree (dialer, ssh, mysql and others list viper, fsnotify and afero in their go.mod for that reason alone). It's rebuilt here as two modules rather than copied, and the rebuild fixes gaps the original carries: env bindings silently missing for struct-shaped leaves such as `time.Time`, typos in the config file ignored, viper leaking into the public API, and a `required` ban that every module author pays for.
 
 ## What Changes
 
@@ -20,7 +20,7 @@
   - **Validation.** The loaded value goes through `config/configvalidator` before it's returned.
   - **fx.** A generic provider loads a type into the graph, and the config file path is developer wiring under a name tag, with `AsFilename` and `WithFilename`.
   - **Logging.** It reports which file it read, which keys came from the environment, and which unknown keys it ignored, through an optional `*slog.Logger`: under fx, the one `log.Module` provides. Values never appear.
-- How it differs from go-modules' `configloader`:
+- How it differs from the earlier library's `configloader`:
   - Split in two; modules depend only on `config/configvalidator`.
   - Validate takes a pointer, checked at compile time, and reports every violation. The error type has `Key`, not `Field`, no built-in "validating configuration" prefix, and no nil-receiver tolerance.
   - Defaults are a typed value of the config struct instead of a `func(*viper.Viper)`, so viper stays out of the API.

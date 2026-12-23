@@ -16,7 +16,7 @@ Redis clusters and Sentinel setups are the exception, which Saif chose: their re
 
 ## No DSN or URL
 
-Each Config has separate fields only. A DSN or URL holds the password inline, so a password from a rotating file couldn't be kept apart from the rest of it, and a URL's scheme (`rediss://`, `sslmode=`) says something about TLS that the `tls` section says too, so the two would need reconciling. `go-modules` had exactly that reconciliation, and an error for when they disagreed.
+Each Config has separate fields only. A DSN or URL holds the password inline, so a password from a rotating file couldn't be kept apart from the rest of it, and a URL's scheme (`rediss://`, `sslmode=`) says something about TLS that the `tls` section says too, so the two would need reconciling, with an error for when they disagreed.
 
 ## Credentials are re-read per connection
 

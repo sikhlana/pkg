@@ -85,3 +85,16 @@ Into `docs/llm.md`:
 
 - Decisions 1 and 2: a sentence in "The client: one path for every model call", where it lists what core does around every Model, saying core also judges whether a stream finished, so a custom provider must report a `Stop` or a `FinishReason`.
 - Decisions 3 and 4: beside the paragraph on why `ErrNoChoices` and `ErrEmbeddingMismatch` stay uncategorised.
+
+## What happened
+
+Implemented as designed, in one pull request. The implementation review found nothing to fix in the change.
+
+Two small differences from the text above:
+
+- The README's Stream row says the pieces handed over "may be only part of the answer", not "are only part", since a host that never sends a finish reason may have sent all of it.
+- The openai tests' `sse` helper now builds on a new `unmarked` helper that leaves out `[DONE]`; its output is unchanged.
+
+The rationale is in `docs/llm.md`, under "The client: one path for every model call" and "Failures carry a fault category".
+
+Open follow-up: the openai provider maps every finish reason it doesn't know to `StopEnd` (Decision 2), which includes `abort`. vLLM's source says pausing its engine aborts in-flight requests by default and returns partial results with that reason, so such a stream, or a `Complete` answer, still passes for a finished one. A local server that ends a stream with `abort` confirmed it for `Stream`; it wasn't tried against a running vLLM.

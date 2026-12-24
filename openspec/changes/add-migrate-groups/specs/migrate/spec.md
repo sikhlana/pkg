@@ -255,7 +255,7 @@ start with an error matching a passed deadline and naming the group, and the fil
 #### Scenario: A migration longer than the start limit
 
 - **WHEN** a start hook's file runs for longer than the app may take to start
-- **THEN** the file is stopped, the app fails to start naming it, and the file isn't recorded as applied
+- **THEN** the run stops, the app fails to start naming the file, and the file isn't recorded as applied
 
 #### Scenario: Another run holds the lock
 

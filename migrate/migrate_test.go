@@ -38,7 +38,8 @@ func suite() map[string]scenario {
 	all := make(map[string]scenario)
 
 	for _, part := range []map[string]scenario{
-		migratorSuite(), instrumentSuite(), progressSuite(), versionsSuite(), runnerSuite(), targetSuite(),
+		migratorSuite(), instrumentSuite(), progressSuite(), versionsSuite(), targetSuite(), groupSuite(), runnerSuite(),
+		startHookSuite(),
 	} {
 		maps.Copy(all, part)
 	}
@@ -51,6 +52,9 @@ func serverSuite() map[string]serverScenario {
 	all := lockerSuite()
 	all["versions of a database never migrated"] = testVersionsNeverMigrated
 	all["no connection is left to a target"] = testNoConnectionLeft
+	all["a start hook runs into the start limit"] = testStartHookLimit
+	all["a start hook waits for the lock until the start limit"] = testStartHookLocked
+	all["two apps start at once"] = testStartHooksAtOnce
 
 	return all
 }
@@ -215,7 +219,8 @@ func startPostgres(t *testing.T) serverDB {
 		session: "SELECT pg_backend_pid()",
 		others: "SELECT pid FROM pg_stat_activity " +
 			"WHERE datname = current_database() AND pid <> pg_backend_pid()",
-		kill: "SELECT pg_terminate_backend(%d)",
+		kill:  "SELECT pg_terminate_backend(%d)",
+		sleep: "SELECT pg_sleep(60);",
 	}
 }
 
@@ -263,7 +268,8 @@ func startMySQL(t *testing.T) serverDB {
 		session: "SELECT CONNECTION_ID()",
 		others: "SELECT id FROM information_schema.processlist " +
 			"WHERE db = DATABASE() AND id <> CONNECTION_ID()",
-		kill: "KILL %d",
+		kill:  "KILL %d",
+		sleep: "SELECT SLEEP(60);",
 	}
 }
 

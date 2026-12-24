@@ -8,14 +8,21 @@ import (
 )
 
 var (
-	// ErrInvalidName is matched by the error of a [Set]'s or a [ProvideDatabase]'s name that's empty or holds a character
-	// other than a lowercase letter, a digit, "-" or "_", or of a set's name longer than 46 bytes. The error carries the
-	// name.
+	// ErrInvalidName is matched by the error of a [Set]'s or a [Group]'s name that's empty or holds a character other than
+	// a lowercase letter, a digit, "-" or "_", or of a set's name longer than 46 bytes. The error carries the name.
 	ErrInvalidName = fxwiring.ErrInvalidName
 
-	// ErrInvalidBuild fails startup for a [ProvideDatabase] constructor that isn't a func returning a [Spec], optionally
-	// followed by an error. The error names the database and the types.
+	// ErrInvalidBuild fails startup for a [ProvideGroup] constructor that isn't a func returning a [Spec], optionally
+	// followed by an error. The error names the group and the types.
 	ErrInvalidBuild = fxwiring.ErrInvalidBuild
+
+	// ErrUnknownGroup fails startup for a name given to [ProvideRunner] or [ProvideStartHook] that no [ProvideGroup]
+	// defined. The error carries the name and the groups defined.
+	ErrUnknownGroup = errors.New("unknown group")
+
+	// ErrInvalidGroup is matched by the error of a [Group] with both a DB and Targets, or neither. The error carries the
+	// group's name.
+	ErrInvalidGroup = errors.New("invalid group")
 
 	// ErrInvalidFile is matched by the error of a set holding a file its author would expect to run and goose wouldn't:
 	// a .sql file with no version, or in a subfolder, or a .go file with a version that isn't a test. The error carries
@@ -58,11 +65,12 @@ var (
 	// The error carries how long it waited.
 	ErrLockWait = errors.New("lock wait ran out")
 
-	// ErrSkip is what an [OpenFunc] returns, wrapped or not, for a database to leave out of [Migrator.UpEach], such as a
-	// tenant not provisioned yet. It counts as skipped rather than failed.
+	// ErrSkip is what an [OpenFunc] returns, wrapped or not, for a database to leave out, such as a tenant not provisioned
+	// yet. It counts as skipped rather than failed.
 	ErrSkip = errors.New("skipped")
 
-	// ErrNothingToMigrate is matched by the error of a database given no sets, and of migrating no databases at all.
+	// ErrNothingToMigrate is matched by the error of a [Group], or a call of [Migrator.UpEach], without sets, of
+	// [Migrator.UpAll] without groups, and of [ProvideRunner] or [ProvideStartHook] without names.
 	ErrNothingToMigrate = errors.New("nothing to migrate")
 )
 

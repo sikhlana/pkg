@@ -25,7 +25,7 @@ type Params struct {
 	Logger *slog.Logger `optional:"true"`
 
 	// TracerProvider and MeterProvider record a span per run of a set, its duration, the files it applied and how each
-	// database of [Migrator.UpEach] ended. Each one absent is a no-op, never OpenTelemetry's global.
+	// database of a list ended. Each one absent is a no-op, never OpenTelemetry's global.
 	TracerProvider trace.TracerProvider `optional:"true"`
 	MeterProvider  metric.MeterProvider `optional:"true"`
 }
@@ -50,11 +50,13 @@ type batch struct {
 	locker Locker
 }
 
-// handle is a database a set runs on, with its name when it has one, and the level an "up to date" line is logged at.
+// handle is a database a set runs on, with its name when it has one, the logger a run on it writes to, and the level an
+// "up to date" line is logged at.
 type handle struct {
-	db       *sql.DB
-	name     string
-	upToDate slog.Level
+	db     *sql.DB
+	name   string
+	logger *slog.Logger
+	idle   slog.Level
 }
 
 // New returns a [Migrator] built with s. It checks s, failing for a negative [Settings.LockWait] under its field path.
@@ -94,7 +96,7 @@ func (m *Migrator) Up(ctx context.Context, db *sql.DB, set Set) (Result, error) 
 		return Result{}, err
 	}
 
-	return m.up(ctx, handle{db: db, upToDate: slog.LevelInfo}, b.sets[0], b.locker)
+	return m.up(ctx, handle{db: db, logger: m.logger, idle: slog.LevelInfo}, b.sets[0], b.locker)
 }
 
 // check checks the sets given to one database, as checkSets does, and that their dialect has a lock.
@@ -127,7 +129,7 @@ func (m *Migrator) apply(ctx context.Context, h handle, set checkedSet, locker L
 		attrs = append(attrs, slog.String("database", h.name))
 	}
 
-	logger := m.logger.With(attrs...)
+	logger := h.logger.With(attrs...)
 	files := &progress{logger: logger}
 
 	provider, err := goose.NewProvider(database.Dialect(set.dialect), h.db, set.fsys,
@@ -160,7 +162,7 @@ func (m *Migrator) apply(ctx context.Context, h handle, set checkedSet, locker L
 	case len(res.Applied) > 0:
 		return confirm(ctx, logger, provider, past, set, res, err)
 	case err == nil:
-		logUpToDate(ctx, logger, h.upToDate, past)
+		logUpToDate(ctx, logger, h.idle, past)
 	}
 
 	return res, err

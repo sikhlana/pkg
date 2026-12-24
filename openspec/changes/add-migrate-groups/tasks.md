@@ -6,7 +6,7 @@ No mocked interface changes, so there's no go generate task for mocks.
 
 ## 1. Groups and commands
 
-- [ ] 1.1 `group.go` (replacing `database.go`), `pick.go`, `runner.go` and `errors.go` (design Decisions 1, 2 and 3):
+- [x] 1.1 `group.go` (replacing `database.go`), `pick.go`, `runner.go` and `errors.go` (design Decisions 1, 2 and 3):
   - `Spec` with `DB`, `Targets` and `Sets`, `TargetsFunc`, `Group`, `NameTag` and `ProvideGroup` through
     `wiring.Instance`, supplying its name into the value group of names;
   - the check of a group: exactly one of `DB` and `Targets` (`ErrInvalidGroup`), its sets as today, its locker;
@@ -40,7 +40,7 @@ No mocked interface changes, so there's no go generate task for mocks.
 
 ## 2. Start hooks
 
-- [ ] 2.1 `starthook.go` (design Decision 4): `ProvideStartHook(names...)`, using 1.1's picker and `UpAll`'s code, with
+- [x] 2.1 `starthook.go` (design Decision 4): `ProvideStartHook(names...)`, using 1.1's picker and `UpAll`'s code, with
   "up to date" and an idle group's counts at debug, ending its work a second before the start's deadline. Test through
   `kernelrun.Run`:
   - on all three databases, the scenarios of "A start hook migrates before a command's work", "A start hook covers the
@@ -64,7 +64,7 @@ No mocked interface changes, so there's no go generate task for mocks.
 
 ## 3. Docs check
 
-- [ ] 3.1 Update the README's overview paragraph and Configuration section, the package doc in `migrate.go`, the root
+- [x] 3.1 Update the README's overview paragraph and Configuration section, the package doc in `migrate.go`, the root
   README's `migrate` row and every godoc that mentions the old names, and describe a `Set` as a named set of files, not
   a named group, wherever it's described, then run `make gowork`. Done when `make check-readmes` and `make
   check-generated` pass, every exported symbol has a row, the tables have even columns with no backticks in cells, and
@@ -72,11 +72,20 @@ No mocked interface changes, so there's no go generate task for mocks.
 
 ## 4. Verification
 
-- [ ] 4.1 Verification on `migrate`: `make -C migrate fix`, `make -C migrate lint`, `make -C migrate test` (race) and
+- [x] 4.1 Verification on `migrate`: `make -C migrate fix`, `make -C migrate lint`, `make -C migrate test` (race) and
   `make -C migrate vulncheck`, plus `make -C migrate test-short` with no Docker. Done when all pass, with nothing
   skipped in the full run.
-- [ ] 4.2 The first four on `cmd/pkg`, then `make check-generated`. Done when all pass.
-- [ ] 4.3 `make sweep` across every module. If it fails, fix it and repeat 4.1 to 4.3 until it passes.
+- [x] 4.2 The first four on `cmd/pkg`, then `make check-generated`. Done when all pass.
+- [x] 4.3 `make sweep` across every module. If it fails, fix it and repeat 4.1 to 4.3 until it passes.
+
+## 5. Review fixes, round 1
+
+- [x] 5.1 The README's "Files that fail half way" says that a schema change stopped on MySQL can still finish on the
+  server without being recorded, and how to recover, with the `INSERT` that records a version checked against a real
+  MySQL first. "The start limit" says so in a sentence with a link there, and that a slow schema change on MySQL belongs
+  in a command that isn't under the limit. `ProvideStartHook`'s godoc mentions it.
+- [x] 5.2 Record the round in design.md, with a Risks entry, then repeat 4.1 to 4.3 and `make check-readmes`. Done when
+  all pass.
 
 ## Workflow follow-up
 

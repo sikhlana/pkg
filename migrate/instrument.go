@@ -40,7 +40,7 @@ const (
 	outcomeStopped     outcome = "stopped"
 )
 
-// The outcomes of a database of [Migrator.UpEach], beside outcomeFailed.
+// The outcomes of a [Target], beside outcomeFailed.
 const (
 	outcomeMigrated outcome = "migrated"
 	outcomeSkipped  outcome = "skipped"
@@ -135,7 +135,7 @@ func (i *instruments) run(
 	return res, err
 }
 
-// target counts a database of [Migrator.UpEach] by how it ended.
+// target counts a [Target] by how it ended.
 func (i *instruments) target(ctx context.Context, ended outcome) {
 	i.targets.Add(ctx, 1, metric.WithAttributes(outcomeKey.String(string(ended))))
 }

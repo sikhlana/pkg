@@ -533,6 +533,9 @@ type serverDB struct {
 
 	// kill is the format of the statement ending the session of an ID.
 	kill string
+
+	// sleep is the statement that takes a minute, longer than any test waits.
+	sleep string
 }
 
 // hold takes the database's built-in lock on a session of its own, and returns that session's connection, released with

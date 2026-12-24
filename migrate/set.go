@@ -49,7 +49,7 @@ const (
 // lostAndFound is the folder at the root of an ext volume, which only root can read. A folder of migrations can be one.
 const lostAndFound = "lost+found"
 
-// Set is a named group of .sql migration files for one dialect, with a history of its own in each database it migrates.
+// Set is a named set of .sql migration files for one dialect, with a history of its own in each database it migrates.
 type Set struct {
 	// Name names the set in errors, logs, spans, metrics and its version table: lowercase letters, digits, "-" and "_",
 	// at most 46 bytes. It's permanent once the set has run: under another name, the set would start a new history and

@@ -37,8 +37,9 @@ type Locker interface {
 	Unlock(ctx context.Context, conn *sql.Conn) error
 }
 
-// NoLock is a [Locker] that locks nothing. Give it to [Settings.Lockers] for a dialect whose databases only one process
-// ever migrates, such as an SQLite file.
+// NoLock is a [Locker] that locks nothing. Give it to [Settings.Lockers] for a dialect without a built-in lock, such as
+// [SQLite], whose databases can do without one: two runs at the same moment with the same files to apply get in each
+// other's way, and the one that fails has to be run again.
 type NoLock struct{}
 
 // TryLock reports true.

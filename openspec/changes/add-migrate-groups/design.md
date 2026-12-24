@@ -200,6 +200,11 @@ The scenarios join the suite that runs on in-memory SQLite, Postgres and MySQL.
 - [A slow migration in a start hook hits the start limit and fails every command, the one that migrates included] → the
   file is rolled back where the database can, and the error names the group and the file. The README gives the two ways
   out (Decision 4).
+- [On MySQL, a schema change cut off by the start limit, or by any context that ends, still finishes on the server] → the
+  driver only closes its connection, so the server completes the change without its version recorded, and every later
+  run fails on what already exists, whatever the start limit is by then. Documentation only: the README says how to
+  recover by hand, and that a slow schema change on MySQL belongs in a command that isn't under the start limit. The
+  server keeps the migration lock until it's done, so a run started meanwhile waits for it rather than racing it.
 - [A file's leftover session setting reaches the command's own queries through the shared pool] → documented, with the
   one-database `Targets` group for a server.
 - [A module listed before the hook reads its tables too early] → documented, and tested so the advice stays true.
@@ -220,3 +225,20 @@ An app written against the module as built replaces `ProvideDatabase` with `Prov
 ones, and why a start hook is meant for tools that own their database (Decisions 1, 3 and 4). Its part on leaving the
 connection as a run found it says what a start hook's shared pool means, and its link to the full discussion covers both
 changes.
+
+## Review record
+
+### Round 1
+
+1. **A schema change cut off on MySQL can still finish, unrecorded** (Decision 4, and Risks). Documentation only. The
+   README gave a longer `StartTimeout` as the way out of a slow migration, which doesn't help once a change has been cut
+   off: with a 1-second limit an `ALTER TABLE` was stopped and its column was there anyway, and the next start, given a
+   minute, failed with "Duplicate column name".
+   - "Files that fail half way" says when this happens and how to recover: once the server has finished, undo the change
+     and run again, or record the file's version in the set's table, with the `INSERT` to use.
+   - "The start limit" and `ProvideStartHook`'s godoc say that a slow schema change on MySQL belongs in a command that
+     isn't under the limit.
+   - Both ways back were checked on MySQL 8.4, for a change stopped by the start limit and by an interruption, in a file
+     with a transaction and in one without. The next run then applied the files after it, and the one after that found
+     nothing to do. Recording the version is right only when the change was the last thing the file did, which one
+     statement per file, as the README advises on MySQL, makes certain.

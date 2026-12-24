@@ -226,6 +226,22 @@ ones, and why a start hook is meant for tools that own their database (Decisions
 connection as a run found it says what a start hook's shared pool means, and its link to the full discussion covers both
 changes.
 
+## What happened
+
+Built as designed, on the branch that holds `migrate` 0.1.0, before that version was published, so 0.1.0 has this API. Six
+planned tasks and two from one review round, whose finding was documentation only. Details the design left open:
+
+- The error of a run with groups left over joins the failed group's error with a line naming the groups not run.
+- `ErrUnknownGroup` lists every unknown name at once, and the groups defined.
+- A target's group is on its log lines only, not on its span.
+
+Follow-ups left open:
+
+- The READMEs of httphealth and httpserver show `migrate.ProvideRunner()` with no group, written before this module
+  existed. It fails startup now. Fixing them bumps both modules, so it's a change of its own.
+- A lock for SQLite, so two commands starting at once on one file don't get in each other's way (Risks).
+- A migrate command or a start hook in the scaffold `pkg new` writes.
+
 ## Review record
 
 ### Round 1

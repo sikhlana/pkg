@@ -47,8 +47,8 @@ its config. When that function fails, the run SHALL fail with its error before u
 
 #### Scenario: A folder named by operator config
 
-- **WHEN** a configured database's set reads the folder the app's config names
-- **THEN** the migrate command applies the files in that folder
+- **WHEN** a group's set reads the folder the app's config names
+- **THEN** a command naming the group applies the files in that folder
 
 #### Scenario: The files can't be opened
 
@@ -58,8 +58,9 @@ its config. When that function fails, the run SHALL fail with its error before u
 ### Requirement: Each set keeps its own history
 
 A set SHALL record its applied versions in a table of its own in the database it migrates, named after the set unless
-the set names the table, so sets on one database never affect each other's order or versions. Two sets sharing a table
-on one database SHALL be refused before anything runs.
+the set names the table, so sets with different tables never affect each other's order or versions. Two sets in one
+list, a group's or a call's, that share a table SHALL be refused before anything runs. Sharing one across groups isn't
+detected, so an app SHALL give different sets for one database different tables.
 
 #### Scenario: A library adds an older-dated file
 
@@ -74,7 +75,7 @@ on one database SHALL be refused before anything runs.
 
 #### Scenario: Two sets name one table
 
-- **WHEN** two sets given to one database name the same table
+- **WHEN** two sets of one group name the same table
 - **THEN** the run fails, naming both sets, with nothing applied
 
 ### Requirement: A database goose already migrates carries on
@@ -249,61 +250,51 @@ module SHALL NOT close a pool the app gave it to migrate.
 - **WHEN** a set with pending files runs on a pool whose limit is one connection
 - **THEN** it completes
 
-### Requirement: The migrate command applies every configured database
+### Requirement: A wrong setup is refused before a database is used
 
-The runner SHALL apply each configured database's sets, databases in name order and a database's sets in the order the
-app lists them, and then end. A set's failure SHALL stop that database's later sets but not the other databases, and
-the command SHALL fail with every database's error.
+An app whose runner or start hook names a group SHALL fail to start, before it runs anything on a database, when no such
+group is defined, the group can't be built, it has both one database and a list, or neither, it has no sets, its sets
+don't share one dialect, or any of its sets is refused by the file check. A runner or start hook that names no group
+SHALL fail startup too.
 
-#### Scenario: Two databases, two sets
+#### Scenario: A misspelt group
 
-- **WHEN** the databases `main` (sets `outbox` then `app`) and `audit` (set `audit`) are configured
-- **THEN** the runner applies `audit`, then `outbox` and `app` on `main`, and the command succeeds
+- **WHEN** a command names `mian` and the app defines only `main`
+- **THEN** startup fails naming `mian` and the group that is defined
 
-#### Scenario: One database fails
+#### Scenario: A group whose pool is missing
 
-- **WHEN** `audit` fails
-- **THEN** `main` is still migrated, and the command fails naming `audit`
-
-#### Scenario: The command is stopped
-
-- **WHEN** the command is interrupted while a file runs
-- **THEN** no further file starts and the command fails as interrupted
-
-#### Scenario: The command is stopped between databases
-
-- **WHEN** the command is interrupted just after `audit` finishes and before `main` starts
-- **THEN** `main` isn't started, and the command fails as interrupted, naming `main` as not migrated
-
-### Requirement: The migrate command refuses a wrong setup before using a database
-
-A command running the runner SHALL fail to start, before it runs anything on a database, when any configured set is
-refused by the file check, a database's sets don't share one dialect, no database is configured, or a configured
-database has no sets.
+- **WHEN** a command names `tenants`, which is defined with a pool the app doesn't list
+- **THEN** startup fails naming the missing pool, and doesn't call the group unknown
 
 #### Scenario: A bad file
 
-- **WHEN** one configured set holds a file without a version
-- **THEN** startup fails naming the file, and nothing has run on any database
+- **WHEN** a set of a named group holds a file without a version
+- **THEN** startup fails naming the group and the file, and nothing has run on any database
 
 #### Scenario: Mixed dialects
 
-- **WHEN** a database is given a Postgres set and a MySQL set
-- **THEN** startup fails naming the database and both sets
+- **WHEN** a group is given a Postgres set and a MySQL set
+- **THEN** startup fails naming the group and both sets
 
 #### Scenario: Nothing to migrate
 
-- **WHEN** a command lists the runner but configures no database
+- **WHEN** a command lists the runner without naming a group
 - **THEN** startup fails rather than the command succeeding without doing anything
+
+#### Scenario: A bad group nobody names
+
+- **WHEN** a group with a bad file is defined and a command names only other groups
+- **THEN** the command isn't affected
 
 ### Requirement: Nothing migrates unless asked
 
-Providing the module, or configuring databases, SHALL NOT migrate anything in a command that doesn't run the runner or
-call the module itself.
+Providing the module, or defining groups, SHALL NOT migrate anything in a command that has no runner and no start hook
+and doesn't call the module itself.
 
 #### Scenario: The serving command
 
-- **WHEN** a serving command lists the module without the runner
+- **WHEN** a serving command lists the module and the app's groups, without a runner or a start hook
 - **THEN** starting it runs no migration
 
 ### Requirement: One failing database doesn't stop the others
@@ -402,3 +393,151 @@ outcome but not the error's message. Without providers, nothing is recorded.
 
 - **WHEN** a run happens in an app without trace and meter providers
 - **THEN** it works and records nothing
+
+### Requirement: A command applies the groups it names
+
+A command running the runner SHALL apply the groups it names, in the order it names them, each group's sets in the order
+the group lists them, and then end. It SHALL NOT apply, build or connect to any other group. A group that fails SHALL
+stop the groups after it, and the command SHALL fail with an error naming the failed group and those not run.
+
+#### Scenario: Two commands, two groups
+
+- **WHEN** an app defines the groups `main` and `tenants`, its `migrate` command names `main` and its `migrate-tenant`
+  command names `tenants`
+- **THEN** `migrate` migrates only `main`'s database, without connecting to a tenant's, and `migrate-tenant` only the
+  tenants'
+
+#### Scenario: One command, several groups
+
+- **WHEN** a command names `main` and then `tenants`, and `main` has the sets `outbox` and `app`
+- **THEN** `outbox` and `app` are applied to the main database, in that order, before any tenant's database is opened
+
+#### Scenario: An earlier group fails
+
+- **WHEN** a command names `main` and then `tenants`, and a set of `main` fails
+- **THEN** `main`'s later sets and `tenants` aren't run, and the command fails naming `main` as failed and `tenants` as
+  not run
+
+#### Scenario: The command is stopped
+
+- **WHEN** the command is interrupted while a file runs
+- **THEN** no further file starts and the command fails as interrupted
+
+#### Scenario: The command is stopped between groups
+
+- **WHEN** the command is interrupted just after `main` finishes and before `tenants` starts
+- **THEN** `tenants` isn't started, and the command fails as interrupted, naming `tenants` as not run
+
+### Requirement: A group is a destination and the sets that go there
+
+An app SHALL be able to define a named group from anything in its graph: one database, or a function listing databases,
+and the sets applied to each. A group's name SHALL be unique in the app. One database MAY be in several groups, each
+with its own sets, so different commands can apply different sets to it.
+
+#### Scenario: Different sets, one database
+
+- **WHEN** the groups `main` (set `app`) and `reports` (set `reports`) use one pool, and one command names each
+- **THEN** each command applies only its own group's set to that database
+
+#### Scenario: One set in two groups
+
+- **WHEN** two groups give one database the same set, and a command names both
+- **THEN** its files are applied once, and the second group finds it up to date
+
+#### Scenario: A repeated name
+
+- **WHEN** an app defines two groups named `main`
+- **THEN** startup fails naming it
+
+### Requirement: A group can find its databases at run time
+
+A group given a function listing databases SHALL call it when the group's turn comes, and apply the group's sets to each
+database it returns, as a list of databases found at run time is. Failing to list SHALL fail the group with that error.
+An empty list SHALL succeed.
+
+#### Scenario: Tenants listed from the main database
+
+- **WHEN** a command names `main` and then `tenants`, whose list is read from a table that `main`'s migrations create
+- **THEN** `main` is migrated first, and then the tenants the table lists
+
+#### Scenario: One tenant fails
+
+- **WHEN** the second of three listed databases fails
+- **THEN** the third is still migrated, and the command fails naming the group and the second database
+
+#### Scenario: The list can't be read
+
+- **WHEN** the function returns an error
+- **THEN** the command fails with it, naming the group, and no listed database is opened
+
+### Requirement: A start hook migrates before a command's work
+
+An app with a start hook SHALL apply the groups the hook names while it starts, in the order named, after the pools they
+use have been built and before any runner starts. When a group fails, the app SHALL fail to start, and none of the
+command's work SHALL run.
+
+#### Scenario: A command that needs the tables
+
+- **WHEN** a CLI tool with a start hook runs its `add` command for the first time, on an empty database
+- **THEN** the tables are created before `add` writes to them, and the command succeeds
+
+#### Scenario: A migration fails
+
+- **WHEN** a start hook's migration fails
+- **THEN** the command fails with that error, and `add` never runs
+
+#### Scenario: Interrupted while it migrates
+
+- **WHEN** a signal arrives while the start hook of a one-shot command applies a file
+- **THEN** the command fails as interrupted, and its work never runs
+
+#### Scenario: Beside a runner
+
+- **WHEN** a command has a start hook naming `state` and a runner naming `reports`
+- **THEN** `state` is applied first, and then `reports`
+
+### Requirement: A start hook covers the commands it's listed for
+
+A start hook in the options every command shares SHALL run before each command. One listed for a single command SHALL
+run before that command only.
+
+#### Scenario: Every command
+
+- **WHEN** the shared options hold a start hook naming `state`, and the app has the commands `add` and `list`
+- **THEN** `state` is up to date before either does its work
+
+#### Scenario: One command
+
+- **WHEN** only `import` lists a start hook
+- **THEN** running `list` migrates nothing and doesn't build the hook's groups
+
+### Requirement: A start hook is quiet when there's nothing to do
+
+A start hook that finds every database up to date SHALL log nothing at the info level, so a tool whose every command has
+one doesn't print a line about migrations each time. A file it applies, a database it skips and a wait for the lock
+SHALL be logged as any run's are.
+
+#### Scenario: The second command
+
+- **WHEN** a command runs with a start hook whose database is up to date
+- **THEN** the log says nothing about migrations at info, and says the set is up to date at debug
+
+#### Scenario: A group that lists its databases
+
+- **WHEN** a start hook applies a group listing three databases that are all up to date
+- **THEN** the log says nothing at info, and holds the counts at debug
+
+### Requirement: A start hook keeps to the app's start limit
+
+A start hook SHALL stop shortly before the app's time to start runs out, waiting for the lock included, and fail the
+start with an error matching a passed deadline and naming the group, and the file when one was running.
+
+#### Scenario: A migration longer than the start limit
+
+- **WHEN** a start hook's file runs for longer than the app may take to start
+- **THEN** the run stops, the app fails to start naming the file, and the file isn't recorded as applied
+
+#### Scenario: Another run holds the lock
+
+- **WHEN** a start hook waits for a lock another run holds past the start limit
+- **THEN** the app fails to start with an error naming the group and matching a passed deadline, and nothing is applied

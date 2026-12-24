@@ -44,6 +44,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [llm/llmschema](./llm/llmschema) | Structured-output schemas generated strict from Go types and proto messages or made strict from published fragments: open objects and recursion refused, runtime enums by path, wire forms per provider with removed limits written into descriptions in property order, and answers validated against the full schema with every violation by JSON Pointer |
 | [lock](./lock) | Named lease locks across a service's replicas, in a store the operator selects by name: owner-checked acquire, refresh and release, waiting with jittered backoff, functions run under a lease kept alive and cancelled when it's lost, an in-process local mode, and spans and metrics by injection |
 | [log](./log) | Builds the app's slog logger from developer wiring: level, format, destination, pluggable text handlers and record middleware |
+| [migrate](./migrate) | Applies SQL migrations with goose to any database reached through a *sql.DB: named sets of .sql files, an app's own and its libraries', each with its own version table and checked before a database is used, under a lock held in the database itself, in named groups over one database or a list found at run time, from a one-shot command or a start hook |
 | [mysql/mysqlclient](./mysql/mysqlclient) | Named MySQL pools for fx apps through database/sql, or one per tenant by hand: built only where injected, pinged at start, configured from separate fields rather than a DSN, with a password re-read per connection, rotating TLS and times scanned in UTC |
 | [mysql/mysqlfaults](./mysql/mysqlfaults) | Turns MySQL errors into faults: a named sentinel per common error number, shared with the other stores where they report the same failure, a category saying how to retry, and a message that never repeats a value from the failed call |
 | [password](./password) | Hashes passwords with argon2id under cost parameters the operator tunes, into PHC strings carrying their own parameters: verification under each hash's own parameters in constant time, a rehash flag when they differ from the configured ones, every stored field checked against fixed bounds before deriving, a cap on concurrent hashes, and overlong passwords refused |
@@ -80,6 +81,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/grpc.md](./docs/grpc.md) says why grpcserver and httpserver's unencrypted HTTP/2 and shutdown signal make the promises they do.
 [docs/wiring.md](./docs/wiring.md) says why fxwiring wires modules the way it does.
 [docs/schedule.md](./docs/schedule.md) says why schedule makes the promises it does.
+[docs/migrate.md](./docs/migrate.md) says why migrate makes the promises it does.
 
 ## Installation
 

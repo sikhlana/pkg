@@ -41,7 +41,8 @@ type Backend interface {
 // Publisher is a backend's open publish half.
 type Publisher interface {
 	// Publish sends frame on topic to every replica. A nil error means the backend accepted it, not that any replica
-	// received it. It must return when ctx ends: stopping the Broadcaster waits for publishes in flight before Close.
+	// received it. It must return when ctx ends: a heartbeat's ctx ends after one interval so the next goes out on
+	// time, and stopping the Broadcaster waits for publishes in flight before Close.
 	Publish(ctx context.Context, topic string, frame []byte) error
 
 	// Close releases what OpenPublisher acquired.

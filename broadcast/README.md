@@ -15,8 +15,8 @@ The queue size and the heartbeat's pace are the developer's Settings, the same i
 | Field | Type | Description |
 |-------|------|-------------|
 | QueueSize | int | How many messages each topic queues awaiting its subscribers in a replica. A message arriving at a full queue is dropped and counted, and the first drop of each run logs. Zero means 100. |
-| HeartbeatInterval | time.Duration | How often a receiving replica broadcasts its heartbeat. Zero means 10s. |
-| HeartbeatTimeout | time.Duration | How long the heartbeat check waits for a heartbeat before it fails. Must be longer than the interval, or building the Receiver fails with ErrHeartbeatTimeout. Zero means three intervals. |
+| HeartbeatInterval | time.Duration | How often a receiving replica broadcasts its heartbeat, and how long each has to be sent before it's abandoned. Zero means 10s. |
+| HeartbeatTimeout | time.Duration | How long the heartbeat check waits for a heartbeat before it fails. Must be longer than the interval, or building the Receiver fails with ErrHeartbeatTimeout. At two intervals or less, one abandoned heartbeat can count as an outage. Zero means three intervals. |
 
 A negative setting fails building the Receiver, naming its field path, such as Settings.QueueSize.
 
@@ -42,6 +42,8 @@ broadcast:
 
 Forgetting `validate:"-"` on a backend section makes configloader check it whatever the mode, so a staged, incomplete section fails startup.
 
+Upgrading to 0.5.2: each heartbeat now has one interval to be sent. With httpbroadcast, upgrade it to 0.4.1 at the same time: a heartbeat's deadline now ends before the HTTP client's timeout, and httpbroadcast 0.4.0 neither counts nor logs a peer still hanging when a broadcast's deadline passes, so heartbeats would stop reporting a hung peer.
+
 Upgrading to 0.5.0: Module no longer registers the local backend. List `broadcast.ProvideLocal()` wherever mode may be local, or startup fails with ErrNothingDeclared. mode is no longer required when the app registers one backend, and resolves to it. ErrUnknownMode is gone: an unknown mode fails with ErrUndeclared, and an unset one among several backends with ErrChoiceRequired. Backend names are now lowercase letters, digits, - and _, so a name with a capital or a dot fails startup with ErrInvalidName; topics keep their own rule. `queue_size`, `heartbeat_interval` and `heartbeat_timeout` are no longer operator config: set them in code, as Settings.QueueSize, Settings.HeartbeatInterval and Settings.HeartbeatTimeout through `broadcast.WithSettings`, and remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, where a stale variable is ignored without a word. NewReceiver takes the Settings before its Params. Broadcast now refuses, with ErrUndeclared, a topic no subscriber in the app subscribes to, so a command that broadcasts must list the subscribers its peers have, as one graph for every command does.
 
 ## Exported Members
@@ -51,8 +53,8 @@ Upgrading to 0.5.0: Module no longer registers the local backend. List `broadcas
 | Config | broadcast's operator config: mode. |
 | Settings | The developer's queue size and heartbeat pace. Each unset field means its default. |
 | Settings.QueueSize | How many messages each topic queues. Unset means DefaultQueueSize. |
-| Settings.HeartbeatInterval | How often the heartbeat is sent. Unset means DefaultHeartbeatInterval. |
-| Settings.HeartbeatTimeout | How long the heartbeat check waits for a heartbeat. Unset means DefaultHeartbeatTimeoutIntervals intervals. |
+| Settings.HeartbeatInterval | How often the heartbeat is sent, and how long each has to be sent before it's abandoned. Unset means DefaultHeartbeatInterval. |
+| Settings.HeartbeatTimeout | How long the heartbeat check waits for a heartbeat. At two intervals or less, one abandoned heartbeat can count as an outage. Unset means DefaultHeartbeatTimeoutIntervals intervals. |
 | Settings.Validate | Returns ErrHeartbeatTimeout, under HeartbeatTimeout, when the resolved timeout isn't longer than the resolved interval. NewReceiver calls it. |
 | WithSettings | Supplies the app's Settings to Module. |
 | AsSettings | Annotates a Settings value for fx.Supply, or a constructor returning one first for fx.Provide, to provide the app's Settings. Panics on anything else, such as a constructor returning a pointer. |
@@ -93,7 +95,7 @@ Upgrading to 0.5.0: Module no longer registers the local backend. List `broadcas
 | Backend.OpenPublisher | Opens the publish half. An error fails startup. |
 | Backend.OpenSubscriber | Opens the subscribe half for the subscribed topics and the heartbeat's, returning once it can serve. An error fails startup. |
 | Publisher | A backend's open publish half. |
-| Publisher.Publish | Sends a frame on a topic to every replica. A nil error means the backend accepted it. Must return when its context ends, since stopping the Broadcaster waits for publishes in flight. |
+| Publisher.Publish | Sends a frame on a topic to every replica. A nil error means the backend accepted it. Must return when its context ends, since a heartbeat's ends after one interval so the next goes out on time, and stopping the Broadcaster waits for publishes in flight. |
 | Publisher.Close | Releases what OpenPublisher acquired. |
 | Subscription | A backend's open subscribe half. |
 | Subscription.Serve | Hands every frame received to deliver until its context ends. deliver returns quickly and may be called from any goroutine. |
@@ -295,7 +297,7 @@ Every replica needs the codecs its peers encode with. A codec that writes a medi
 
 #### Checks
 
-Receiver.Check fails until the runner serves the subscription; add it to readiness so a replica isn't ready before it receives. Receiver.HeartbeatCheck fails when the backend stopped carrying messages: every receiving replica broadcasts a heartbeat each interval and counts its own echo and its peers'. It's left out of readiness on purpose: one Redis or network outage would take every replica out of rotation at once, turning a best-effort side channel into a service outage. Missed heartbeats are logged at Warn once per outage and counted, for alerting. An app that prefers to gate readiness on the transport adds it:
+Receiver.Check fails until the runner serves the subscription; add it to readiness so a replica isn't ready before it receives. Receiver.HeartbeatCheck fails when the backend stopped carrying messages: every receiving replica broadcasts a heartbeat each interval and counts its own echo and its peers'. A heartbeat not sent within an interval is abandoned, so a backend that hangs delays neither the next one nor the report of an outage. The check is left out of readiness on purpose: one Redis or network outage would take every replica out of rotation at once, turning a best-effort side channel into a service outage. Missed heartbeats are logged at Warn once per outage and counted, for alerting. An app that prefers to gate readiness on the transport adds it:
 
 ```go
 httphealth.ProvideCheck("broadcast", func(r *broadcast.Receiver) httphealth.CheckFunc { return r.Check() })

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +22,13 @@ import (
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/http/httpbroadcast"
+	"go.saifmahmud.name/pkg/http/httpclient"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
+
+// hangDeadline is the deadline of broadcasts a peer hangs through: long enough for every other peer to answer within it
+// while tests run in parallel under the race detector.
+const hangDeadline = time.Second
 
 // peer is a stand-in replica answering each post with the next status from its script, then with the last one.
 type peer struct {
@@ -31,19 +37,23 @@ type peer struct {
 	posts   int
 	auth    []string
 	release chan struct{}
+
+	// prompt is how many posts are answered without waiting for release.
+	prompt int
 }
 
 // handler counts each post as it arrives and records its Authorization header, then, after waiting for release when
-// it's set, answers from the script.
+// it's set and the prompt posts are spent, answers from the script.
 func (p *peer) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.posts++
 		p.auth = append(p.auth, r.Header.Get("Authorization"))
 		code := p.script[min(p.posts, len(p.script))-1]
+		waits := p.release != nil && p.posts > p.prompt
 		p.mu.Unlock()
 
-		if p.release != nil {
+		if waits {
 			<-p.release
 		}
 
@@ -66,6 +76,43 @@ type cluster struct {
 	reader *sdkmetric.ManualReader
 	logs   *logRecorder
 	pub    broadcast.Publisher
+
+	// answered, when a test sets it before broadcasting, is called each time the sender has a peer's answer, or an error
+	// in its place, before the publisher sees it.
+	answered func()
+}
+
+// clients returns the network's clients, their transports reporting each answer to answered.
+func (c *cluster) clients() httpclient.Provider {
+	next := c.net.clients()
+
+	return func(spec httpclient.Spec, opts ...httpclient.Option) (*http.Client, error) {
+		client, err := next(spec, opts...)
+		if err != nil {
+			return nil, err
+		}
+
+		client.Transport = &reporting{c: c, next: client.Transport}
+
+		return client, nil
+	}
+}
+
+// reporting is a RoundTripper calling its cluster's answered, when it's set, once next has returned.
+type reporting struct {
+	c    *cluster
+	next http.RoundTripper
+}
+
+// RoundTrip sends r through next, reports that it's done and returns its result.
+func (rt *reporting) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := rt.next.RoundTrip(r)
+
+	if rt.c.answered != nil {
+		rt.c.answered()
+	}
+
+	return resp, err
 }
 
 // newCluster starts a peer server per host, routes each host to it, and opens a sender whose resolver answers with
@@ -115,7 +162,7 @@ func newClusterWith(
 	backend, err := httpbroadcast.New(s, httpbroadcast.Params{
 		Config:         httpbroadcast.Config{Publish: cfg, Subscribe: subscribeOn("key")},
 		ServerProvider: servers(),
-		ClientProvider: c.net.clients(),
+		ClientProvider: c.clients(),
 		Resolver:       c.res,
 		Logger:         slog.New(c.logs),
 		MeterProvider:  mp,
@@ -174,6 +221,11 @@ func (c *cluster) failures(t *testing.T) int64 {
 // accepting returns a peer answering 202.
 func accepting() *peer {
 	return &peer{script: []int{http.StatusAccepted}}
+}
+
+// hanging returns a peer that takes each post and doesn't answer it before the test ends.
+func hanging() *peer {
+	return &peer{script: []int{http.StatusAccepted}, release: make(chan struct{})}
 }
 
 func TestThreeReplicas(t *testing.T) {
@@ -303,13 +355,163 @@ func TestTimeoutAfterSendingIsNotRetried(t *testing.T) {
 func TestPublishReturnsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
 
-	slow := &peer{script: []int{http.StatusAccepted}, release: make(chan struct{})}
-	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": slow})
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": hanging(), "10.0.0.3": hanging()})
+	ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
+	defer cancel()
+
+	err := cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict"))
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "10.0.0.2")
+	assert.Contains(t, err.Error(), "10.0.0.3")
+	assert.Equal(t, map[string]int64{"timeout": 2}, cl.failuresByType(t), "each had until the deadline to answer")
+	assert.Equal(t, 2, cl.logs.failureLogs())
+}
+
+func TestPeerHangingToTheDeadlineDoesntFailABroadcastAnotherAccepted(t *testing.T) {
+	t.Parallel()
+
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": accepting(), "10.0.0.3": hanging()})
+	ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
+	defer cancel()
+
+	require.NoError(t, cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict")))
+	assert.Equal(t, map[string]int64{"timeout": 1}, cl.failuresByType(t), "the peer that hung is still counted")
+	assert.Equal(t, 1, cl.logs.failureLogs())
+}
+
+func TestPeerRefusingWhileAnotherHangsToTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	refusing := &peer{script: []int{http.StatusUnauthorized}}
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": refusing, "10.0.0.3": hanging()})
+	ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
+	defer cancel()
+
+	err := cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict"))
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, httpbroadcast.ErrPeerRefused,
+		"only the context's error is wrapped, so the send's error.type stays the deadline's")
+	assert.Contains(t, err.Error(), "10.0.0.2")
+	assert.Contains(t, err.Error(), "10.0.0.3")
+	assert.Equal(t, map[string]int64{"refused": 1, "timeout": 1}, cl.failuresByType(t))
+	assert.Equal(t, 2, cl.logs.failureLogs())
+}
+
+func TestSingleReplicaHangingToTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	cl := newCluster(t, publishTo("key"), map[string]*peer{self: hanging()})
+	ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
+	defer cancel()
+
+	require.NoError(t, cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict")),
+		"with no other peer, the sender's own answer doesn't matter")
+	assert.Zero(t, cl.failures(t))
+}
+
+func TestBroadcastCancelledAfterAPeerAccepted(t *testing.T) {
+	t.Parallel()
+
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": accepting(), "10.0.0.3": hanging()})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cl.answered = cancel
+
+	require.NoError(t, cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict")))
+	assert.Zero(t, cl.failures(t), "the sender gave up, not the peer")
+	assert.Zero(t, cl.logs.failureLogs())
+}
+
+func TestPeerFailingForItsOwnReasonBeforeTheDeadlineKeepsIt(t *testing.T) {
+	t.Parallel()
+
+	for errorType, tc := range map[string]struct{ addr, reason string }{
+		"unavailable": {addr: "10.0.0.2", reason: "503 Service Unavailable"},
+		"dial_failed": {addr: "10.0.0.9", reason: "connection refused"},
+	} {
+		t.Run(errorType, func(t *testing.T) {
+			t.Parallel()
+
+			unready := &peer{script: []int{http.StatusServiceUnavailable}}
+			cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": unready})
+			ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
+			defer cancel()
+
+			cl.res.set(tc.addr)
+
+			// The sender has the failure before the deadline and acts on it only after, so there's no time to retry.
+			cl.answered = func() { <-ctx.Done() }
+
+			err := cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict"))
+
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, httpbroadcast.ErrPeerRefused, "only the context's error is wrapped")
+			assert.Contains(t, err.Error(), tc.reason)
+			assert.Equal(t, map[string]int64{errorType: 1}, cl.failuresByType(t))
+			require.Len(t, cl.logs.failureErrors(), 1)
+			assert.Contains(t, cl.logs.failureErrors()[0], tc.reason)
+		})
+	}
+}
+
+func TestRetryHangingToTheDeadlineIsATimeout(t *testing.T) {
+	t.Parallel()
+
+	stalled := hanging()
+	stalled.script = []int{http.StatusServiceUnavailable, http.StatusAccepted}
+	stalled.prompt = 1
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": stalled})
+	ctx, cancel := context.WithTimeout(t.Context(), hangDeadline)
 	defer cancel()
 
 	require.ErrorIs(t, cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict")), context.DeadlineExceeded)
-	assert.Zero(t, cl.failures(t), "a post cut short by the broadcast's own context isn't the peer's failure")
+	assert.Equal(t, 2, stalled.count())
+	assert.Equal(t, map[string]int64{"timeout": 1}, cl.failuresByType(t), "the last attempt says why, not the first")
+}
+
+func TestBroadcastCancelledAfterAPeerFailed(t *testing.T) {
+	t.Parallel()
+
+	unready := &peer{script: []int{http.StatusServiceUnavailable}}
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": unready})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cl.answered = cancel
+
+	err := cl.pub.Publish(ctx, "cache.evict", frame(t, "cache.evict"))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Contains(t, err.Error(), "503 Service Unavailable")
+	assert.Zero(t, cl.failures(t), "a cancelled broadcast counts nobody, whatever the peer answered")
+	assert.Zero(t, cl.logs.failureLogs())
+}
+
+func TestBroadcastCancelledBeforeAnyPeerAccepted(t *testing.T) {
+	t.Parallel()
+
+	a, b := hanging(), hanging()
+	cl := newCluster(t, publishTo("key"), map[string]*peer{"10.0.0.2": a, "10.0.0.3": b})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	f := frame(t, "cache.evict")
+	published := make(chan error, 1)
+
+	go func() { published <- cl.pub.Publish(ctx, "cache.evict", f) }()
+
+	require.Eventually(t, func() bool { return a.count() == 1 && b.count() == 1 }, 5*time.Second, time.Millisecond)
+	cancel()
+
+	err := <-published
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Contains(t, err.Error(), "10.0.0.2")
+	assert.Contains(t, err.Error(), "10.0.0.3")
+	assert.Zero(t, cl.failures(t), "the sender gave up, not the peers")
 	assert.Zero(t, cl.logs.failureLogs())
 }
 
@@ -374,10 +576,15 @@ func TestStagedSectionIsReportedUnderItsKeys(t *testing.T) {
 	assert.Contains(t, err.Error(), "http.publish.port")
 }
 
-// logRecorder is a slog.Handler counting records by message.
+// peerFailing is the message a peer not accepting frames is logged with.
+const peerFailing = "broadcast peer not accepting frames"
+
+// logRecorder is a slog.Handler counting records by message, and keeping the error of each reporting a peer not
+// accepting frames.
 type logRecorder struct {
 	mu       sync.Mutex
 	messages map[string]int
+	errs     []string
 }
 
 // Enabled reports true.
@@ -385,7 +592,7 @@ func (*logRecorder) Enabled(context.Context, slog.Level) bool {
 	return true
 }
 
-// Handle counts rec's message.
+// Handle counts rec's message, and keeps its error when it reports a peer not accepting frames.
 func (l *logRecorder) Handle(_ context.Context, rec slog.Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -395,6 +602,14 @@ func (l *logRecorder) Handle(_ context.Context, rec slog.Record) error {
 	}
 
 	l.messages[rec.Message]++
+
+	rec.Attrs(func(a slog.Attr) bool {
+		if rec.Message == peerFailing && a.Key == "error" {
+			l.errs = append(l.errs, a.Value.String())
+		}
+
+		return true
+	})
 
 	return nil
 }
@@ -414,7 +629,15 @@ func (l *logRecorder) failureLogs() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return l.messages["broadcast peer not accepting frames"]
+	return l.messages[peerFailing]
+}
+
+// failureErrors returns the error of each record that reported a peer not accepting frames.
+func (l *logRecorder) failureErrors() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.errs)
 }
 
 func TestStartingPeerDoesntHoldUpABroadcast(t *testing.T) {

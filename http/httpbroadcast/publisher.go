@@ -101,7 +101,8 @@ func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
 // The replica's own address is posted to as well, so its heartbeat's echo comes back, but never counts towards
 // success. When the name resolves to IPv4 addresses, only those are posted to, and otherwise its IPv6 ones, so a pod
 // with an address of each family in a dual-stack cluster gets each frame once. A name that resolves to nothing fails
-// with ErrNoPeers. It returns once every post has, and each post ends with ctx.
+// with ErrNoPeers. It returns once every post has, and each post ends with ctx. A broadcast ctx cuts short is judged by
+// the answers that arrived, and its failure matches ctx's error too.
 func (p *publisher) Publish(ctx context.Context, _ string, frame []byte) error {
 	addrs, err := p.backend.resolver.LookupHost(ctx, p.cfg.Service)
 
@@ -133,13 +134,7 @@ func (p *publisher) Publish(ctx context.Context, _ string, frame []byte) error {
 
 	wg.Wait()
 
-	// Posts cut short because the broadcast's own context ended, as heartbeats are when a replica stops, say nothing
-	// about the peers.
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
-
-	return p.outcome(ctx, results)
+	return p.outcome(ctx, results, ctx.Err())
 }
 
 // Close closes the client's idle connections.
@@ -150,12 +145,16 @@ func (p *publisher) Close(context.Context) error {
 }
 
 // outcome counts every other peer that didn't accept, logging only the first failure of each peer's episode, which its
-// next 202 ends, and returns nil when another peer accepted or none exists, or every such peer's failure joined.
-func (p *publisher) outcome(ctx context.Context, results []result) error {
+// next 202 ends, and returns nil when another peer accepted or none exists, or every such peer's failure joined. ctxErr
+// is the broadcast's context's error once every post had returned: when it's set, the failure returned wraps it alone
+// and carries the peers' as text. A cancellation, as when a replica stops, counts and logs no peer, since the sender
+// gave up on it; a deadline does, since the peer had until then to answer.
+func (p *publisher) outcome(ctx context.Context, results []result, ctxErr error) error {
 	var (
-		errs     []error
-		accepted bool
-		others   int
+		errs      []error
+		accepted  bool
+		others    int
+		cancelled = errors.Is(ctxErr, context.Canceled)
 	)
 
 	for _, r := range results {
@@ -173,6 +172,12 @@ func (p *publisher) outcome(ctx context.Context, results []result) error {
 			continue
 		}
 
+		errs = append(errs, fmt.Errorf("peer %s: %w", r.addr, r.err))
+
+		if cancelled {
+			continue
+		}
+
 		if p.failed(r.addr) {
 			p.backend.logger.WarnContext(ctx, "broadcast peer not accepting frames",
 				slog.String("peer", r.addr),
@@ -181,12 +186,14 @@ func (p *publisher) outcome(ctx context.Context, results []result) error {
 		}
 
 		p.backend.failures.Add(ctx, 1, metric.WithAttributes(peerErrorType(r.err)))
-
-		errs = append(errs, fmt.Errorf("peer %s: %w", r.addr, r.err))
 	}
 
 	if accepted || others == 0 {
 		return nil
+	}
+
+	if ctxErr != nil {
+		return fmt.Errorf("%w: %s", ctxErr, errors.Join(errs...).Error())
 	}
 
 	return errors.Join(errs...)
@@ -226,7 +233,7 @@ func (p *publisher) recovered(addr string) {
 
 // send posts frame to addr, retrying with capped, jittered backoff only when the connection never opened or the peer
 // answered 503 because it isn't serving, as while it starts: anything else may have delivered the frame, and a retry could deliver it
-// twice.
+// twice. It returns the last attempt's failure, even when ctx ends before the next.
 func (p *publisher) send(ctx context.Context, addr string, frame []byte) error {
 	url := p.scheme + "://" + net.JoinHostPort(addr, strconv.Itoa(p.cfg.Port)) + "/"
 	b := &backoff.ExponentialBackOff{
@@ -236,13 +243,23 @@ func (p *publisher) send(ctx context.Context, addr string, frame []byte) error {
 		MaxInterval:         p.settings.retryMaxDelay(),
 	}
 
+	var last error
+
 	_, err := backoff.Retry(ctx, func() (struct{}, error) {
-		return struct{}{}, p.post(ctx, url, frame)
+		last = p.post(ctx, url, frame)
+
+		return struct{}{}, last
 	},
 		backoff.WithBackOff(b),
 		backoff.WithMaxTries(uint(p.settings.retryAttempts())),
 		backoff.WithMaxElapsedTime(0),
 	)
+
+	// Once ctx has ended, Retry returns ctx's error in place of a failure it would have retried, which hides why the
+	// peer didn't accept.
+	if _, permanent := errors.AsType[*backoff.PermanentError](last); err != nil && !permanent {
+		return last
+	}
 
 	return err
 }

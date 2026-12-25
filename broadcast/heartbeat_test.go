@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -82,6 +84,129 @@ func heartbeating(t *testing.T, c *clock, h *hub, cfg broadcast.Config, opts ...
 	}
 
 	return a.replica
+}
+
+// hangingMode is the name tests register a hangingBackend under.
+const hangingMode = "hanging"
+
+// hangingBackend is a hub's backend whose sends, while hang is set, don't return until their context ends. They hang
+// before delivering, or once they have when delivers is set.
+type hangingBackend struct {
+	broadcast.Backend
+
+	hang     atomic.Bool
+	delivers bool
+}
+
+// OpenPublisher returns the hub's publish half, hanging as b says.
+func (b *hangingBackend) OpenPublisher(ctx context.Context) (broadcast.Publisher, error) {
+	pub, err := b.Backend.OpenPublisher(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return hangingPub{Publisher: pub, b: b}, nil
+}
+
+// hangingPub is a hangingBackend's publish half.
+type hangingPub struct {
+	broadcast.Publisher
+
+	b *hangingBackend
+}
+
+// Publish sends frame through the hub, unless the backend hangs before delivering, then hangs if the backend does.
+func (p hangingPub) Publish(ctx context.Context, topic string, frame []byte) error {
+	hang := p.b.hang.Load()
+
+	if !hang || p.b.delivers {
+		if err := p.Publisher.Publish(ctx, topic, frame); err != nil {
+			return err
+		}
+	}
+
+	if !hang {
+		return nil
+	}
+
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+// onHanging runs an app of opts over b, at the default settings, in the test's synctest bubble. It returns halfway
+// between the first heartbeat and the next, so a test that sleeps whole intervals never wakes on a tick.
+func onHanging(t *testing.T, b *hangingBackend, opts ...fx.Option) replica {
+	t.Helper()
+
+	h := &hub{}
+	b.Backend = h.backend()
+
+	a := build(t, receiving(h, broadcast.Config{Mode: hangingMode}, append([]fx.Option{
+		broadcast.ProvideBackend(hangingMode, func() broadcast.Backend { return b }),
+	}, opts...)...))
+
+	a.run()
+	time.Sleep(broadcast.DefaultHeartbeatInterval / 2)
+
+	return a.replica
+}
+
+func TestHangingSendsAreReportedAsAnOutage(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		b := &hangingBackend{}
+		logs := &recorder{}
+		m := newMeter(t)
+
+		onHanging(t, b, fx.Supply(slog.New(logs)), m.option())
+		b.hang.Store(true)
+		time.Sleep(2 * time.Minute)
+
+		assert.Equal(t, 1, logs.warnings("broadcast heartbeats missed"), "an outage logs once")
+		assert.Equal(t, int64(9), m.sum(t, "broadcast.heartbeat.missed"),
+			"the last heartbeat arrived at 0s, so each interval from 40s to 120s is past the timeout")
+	})
+}
+
+func TestHeartbeatsGoOutAgainOnceSendsStopHanging(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		b := &hangingBackend{}
+		check := onHanging(t, b).Receiver.HeartbeatCheck()
+
+		b.hang.Store(true)
+		time.Sleep(2 * time.Minute)
+		require.ErrorIs(t, check(t.Context()), broadcast.ErrNoHeartbeat)
+
+		b.hang.Store(false)
+		time.Sleep(broadcast.DefaultHeartbeatInterval)
+		require.NoError(t, check(t.Context()), "a heartbeat went out within an interval")
+	})
+}
+
+func TestHeartbeatsDeliveredBySendsThatHangCount(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		b := &hangingBackend{delivers: true}
+		logs := &recorder{}
+		m := newMeter(t)
+
+		b.hang.Store(true)
+
+		check := onHanging(t, b, fx.Supply(slog.New(logs)), m.option()).Receiver.HeartbeatCheck()
+
+		for range 2 * time.Minute / broadcast.DefaultHeartbeatInterval {
+			time.Sleep(broadcast.DefaultHeartbeatInterval)
+			require.NoError(t, check(t.Context()), "each heartbeat arrived, though its send never finished")
+		}
+
+		assert.Zero(t, logs.warnings("broadcast heartbeats missed"))
+		assert.Zero(t, m.sum(t, "broadcast.heartbeat.missed"))
+	})
 }
 
 func TestHeartbeatCheckPassesOnAHealthyTransport(t *testing.T) {

@@ -24,6 +24,16 @@ The run's outcome, `kernelrun/runerr`, is a package inside `kernelrun` rather th
 
 Calling `configloader` from the kernel would have built viper's tree into every app, config or not. Making the kernel generic over the config type would have tied every program, even one without config, to `configloader`'s options through the kernel's signature. A function of the path keeps the import in the program, at the cost that a closure ignoring the path silently ignores `--config`. The full discussion, including the three-step release that moved the flag out of `cli`, is in the archived [move-config-flag-to-kernel](../openspec/changes/archive/2026-10-17-move-config-flag-to-kernel/design.md) change.
 
+## A command is described with cobra's own struct
+
+`CommandFrom` takes a `*cobra.Command`, sets its `RunE` to run the app, and returns the same command. A `Spec` struct of the kernel's own was rejected: it would copy over thirty fields, each needing its documentation and a line that copies it, and fall behind cobra whenever a release adds one. A shorter `Spec` would only move the point where a program goes back to writing `RunE` by hand. `Command` is the short form, for a use line and a short description.
+
+A `Spec` could have left out `Run` and `RunE`, so setting them wouldn't compile. `CommandFrom` panics instead when either is set. The likely case is a hand-written command converted with its `RunE` still in place: replacing it would lose its work, and keeping it would lose the app, both without a word. Only a code change can fix it, so the program fails as it builds its commands, as `New` does for an invalid default format.
+
+The app's options are fixed when the command is made, before its flags are parsed. That leaves one reason to write a `RunE`: the options depend on the command's arguments or flags. It then calls `App.Run`, never `kernelrun.Run`, since a command that runs its app any other way gets none of the kernel's logging flags, logger, config loading or failure reporting. The root comes from `App.RootCommand` for the same reason: `Run` reads the kernel's flags from it, and fails with `ErrMissingFlag` on a root from `cli.NewRootCommand` alone rather than fall back to defaults that would hide the mistake.
+
+The full discussion is in the archived [add-command-from](../openspec/changes/archive/2026-12-25-add-command-from/design.md) change.
+
 ## One way to end an app: a runner returns
 
 `Run` starts every runner once the OnStart hooks have finished. The first runner to return, whatever it returns, cancels the others, and `Run` waits for all of them before stopping the app. errgroup stops only on an error, so a server that exited cleanly but unexpectedly would have left the rest running. A runner that ignores cancellation is left to the caller's second signal.

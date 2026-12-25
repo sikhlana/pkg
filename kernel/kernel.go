@@ -80,17 +80,36 @@ func (a App) RootCommand(name, short string) *cobra.Command {
 	return cmd
 }
 
-// Command returns a command that takes no arguments and runs the app built from opts, through Run. A command with
-// arguments or flags of its own calls Run from its RunE instead, supplying them as fx values.
+// Command returns a command that takes no arguments and runs the app built from opts. It's the short form of
+// [App.CommandFrom], for a command that needs only a use line and a short description. One whose options depend on its
+// arguments or flags calls [App.Run] from its RunE instead.
 func (a App) Command(use, short string, opts ...fx.Option) *cobra.Command {
-	return &cobra.Command{
-		Use:   use,
-		Short: short,
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.Run(cmd, opts...)
-		},
+	return a.CommandFrom(&cobra.Command{Use: use, Short: short}, opts...)
+}
+
+// CommandFrom makes cmd run the app built from opts, through [App.Run], and returns cmd itself, changed: it sets RunE,
+// and Args to cobra.NoArgs when nil, since cobra would let a subcommand take any argument and ignore it. Everything
+// else set on cmd is kept.
+//
+// opts are fixed when CommandFrom is called, before cmd's flags are parsed, so fx.Supply of a flag's variable supplies
+// the flag's default. A command whose options depend on its arguments or flags calls [App.Run] from its RunE instead.
+//
+// It panics, with an error matching [ErrRunSet], when cmd already has a Run or RunE: replacing it would drop its work
+// without a word.
+func (a App) CommandFrom(cmd *cobra.Command, opts ...fx.Option) *cobra.Command {
+	if cmd.Runnable() {
+		panic(fmt.Errorf("kernel: CommandFrom: %w: %s", ErrRunSet, cmd.Name()))
 	}
+
+	if cmd.Args == nil {
+		cmd.Args = cobra.NoArgs
+	}
+
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return a.Run(cmd, opts...)
+	}
+
+	return cmd
 }
 
 // Run runs cmd's app with kernelrun.Run on cmd's context, with fx's events through log.NewEventLogger, log.Module set

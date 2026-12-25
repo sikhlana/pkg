@@ -335,6 +335,167 @@ func TestCommandTakesNoArguments(t *testing.T) {
 	assert.False(t, ran, "the app ran")
 }
 
+func TestCommandFromReturnsTheCommandItWasGiven(t *testing.T) {
+	cmd := &cobra.Command{Use: "run"}
+
+	assert.Same(t, cmd, kernel.New(kernel.Options{}).CommandFrom(cmd))
+}
+
+func TestCommandFromRunsTheApp(t *testing.T) {
+	type shared string
+
+	var got shared
+
+	root, out := describedProgram(
+		kernel.Options{Shared: fx.Supply(shared("from the program"))},
+		&cobra.Command{Use: "run"},
+		kernelrun.ProvideRunner("app", func(s shared, logger *slog.Logger) kernelrun.Func {
+			return func(ctx context.Context) error {
+				got = s
+
+				logger.InfoContext(ctx, "info record")
+				logger.WarnContext(ctx, "warn record")
+
+				return nil
+			}
+		}),
+	)
+
+	code, _ := execute(t, root, "run", "-q")
+
+	require.Equal(t, 0, code)
+	assert.Equal(t, shared("from the program"), got)
+	assert.Equal(t, []string{"warn record"}, out.messages(t, ""))
+}
+
+func TestCommandFromKeepsTheDescription(t *testing.T) {
+	var ran bool
+
+	root, _ := describedProgram(kernel.Options{}, &cobra.Command{
+		Use:     "run",
+		Aliases: []string{"start"},
+		Short:   "Runs the app",
+		Long:    "Runs the app until a signal stops it.",
+		Example: "  myapp run --debug",
+	}, flagRunner(&ran))
+
+	var help bytes.Buffer
+
+	root.SetOut(&help)
+	root.SetArgs([]string{"help", "run"})
+
+	require.Equal(t, 0, cli.Execute(t.Context(), root))
+	assert.Contains(t, help.String(), "Runs the app until a signal stops it.")
+	assert.Contains(t, help.String(), "myapp run --debug")
+	assert.Contains(t, help.String(), "run, start")
+	assert.False(t, ran, "printing the help ran the app")
+
+	code, stderr := execute(t, root, "start")
+
+	require.Equal(t, 0, code, stderr)
+	assert.True(t, ran, "the app didn't run")
+}
+
+func TestCommandFromKeepsAFlagAddedBeforehand(t *testing.T) {
+	var ran, dryRun bool
+
+	cmd := &cobra.Command{Use: "run"}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "change nothing")
+
+	root, _ := describedProgram(kernel.Options{}, cmd, flagRunner(&ran))
+
+	code, stderr := execute(t, root, "run", "--dry-run")
+
+	require.Equal(t, 0, code, stderr)
+	assert.True(t, dryRun, "the flag wasn't parsed")
+	assert.True(t, ran, "the app didn't run")
+}
+
+func TestCommandFromOnARootWithASubcommand(t *testing.T) {
+	var rootRan, subRan bool
+
+	app, _ := loggedApp(kernel.Options{})
+
+	root := app.RootCommand("myapp", "A test program")
+	root.AddCommand(app.Command("sub", "Runs another app", flagRunner(&subRan)))
+	app.CommandFrom(root, flagRunner(&rootRan))
+
+	code, stderr := execute(t, root)
+
+	require.Equal(t, 0, code, stderr)
+	assert.True(t, rootRan, "the root's app didn't run")
+	assert.False(t, subRan, "the subcommand's app ran without being named")
+
+	rootRan = false
+
+	code, stderr = execute(t, root, "sub")
+
+	require.Equal(t, 0, code, stderr)
+	assert.False(t, rootRan, "the root's app ran for its subcommand")
+	assert.True(t, subRan, "the subcommand's app didn't run")
+}
+
+func TestCommandFromWithoutAnArgumentRule(t *testing.T) {
+	var ran bool
+
+	root, _ := describedProgram(kernel.Options{}, &cobra.Command{Use: "run"}, flagRunner(&ran))
+
+	code, stderr := execute(t, root, "run", "extra")
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, `unknown command "extra"`)
+	assert.False(t, ran, "the app ran")
+}
+
+func TestCommandFromWithAnArgumentRule(t *testing.T) {
+	var ran bool
+
+	root, _ := describedProgram(
+		kernel.Options{},
+		&cobra.Command{Use: "run <file>", Args: cobra.ExactArgs(1)},
+		flagRunner(&ran),
+	)
+
+	code, stderr := execute(t, root, "run", "one")
+
+	require.Equal(t, 0, code, stderr)
+	assert.True(t, ran, "the app didn't run")
+
+	ran = false
+
+	code, stderr = execute(t, root, "run", "one", "two")
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "accepts 1 arg(s), received 2")
+	assert.False(t, ran, "the app ran")
+}
+
+func TestCommandFromPanicsOnACommandThatRunsSomething(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  *cobra.Command
+	}{
+		{name: "Run", cmd: &cobra.Command{Use: "serve <addr>", Run: func(*cobra.Command, []string) {}}},
+		{
+			name: "RunE",
+			cmd:  &cobra.Command{Use: "serve <addr>", RunE: func(*cobra.Command, []string) error { return nil }},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				err, ok := recover().(error)
+				require.True(t, ok, "CommandFrom panicked with an error")
+				require.ErrorIs(t, err, kernel.ErrRunSet)
+				assert.EqualError(t, err, "kernel: CommandFrom: command already has a Run or RunE: serve")
+			}()
+
+			kernel.New(kernel.Options{}).CommandFrom(tt.cmd)
+		})
+	}
+}
+
 func TestCrashPrintsNothing(t *testing.T) {
 	root, out := program(kernel.Options{}, kernelrun.WithRunner("app", func(context.Context) error {
 		return errors.New("crashed")

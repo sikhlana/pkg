@@ -74,9 +74,8 @@ func (b *lockedBuffer) messages(t *testing.T, level string) []string {
 	return out
 }
 
-// program returns a root built by an App from o, with a run command made by Command from opts, and the buffer every
-// command's app logs to.
-func program(o kernel.Options, opts ...fx.Option) (*cobra.Command, *lockedBuffer) {
+// loggedApp returns an App from o and the buffer every command's app logs to.
+func loggedApp(o kernel.Options) (kernel.App, *lockedBuffer) {
 	out := &lockedBuffer{}
 
 	shared := []fx.Option{log.WithDestination(out)}
@@ -87,10 +86,27 @@ func program(o kernel.Options, opts ...fx.Option) (*cobra.Command, *lockedBuffer
 
 	o.Shared = fx.Options(shared...)
 
-	app := kernel.New(o)
+	return kernel.New(o), out
+}
+
+// program returns a root built by an App from o, with a run command made by Command from opts, and the buffer every
+// command's app logs to.
+func program(o kernel.Options, opts ...fx.Option) (*cobra.Command, *lockedBuffer) {
+	app, out := loggedApp(o)
 
 	root := app.RootCommand("myapp", "A test program")
 	root.AddCommand(app.Command("run", "Runs the app", opts...))
+
+	return root, out
+}
+
+// describedProgram returns a root built by an App from o, with cmd added to it, made by CommandFrom to run the app
+// built from opts, and the buffer every command's app logs to.
+func describedProgram(o kernel.Options, cmd *cobra.Command, opts ...fx.Option) (*cobra.Command, *lockedBuffer) {
+	app, out := loggedApp(o)
+
+	root := app.RootCommand("myapp", "A test program")
+	root.AddCommand(app.CommandFrom(cmd, opts...))
 
 	return root, out
 }

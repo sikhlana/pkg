@@ -65,9 +65,9 @@ func Reflect[T any]() (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// checkRecursion fails when a struct repeats on the current path through t's JSON-visible fields,
-// elements and pointers, which would recurse the reflector without end. A type used twice side by
-// side passes.
+// checkRecursion fails when a struct, or a named slice, array or map, repeats on the current path
+// through t's JSON-visible fields, elements and pointers, which would recurse the reflector without
+// end. A type used twice side by side passes.
 func checkRecursion(t reflect.Type, path []reflect.Type) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -98,11 +98,9 @@ func checkRecursion(t reflect.Type, path []reflect.Type) error {
 	case marshalsFields:
 	}
 
-	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map {
-		return checkRecursion(t.Elem(), path)
-	}
+	container := t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map
 
-	if t.Kind() != reflect.Struct {
+	if !container && t.Kind() != reflect.Struct {
 		return nil
 	}
 
@@ -110,7 +108,17 @@ func checkRecursion(t reflect.Type, path []reflect.Type) error {
 		return fmt.Errorf("%w: %s", ErrRecursiveType, t)
 	}
 
-	return checkFields(t, append(path, t))
+	if !container {
+		return checkFields(t, append(path, t))
+	}
+
+	// An unnamed container stays off the path, so the error names the type on the cycle that has a
+	// name: node, not []node.
+	if t.Name() != "" {
+		path = append(path, t)
+	}
+
+	return checkRecursion(t.Elem(), path)
 }
 
 // checkFields checks each field of the struct t the reflector reads, or the type its property

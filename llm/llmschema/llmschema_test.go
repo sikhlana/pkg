@@ -135,6 +135,54 @@ func TestReflectRefusesRecursiveTypes(t *testing.T) {
 	require.NoError(t, err)
 }
 
+type tree map[string]tree
+
+type nest []nest
+
+type grid [2][]grid
+
+type rows []cells
+
+type cells map[string]rows
+
+type labels []string
+
+func TestReflectRefusesTypesThatContainThemselves(t *testing.T) {
+	tests := []struct {
+		name    string
+		reflect func() error
+		typ     string
+	}{
+		{"map", reflectErr[struct {
+			Tree tree `json:"tree"`
+		}], "llmschema_test.tree"},
+		{"slice", reflectErr[struct {
+			Nest nest `json:"nest"`
+		}], "llmschema_test.nest"},
+		{"array", reflectErr[struct {
+			Grid grid `json:"grid"`
+		}], "llmschema_test.grid"},
+		{"slice and map", reflectErr[struct {
+			Rows rows `json:"rows"`
+		}], "llmschema_test.rows"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.reflect()
+			require.ErrorIs(t, err, llmschema.ErrRecursiveType)
+			assert.Contains(t, err.Error(), tt.typ)
+		})
+	}
+}
+
+func TestReflectAllowsANamedSliceUsedTwice(t *testing.T) {
+	require.NoError(t, reflectErr[struct {
+		Added   labels `json:"added"`
+		Removed labels `json:"removed"`
+	}]())
+}
+
 type aliasedNode struct {
 	Value string `json:"value"`
 }

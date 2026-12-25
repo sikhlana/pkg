@@ -215,8 +215,12 @@ func (s *schemas) generate(t reflect.Type) (*openapi3.SchemaRef, error) {
 }
 
 // run runs the shared generator from t, failing with the type-name generator's failure, or ErrUndescribableType for a
-// type with no schema.
+// type with no schema, or one the generator would never finish, as endless finds.
 func (s *schemas) run(t reflect.Type) (*openapi3.SchemaRef, error) {
+	if e := endless(t, map[reflect.Type]bool{}); e != nil {
+		return nil, fmt.Errorf("%w: %s contains itself without a struct in between", ErrUndescribableType, e)
+	}
+
 	ref, err := s.gen.GenerateSchemaRef(t)
 
 	if s.err != nil {
@@ -232,6 +236,41 @@ func (s *schemas) run(t reflect.Type) (*openapi3.SchemaRef, error) {
 	}
 
 	return ref, nil
+}
+
+// endless returns a type that contains itself through pointers, slices and maps alone, t or one it reaches, or nil when
+// there's none. openapi3gen describes a cycle by referring back to the component of a struct on it, and without one
+// recurses until the stack overflows. endless follows what openapi3gen follows, so not arrays, which openapi3gen leaves
+// open. seen holds the structs already walked, so a cycle through one ends.
+func endless(t reflect.Type, seen map[reflect.Type]bool) reflect.Type {
+	var path []reflect.Type
+
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
+		if slices.Contains(path, t) {
+			return t
+		}
+
+		// Go can only write such a cycle through a named type, which the error then names.
+		if t.Name() != "" {
+			path = append(path, t)
+		}
+
+		t = t.Elem()
+	}
+
+	if t.Kind() != reflect.Struct || seen[t] {
+		return nil
+	}
+
+	seen[t] = true
+
+	for _, f := range allJSONFields(t) {
+		if e := endless(f.field.Type, seen); e != nil {
+			return e
+		}
+	}
+
+	return nil
 }
 
 // checkNested fails with ErrNestedProtoWithoutJSON for a proto message route type t reaches below its top level whose

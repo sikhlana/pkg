@@ -319,6 +319,14 @@ Schemas SHALL be built when routes are recorded, so a route type that can't be d
 - **WHEN** a route responds with a type that has no JSON schema, such as a channel or a function
 - **THEN** startup fails with an error naming the route's method and path
 
+#### Scenario: A map or slice of itself
+- **WHEN** a route accepts or responds with a named map of itself, a named slice of itself, one of two such types that refer to each other, or a struct with a field of such a type that isn't tagged `json:"-"`
+- **THEN** startup fails with an error naming the route's method and path and the map or slice type
+
+#### Scenario: A cycle through a named struct
+- **WHEN** a route responds with a named map of a named struct that has a field of that map type
+- **THEN** startup succeeds, and the document describes the struct once, as a component that refers to itself
+
 ### Requirement: The document is assembled once and served from memory
 The document SHALL be assembled once, on its first request, and every later `GET` SHALL get the same bytes with an `ETag`, and `HEAD` the same headers, conditional requests answered as `net/http` answers them for a static file. Two routes whose paths differ only in their parameters' names, which OpenAPI can't tell apart, SHALL fail assembly, naming both. If assembly fails, every request for the document SHALL get a 500 problem for the rest of the process, and the failure SHALL be logged once.
 

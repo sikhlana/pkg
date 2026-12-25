@@ -200,6 +200,148 @@ func TestSchemaUndescribableTypeFailsStartup(t *testing.T) {
 	}
 }
 
+// forest is a map of itself.
+type forest map[string]forest
+
+// nest is a slice of itself.
+type nest []nest
+
+// rows and cells refer to each other.
+type (
+	rows  []cells
+	cells map[string]rows
+)
+
+// planted has a field whose type is a map of itself.
+type planted struct {
+	Forest forest `json:"forest"`
+}
+
+func TestSchemaTypeOfItselfFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		option httpopenapi.RouteOption
+		typ    string
+	}{
+		"map response": {
+			option: httpopenapi.Responds[forest](http.StatusOK),
+			typ:    "httpopenapi_test.forest",
+		},
+		"slice in a slice response": {
+			option: httpopenapi.Responds[[]nest](http.StatusOK),
+			typ:    "httpopenapi_test.nest",
+		},
+		"field in a request": {
+			option: httpopenapi.Accepts[planted](),
+			typ:    "httpopenapi_test.forest",
+		},
+		"embedded field in a request": {
+			option: httpopenapi.Accepts[struct{ planted }](),
+			typ:    "httpopenapi_test.forest",
+		},
+		"query field": {
+			option: httpopenapi.Accepts[struct {
+				Nest nest `query:"nest"`
+			}](),
+			typ: "httpopenapi_test.nest",
+		},
+		"slice and map": {
+			option: httpopenapi.Responds[rows](http.StatusOK),
+			typ:    "httpopenapi_test.rows",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := standalone(httpopenapi.Params{}, recording(func(g *httpopenapi.Group) {
+				g.POST("/trees", ok, tt.option)
+			}))
+
+			require.ErrorIs(t, err, httprouter.ErrRouteRegistration)
+			require.ErrorIs(t, err, httpopenapi.ErrUndescribableType)
+			require.ErrorContains(t, err, "POST /trees")
+			require.ErrorContains(t, err, tt.typ)
+		})
+	}
+}
+
+// dir is a map of a struct that has a field of that map type.
+type dir map[string]entry
+
+// entry is the struct dir holds.
+type entry struct {
+	Dir dir `json:"dir"`
+}
+
+func TestSchemaCycleThroughNamedStruct(t *testing.T) {
+	t.Parallel()
+
+	ref := map[string]any{"$ref": "#/components/schemas/httpopenapi_test.entry"}
+
+	for name, tt := range map[string]struct {
+		option httpopenapi.RouteOption
+		want   any
+	}{
+		"from the map": {
+			option: httpopenapi.Responds[dir](http.StatusOK),
+			want:   map[string]any{"type": "object", "additionalProperties": ref},
+		},
+		"from the struct": {
+			option: httpopenapi.Responds[entry](http.StatusOK),
+			want:   ref,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			e := router(t, httpopenapi.Params{}, recording(func(g *httpopenapi.Group) {
+				g.GET("/dir", ok, tt.option)
+			}))
+
+			load(t, e, httpopenapi.DefaultPath)
+
+			doc := raw(t, e)
+
+			assert.Equal(t, tt.want,
+				at(t, doc, "paths", "/dir", "get", "responses", "200", "content", "application/json", "schema"))
+			assert.Equal(t, ref, at(t, doc, "components", "schemas", "httpopenapi_test.entry", "properties", "dir",
+				"additionalProperties"))
+		})
+	}
+}
+
+func TestSchemaSkippedFieldOfItself(t *testing.T) {
+	t.Parallel()
+
+	type pruned struct {
+		Name   string `json:"name"`
+		Forest forest `json:"-"`
+	}
+
+	doc := document(t, recording(func(g *httpopenapi.Group) {
+		g.GET("/pruned", ok, httpopenapi.Responds[pruned](http.StatusOK))
+	}))
+
+	assert.Equal(t, []string{"name"}, keys(component(t, doc, "httpopenapi_test.pruned").Properties))
+}
+
+// lattice is a slice of arrays of itself.
+type lattice [][2]lattice
+
+func TestSchemaSliceOfArraysOfItself(t *testing.T) {
+	t.Parallel()
+
+	e := router(t, httpopenapi.Params{}, recording(func(g *httpopenapi.Group) {
+		g.GET("/lattice", ok, httpopenapi.Responds[lattice](http.StatusOK))
+	}))
+
+	load(t, e, httpopenapi.DefaultPath)
+
+	assert.Equal(t, map[string]any{"type": "array", "items": map[string]any{}},
+		at(t, raw(t, e), "paths", "/lattice", "get", "responses", "200", "content", "application/json", "schema"))
+}
+
 func TestSchemaComponentClashFailsStartup(t *testing.T) {
 	t.Parallel()
 

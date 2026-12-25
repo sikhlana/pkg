@@ -151,14 +151,15 @@ func TestProviderDoesNotRetryATimeoutReadingTheBody(t *testing.T) {
 		w.(http.Flusher).Flush()
 
 		select {
-		case <-time.After(time.Second):
+		case <-time.After(10 * time.Second):
 		case <-r.Context().Done():
 		}
 	}))
 	t.Cleanup(srv.Close)
 
+	// Long enough that the headers, over a real local call, arrive within it on a busy machine.
 	spec := fast(srv.URL, 1)
-	spec.Timeout = 100 * time.Millisecond
+	spec.Timeout = time.Second
 
 	var out map[string]any
 

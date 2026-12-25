@@ -128,14 +128,15 @@ func TestProviderLongRetryAfterEndsAtTheDeadline(t *testing.T) {
 	b := newScripted(t, reply{status: http.StatusServiceUnavailable, retryAfter: "3600"})
 	c := build(t, fast(b.srv.URL, 1))
 
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	// Long enough that the only attempt, a real local call, fits in it on a busy machine.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
 	start := time.Now()
 	_, err := c.R().SetContext(ctx).Get("/")
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(start), time.Second)
+	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Equal(t, 1, b.requests())
 }
 
@@ -173,21 +174,26 @@ func TestProviderRetriesNonIdempotentMethodsOnlyWhenAllowed(t *testing.T) {
 func TestProviderTimeoutBoundsEachAttempt(t *testing.T) {
 	t.Parallel()
 
-	b := newScripted(t, reply{status: http.StatusOK, delay: time.Second}, reply{status: http.StatusAccepted})
+	b := newScripted(t, reply{status: http.StatusOK, delay: 10 * time.Second}, reply{status: http.StatusAccepted})
 
+	// Long enough that the second attempt, a real local call, fits in it on a busy machine.
 	spec := fast(b.srv.URL, 1)
-	spec.Timeout = 100 * time.Millisecond
+	spec.Timeout = time.Second
 
-	res, err := build(t, spec).R().SetContext(t.Context()).Get("/")
+	c := build(t, spec)
+
+	// Timed here rather than between arrivals at the server: the first arrival lags the start of its attempt's timeout,
+	// by more the busier the machine is.
+	start := time.Now()
+	res, err := c.R().SetContext(t.Context()).Get("/")
+	elapsed := time.Since(start)
+
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusAccepted, res.StatusCode())
-
-	// The gap is measured between arrivals at the server, and the first arrival lags the start of the client's timeout
-	// by however long sending took, so the gap can fall a little short of the timeout itself.
-	gap := b.gap(t, 0)
-	assert.GreaterOrEqual(t, gap, 90*time.Millisecond)
-	assert.Less(t, gap, 500*time.Millisecond)
+	assert.Equal(t, 2, b.requests())
+	assert.GreaterOrEqual(t, elapsed, spec.Timeout)
+	assert.Less(t, elapsed, 5*time.Second)
 }
 
 func TestProviderContextDeadlineBoundsTheWholeRequest(t *testing.T) {

@@ -72,3 +72,11 @@ Follow-up outside this change: the crash hasn't been reported to kin-openapi yet
 ## Docs rollup at archive
 
 Nothing to roll up. `docs/llm.md` already says recursion is refused and that a type used twice isn't a cycle.
+
+## Outcome
+
+Built as designed, in one pull request: `llmschema` 0.1.1, `httpvalidation` 0.5.1 and `httpopenapi` 0.4.1. The review of the implementation changed nothing.
+
+One gap between Decision 3's check and the generator was found and accepted. Of a struct whose name ends in `Ref` and that has `Ref` and `Value` fields, kin-openapi reads only `Value`, while the check follows every field. So such a struct with another field that contains itself is now refused, though it started before, with that field missing from the document. The proposal's claim that no app that starts today is refused is wrong for that shape alone, which nobody is expected to write.
+
+Open follow-up: report the crash to kin-openapi. Decision 3's check can go once a release fixes it.

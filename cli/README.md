@@ -173,7 +173,11 @@ Each value set at link time wins, and each one left unset still comes from versi
 
 ### With fx
 
-`cli` doesn't provide an fx module: it runs before any fx app exists. A command runs the app under its own context with [kernelrun](../kernelrun)'s `Run`, which starts it, runs its runners until the first returns or the context ends, and stops it:
+Build the commands of a program that runs fx apps with the `App` of [kernel](../kernel/README.md): the root with `RootCommand`, and each command that runs an app with `CommandFrom`, or `Command` when a use line and a short description are enough. Write one by hand only when its options depend on its arguments or flags, and call `App.Run` from its `RunE`. A command that calls `kernelrun.Run` itself gets none of the kernel's logging flags, logger, config loading or failure reporting, and has to wire each one again.
+
+`App.RootCommand` calls `NewRootCommand` and adds the kernel's flags. Don't pair `App` with a root from `NewRootCommand` itself: every command that runs an app under it fails with `kernel.ErrMissingFlag`. The rest of `cli`, such as `Main` and `NewVersionCommand`, is used alongside `App` as usual.
+
+`cli` doesn't provide an fx module: it runs before any fx app exists. In a program without `kernel`, a command runs the app under its own context with [kernelrun](../kernelrun)'s `Run`, which starts it, runs its runners until the first returns or the context ends, and stops it:
 
 ```go
 func newServeCommand() *cobra.Command {
@@ -189,4 +193,4 @@ func newServeCommand() *cobra.Command {
 }
 ```
 
-`Run` waits on the context rather than calling `app.Run`, `app.Done` or `app.Wait`. Those subscribe to SIGINT and SIGTERM themselves, which would stop a second Ctrl-C from ending a hung shutdown. An app built on the [kernel](../kernel) module gets this wiring, and its commands, from there.
+`Run` waits on the context rather than calling `app.Run`, `app.Done` or `app.Wait`. Those subscribe to SIGINT and SIGTERM themselves, which would stop a second Ctrl-C from ending a hung shutdown.

@@ -50,10 +50,12 @@ README at the version the project pins. Never guess an API.
   that carry its drain delay), and its tests; set `PublicEndpoint: true` in its default when it faces clients you
   don't control. List its `Module` in `ServiceModules()` and its `httpserver.ProvideRunner(Name)` in the commands that
   serve it.
-- **A command**: a file in `cmd/` added to `Root`. A command with arguments or flags of its own calls `k.Run` from
-  `RunE`; one without uses `k.Command(use, short, runners...)`, as `serve` does. Give every runner-bearing command
-  the graph test, reading its runners from the function the command uses, as `TestServeGraph` reads `serveRunners`
-  and the cli-tool's `TestHelloGraph` reads `helloRunners`.
+- **A command**: a file in `cmd/` added to `Root`. Make it with `k.CommandFrom(&cobra.Command{...}, runners...)`, or
+  with `k.Command(use, short, runners...)`, as `serve` does, when a use line and a short description are enough. Write
+  one by hand only when its options depend on its arguments or flags, as the cli-tool's `hello` does, and call `k.Run`
+  from its `RunE`, never `kernelrun.Run` or fx directly: that loses the kernel's logging flags, logger, config loading
+  and failure reporting. Give every runner-bearing command the graph test, reading its runners from the function the
+  command uses, as `TestServeGraph` reads `serveRunners` and the cli-tool's `TestHelloGraph` reads `helloRunners`.
 - **A one-shot command or a background loop**: a runner in the owning package's `runner.go` with a
   `DefaultRunnerName` constant and its own `ProvideRunner()`; the command lists it. Work that only succeeds by
   finishing, such as an import, registers with `kernelrun.ProvideOneShot(name, constructor)`, so a signal that stops

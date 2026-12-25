@@ -27,7 +27,7 @@ import (
 // Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
 const Name = "{{NAME}}"
 
-// New returns the program's kernel. Its Command and Run are the one way every command runs an app.
+// New returns the program's kernel. Every command runs its app through it.
 func New() kernel.App {
 	return kernel.New(kernel.Options{
 		Format: log.FormatJSON,

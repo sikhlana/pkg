@@ -20,13 +20,15 @@ None. `Options` holds the program's developer settings, fixed in code: how it lo
 | Options.Shared | Part of every command's app, ahead of the command's own options. Nil means nothing. |
 | App | Builds the program's commands and runs their apps. A small value, passed by value. |
 | App.RootCommand | Returns cli.NewRootCommand's root with --debug, --quiet and --format added as persistent flags, with --debug and --quiet mutually exclusive, and --config too when Options.Config is set. |
-| App.Command | Returns a command that takes no arguments and runs the app built from its options. |
-| App.Run | Builds a command's app from the root's flags, Options.Shared and its options, and runs it with kernelrun.Run on the command's context. For a command with arguments or flags of its own, called from its RunE. |
+| App.Command | Returns a command that takes no arguments and runs the app built from its options. The short form of App.CommandFrom, for a use line and a short description. |
+| App.CommandFrom | Makes a cobra command the program described run the app built from its options, and returns the same command. Without Args of its own, it takes no arguments. Panics, with an error matching ErrRunSet, when it already has a Run or RunE. |
+| App.Run | Builds a command's app from the root's flags, Options.Shared and its options, and runs it with kernelrun.Run on the command's context. For a command whose options depend on its arguments or flags, called from its RunE. |
 | DebugFlag | The name of the --debug flag. |
 | QuietFlag | The name of the --quiet flag. |
 | FormatFlag | The name of the --format flag. |
 | ConfigFlag | The name of the --config flag. |
 | ErrMissingFlag | Returned by App.Run, naming the flag, for a command whose root wasn't built by App.RootCommand. |
+| ErrRunSet | The error App.CommandFrom panics with, naming the command, for one that already has a Run or RunE. |
 
 ## Usage
 
@@ -36,7 +38,11 @@ None. `Options` holds the program's developer settings, fixed in code: how it lo
 
 ### With fx
 
-Build one `App` for the program, its root with `RootCommand`, and its commands with `Command` or `Run`. Config loading goes in `Options.Config`, which passes `--config`'s path on as the loader's `Filename`, and other shared modules in `Options.Shared`:
+Build one `App` for the program, its root with `RootCommand`, and each command that runs an app with `CommandFrom`, or `Command` when a use line and a short description are enough. Write a command by hand only when its options depend on its arguments or flags, and call `Run` from its `RunE`, never `kernelrun.Run` or fx directly: a command that calls those itself gets none of the kernel's logging flags, logger, config loading or failure reporting, and has to wire each one again.
+
+`RootCommand` calls `cli.NewRootCommand` and adds the kernel's flags. Don't pair `App` with a root from `cli.NewRootCommand` itself: every command that runs an app under it fails with `ErrMissingFlag`. The rest of `cli`, such as `Main` and `NewVersionCommand`, is used alongside `App` as usual.
+
+Config loading goes in `Options.Config`, which passes `--config`'s path on as the loader's `Filename`, and other shared modules in `Options.Shared`:
 
 ```go
 package main
@@ -72,7 +78,12 @@ func root() *cobra.Command {
 
 	cmd.AddCommand(
 		cli.NewVersionCommand(),
-		app.Command("serve", "Serve the API", httpserver.ProvideRunner("api")),
+		app.CommandFrom(&cobra.Command{
+			Use:     "serve",
+			Aliases: []string{"server"},
+			Short:   "Serve the API",
+			Long:    "Serve the API until a signal stops it.",
+		}, httpserver.ProvideRunner("api")),
 		app.Command("check", "Check the config", kernelrun.WithRunner("check", func(context.Context) error {
 			return nil
 		})),
@@ -88,6 +99,22 @@ func root() *cobra.Command {
 
 	return cmd
 }
+```
+
+#### Which method builds a command
+
+| Method | When |
+|--------|------|
+| Command | The app is fixed, and a use line and a short description are enough, as for check above. |
+| CommandFrom | The app is fixed, and the command needs anything else cobra offers, such as a long description, examples or aliases, as for serve. |
+| Run | The app's options depend on the command's arguments or flags, as for import. |
+
+`Command` and `CommandFrom` fix the app's options before the command's flags are parsed. `fx.Supply(req)` given to either copies a `req` whose flags aren't set yet, so the app gets their defaults whatever the operator passed; supply it from a `RunE` that calls `Run` instead.
+
+A program with one job needs no subcommand for it. Give `CommandFrom` its root:
+
+```go
+app.CommandFrom(app.RootCommand("myserver", "Serves the API"), httpserver.ProvideRunner("api"))
 ```
 
 #### Flags

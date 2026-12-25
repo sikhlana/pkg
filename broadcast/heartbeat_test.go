@@ -73,10 +73,7 @@ func heartbeating(t *testing.T, c *clock, h *hub, cfg broadcast.Config, opts ...
 
 	broadcast.SetClock(a.Receiver, c.elapsed, c.ticks)
 	a.run()
-
-	check := a.Receiver.Check()
-
-	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+	a.waitServing(t)
 
 	if cfg.Mode != "local" {
 		require.Eventually(t, func() bool { return h.heartbeats(t) > 0 }, 5*time.Second, time.Millisecond,

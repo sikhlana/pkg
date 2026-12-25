@@ -131,6 +131,19 @@ func (h *hub) published(t *testing.T) []*framepb.Frame {
 	return frames
 }
 
+// serving reports whether every subscription on h serves, so a frame published from now on isn't held.
+func (h *hub) serving() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return !slices.ContainsFunc(h.subs, func(s *fakeSub) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		return s.deliver == nil
+	})
+}
+
 // inject delivers raw bytes on topic to every subscription on it, as a backend carrying them would.
 func (h *hub) inject(ctx context.Context, topic string, b []byte) {
 	h.mu.Lock()
@@ -257,17 +270,19 @@ type replica struct {
 	Receiver    *broadcast.Receiver
 }
 
-// runnersParams collects a test app's kernelrun runners.
+// runnersParams collects a test app's kernelrun runners, and the hub it's on, if any.
 type runnersParams struct {
 	fx.In
 
 	Runners []kernelrun.Runner `group:"kernelrun:runner"`
+	Hub     *hub               `optional:"true"`
 }
 
 // app is a started test app whose runners the test runs.
 type app struct {
 	replica
 
+	hub     *hub
 	runners []kernelrun.Runner
 	base    context.Context
 	cancel  context.CancelFunc
@@ -283,7 +298,7 @@ func build(t *testing.T, opts ...fx.Option) *app {
 		fx.NopLogger,
 		fx.Options(opts...),
 		fx.Populate(&a.Broadcaster, &a.Sender, &a.Receiver),
-		fx.Invoke(func(p runnersParams) { a.runners = p.Runners }),
+		fx.Invoke(func(p runnersParams) { a.runners, a.hub = p.Runners, p.Hub }),
 	)
 
 	fxApp.RequireStart()
@@ -306,6 +321,18 @@ func (a *app) run() {
 	}
 }
 
+// waitServing waits for the app's receiver to serve, and for its hub's subscriptions to. The receiver says it serves
+// just before it serves its subscription, and the hub holds a frame published in between until later.
+func (a *app) waitServing(t *testing.T) {
+	t.Helper()
+
+	check := a.Receiver.Check()
+
+	require.Eventually(t, func() bool {
+		return check(t.Context()) == nil && (a.hub == nil || a.hub.serving())
+	}, 5*time.Second, time.Millisecond)
+}
+
 // stopRunning ends the app's runners and waits for them.
 func (a *app) stopRunning() {
 	a.cancel()
@@ -321,9 +348,7 @@ func start(t *testing.T, opts ...fx.Option) replica {
 	a.run()
 
 	if len(a.runners) > 0 {
-		check := a.Receiver.Check()
-
-		require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+		a.waitServing(t)
 	}
 
 	return a.replica
@@ -350,7 +375,7 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, h's backend and the
+// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, h, its backend and the
 // local backend.
 func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 	if cfg.Mode == "" {
@@ -359,7 +384,7 @@ func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
 
 	return fx.Options(append([]fx.Option{
 		broadcast.Module,
-		fx.Supply(cfg),
+		fx.Supply(cfg, h),
 		broadcast.ProvideBackend(fakeMode, h.backend),
 		broadcast.ProvideLocal(),
 	}, opts...)...)

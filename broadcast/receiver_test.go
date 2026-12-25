@@ -76,11 +76,15 @@ func TestFailingSubscriberDoesntStopTheOthers(t *testing.T) {
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", "k"))
 	assert.Equal(t, []string{"k"}, ok.waitFor(t, 1))
 	assert.Equal(t, []string{"k"}, failing.waitFor(t, 1))
-	require.Eventually(t, func() bool { return m.failures(t, "cache.evict") == 1 }, 5*time.Second, time.Millisecond)
-	assert.Equal(t, 1, logs.warnings("broadcast subscriber failing"))
-	assert.Equal(t, uint64(2), m.processed(t, attribute.String("messaging.destination.name", "cache.evict"),
-		attribute.String("messaging.system", "broadcast.fake"),
-	))
+
+	// Each call is counted, and a failed one then logged, only once its subscriber has returned.
+	require.Eventually(t, func() bool {
+		return logs.warnings("broadcast subscriber failing") == 1 &&
+			m.processed(t, attribute.String("messaging.destination.name", "cache.evict"),
+				attribute.String("messaging.system", "broadcast.fake"),
+			) == 2
+	}, 5*time.Second, time.Millisecond)
+	assert.Equal(t, uint64(1), m.failures(t, "cache.evict"))
 }
 
 func TestReceiverThatWasntRunning(t *testing.T) {
@@ -363,13 +367,12 @@ func TestMessageNoCodecDecodesForASubscriber(t *testing.T) {
 	h.inject(t.Context(), "fields", rawFrame(t, "fields", "application/x-protobuf", "\x0a\x01a"))
 
 	assert.Equal(t, [][]byte{[]byte("\x0a\x01a")}, raw.waitFor(t, 1), "the subscriber a codec decodes for still runs")
-	require.Eventually(t, func() bool { return m.failures(t, "fields") == 1 }, 5*time.Second, time.Millisecond)
+
+	// A failed call is counted, then logged.
+	require.Eventually(t, func() bool { return len(logs.failures("error")) == 1 }, 5*time.Second, time.Millisecond)
+	assert.Contains(t, logs.failures("error")[0], broadcast.ErrNoDecoder.Error())
+	assert.Equal(t, uint64(1), m.failures(t, "fields"))
 	assert.Empty(t, keys.values())
-
-	errs := logs.failures("error")
-
-	require.Len(t, errs, 1)
-	assert.Contains(t, errs[0], broadcast.ErrNoDecoder.Error())
 }
 
 func TestNoSubscriberRunsAfterTheReceiverStops(t *testing.T) {
@@ -456,6 +459,9 @@ func TestUndecodableFramesLogOncePerRun(t *testing.T) {
 	m := newMeter(t)
 	r := start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict"), fx.Supply(slog.New(logs)), m.option()))
 
+	// The receiver's own first heartbeat is a good frame too, and would end the run if it came among the bad ones.
+	require.Eventually(t, func() bool { return h.heartbeats(t) > 0 }, 5*time.Second, time.Millisecond)
+
 	for range 5 {
 		h.inject(t.Context(), "cache.evict", []byte{0xff, 0xff, 0xff})
 	}
@@ -526,7 +532,9 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 
 	check := receiver.Check()
 
-	require.Eventually(t, func() bool { return check(t.Context()) == nil }, 5*time.Second, time.Millisecond)
+	// The hub too, or it may hold the peer's message until after the local copy of the receiver's own.
+	require.Eventually(t, func() bool { return check(t.Context()) == nil && h.serving() }, 5*time.Second,
+		time.Millisecond)
 
 	peer := newBroadcaster(t, h, tracetest.NewSpanRecorder())
 

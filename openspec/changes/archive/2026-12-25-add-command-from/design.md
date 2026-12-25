@@ -138,3 +138,18 @@ needs no subcommand for it.
 One pull request, on a branch from `origin/main`: `kernel` 0.7.0, `cmd/pkg` 0.1.3 and `cli` 0.6.1, released together.
 `cmd/pkg` doesn't import `kernel`, and `cli`'s change is its README, so none waits for another and no go.mod changes.
 Nothing existing has to change. At archive, decisions 1 and 6 and the panic's reason go into `docs/kernel.md`.
+
+## Outcome
+
+Built as designed, in one pull request: `kernel` 0.7.0, `cmd/pkg` 0.1.3 and `cli` 0.6.1. The review of the
+implementation changed nothing.
+
+One addition to Decision 6, made after the review: both READMEs also say not to pair `App` with a root from
+`cli.NewRootCommand` itself. `App.RootCommand` calls it and adds the kernel's flags, and without them every command that
+runs an app fails with `ErrMissingFlag`.
+
+The three reasons marked for `docs/kernel.md` are in its section on describing a command.
+
+Open follow-up, not caused by this change: some of `http/httprestclient`'s tests give a real local HTTP call 100 ms to
+answer, which a busy machine misses. `TestProviderTimeoutBoundsEachAttempt` and
+`TestProviderDoesNotRetryATimeoutReadingTheBody` failed the first `make sweep` that way, and passed the next.

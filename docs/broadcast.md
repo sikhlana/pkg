@@ -44,6 +44,8 @@ go-redis bounds a command by its context's deadline only, so a broadcast on a ca
 
 Every receiving replica broadcasts a heartbeat each interval, and its check fails when none arrived, its own echo or a peer's, within the timeout. It tells whether the backend carries messages at all, which nothing else does: a broadcast's nil error only says the backend accepted the frame.
 
+Each heartbeat gets one interval to be sent, then is abandoned. The loop that sends them also reports missed ones, so a send that hung used to stop both, for good when the backend never let go. One interval is the longest limit that doesn't delay the next heartbeat, and the default timeout of three absorbs an abandoned send. The limit relies on Publish returning when its context ends, which every backend has to do anyway for the Broadcaster to stop.
+
 The check isn't added to readiness by default. A Redis outage, or a network partition, stops heartbeats on every replica at once, so gating readiness on them would take the whole service out of rotation over a best-effort side channel. Missed heartbeats are logged once per outage and counted, for alerting; an app whose replicas genuinely can't serve without broadcasts adds the check to readiness itself.
 
 ## httpbroadcast retries only what certainly wasn't delivered
@@ -51,5 +53,7 @@ The check isn't added to readiness by default. A Redis outage, or a network part
 An HTTP post that timed out may have been received and queued: the peer answers 202 once a frame is queued, before any subscriber runs, and a response can be lost after that. Retrying it could deliver the frame twice, breaking at-most-once. So the HTTP backend retries a peer only when the connection never opened, or the peer answered 503 because it wasn't serving: still starting, its server already answering, or draining; anything else, a timeout after the request went out included, is final for that broadcast. A general-purpose REST client retries exactly the timeout case, which is why the backend sends through httpclient rather than httprestclient.
 
 The same reasoning sets what counts as success. The sender posts to its own address, so its heartbeat's echo comes back, but its own answer doesn't count: a broadcast succeeds when another peer accepted it, or there's no other peer, and otherwise fails naming each peer that didn't.
+
+A broadcast whose context ends before every peer has answered is judged by the answers that arrived. A peer that misses the deadline is counted and logged like one that refused, because it had its chance and an operator needs its address: a caller's 5-second deadline ends long before the HTTP client's 30, so a hung peer would otherwise leave no trace. A cancellation counts nobody. It comes from the sender, mostly a replica stopping, and says nothing about the peers. The broadcast's own context tells the two apart, not each post's error, since net/http and the retry library return a cancellation's cause when it has one.
 
 Peers come from DNS on every broadcast, uncached. Broadcasts are rare and cluster DNS already caches; a cache in the backend would keep posting to pods that have gone, and the saving isn't worth that.

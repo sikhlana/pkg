@@ -35,7 +35,8 @@ func (r *Receiver) HeartbeatCheck() func(ctx context.Context) error {
 }
 
 // beat broadcasts the heartbeat through b each interval until ctx ends, and counts each interval that passes with the
-// last heartbeat older than the timeout, logging the first of each outage.
+// last heartbeat older than the timeout, logging the first of each outage. A send that hasn't finished within an
+// interval is abandoned, so one that hangs delays neither the next heartbeat nor the count.
 func (r *Receiver) beat(ctx context.Context, b *Broadcaster) {
 	ticks, stop := r.tick(r.interval)
 	defer stop()
@@ -43,9 +44,13 @@ func (r *Receiver) beat(ctx context.Context, b *Broadcaster) {
 	outage := false
 
 	for {
-		if err := b.heartbeat(ctx); err != nil {
+		sendCtx, cancel := context.WithTimeout(ctx, r.interval)
+
+		if err := b.heartbeat(sendCtx); err != nil {
 			r.logger.DebugContext(ctx, "sending broadcast heartbeat", slog.String("error", err.Error()))
 		}
+
+		cancel()
 
 		select {
 		case <-ctx.Done():

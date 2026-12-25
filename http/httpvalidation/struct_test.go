@@ -229,6 +229,27 @@ func TestStructNeverRevealsGoTypeNames(t *testing.T) {
 	assert.Equal(t, []httpvalidation.FieldError{{Path: path("name"), In: "body", Rule: "required"}}, p.Errors)
 }
 
+// tree is a map of itself.
+type tree map[string]tree
+
+// nest is a slice of itself.
+type nest []nest
+
+// grid is an array of slices of itself.
+type grid [2][]grid
+
+// rows and cells refer to each other.
+type (
+	rows  []cells
+	cells map[string]rows
+)
+
+// folder has a field whose type is a map of itself before a tagged one.
+type folder struct {
+	Tree tree   `json:"tree"`
+	Name string `json:"name" validate:"required"`
+}
+
 func TestStructSupports(t *testing.T) {
 	type tagged struct {
 		Name string `validate:"required"`
@@ -271,6 +292,22 @@ func TestStructSupports(t *testing.T) {
 		Children []*recursive
 	}
 
+	type mapOfItself struct {
+		Tree tree
+	}
+
+	type sliceOfItself struct {
+		Nest nest
+	}
+
+	type arrayOfItself struct {
+		Grid grid
+	}
+
+	type sliceAndMap struct {
+		Rows rows
+	}
+
 	type ruled struct {
 		From int
 	}
@@ -294,6 +331,11 @@ func TestStructSupports(t *testing.T) {
 		"untagged":                 {v: untagged{}},
 		"unexported field":         {v: unexported{}},
 		"recursive":                {v: recursive{}},
+		"map of itself":            {v: mapOfItself{}},
+		"slice of itself":          {v: sliceOfItself{}},
+		"array of itself":          {v: arrayOfItself{}},
+		"slice and map":            {v: sliceAndMap{}},
+		"map of itself, then tag":  {v: folder{}, want: true},
 		"proto message":            {v: durationpb.New(0)},
 		"map":                      {v: map[string]tagged{}},
 		"slice of tagged structs":  {v: []tagged{}},
@@ -327,6 +369,15 @@ func TestStructNestedTagsThroughSet(t *testing.T) {
 	assert.Equal(t,
 		[]httpvalidation.FieldError{{Path: path("inner", "name"), In: "body", Rule: "required"}},
 		failure(t, httpvalidation.NewSet(newStructValidator(t)).Validate(t.Context(), outer{})),
+	)
+}
+
+func TestStructTagBesideMapOfItself(t *testing.T) {
+	v := folder{Tree: tree{"a": {"b": {}}}}
+
+	assert.Equal(t,
+		[]httpvalidation.FieldError{{Path: path("name"), In: "body", Rule: "required"}},
+		failure(t, httpvalidation.NewSet(newStructValidator(t)).Validate(t.Context(), v)),
 	)
 }
 

@@ -23,8 +23,10 @@ var (
 	// build, through httprouter.ErrRouteRegistration. The error carries the method and path.
 	ErrUnrepresentableRoute = errors.New("route openapi can't represent")
 
-	// ErrUndescribableType is a route type with no JSON schema, such as a func or a channel. It fails the router's
-	// build, through httprouter.ErrRouteRegistration. The error carries the route and the type.
+	// ErrUndescribableType is a route type with no JSON schema, such as a func or a channel, or one that is or reaches a
+	// type containing itself through pointers, slices and maps alone, such as type Tree map[string]Tree. A named struct
+	// in the cycle makes the type describable, so name an unnamed one. It fails the router's build, through
+	// httprouter.ErrRouteRegistration. The error carries the route and the type.
 	ErrUndescribableType = errors.New("type without a json schema")
 
 	// ErrComponentClash is two different types that would be listed under one component name, such as two

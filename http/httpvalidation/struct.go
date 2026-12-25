@@ -101,25 +101,23 @@ func (s *StructValidator) Supports(v any) bool {
 
 // reaches reports whether t, or a type it reaches through exported or embedded fields, pointers, slices, arrays or
 // maps, carries a validate tag or has a struct rule, or is an interface, whose dynamic value can't be known from the
-// type. visited holds the struct types already walked, so a recursive type ends.
+// type. visited holds every type already walked, so one that contains itself ends.
 func (s *StructValidator) reaches(t reflect.Type, visited map[reflect.Type]struct{}) bool {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map {
-		t = t.Elem()
-	}
-
-	if t.Kind() == reflect.Interface {
-		return true
-	}
-
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-
 	if _, ok := visited[t]; ok {
 		return false
 	}
 
 	visited[t] = struct{}{}
+
+	switch t.Kind() { //nolint:exhaustive // Any other kind reaches no further type.
+	case reflect.Interface:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return s.reaches(t.Elem(), visited)
+	case reflect.Struct:
+	default:
+		return false
+	}
 
 	if _, ok := s.ruleTypes[t]; ok {
 		return true

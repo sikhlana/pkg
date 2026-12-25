@@ -30,11 +30,13 @@ type Settings struct {
 	// dropped. Zero means [DefaultQueueSize].
 	QueueSize int `validate:"gte=0"`
 
-	// HeartbeatInterval is how often the receiver sends its heartbeat. Zero means [DefaultHeartbeatInterval].
+	// HeartbeatInterval is how often the receiver sends its heartbeat, and how long each has to be sent before it's
+	// abandoned. Zero means [DefaultHeartbeatInterval].
 	HeartbeatInterval time.Duration `validate:"gte=0"`
 
 	// HeartbeatTimeout is how long the heartbeat check waits for a heartbeat before it fails. It must be longer than
-	// the interval. Zero means [DefaultHeartbeatTimeoutIntervals] intervals.
+	// the interval; at two intervals or less, one abandoned heartbeat can count as an outage. Zero means
+	// [DefaultHeartbeatTimeoutIntervals] intervals.
 	HeartbeatTimeout time.Duration `validate:"gte=0"`
 }
 

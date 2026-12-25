@@ -71,3 +71,13 @@ One pull request bumping both modules. Neither needs the other's new version to 
 ## Docs rollup at archive
 
 Two points go into `docs/broadcast.md`: under the heartbeat section, why each send gets one interval, and under httpbroadcast's success rule, why a deadline counts against a peer and a cancellation doesn't.
+
+## Review record
+
+### Round 1
+
+1. **A peer that answered was counted as `timeout`** (Decision 2). Once a post's context has ended, `backoff.Retry` returns the context's error in place of a failure it would have retried. So a peer that answered 503, or refused the connection, lost its own reason when the deadline passed before its next attempt: in `error.type`, in the log line and in the broadcast's error. An operator would have looked for a hung peer that wasn't one. It's new with Decision 2, since a passed deadline counted nobody before.
+   - `send` keeps the last attempt's failure and returns it whenever it's one Retry would have retried, so the peer is counted as `unavailable` or `dial_failed`. The broadcast's error still wraps only the context's.
+   - An attempt cut off in flight by the deadline is still `timeout`, a dial included: `net/http` returns the context's error for it, which isn't retried, so it never passes for a refused connection.
+   - A cancelled broadcast still counts and logs nobody. Its error now carries the peer's own reason too.
+   - The README's `error.type` list says that each type is the last attempt's.

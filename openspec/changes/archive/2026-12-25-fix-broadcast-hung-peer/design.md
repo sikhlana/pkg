@@ -81,3 +81,16 @@ Two points go into `docs/broadcast.md`: under the heartbeat section, why each se
    - An attempt cut off in flight by the deadline is still `timeout`, a dial included: `net/http` returns the context's error for it, which isn't retried, so it never passes for a refused connection.
    - A cancelled broadcast still counts and logs nobody. Its error now carries the peer's own reason too.
    - The README's `error.type` list says that each type is the last attempt's.
+
+## Outcome
+
+Built as designed, in one pull request: `httpbroadcast` 0.4.1 and `broadcast` 0.5.2. The one fix from review is in the review record: a peer that answered before the deadline keeps its own reason.
+
+Both fixes were also run together once, outside the committed tests: a healthy replica beside a peer that never answers reported no missed heartbeats, and the peer was logged once.
+
+Both docs points are in `docs/broadcast.md`.
+
+Open follow-ups, neither caused by this change:
+
+- Some of `broadcast`'s older tests fail now and then under `-race`, with or without this change. `TestUndecodableFramesLogOncePerRun` is the worst, at about 2 in 100 runs, probably because the first heartbeat can land between the bad frames it injects.
+- A connection dropped on a peer's last allowed attempt appears to be counted under the retry library's wrapper type, `*backoff.PermanentError`, rather than `*url.Error`. Seen with one attempt allowed, and not looked into.

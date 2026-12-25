@@ -80,5 +80,6 @@ func TestTwoAppsBroadcastToEachOther(t *testing.T) {
 	assert.Equal(t, int64(1), metersA.sum(t, "messaging.client.sent.messages", topic, system))
 	assert.Equal(t, int64(2), metersB.sum(t, "messaging.client.consumed.messages", topic, system),
 		"its own local copy and a's message")
-	assert.Equal(t, uint64(2), metersB.processed(t, topic, system))
+	require.Eventually(t, func() bool { return metersB.processed(t, topic, system) == 2 }, 5*time.Second,
+		time.Millisecond, "each call is counted once its subscriber has returned")
 }

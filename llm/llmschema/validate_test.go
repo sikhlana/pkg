@@ -3,7 +3,6 @@ package llmschema_test
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,18 +128,37 @@ func TestValidateRefusesNumbersItCantCompare(t *testing.T) {
 	}
 }
 
-// The validator compares numbers as big.Rats, so Validate refuses the numbers big.Rat does and takes the rest.
-func TestValidateTakesEveryNumberBigRatDoes(t *testing.T) {
-	for _, number := range []string{
-		"0", "-1.5", "1e400", "1E+400", "1e-400",
-		"1e1000000", "1e1000001", "1e-1000000", "1e-1000001",
-		"0.1e1000001", "0.1e1000002", "0.1e-999999", "0.1e-1000000",
-		"0." + strings.Repeat("1", 1_000_000), "0." + strings.Repeat("1", 1_000_001),
-	} {
-		_, ok := new(big.Rat).SetString(number)
-		err := llmschema.Validate(jsontext.Value(`{"type": "number"}`), []byte(number))
+func TestValidateLimitsANumbersExponent(t *testing.T) {
+	schema := jsontext.Value(`{"type": "number", "minimum": -2}`)
 
-		assert.Equal(t, ok, err == nil, "%.20s, %d bytes: %v", number, len(number), err)
+	for number, taken := range map[string]bool{
+		"0":                                 true,
+		"-1.5":                              true,
+		"1E+400":                            true,
+		"1e1000":                            true,
+		"1e1001":                            false,
+		"1e-1000":                           true,
+		"1e-1001":                           false,
+		"0.1e1001":                          true,
+		"0.1e1002":                          false,
+		"0.1e-999":                          true,
+		"0.1e-1000":                         false,
+		"0." + strings.Repeat("1", 1000):    true,
+		"0." + strings.Repeat("1", 1001):    false,
+		strings.Repeat("1", 2000):           true,
+		strings.Repeat("1", 2000) + "e1000": true,
+	} {
+		err := llmschema.Validate(schema, []byte(number))
+
+		if taken {
+			require.NoError(t, err, "%.20s, %d bytes", number, len(number))
+
+			continue
+		}
+
+		got := violations(t, err)
+		require.Len(t, got, 1, "%.20s, %d bytes", number, len(number))
+		assert.Contains(t, got[0].Message, "exponent")
 	}
 }
 

@@ -224,6 +224,24 @@ func segment(t *testing.T, v any) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
+// changedLast returns compact once for each other base64url character the last one of its segment i can be.
+func changedLast(compact string, i int) []string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+	parts := strings.Split(compact, ".")
+	original := parts[i]
+
+	var changed []string
+
+	for _, c := range alphabet {
+		if parts[i] = original[:len(original)-1] + string(c); parts[i] != original {
+			changed = append(changed, strings.Join(parts, "."))
+		}
+	}
+
+	return changed
+}
+
 // flip returns s with the byte at i replaced by another base64url character.
 func flip(s string, i int) string {
 	b := []byte(s)

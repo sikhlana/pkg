@@ -21,6 +21,7 @@ var (
 	_ slog.LogValuer           = configvalue.File[string]{}
 	_ fmt.Stringer             = configvalue.Value[string]{}
 	_ fmt.Stringer             = configvalue.File[string]{}
+	_ fmt.GoStringer           = configvalue.Value[string]{}
 	_ configvalue.Source       = configvalue.Value[string]{}
 	_ configvalue.Source       = configvalue.File[string]{}
 )
@@ -181,6 +182,38 @@ func TestValueRedaction(t *testing.T) {
 	assert.Contains(t, buf.String(), "password=[redacted]")
 }
 
+// client keeps its secrets in unexported fields, where fmt calls none of their methods.
+type client struct {
+	password configvalue.String
+	key      configvalue.Bytes
+}
+
+func TestValueNeverPrintsItsLiteral(t *testing.T) {
+	var decoded client
+
+	require.NoError(t, decoded.password.UnmarshalText([]byte("hunter2")))
+	require.NoError(t, decoded.key.UnmarshalText([]byte("hunter2")))
+
+	built := client{password: configvalue.Literal("hunter2"), key: configvalue.Literal([]byte("hunter2"))}
+
+	for _, c := range []client{decoded, built} {
+		assertHidden(t, c.password, c.key, &c.password, c, &c, []client{c})
+	}
+
+	assert.Equal(t, "[redacted]", fmt.Sprintf("%#v", decoded.password))
+}
+
+func TestValuesDecodedFromTheSameTextAreDeeplyEqual(t *testing.T) {
+	var first, second, other configvalue.String
+
+	require.NoError(t, first.UnmarshalText([]byte("hunter2")))
+	require.NoError(t, second.UnmarshalText([]byte("hunter2")))
+	require.NoError(t, other.UnmarshalText([]byte("hunter3")))
+
+	assert.Equal(t, first, second)
+	assert.NotEqual(t, first, other)
+}
+
 func TestValueFilePathPrinted(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -191,6 +224,7 @@ func TestValueFilePathPrinted(t *testing.T) {
 	require.NoError(t, v.UnmarshalText([]byte("file:///run/secrets/db")))
 
 	assert.Equal(t, "/run/secrets/db", v.String())
+	assert.Equal(t, "/run/secrets/db", fmt.Sprintf("%#v", v))
 
 	logger.Info("config", slog.Any("password", v))
 

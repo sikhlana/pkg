@@ -24,7 +24,7 @@ None. `redisfaults` is a set of plain functions and sentinels with nothing for a
 | ErrBusyGroup | A consumer group created under a name that already exists. |
 | ErrNoGroup | A stream command naming a consumer group or key that doesn't exist. |
 | ErrNoScript | An EVALSHA whose script isn't loaded. |
-| ErrExecAbort | An EXEC discarded because a queued command was invalid. |
+| ErrExecAbort | An EXEC discarded because Redis refused a queued command, or the EXEC itself. |
 | ErrCrossSlot | A multi-key command whose keys hash to different cluster slots. |
 | ErrOutOfMemory | A write refused because the server reached maxmemory. |
 | ErrBusy | A server busy running a script or function. |
@@ -44,7 +44,7 @@ The mapped failures. A sentinel written faults.Err... lives in [faults](../../fa
 | ErrBusyGroup | BUSYGROUP | Constraint |
 | ErrNoGroup | NOGROUP | Missing |
 | ErrNoScript | NOSCRIPT | Missing |
-| ErrExecAbort | EXECABORT | Input |
+| ErrExecAbort | EXECABORT | Unknown, or the category of the refusal the reply quotes |
 | ErrCrossSlot | CROSSSLOT | Input |
 | ErrOutOfMemory | OOM | Capacity |
 | ErrBusy | BUSY | Capacity |
@@ -58,6 +58,8 @@ The mapped failures. A sentinel written faults.Err... lives in [faults](../../fa
 | faults.ErrAccessDenied | NOAUTH, WRONGPASS, NOPERM | Denied |
 
 A reply matches by its code word exactly, so BUSY doesn't match BUSYKEY. Any other reply passes through unchanged, ERR replies included: ERR is the generic prefix for every kind of failure, and only max clients, which has no code of its own, is mapped from it (a cluster node's "max number of clients + cluster connections reached" too). An error that holds no Redis reply passes through whatever its message says, so another service's "unauthenticated" is never mistaken for a Redis one. The "unauthenticated" reply Redis sends when a password changes under an open connection has no code word, so it passes through too. MOVED and ASK aren't mapped: go-redis follows them itself.
+
+Redis discards a whole transaction when it refuses any command in it, whether the command is invalid or the server can't take it for now, such as at maxmemory or on a replica. EXEC then says only "because of previous errors", so the fault's category is Unknown. The refusal is on the queued command: call From on each returned command's Err for its category. When Redis refuses EXEC itself, the reply quotes the refusal, and the fault takes its category from that.
 
 A fault's code and `Code` differ for go-redis's own errors: the faults of redis.Nil and redis.TxFailedErr report NIL and TXFAILED, while `Code`, which reports the server's reply word, gives none for them.
 

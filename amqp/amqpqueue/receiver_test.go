@@ -687,6 +687,42 @@ func TestRepublishKeepsAnotherProducersProperties(t *testing.T) {
 	assert.Equal(t, uint8(3), dead.Priority)
 }
 
+func TestRepublishDropsAnotherProducersCC(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	h := openHalves(t, b.config(), queue.ReceiveOptions{})
+	ch := b.raw(t)
+
+	_, err := ch.QueueDeclare("audit", true, false, false, false, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, ch.PublishWithContext(t.Context(), "", "audit", false, false, amqp.Publishing{
+		MessageId: "m1",
+		Headers:   amqp.Table{"CC": []any{"orders"}, "tenant": "acme"},
+		Body:      []byte(`{}`),
+	}))
+
+	first := h.receive(t)
+	began := time.Now()
+
+	require.NoError(t, first.Retry(t.Context(), time.Second))
+
+	second := h.receive(t)
+
+	assert.GreaterOrEqual(t, time.Since(began), time.Second, "the copy only waited on the retry queue")
+	require.NoError(t, second.DeadLetter(t.Context(), "requested"))
+	h.none(t, 2*time.Second)
+
+	dead := b.get(t, ch, "orders.dlq")
+
+	assert.NotContains(t, dead.Headers, "CC")
+	assert.Equal(t, "acme", dead.Headers["tenant"], "the producer's other headers stay")
+	assert.Equal(t, 1, depth(t, ch, "audit"), "only the producer's own copy")
+}
+
 func TestReceiveReturnsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
 

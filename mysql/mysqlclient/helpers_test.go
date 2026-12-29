@@ -10,14 +10,17 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,6 +121,96 @@ func closedPort(t *testing.T) int {
 	require.NoError(t, err)
 
 	return n
+}
+
+// proxy stands between a pool and a server, and can leave new connections unanswered, as a wedged server or the load
+// balancer in front of one does.
+type proxy struct {
+	server     server
+	port       int
+	silent     atomic.Bool  // leaves the connections it accepts unanswered
+	unanswered atomic.Int32 // connections accepted while silent
+
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+// newProxy starts a proxy to srv on 127.0.0.1, closed at the end of the test.
+func newProxy(t *testing.T, srv server) *proxy {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	addr, err := netip.ParseAddrPort(l.Addr().String())
+	require.NoError(t, err)
+
+	p := &proxy{server: srv, port: int(addr.Port())}
+
+	go func() {
+		for {
+			client, acceptErr := l.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			p.serve(client)
+		}
+	}()
+
+	t.Cleanup(func() {
+		_ = l.Close()
+
+		p.drop()
+	})
+
+	return p
+}
+
+// serve keeps client open without a word while the proxy is silent, and forwards it to the server otherwise.
+func (p *proxy) serve(client net.Conn) {
+	p.track(client)
+
+	if p.silent.Load() {
+		p.unanswered.Add(1)
+
+		return
+	}
+
+	upstream, err := net.Dial("tcp", net.JoinHostPort(p.server.host, strconv.Itoa(p.server.port)))
+	if err != nil {
+		_ = client.Close()
+
+		return
+	}
+
+	p.track(upstream)
+
+	for dst, src := range map[net.Conn]net.Conn{client: upstream, upstream: client} {
+		go func() {
+			_, _ = io.Copy(dst, src)
+			_ = dst.Close()
+		}()
+	}
+}
+
+func (p *proxy) track(c net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.conns = append(p.conns, c)
+}
+
+// drop closes every connection through the proxy.
+func (p *proxy) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	for _, c := range p.conns {
+		_ = c.Close()
+	}
+
+	p.conns = nil
 }
 
 // keys returns the config key of every *configvalidator.Error joined in err.

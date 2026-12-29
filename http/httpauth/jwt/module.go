@@ -73,7 +73,7 @@ func unconfigured(name string) error {
 
 // AsHTTPClient annotates v, an *http.Client or a constructor returning one, as the client the verifiers fetch each JWKS
 // through, such as httpclient's instrumented client or one trusting a private CA. Wrap it in fx.Supply or fx.Provide.
-// Without one, a client with a 10-second timeout fetches.
+// Without one, a client with a 10-second timeout fetches, and one without a timeout is given the same.
 func AsHTTPClient(v any) any {
 	return fx.Annotate(v, fx.ResultTags(httpClientTag))
 }

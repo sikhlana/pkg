@@ -1,14 +1,19 @@
 package jwt_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -265,6 +270,146 @@ func TestCancelledRequestDoesNotRecordAFailure(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code, "the refresh's own success is kept, not the cancellation")
 	assert.Equal(t, before+1, p.fetches.Load())
 	assert.Zero(t, a.logs.count("level=WARN"), "nothing failed")
+}
+
+// hanging is a transport serving keys as a JWKS, except that a fetch it's told to hang never gets an answer: it ends
+// with the request's context.
+type hanging struct {
+	keys atomic.Pointer[jwk.Set]
+	hang atomic.Bool
+}
+
+// serve makes every later fetch answer the public keys of keys.
+func (h *hanging) serve(t *testing.T, keys ...signer) {
+	t.Helper()
+
+	set := jwk.NewSet()
+
+	for _, k := range keys {
+		pub, err := k.key.PublicKey()
+		require.NoError(t, err)
+		require.NoError(t, set.AddKey(pub))
+	}
+
+	h.keys.Store(&set)
+}
+
+// RoundTrip answers req, or hangs once after hang is set.
+func (h *hanging) RoundTrip(req *http.Request) (*http.Response, error) {
+	if h.hang.Swap(false) {
+		<-req.Context().Done()
+
+		return nil, req.Context().Err()
+	}
+
+	body, err := json.Marshal(*h.keys.Load())
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Request:    req,
+	}, nil
+}
+
+func TestHungFetchDoesNotStopTheRefreshes(t *testing.T) {
+	t.Parallel()
+
+	issuers := map[string]jwt.IssuerConfig{
+		"auth": {JWKSURL: "https://auth.example.com/jwks", Issuer: iss, Audiences: []string{"sites-api"}},
+	}
+	removed, kept := newKey(t, jwa.ES256(), "k1", true), newKey(t, jwa.ES256(), "k2", true)
+
+	t.Run("the first", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := &hanging{}
+			h.serve(t, kept)
+			h.hang.Store(true)
+
+			a := newApp(t, issuers, jwt.DefaultTimings(), &http.Client{Transport: h})
+			a.verifier(t, "auth")
+			a.start(t)
+
+			time.Sleep(time.Minute)
+
+			require.NoError(t, a.verifiers.Ready(t.Context()), "the first fetch is retried")
+			assert.Equal(t, 1, a.logs.count("level=WARN", "jwks fetch failing"))
+		})
+	})
+
+	t.Run("a scheduled one", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			h := &hanging{}
+			h.serve(t, removed, kept)
+
+			a := newApp(t, issuers, jwt.DefaultTimings(), &http.Client{Transport: h})
+			auth := jwt.Claims[principal](a.verifier(t, "auth"))
+			a.start(t)
+			synctest.Wait()
+
+			token := removed.sign(t, claims(iss, "sites-api", 48*time.Hour))
+			_, err := auth.Authenticate(t.Context(), token)
+			require.NoError(t, err)
+
+			h.serve(t, kept)
+			h.hang.Store(true)
+			time.Sleep(time.Hour + time.Minute)
+
+			_, err = auth.Authenticate(t.Context(), token)
+
+			require.ErrorIs(t, err, httpauth.ErrInvalidToken, "the removed key stopped verifying")
+			assert.Equal(t, 1, a.logs.count("level=WARN", "jwks fetch failing"))
+		})
+	})
+
+	// The forced refresh a token with an unknown key ID waits for ends when the client's timeout does.
+	for name, timeouts := range map[string]struct{ client, want time.Duration }{
+		"a forced one":                          {client: 0, want: 10 * time.Second},
+		"a forced one, with a client's timeout": {client: 15 * time.Second, want: 15 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				h := &hanging{}
+				h.serve(t, kept)
+
+				client := &http.Client{Transport: h, Timeout: timeouts.client}
+				a := newApp(t, issuers, jwt.DefaultTimings(), client)
+				auth := jwt.Claims[principal](a.verifier(t, "auth"))
+				a.start(t)
+				synctest.Wait()
+
+				h.hang.Store(true)
+
+				rotated := newKey(t, jwa.ES256(), "k3", true)
+				token := rotated.sign(t, claims(iss, "sites-api", time.Hour))
+				started := time.Now()
+
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+
+				_, err := auth.Authenticate(ctx, token)
+
+				require.ErrorIs(t, err, jwt.ErrUnavailable)
+				assert.Equal(t, timeouts.want, time.Since(started))
+				assert.Equal(t, timeouts.client, client.Timeout, "the supplied client is left as it was")
+
+				h.serve(t, kept, rotated)
+				time.Sleep(time.Minute)
+
+				_, err = auth.Authenticate(t.Context(), token)
+				require.NoError(t, err, "a later token forces another refresh")
+			})
+		})
+	}
 }
 
 func TestConcurrentUnknownKeyIDsShareOneFetch(t *testing.T) {

@@ -22,7 +22,8 @@ var (
 	ErrNoGroup = errors.New("no group")
 	// ErrNoScript is an EVALSHA whose script isn't loaded (NOSCRIPT).
 	ErrNoScript = errors.New("no script")
-	// ErrExecAbort is an EXEC discarded because a queued command was invalid (EXECABORT).
+	// ErrExecAbort is an EXEC discarded because Redis refused a queued command or the EXEC itself (EXECABORT). The
+	// refusal may pass, as READONLY does, or not, as an invalid command does; a queued command's own error says which.
 	ErrExecAbort = errors.New("exec abort")
 	// ErrCrossSlot is a multi-key command whose keys hash to different cluster slots (CROSSSLOT).
 	ErrCrossSlot = errors.New("cross slot")

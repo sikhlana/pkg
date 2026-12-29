@@ -1,6 +1,7 @@
 package jwt
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,7 +24,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httpauth"
 )
 
-// defaultTimeout bounds a JWKS fetch when no HTTP client is supplied.
+// defaultTimeout bounds a JWKS fetch when no HTTP client with a timeout of its own is supplied.
 const defaultTimeout = 10 * time.Second
 
 // schemePrefix starts the name of a verifier's security scheme, followed by its issuer's declared name.
@@ -51,7 +52,7 @@ type Params struct {
 	Logger *slog.Logger `optional:"true"`
 
 	// HTTPClient fetches the JWKS, such as httpclient's instrumented client or one trusting a private CA. Nil means a
-	// client with a 10-second timeout.
+	// client with a 10-second timeout, and a client without a timeout is copied and given the same one.
 	HTTPClient *http.Client `name:"httpauth/jwt:http_client" optional:"true"`
 }
 
@@ -90,16 +91,19 @@ func newVerifiers(p Params, t timings) *Verifiers {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	client := p.HTTPClient
+	var client http.Client
 
-	if client == nil {
-		client = &http.Client{Timeout: defaultTimeout}
+	if p.HTTPClient != nil {
+		client = *p.HTTPClient
 	}
+
+	// Without a deadline, a fetch that never gets an answer would stop the scheduled refreshes of its JWKS.
+	client.Timeout = cmp.Or(client.Timeout, defaultTimeout)
 
 	v := &Verifiers{
 		issuers:   maps.Clone(p.Config.Issuers),
 		declared:  maps.Clone(p.Declared),
-		client:    client,
+		client:    &client,
 		logger:    logger,
 		timings:   t,
 		verifiers: map[string]*Verifier{},

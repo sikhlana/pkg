@@ -42,6 +42,7 @@ A literal decodes when the config loads, so a malformed one fails the load namin
 | Value.IsSet | Reports whether the value holds a literal or a path. File.IsSet does the same for a path. |
 | Value.Path | Returns the backing file and true, or false for a literal or an unset value. File.Path returns the path as it was given. |
 | Value.String | Returns the backing path, or [redacted] for a literal. File.String returns the path. |
+| Value.GoString | Returns what String does, so %#v shows no literal either. A Value in a struct's unexported field, where fmt calls no methods, shows an address in place of the literal. |
 | Value.LogValue | Logs the value as String does, so a record never contains a literal. File.LogValue logs the path. |
 | Value.UnmarshalText | Sets the value from config text, by the rules in Configuration. File.UnmarshalText takes the text as a path. |
 | Value.Open | Opens the value, decoding a file's contents by type: a string, int, float64 or text-decoded type with trailing CR and LF removed, a []byte as it is. A literal is returned as it is and never changes. File.Open does the same. |

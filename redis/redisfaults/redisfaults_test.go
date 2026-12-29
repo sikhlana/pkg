@@ -51,7 +51,7 @@ func TestFromMappedReplies(t *testing.T) {
 			reply:    "EXECABORT Transaction discarded because of previous errors.",
 			code:     "EXECABORT",
 			sentinel: redisfaults.ErrExecAbort,
-			category: faults.Input,
+			category: faults.Unknown,
 		},
 		{
 			reply:    "CROSSSLOT Keys in request don't hash to the same slot",
@@ -154,6 +154,42 @@ func TestFromMappedReplies(t *testing.T) {
 
 			for _, sentinel := range sentinels {
 				assert.Equal(t, errors.Is(sentinel, tt.sentinel), errors.Is(err, sentinel), "errors.Is(%q)", sentinel)
+			}
+		})
+	}
+}
+
+// Redis quotes the refusal when it refuses EXEC itself, as when memory runs out after the commands were queued.
+func TestFromDiscardedTransactionQuotingItsCause(t *testing.T) {
+	t.Parallel()
+
+	for cause, want := range map[string]faults.Category{
+		"OOM command not allowed when used memory > 'maxmemory'.": faults.Capacity,
+		"READONLY You can't write against a read only replica.":   faults.Unavailable,
+		"NOREPLICAS Not enough good replicas to write.":           faults.Unavailable,
+		"NOPERM User alice has no permissions to run 'set'":       faults.Denied,
+		"ERR unknown command 'FOO'":                               faults.Unknown,
+		"MISCONF Redis is configured to save RDB snapshots":       faults.Unknown,
+	} {
+		t.Run(cause, func(t *testing.T) {
+			t.Parallel()
+
+			err := redisfaults.From(replyError("EXECABORT Transaction discarded because of: " + cause))
+
+			fault, isFault := asFault(err)
+
+			require.True(t, isFault)
+			require.EqualError(t, err, "exec abort (EXECABORT)")
+			assert.Equal(t, want, fault.Category())
+
+			for _, sentinel := range sentinels {
+				assert.Equal(
+					t,
+					errors.Is(sentinel, redisfaults.ErrExecAbort),
+					errors.Is(err, sentinel),
+					"errors.Is(%q)",
+					sentinel,
+				)
 			}
 		})
 	}

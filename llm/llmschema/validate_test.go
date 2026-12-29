@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,66 @@ func TestValidateRefusesRepeatedMembers(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "/n", got[0].Pointer)
 	assert.Contains(t, got[0].Message, "duplicate")
+}
+
+func TestValidateRefusesNumbersItCantCompare(t *testing.T) {
+	limited := `{"type": "number", "minimum": 0, "maximum": 1}`
+	unique := `{"type": "array", "items": {"type": "number"}, "uniqueItems": true}`
+
+	for name, tt := range map[string]struct {
+		property, value, pointer string
+	}{
+		"huge":                {limited, `1e9999999`, "/n"},
+		"tiny":                {limited, `1e-9999999`, "/n"},
+		"negative, upper E":   {limited, `-2.5E+9999999`, "/n"},
+		"past an int":         {limited, `1e99999999999999999999`, "/n"},
+		"integer":             {`{"type": "integer", "minimum": 0}`, `1e9999999`, "/n"},
+		"among unique values": {unique, `[` + strings.Repeat(`0,`, 24) + `1e9999999]`, "/n/24"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			schema := jsontext.Value(`{"type": "object", "properties": {"n": ` + tt.property + `},
+				"required": ["n"], "additionalProperties": false}`)
+
+			got := violations(t, llmschema.Validate(schema, []byte(`{"n": `+tt.value+`}`)))
+			require.Len(t, got, 1)
+			assert.Equal(t, tt.pointer, got[0].Pointer)
+			assert.Contains(t, got[0].Message, "exponent")
+		})
+	}
+}
+
+func TestValidateLimitsANumbersExponent(t *testing.T) {
+	schema := jsontext.Value(`{"type": "number", "minimum": -2}`)
+
+	for number, taken := range map[string]bool{
+		"0":                                 true,
+		"-1.5":                              true,
+		"1E+400":                            true,
+		"1e1000":                            true,
+		"1e1001":                            false,
+		"1e-1000":                           true,
+		"1e-1001":                           false,
+		"0.1e1001":                          true,
+		"0.1e1002":                          false,
+		"0.1e-999":                          true,
+		"0.1e-1000":                         false,
+		"0." + strings.Repeat("1", 1000):    true,
+		"0." + strings.Repeat("1", 1001):    false,
+		strings.Repeat("1", 2000):           true,
+		strings.Repeat("1", 2000) + "e1000": true,
+	} {
+		err := llmschema.Validate(schema, []byte(number))
+
+		if taken {
+			require.NoError(t, err, "%.20s, %d bytes", number, len(number))
+
+			continue
+		}
+
+		got := violations(t, err)
+		require.Len(t, got, 1, "%.20s, %d bytes", number, len(number))
+		assert.Contains(t, got[0].Message, "exponent")
+	}
 }
 
 func TestValidateRefusesNonJSON(t *testing.T) {

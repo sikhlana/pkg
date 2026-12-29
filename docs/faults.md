@@ -20,7 +20,7 @@ A single "is it transient?" bool was the obvious alternative. Go deprecated `net
 
 The retry unit for Contention is the whole transaction, not the failed statement: a MySQL deadlock has already rolled the transaction back, so retrying the statement alone would run it outside any transaction.
 
-A category is only as good as the codes behind it, so a few codes whose class suggests a category are left out on purpose. Postgres's class 40 has no fallback, and 08007 is left out of class 08, because both can mean the commit happened, and retrying would write twice. 53400 is left out of class 53, because a configured limit fails the same statement every time. A code that passes through has no category at all, which is safer than a wrong one.
+A category is only as good as the codes behind it, so a few codes whose class suggests a category are left out on purpose. Postgres's class 40 has no fallback, and 08007 is left out of class 08, because both can mean the commit happened, and retrying would write twice. 53400 is left out of class 53, because a configured limit fails the same statement every time. Redis's EXECABORT keeps its sentinel but is Unknown unless the reply quotes a cause: Redis discards a transaction the same way for an invalid command and for a write to a replica, and only the queued command's own error tells them apart. A code that passes through has no category at all, which is safer than a wrong one.
 
 ## Messages carry no values
 

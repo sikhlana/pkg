@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -368,6 +369,138 @@ func TestFlexibleClaimDoesNotOutliveItsValue(t *testing.T) {
 
 	assert.Eventually(t, func() bool { return calls.Load() > before }, 5*time.Second, time.Millisecond,
 		"a stale read of a new value starts a refresh")
+}
+
+// lossy is a Memory whose next refresh claim, once lose is set, doesn't answer until late has passed or its context
+// ends, as a store's does when the round trip is slow. The claim is written first when applied is set.
+type lossy struct {
+	*cache.Memory
+
+	late    time.Duration
+	applied bool
+	lose    atomic.Bool
+}
+
+func (s *lossy) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+	if old != nil || !strings.HasSuffix(key, "#refreshing") || !s.lose.CompareAndSwap(true, false) {
+		return s.Memory.CompareAndSwap(ctx, key, old, value, ttl)
+	}
+
+	var won bool
+
+	if s.applied {
+		var err error
+
+		if won, err = s.Memory.CompareAndSwap(context.WithoutCancel(ctx), key, old, value, ttl); err != nil {
+			return false, err
+		}
+	}
+
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-time.After(s.late):
+		return won, nil
+	}
+}
+
+func TestFlexibleReadThatLeavesItsClaimBehind(t *testing.T) {
+	t.Parallel()
+
+	const (
+		minute = time.Minute
+		hour   = time.Hour
+	)
+
+	for name, tt := range map[string]struct {
+		late time.Duration
+
+		// wantRefreshed is how long after the read left the value is refreshed: at once by the read's own claim, or by
+		// the next read once the claim whose reply was lost has been given up.
+		wantRefreshed time.Duration
+	}{
+		"the claim's reply comes after the read has gone": {late: 2 * time.Second, wantRefreshed: time.Second},
+		"the claim's reply is lost":                       {late: hour, wantRefreshed: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				s := &lossy{Memory: cache.NewMemory(cache.MemoryConfig{}), late: tt.late, applied: true}
+				c, other := startOn(t, s), startOn(t, s)
+
+				_, err := cache.Flexible(t.Context(), c, "k", minute, hour, constant("stale"))
+				require.NoError(t, err)
+
+				time.Sleep(minute + time.Second)
+				s.lose.Store(true)
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+
+				began := time.Now()
+				_, err = cache.Flexible(ctx, c, "k", minute, hour, constant("refreshed"))
+
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, time.Second, time.Since(began), "the read returns when its own context ends")
+
+				time.Sleep(tt.wantRefreshed)
+				synctest.Wait()
+
+				// Another replica's read is served the refreshed value, or starts the refresh itself.
+				_, err = cache.Flexible(t.Context(), other, "k", minute, hour, constant("refreshed"))
+				require.NoError(t, err)
+				synctest.Wait()
+
+				v, _, err := cache.Get[string](t.Context(), other, "k")
+				require.NoError(t, err)
+				assert.Equal(t, "refreshed", v)
+			})
+		})
+	}
+}
+
+func TestFlexibleFailedClaimLeavesAnothersAlone(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		s := &lossy{Memory: cache.NewMemory(cache.MemoryConfig{}), late: time.Hour}
+		c, other := startOn(t, s), startOn(t, s)
+
+		_, err := cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, constant("stale"))
+		require.NoError(t, err)
+
+		time.Sleep(time.Minute + time.Second)
+
+		release := make(chan struct{})
+		defer close(release)
+
+		refreshes := 0
+		load := func(context.Context) (string, error) {
+			refreshes++
+
+			<-release
+
+			return "refreshed", nil
+		}
+
+		// The other replica's refresh is under way when this one's claim gets no answer.
+		_, err = cache.Flexible(t.Context(), other, "k", time.Minute, time.Hour, load)
+		require.NoError(t, err)
+
+		s.lose.Store(true)
+
+		_, err = cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, load)
+		require.ErrorIs(t, err, context.DeadlineExceeded, "a claim is bounded whatever the read's context")
+		synctest.Wait()
+
+		v, err := cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, load)
+		require.NoError(t, err)
+		synctest.Wait()
+
+		assert.Equal(t, "stale", v)
+		assert.Equal(t, 1, refreshes, "the other replica's claim is still held")
+	})
 }
 
 func TestFlexibleFailingRefreshesLogOncePerRun(t *testing.T) {

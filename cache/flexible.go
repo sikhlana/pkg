@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +16,7 @@ const (
 	refreshingSuffix = "#refreshing"
 )
 
-// marker is the value of a derived key, whose presence is all that counts.
+// marker is the value of a key's fresh marker, whose presence is all that counts.
 const marker = "1"
 
 // Flexible returns key's value decoded as T, serving it stale while refreshing it. It stores fn's result for ttl and a
@@ -86,30 +87,26 @@ func Flexible[T any](ctx context.Context, c *Cache, key string, fresh, ttl time.
 
 // refresh claims key's refresh on s for window, the value's remaining lifetime, and, when it wins, runs load as key's
 // flight in the background, on a context detached from ctx, bounded by window and cancelled when the cache stops,
-// tracked so stopping waits for it. The refresh gives up its claim when it ends, however it ends.
+// tracked so stopping waits for it. The refresh gives up its claim when it ends, however it ends. It returns once the
+// claim is settled, with the claim's error, or once ctx ends, leaving the claim and any refresh it wins to carry on.
 func (c *Cache) refresh(ctx context.Context, s Store, key string, window time.Duration,
 	load func(context.Context) (loaded, error),
 ) error {
-	claimed, err := s.CompareAndSwap(ctx, key+refreshingSuffix, nil, []byte(marker), window)
-	if err != nil {
-		return fmt.Errorf("claiming refresh of cache key %s: %w", key, err)
-	}
-
-	if !claimed {
-		return nil
-	}
-
 	stop, ok := c.track()
 
 	if !ok {
-		// Stopping: no refresh will run, so the claim is given up at once.
-		_ = s.Forget(ctx, key+refreshingSuffix)
-
+		// Stopping: no refresh would run, so none is claimed.
 		return nil
 	}
 
+	settled := make(chan error, 1)
+
 	go func() {
 		defer c.work.Done()
+
+		if !claim(ctx, stop, s, key, window, settled) {
+			return
+		}
 
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), window)
 		defer cancel()
@@ -136,7 +133,42 @@ func (c *Cache) refresh(ctx context.Context, s Store, key string, window time.Du
 		_ = s.Forget(releaseCtx, key+refreshingSuffix)
 	}()
 
-	return nil
+	select {
+	case err := <-settled:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("claiming refresh of cache key %s: %w", key, ctx.Err())
+	}
+}
+
+// claim claims key's refresh on s for window, reporting whether it won, and sends settled the outcome. It runs on a
+// context detached from ctx and bounded by detachedTimeout: a store can write a claim and lose the reply when the
+// caller's context ends, which would leave a claim nobody knows they hold, and the value stale for all of window. A
+// claim that fails even so may have been written, so it's given up, by its own token, since the key may hold the claim
+// of another replica.
+func claim(ctx, stop context.Context, s Store, key string, window time.Duration, settled chan<- error) bool {
+	token := []byte(rand.Text())
+
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
+	defer cancel()
+
+	defer context.AfterFunc(stop, cancel)()
+
+	won, err := s.CompareAndSwap(claimCtx, key+refreshingSuffix, nil, token, window)
+	if err == nil {
+		settled <- nil
+
+		return won
+	}
+
+	settled <- fmt.Errorf("claiming refresh of cache key %s: %w", key, err)
+
+	releaseCtx, release := context.WithTimeout(context.WithoutCancel(ctx), detachedTimeout)
+	defer release()
+
+	_, _ = s.CompareAndSwap(releaseCtx, key+refreshingSuffix, token, nil, 0)
+
+	return false
 }
 
 // refreshFailed logs key's failed refresh at warn, once per run of refresh failures, unless the app stopping or the

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -414,6 +415,32 @@ func TestNothingListening(t *testing.T) {
 	warnings := rec.warnings()
 	require.NotEmpty(t, warnings)
 	assert.True(t, hasError(warnings[0]), "the warning carries the error")
+}
+
+func TestCollectorHangsOnStop(t *testing.T) {
+	setup(t)
+
+	rec := &recorder{}
+
+	var tp oteltrace.TracerProvider
+
+	app := fxtest.New(t,
+		telemetry.Module,
+		trace.Module,
+		fx.Supply(slog.New(rec)),
+		fx.Supply(telemetry.Config{Endpoint: newHungCollector(t)}),
+		fx.Populate(&tp),
+	)
+	app.RequireStart()
+
+	_, span := tp.Tracer("test").Start(t.Context(), "served")
+	span.End()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	require.NoError(t, app.Stop(ctx))
+	assert.NotEmpty(t, rec.warnings(), "the flush cut off is logged")
 }
 
 func TestFlushErrorsReachTheLoggerWhateverTheOrder(t *testing.T) {

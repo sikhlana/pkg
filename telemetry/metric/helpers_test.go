@@ -10,8 +10,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -23,12 +25,18 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otelmetric "go.opentelemetry.io/otel/metric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	metricpb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"go.uber.org/fx"
@@ -38,6 +46,7 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/telemetry"
 	"go.saifmahmud.name/pkg/telemetry/metric"
+	"go.saifmahmud.name/pkg/telemetry/trace"
 )
 
 // otelVars are every OpenTelemetry variable the module or the SDK reads that a test could trip over.
@@ -65,12 +74,32 @@ var otelVars = []string{
 	"OTEL_EXPORTER_OTLP_METRICS_TIMEOUT",
 	"OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE",
 	"OTEL_METRIC_EXPORT_INTERVAL",
+	"OTEL_METRIC_EXPORT_MAX_BATCH_SIZE",
 	"OTEL_METRIC_EXPORT_TIMEOUT",
 	"OTEL_METRICS_EXPORTER",
 	"OTEL_TRACES_EXPORTER",
 	"OTEL_TRACES_SAMPLER",
 	"OTEL_TRACES_SAMPLER_ARG",
+	"OTEL_BSP_EXPORT_TIMEOUT",
+	"OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+	"OTEL_GO_X_RUNTIME_METRICS_OPTIN",
 }
+
+// runtimeMetrics are the Go runtime metrics exported by default, whatever the process's settings.
+var runtimeMetrics = []string{
+	"go.memory.used",
+	"go.memory.allocated",
+	"go.memory.allocations",
+	"go.memory.gc.goal",
+	"go.goroutine.count",
+	"go.processor.limit",
+	"go.config.gogc",
+	"go.schedule.duration",
+}
+
+// gcMetrics are the Go runtime metrics exported only when OTEL_GO_X_RUNTIME_METRICS_OPTIN names them.
+var gcMetrics = []string{"go.memory.gc.cycles", "go.cpu.time", "go.memory.gc.pause.duration"}
 
 // temporalities are the OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE values export tests run under, with the
 // temporality a counter is then exported with.
@@ -115,12 +144,13 @@ type point struct {
 	Temporality metricpb.AggregationTemporality
 }
 
-// request is an export request a collector received. Counters and Resource are filled only for metrics.
+// request is an export request a collector received. Counters, Histograms and Resource are filled only for metrics.
 type request struct {
-	Path     string
-	Header   http.Header
-	Counters map[string]point
-	Resource map[string]string
+	Path       string
+	Header     http.Header
+	Counters   map[string]point
+	Histograms []string
+	Resource   map[string]string
 }
 
 // collector is an OTLP HTTP collector on 127.0.0.1 that keeps every export request it receives, for any signal.
@@ -176,7 +206,7 @@ func (c *collector) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		req.Counters, req.Resource = counters(&export)
+		req.Counters, req.Histograms, req.Resource = counters(&export)
 	}
 
 	c.mu.Lock()
@@ -218,11 +248,25 @@ func (c *collector) served() []point {
 	return points
 }
 
-// counters returns the sum data points in an export request by metric name, each the sum of its points, and the
-// first resource's attributes.
-func counters(export *colmetricpb.ExportMetricsServiceRequest) (map[string]point, map[string]string) {
+// names returns the names of the sums and histograms received so far.
+func (c *collector) names() []string {
+	var names []string
+
+	for _, r := range c.metrics() {
+		names = slices.AppendSeq(names, maps.Keys(r.Counters))
+		names = append(names, r.Histograms...)
+	}
+
+	return names
+}
+
+// counters returns the sum data points in an export request by metric name, each the sum of its points, the names of
+// its histograms, and the first resource's attributes.
+func counters(export *colmetricpb.ExportMetricsServiceRequest) (map[string]point, []string, map[string]string) {
 	out := make(map[string]point)
 	res := make(map[string]string)
+
+	var histograms []string
 
 	for i, rm := range export.GetResourceMetrics() {
 		if i == 0 {
@@ -233,24 +277,28 @@ func counters(export *colmetricpb.ExportMetricsServiceRequest) (map[string]point
 
 		for _, sm := range rm.GetScopeMetrics() {
 			for _, m := range sm.GetMetrics() {
-				sum := m.GetSum()
-
-				if sum == nil {
-					continue
+				switch {
+				case m.GetSum() != nil:
+					out[m.GetName()] = total(m.GetSum())
+				case m.GetHistogram() != nil:
+					histograms = append(histograms, m.GetName())
 				}
-
-				p := point{Temporality: sum.GetAggregationTemporality()}
-
-				for _, dp := range sum.GetDataPoints() {
-					p.Value += dp.GetAsInt()
-				}
-
-				out[m.GetName()] = p
 			}
 		}
 	}
 
-	return out, res
+	return out, histograms, res
+}
+
+// total returns sum's data points added up.
+func total(sum *metricpb.Sum) point {
+	p := point{Temporality: sum.GetAggregationTemporality()}
+
+	for _, dp := range sum.GetDataPoints() {
+		p.Value += dp.GetAsInt()
+	}
+
+	return p
 }
 
 // run starts an app with the telemetry and metric modules, a logger over rec and opts, adds 1 to a counter named
@@ -385,6 +433,90 @@ func moduleGoroutines(t *testing.T) []string {
 	}
 
 	return found
+}
+
+// transport hands an exporter's requests to collector in memory, after delay, and refuses them without one, as a port
+// nothing listens on does. It lets a real exporter run in a synctest bubble, whose clock stands still during network I/O.
+type transport struct {
+	collector *collector
+	delay     time.Duration
+}
+
+func (tr transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if tr.collector == nil {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	}
+
+	select {
+	case <-time.After(tr.delay):
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+
+	w := httptest.NewRecorder()
+	tr.collector.handle(w, r)
+
+	return w.Result(), nil
+}
+
+// metricsOver exports metrics with OpenTelemetry's HTTP exporter over tr.
+func metricsOver(tr transport) fx.Option {
+	return metric.WithExporter(metric.Exporter{
+		Provider: func(ctx context.Context, cfg telemetry.Config, _ *slog.Logger) (sdkmetric.Exporter, error) {
+			return otlpmetrichttp.New(ctx,
+				otlpmetrichttp.WithEndpointURL(cfg.Endpoint+"/v1/metrics"),
+				otlpmetrichttp.WithHTTPClient(&http.Client{Transport: tr}),
+			)
+		},
+		Protocols: []string{telemetry.ProtocolHTTPProtobuf},
+	})
+}
+
+// tracesOver exports spans with OpenTelemetry's HTTP exporter over tr. With an HTTP client of its own the exporter sets
+// no timeout, so it retries a refused export for the SDK's 30 seconds per batch.
+func tracesOver(tr transport) fx.Option {
+	return trace.WithExporter(trace.Exporter{
+		Provider: func(ctx context.Context, cfg telemetry.Config, _ *slog.Logger) (sdktrace.SpanExporter, error) {
+			return otlptracehttp.New(ctx,
+				otlptracehttp.WithEndpointURL(cfg.Endpoint+"/v1/traces"),
+				otlptracehttp.WithHTTPClient(&http.Client{Transport: tr}),
+			)
+		},
+		Protocols: []string{telemetry.ProtocolHTTPProtobuf},
+	})
+}
+
+// stubExporter is a metric exporter that sends nothing and keeps how long each export had left until its deadline.
+type stubExporter struct {
+	left []time.Duration
+}
+
+func (*stubExporter) Temporality(kind sdkmetric.InstrumentKind) metricdata.Temporality {
+	return sdkmetric.DefaultTemporalitySelector(kind)
+}
+
+func (*stubExporter) Aggregation(kind sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(kind)
+}
+
+func (e *stubExporter) Export(ctx context.Context, _ *metricdata.ResourceMetrics) error {
+	deadline, ok := ctx.Deadline()
+
+	if !ok {
+		return errors.New("no deadline")
+	}
+
+	e.left = append(e.left, time.Until(deadline))
+
+	return nil
+}
+
+func (*stubExporter) ForceFlush(context.Context) error {
+	return nil
+}
+
+func (*stubExporter) Shutdown(context.Context) error {
+	return nil
 }
 
 // pki is a private CA and a leaf it issued for 127.0.0.1, with the CA's certificate written to CAFile.

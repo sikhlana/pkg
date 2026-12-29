@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -45,9 +46,13 @@ type Params struct {
 // aggregates from the first measurement. Before start nothing is exported, nothing connects and New starts no
 // goroutine. A gRPC exporter's client holds idle goroutines from when it's built, which end on stop. On start, a
 // periodic export begins at the environment's interval, and measurements recorded before then go out with the first
-// export. On stop, it collects and exports once more within the stop hook's deadline and shuts the exporter down. A
-// failed export or shutdown is logged at Warn, never returned. Metrics go out only on the export interval and on stop:
-// the returned provider's ForceFlush doesn't export.
+// export. On stop, it collects and exports once more under [telemetry.FlushContext], so a collector that never answers
+// doesn't make stopping fail, and shuts the exporter down. A failed export or shutdown is logged at Warn, never
+// returned. Metrics go out only on the export interval and on stop: the returned provider's ForceFlush doesn't export.
+//
+// The SDK provider also exports OpenTelemetry's Go runtime metrics, such as memory used, goroutines and scheduling
+// delay: those [runtime.Start] and [runtime.NewProducer] list, the opt-in ones when OTEL_GO_X_RUNTIME_METRICS_OPTIN
+// names them. A supplied provider gets none.
 //
 // New fails with [telemetry.Config.Enabled]'s errors for a bad OTEL_METRICS_EXPORTER or endpoint variable, with
 // [telemetry.ErrUnsupportedProtocol] when the environment's protocol isn't one [Exporter] speaks, and with the exporter's
@@ -87,9 +92,15 @@ func New(p Params) (otelmetric.MeterProvider, error) {
 	reader := sdkmetric.NewManualReader(
 		sdkmetric.WithTemporalitySelector(metrics.Temporality),
 		sdkmetric.WithAggregationSelector(metrics.Aggregation),
+		// The runtime metrics Go keeps as histograms come only from a producer, which Start can't add to the provider.
+		sdkmetric.WithProducer(runtime.NewProducer()),
 	)
 
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithResource(p.Resource), sdkmetric.WithReader(reader))
+
+	if err := runtime.Start(runtime.WithMeterProvider(mp)); err != nil {
+		return nil, fmt.Errorf("registering go runtime metrics: %w", err)
+	}
 
 	var exporting *sdkmetric.MeterProvider
 
@@ -106,7 +117,10 @@ func New(p Params) (otelmetric.MeterProvider, error) {
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
-			if err := exporting.Shutdown(ctx); err != nil {
+			flushCtx, cancel := telemetry.FlushContext(ctx)
+			defer cancel()
+
+			if err := exporting.Shutdown(flushCtx); err != nil {
 				p.Logger.LogAttrs(ctx, slog.LevelWarn, "shutting down the metric export failed", slog.Any("error", err))
 			}
 

@@ -21,6 +21,9 @@ as a slow dependency. OpenTelemetry maintains an instrumentation for exactly thi
 - `telemetry` moves to OpenTelemetry 1.48, which the instrumentation's version with the opt-in metrics needs. **BREAKING**
   for one setting, by OpenTelemetry's own change: an endpoint variable's scheme now always decides between plaintext and
   TLS, where `OTEL_EXPORTER_OTLP_INSECURE` used to override it both ways.
+- On stop, the span flush and the final metric export each take at most three quarters of the time left, so a dead
+  collector no longer makes stopping fail. OpenTelemetry 1.48 keeps retrying one over HTTP too, and every app now has
+  metrics to export on stop, so without this most apps would fail to stop while their collector is down.
 - The README and the spec say that, when the module builds a provider, an unsupported `OTEL_TRACES_EXPORTER` or
   `OTEL_METRICS_EXPORTER` fails startup whether or not an endpoint is set. That's what the code does and
   `docs/telemetry.md` gives the reason for; both said "with export on".
@@ -39,10 +42,18 @@ None.
 
 ## Impact
 
-- `telemetry`: exported API doesn't change; `metric.New` and `metric.Module` do more. New direct dependency
-  `go.opentelemetry.io/contrib/instrumentation/runtime`, and OpenTelemetry's modules go from 1.47 to 1.48. Minor bump.
-- An app that already calls the instrumentation's `Start` on the injected provider has to remove that call when it
-  upgrades. With both, the values add up: GOMAXPROCS, goroutines and memory all read double, without an error.
+- `telemetry`: exported API gains `telemetry.FlushContext`; `metric.New` and `metric.Module` do more. New direct
+  dependency `go.opentelemetry.io/contrib/instrumentation/runtime`, and OpenTelemetry's modules go from 1.47 to 1.48.
+  Minor bump.
+- An app that already calls the instrumentation's `Start` on the injected provider, or with no provider under
+  `telemetry.InstallGlobals`, has to remove that call when it upgrades. With both, the values add up: GOMAXPROCS,
+  goroutines and memory all read double, without an error.
+- With the collector down, an app that exports traces over HTTP now takes up to three quarters of the stop timeout to
+  stop, 11.25 seconds by default, where it took none: OpenTelemetry 1.48 retries a refused connection there.
+- Over HTTP, an export is given up after 10 seconds of failed attempts by default, where it was retried for 30, so an
+  outage longer than that loses spans and metrics it used not to. This is OpenTelemetry 1.48's change, and
+  `OTEL_EXPORTER_OTLP_TIMEOUT` raises it.
+- `OTEL_GO_X_CARDINALITY_LIMIT` no longer raises the limit of 2,000 series per metric: OpenTelemetry 1.48 removed it.
 - Every app that exports metrics sends about nine more on upgrading, one of them a histogram of 162 buckets. Operators
   who pay per series should know before they upgrade.
 - An app whose commands share one set of modules now exports from every command, including short ones that record

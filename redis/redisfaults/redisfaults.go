@@ -107,7 +107,7 @@ type mapping struct {
 }
 
 // classify returns the mapping of a reply's code word, given the rest of its text for the one ERR reply that's
-// mapped, and false for anything else.
+// mapped and for what an EXECABORT quotes, and false for anything else.
 func classify(code, rest string) (mapping, bool) {
 	switch code {
 	case "WRONGTYPE":
@@ -119,7 +119,7 @@ func classify(code, rest string) (mapping, bool) {
 	case "NOSCRIPT":
 		return mapping{sentinel: ErrNoScript, category: faults.Missing}, true
 	case "EXECABORT":
-		return mapping{sentinel: ErrExecAbort, category: faults.Input}, true
+		return mapping{sentinel: ErrExecAbort, category: abortCategory(rest)}, true
 	case "CROSSSLOT":
 		return mapping{sentinel: ErrCrossSlot, category: faults.Input}, true
 	case "OOM":
@@ -147,4 +147,25 @@ func classify(code, rest string) (mapping, bool) {
 	}
 
 	return mapping{}, false
+}
+
+// abortCategory returns the category of a discarded transaction, given the rest of its reply. When Redis refused EXEC
+// itself, the reply quotes why, and the category is that refusal's. When it refused a queued command, the reply says
+// only "because of previous errors", whether the command was invalid or the server couldn't take it for now, so the
+// category is Unknown.
+func abortCategory(rest string) faults.Category {
+	cause, quoted := strings.CutPrefix(rest, "Transaction discarded because of: ")
+
+	if !quoted {
+		return faults.Unknown
+	}
+
+	code, causeRest, _ := strings.Cut(cause, " ")
+	m, mapped := classify(code, causeRest)
+
+	if !mapped {
+		return faults.Unknown
+	}
+
+	return m.category
 }

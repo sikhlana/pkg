@@ -35,9 +35,9 @@ func (refuseLoad) Load(url string) (any, error) {
 // are ignored.
 //
 // It returns nil when the answer fits. One that doesn't, repeats a member name, holds a number with
-// an exponent past a million either way, or isn't JSON at all, fails with a *[ValidationError]
-// listing every violation once, sorted by pointer then message, one property to a violation, so the
-// same answer always gives the same text, meant for the single retry. A
+// an exponent past 1,000 either way, or isn't JSON at all, fails with a *[ValidationError] listing
+// every violation once, sorted by pointer then message, one property to a violation, so the same
+// answer always gives the same text, meant for the single retry. A
 // schema the validator can't compile fails with [ErrInvalidSchema] instead, never a
 // ValidationError, and so does a $ref outside the schema itself, which is never loaded. The schema
 // is compiled on every call.
@@ -48,7 +48,8 @@ func Validate(schema any, answer []byte) error {
 	}
 
 	// The validator keeps the last of a repeated member, where protojson and encoding/json/v2 refuse
-	// the answer, and panics on a number too large to compare, so either is a violation.
+	// the answer, and is slow to compare a number with a huge exponent or panics on it, so either is
+	// a violation.
 	if v := refused(answer); v != nil {
 		return &ValidationError{Violations: []Violation{*v}}
 	}
@@ -201,8 +202,8 @@ func split(k validator.ErrorKind) []validator.ErrorKind {
 }
 
 // refused returns a violation at the first member name repeated in an object of answer, or the first
-// number the validator can't compare, or nil when there's neither. Other syntax errors are left to
-// the validator's own decoding.
+// number whose exponent is out of range, or nil when there's neither. Other syntax errors are left
+// to the validator's own decoding.
 func refused(answer []byte) *Violation {
 	d := jsontext.NewDecoder(bytes.NewReader(answer))
 
@@ -229,13 +230,15 @@ func refused(answer []byte) *Violation {
 	}
 }
 
-// maxExponent is the largest power of ten, either way, big.Rat parses.
-const maxExponent = 1_000_000
+// maxExponent is the largest power of ten, either way, an answer's number may have. The validator
+// compares numbers as big.Rats: one of 1e999999 takes about 10ms to build, so a few kilobytes of
+// them would take seconds, and past a million big.Rat refuses the number and the validator panics.
+// It's still far beyond a float64, which ends near 1e308 and 5e-324.
+const maxExponent = 1000
 
-// outOfRange reports whether big.Rat, which the validator compares numbers as without checking that
-// it parsed them, refuses the JSON number n for its exponent, counted from its last digit. It reads
-// the exponent rather than parsing n, since a big.Rat near the limit takes milliseconds to build. A
-// zero with such an exponent is out of range too, though big.Rat takes it.
+// outOfRange reports whether the JSON number n's exponent, counted from its last digit, is past
+// maxExponent. It reads the exponent rather than building n. A zero with such an exponent is out of
+// range too.
 func outOfRange(n string) bool {
 	mantissa, exponent, scientific := strings.Cut(strings.ToLower(n), "e")
 	_, fraction, _ := strings.Cut(mantissa, ".")

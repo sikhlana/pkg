@@ -117,8 +117,9 @@ func splitList(from, to reflect.Type, data any) (any, error) {
 }
 
 // scalarToText turns a number or boolean headed for a struct that decodes itself from text into its text form, so an
-// unquoted 5 in a config file decodes as the text 5 does from the environment. A target of a numeric kind, such as
-// slog.Level, already takes the number as it is.
+// unquoted 5 in a config file decodes as the text 5 does from the environment. A float's text has no exponent, since
+// the JSON parser gives an integer as a float64 too, and an integer's text can't have one. A target of a numeric kind,
+// such as slog.Level, already takes the number as it is.
 func scalarToText(from, to reflect.Type, data any) (any, error) {
 	if to.Kind() != reflect.Struct || !configvalidator.DecodesText(to) {
 		return data, nil
@@ -134,7 +135,7 @@ func scalarToText(from, to reflect.Type, data any) (any, error) {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return strconv.FormatUint(v.Uint(), 10), nil
 	case reflect.Float32, reflect.Float64:
-		return strconv.FormatFloat(v.Float(), 'g', -1, from.Bits()), nil
+		return strconv.FormatFloat(v.Float(), 'f', -1, from.Bits()), nil
 	default:
 		return data, nil
 	}

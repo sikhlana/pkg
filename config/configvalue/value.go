@@ -21,13 +21,19 @@ const redacted = "[redacted]"
 // A literal decodes when the config loads; a file-backed value reads nothing until it's opened. Formatting or logging
 // a Value shows the path, or a redaction for a literal.
 type Value[T any] struct {
-	set  bool
 	path string
 
-	// literal is the decoded literal when path is empty.
-	literal T
+	// literal is nil unless the value holds a literal. It's behind two pointers to keep it from fmt, which calls no
+	// methods on a value in a struct's unexported field: it prints a nested pointer as its address, but follows it once
+	// for a verb pointers don't take, such as %s.
+	literal **literal[T]
+}
 
-	// text is the literal's original text when it was decoded from config, which Open gives the parser as its bytes.
+// literal is a literal as a Value holds it.
+type literal[T any] struct {
+	value T
+
+	// text is the original text when the literal was decoded from config, which Open gives the parser as its bytes.
 	text []byte
 }
 
@@ -45,12 +51,12 @@ type Float = Value[float64]
 
 // Literal returns a Value holding v, for defaults and code that builds configs.
 func Literal[T any](v T) Value[T] {
-	return Value[T]{set: true, literal: v}
+	return Value[T]{literal: new(&literal[T]{value: v})}
 }
 
 // IsSet reports whether the value holds a literal or a path.
 func (v Value[T]) IsSet() bool {
-	return v.set
+	return v.path != "" || v.literal != nil
 }
 
 // Path returns the file backing the value, and false for a literal or an unset value.
@@ -63,11 +69,16 @@ func (v Value[T]) String() string {
 	switch {
 	case v.path != "":
 		return v.path
-	case v.set:
+	case v.literal != nil:
 		return redacted
 	default:
 		return ""
 	}
+}
+
+// GoString returns what String does, so %#v shows no literal either.
+func (v Value[T]) GoString() string {
+	return v.String()
 }
 
 // LogValue logs the value as String does, so a record never contains a literal.
@@ -92,18 +103,18 @@ func (v *Value[T]) UnmarshalText(text []byte) error {
 			return err
 		}
 
-		*v = Value[T]{set: true, path: path}
+		*v = Value[T]{path: path}
 
 		return nil
 	}
 
-	var literal T
+	l := &literal[T]{text: bytes.Clone(text)}
 
-	if err := decode(&literal, text); err != nil {
+	if err := decode(&l.value, text); err != nil {
 		return err
 	}
 
-	*v = Value[T]{set: true, literal: literal, text: bytes.Clone(text)}
+	*v = Value[T]{literal: &l}
 
 	return nil
 }

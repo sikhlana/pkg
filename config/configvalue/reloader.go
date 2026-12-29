@@ -41,15 +41,17 @@ type input struct {
 // encoding.TextMarshaler.
 func (v Value[T]) source() (input, error) {
 	switch {
-	case !v.set:
+	case !v.IsSet():
 		return input{}, ErrUnset
 	case v.path != "":
 		return input{path: v.path}, nil
-	case v.text != nil:
-		return input{data: v.text}, nil
+	case (*v.literal).text != nil:
+		return input{data: (*v.literal).text}, nil
 	}
 
-	switch l := any(v.literal).(type) {
+	value := (*v.literal).value
+
+	switch l := any(value).(type) {
 	case []byte:
 		return input{data: l}, nil
 	case string:
@@ -60,7 +62,7 @@ func (v Value[T]) source() (input, error) {
 		return input{data: strconv.AppendFloat(nil, l, 'g', -1, 64)}, nil
 	}
 
-	if m, ok := any(&v.literal).(encoding.TextMarshaler); ok {
+	if m, ok := any(&value).(encoding.TextMarshaler); ok {
 		text, err := m.MarshalText()
 		if err != nil {
 			return input{}, fmt.Errorf("%w as %s", ErrInvalidValue, typeName[T]())
@@ -138,10 +140,10 @@ func Open[T any](parse func(contents [][]byte) (T, error), o Options[T], sources
 // it is, and an int, a float64 or a type that decodes itself from text from the trimmed text. A literal is returned as
 // it is and never changes. Errors are as for the package-level Open.
 func (v Value[T]) Open(o Options[T]) (*Reloader[T], error) {
-	if v.set && v.path == "" {
-		literal := v.literal
+	if v.literal != nil {
+		value := (*v.literal).value
 
-		return open(func([][]byte) (T, error) { return literal, nil }, o, []input{{}}, nil)
+		return open(func([][]byte) (T, error) { return value, nil }, o, []input{{}}, nil)
 	}
 
 	return Open(decodeContents[T], o, v)

@@ -22,8 +22,12 @@ import (
 // sender is the amqp backend's send half: a connection and a publisher in confirm mode on it, which every send and
 // every republish goes through.
 type sender struct {
-	conn *rabbitmq.Conn
-	pub  *rabbitmq.Publisher
+	conn   *rabbitmq.Conn
+	logger *slog.Logger
+
+	// pub is the publisher in use. renew replaces it, one replacement at a time while renewing is set.
+	pub      atomic.Pointer[rabbitmq.Publisher]
+	renewing atomic.Bool
 
 	// shut is set once Close has begun, so a publish fails at once rather than waiting on a channel that won't come
 	// back; closed tells the Backend the half has closed.
@@ -35,6 +39,10 @@ type sender struct {
 	// them, so a publish can tell one that arrived while it ran.
 	cause  atomic.Pointer[amqp.Error]
 	causes atomic.Int64
+
+	// unblocked is what causes counted before the last publish go-rabbitmq didn't refuse as blocked. A refusal once
+	// causes has moved past it may outlive the connection the broker blocked.
+	unblocked atomic.Int64
 }
 
 // publishing is a message as it's published: the properties a send sets and a republish keeps. A republish also
@@ -63,17 +71,16 @@ func newSender(provider amqpclient.Provider, cfg amqpclient.Config, logger *slog
 		return nil, fmt.Errorf("building connection: %w", err)
 	}
 
-	s := &sender{conn: conn}
+	s := &sender{conn: conn, logger: logger}
 
-	s.pub, err = rabbitmq.NewPublisher(conn,
-		rabbitmq.WithPublisherOptionsConfirm,
-		rabbitmq.WithPublisherOptionsLogger(&libraryLogger{logger: logger, closed: s.channelClosed}),
-	)
+	pub, err := s.newPublisher()
 	if err != nil {
 		_ = conn.Close()
 
-		return nil, fmt.Errorf("building publisher: %w", amqpfaults.From(err))
+		return nil, err
 	}
+
+	s.pub.Store(pub)
 
 	return s, nil
 }
@@ -103,7 +110,7 @@ func (s *sender) Close(context.Context) error {
 
 	s.closeOnce.Do(func() {
 		s.shut.Store(true)
-		s.pub.Close()
+		s.pub.Load().Close()
 
 		if closeErr := s.conn.Close(); closeErr != nil {
 			err = fmt.Errorf("closing connection: %w", closeErr)
@@ -113,6 +120,40 @@ func (s *sender) Close(context.Context) error {
 	})
 
 	return err
+}
+
+// newPublisher builds a publisher in confirm mode on the connection.
+func (s *sender) newPublisher() (*rabbitmq.Publisher, error) {
+	pub, err := rabbitmq.NewPublisher(s.conn,
+		rabbitmq.WithPublisherOptionsConfirm,
+		rabbitmq.WithPublisherOptionsLogger(&libraryLogger{logger: s.logger, closed: s.channelClosed}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("building publisher: %w", amqpfaults.From(err))
+	}
+
+	return pub, nil
+}
+
+// renew replaces the publisher with a new one on the same connection, which starts unblocked. go-rabbitmq lifts a
+// publisher's block only when the broker says so, and a broker that drops the connection it blocked never does, so the
+// publisher would refuse every publish on the next connection too. While the broker does block the connection it
+// answers nothing on it, so renew waits there: call it on its own goroutine. When it fails, as it does until the
+// connection is back, the next refused publish starts it again.
+func (s *sender) renew() {
+	defer s.renewing.Store(false)
+
+	pub, err := s.newPublisher()
+	if err != nil {
+		return
+	}
+
+	s.pub.Swap(pub).Close()
+
+	// Close may have closed the old publisher rather than this one. Closing one twice does nothing.
+	if s.shut.Load() {
+		pub.Close()
+	}
 }
 
 // publishRetryDelay is how long publish waits before trying again on a channel that's reconnecting.
@@ -172,9 +213,12 @@ func (s *sender) causeSince(since int64) error {
 	return amqpfaults.From(s.cause.Load())
 }
 
-// publishOnce publishes p once and waits for its confirm.
+// publishOnce publishes p once and waits for its confirm. When the publisher refuses it as blocked and its channel has
+// closed since it last didn't, it has the publisher renewed for the next try.
 func (s *sender) publishOnce(ctx context.Context, routingKey string, p publishing) error {
-	confirms, err := s.pub.PublishWithDeferredConfirmWithContext(ctx, p.body, []string{routingKey},
+	causes := s.causes.Load()
+
+	confirms, err := s.pub.Load().PublishWithDeferredConfirmWithContext(ctx, p.body, []string{routingKey},
 		rabbitmq.WithPublishOptionsPersistentDelivery,
 		rabbitmq.WithPublishOptionsContentType(p.contentType),
 		rabbitmq.WithPublishOptionsMessageID(p.id),
@@ -187,6 +231,13 @@ func (s *sender) publishOnce(ctx context.Context, routingKey string, p publishin
 		rabbitmq.WithPublishOptionsAppID(p.appID),
 		rabbitmq.WithPublishOptionsPriority(p.priority),
 	)
+
+	if !errors.Is(err, rabbitmq.ErrPublishBlocked) {
+		s.unblocked.Store(causes)
+	} else if s.unblocked.Load() != causes && s.renewing.CompareAndSwap(false, true) {
+		go s.renew()
+	}
+
 	if err != nil {
 		return fmt.Errorf("publishing: %w", amqpfaults.From(err))
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	validator "github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
@@ -33,10 +34,10 @@ func (refuseLoad) Load(url string) (any, error) {
 // deterministically. Known formats such as date-time are asserted, and unknown ones such as int64
 // are ignored.
 //
-// It returns nil when the answer fits. One that doesn't, repeats a member name, or isn't JSON at
-// all, fails with a *[ValidationError] listing every violation once, sorted by pointer then
-// message, one property to a violation, so the same answer always gives the same text, meant for
-// the single retry. A
+// It returns nil when the answer fits. One that doesn't, repeats a member name, holds a number with
+// an exponent past a million either way, or isn't JSON at all, fails with a *[ValidationError]
+// listing every violation once, sorted by pointer then message, one property to a violation, so the
+// same answer always gives the same text, meant for the single retry. A
 // schema the validator can't compile fails with [ErrInvalidSchema] instead, never a
 // ValidationError, and so does a $ref outside the schema itself, which is never loaded. The schema
 // is compiled on every call.
@@ -47,9 +48,9 @@ func Validate(schema any, answer []byte) error {
 	}
 
 	// The validator keeps the last of a repeated member, where protojson and encoding/json/v2 refuse
-	// the answer, so a repeat is a violation.
-	if dup := duplicateMember(answer); dup != nil {
-		return &ValidationError{Violations: []Violation{*dup}}
+	// the answer, and panics on a number too large to compare, so either is a violation.
+	if v := refused(answer); v != nil {
+		return &ValidationError{Violations: []Violation{*v}}
 	}
 
 	instance, err := validator.UnmarshalJSON(bytes.NewReader(answer))
@@ -199,14 +200,19 @@ func split(k validator.ErrorKind) []validator.ErrorKind {
 	}
 }
 
-// duplicateMember returns a violation at the first member name repeated in an object of answer, or
-// nil when there's none. Other syntax errors are left to the validator's own decoding.
-func duplicateMember(answer []byte) *Violation {
+// refused returns a violation at the first member name repeated in an object of answer, or the first
+// number the validator can't compare, or nil when there's neither. Other syntax errors are left to
+// the validator's own decoding.
+func refused(answer []byte) *Violation {
 	d := jsontext.NewDecoder(bytes.NewReader(answer))
 
 	for {
-		_, err := d.ReadToken()
+		tok, err := d.ReadToken()
 		if err == nil {
+			if tok.Kind() == jsontext.KindNumber && outOfRange(tok.String()) {
+				return &Violation{Pointer: string(d.StackPointer()), Message: "number's exponent is out of range"}
+			}
+
 			continue
 		}
 
@@ -221,4 +227,30 @@ func duplicateMember(answer []byte) *Violation {
 			Message: "duplicate member name " + strconv.Quote(syntax.JSONPointer.LastToken()),
 		}
 	}
+}
+
+// maxExponent is the largest power of ten, either way, big.Rat parses.
+const maxExponent = 1_000_000
+
+// outOfRange reports whether big.Rat, which the validator compares numbers as without checking that
+// it parsed them, refuses the JSON number n for its exponent, counted from its last digit. It reads
+// the exponent rather than parsing n, since a big.Rat near the limit takes milliseconds to build. A
+// zero with such an exponent is out of range too, though big.Rat takes it.
+func outOfRange(n string) bool {
+	mantissa, exponent, scientific := strings.Cut(strings.ToLower(n), "e")
+	_, fraction, _ := strings.Cut(mantissa, ".")
+
+	var power int
+
+	if scientific {
+		var err error
+
+		if power, err = strconv.Atoi(exponent); err != nil {
+			return true // more digits than an int holds
+		}
+	}
+
+	power -= len(fraction)
+
+	return power < -maxExponent || power > maxExponent
 }

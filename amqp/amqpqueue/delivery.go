@@ -100,7 +100,7 @@ func (d *delivery) DeadLetter(ctx context.Context, reason string) error {
 
 // republish publishes the message to target through the send half, keeping its properties but user-id, which the broker
 // checks against the send half's user, with attempts recorded and
-// reason when it's set, and the broker's own headers dropped, then acknowledges the delivery once the broker has
+// reason when it's set, and the headers brokerHeader names dropped, then acknowledges the delivery once the broker has
 // confirmed the copy. It fails with queue.ErrLeaseLost, publishing nothing, when the delivery's channel has already
 // closed, since the broker has requeued the original and a copy would make two. When the copy can't be published, it
 // hands the delivery back to the queue with basic.reject, so it doesn't hold a prefetch slot and its next delivery
@@ -155,11 +155,12 @@ func (d *delivery) channelClosed() bool {
 	return d.d.Acknowledger.(*amqp.Channel).IsClosed() //nolint:errcheck,forcetypeassert // go-rabbitmq's deliveries carry their channel.
 }
 
-// brokerHeader reports whether key is a header the broker or a previous settlement wrote, which a republish drops or
-// rewrites: the delivery counts, the dead-letter history, and the backend's attempt count and reason.
+// brokerHeader reports whether key is a header a republish drops or rewrites: one the broker or a previous settlement
+// wrote, which are the delivery counts, the dead-letter history, and the backend's attempt count and reason, or CC,
+// which would have the broker route the copy to every queue the producer named as well.
 func brokerHeader(key string) bool {
 	switch key {
-	case "x-delivery-count", "x-acquired-count", "x-death", attemptHeader, reasonHeader:
+	case "x-delivery-count", "x-acquired-count", "x-death", attemptHeader, reasonHeader, "CC":
 		return true
 	default:
 		return strings.HasPrefix(key, "x-first-death-") || strings.HasPrefix(key, "x-last-death-")

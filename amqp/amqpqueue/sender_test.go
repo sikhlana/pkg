@@ -138,6 +138,41 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 	assert.Less(t, time.Since(began), 10*time.Second, "failed at once rather than retrying until the context ended")
 }
 
+func TestSendResumesWhenTheBrokerRestartsWhileBlocking(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	backend := newBackend(t, b.config(), amqpqueue.Settings{}, nil)
+
+	sender, err := backend.OpenSender(t.Context())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
+
+	send := func(id string, within time.Duration) error {
+		ctx, cancel := context.WithTimeout(t.Context(), within)
+		defer cancel()
+
+		return sender.Send(ctx, "orders", queue.Message{ID: id, ContentType: "text/plain"})
+	}
+
+	require.NoError(t, send("before", eventually))
+
+	// A memory limit below what the broker already uses raises its alarm, which blocks the publishing connection.
+	b.rabbitmqctl(t, "set_vm_memory_high_watermark", "absolute", "1MB")
+	require.Eventually(t, func() bool {
+		return errors.Is(send("during", 300*time.Millisecond), rabbitmq.ErrPublishBlocked)
+	}, eventually, 10*time.Millisecond, "the broker blocks publishing")
+
+	// A restart puts the limit back and drops the connection, so the broker never unblocks it.
+	b.rabbitmqctl(t, "stop_app")
+	b.rabbitmqctl(t, "start_app")
+
+	require.NoError(t, send("after", eventually))
+}
+
 // errNoBroker is the failure a test's Provider returns in place of a connection.
 var errNoBroker = errors.New("no broker")
 

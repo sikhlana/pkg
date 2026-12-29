@@ -1,0 +1,51 @@
+# Proposal
+
+## Why
+
+An app that lists `telemetry` exports metrics for its servers, clients and pools, and nothing about the Go runtime
+underneath them. A latency spike caused by garbage collection, or by goroutines waiting for a CPU, then looks the same
+as a slow dependency. OpenTelemetry maintains an instrumentation for exactly this, and every service wants it.
+
+## What Changes
+
+- With metric export on, `telemetry/metric` also exports OpenTelemetry's Go runtime metrics: memory used, allocated
+  bytes and objects, the collector's heap goal, goroutine count, GOMAXPROCS, GOGC, how long goroutines wait to run, and
+  GOMEMLIMIT when one is set. No flag turns it on.
+- Three more, which show garbage collection itself (cycles, pause durations and CPU time), are exported when the operator
+  names them in `OTEL_GO_X_RUNTIME_METRICS_OPTIN`, the variable OpenTelemetry's instrumentation reads.
+- Listing `metric.Module` now builds the meter provider even when nothing in the app takes it, so a worker with no
+  instrumented module still exports them. A bad metric variable or TLS file therefore fails such an app's startup, where
+  before nothing read it.
+- A meter provider the app supplies gets none of these metrics. It's provided unchanged, as today, but a constructor
+  given for it now always runs.
+- `telemetry` moves to OpenTelemetry 1.48, which the instrumentation's version with the opt-in metrics needs. **BREAKING**
+  for one setting, by OpenTelemetry's own change: an endpoint variable's scheme now always decides between plaintext and
+  TLS, where `OTEL_EXPORTER_OTLP_INSECURE` used to override it both ways.
+- The README and the spec say that, when the module builds a provider, an unsupported `OTEL_TRACES_EXPORTER` or
+  `OTEL_METRICS_EXPORTER` fails startup whether or not an endpoint is set. That's what the code does and
+  `docs/telemetry.md` gives the reason for; both said "with export on".
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `telemetry`: Go runtime metrics are exported with the app's metrics, more of them can be opted in to through the
+  environment, and the metric module checks its settings whether or not anything takes its provider. One requirement's
+  wording is corrected to what the module already does.
+
+## Impact
+
+- `telemetry`: exported API doesn't change; `metric.New` and `metric.Module` do more. New direct dependency
+  `go.opentelemetry.io/contrib/instrumentation/runtime`, and OpenTelemetry's modules go from 1.47 to 1.48. Minor bump.
+- An app that already calls the instrumentation's `Start` on the injected provider has to remove that call when it
+  upgrades. With both, the values add up: GOMAXPROCS, goroutines and memory all read double, without an error.
+- Every app that exports metrics sends about nine more on upgrading, one of them a histogram of 162 buckets. Operators
+  who pay per series should know before they upgrade.
+- An app whose commands share one set of modules now exports from every command, including short ones that record
+  nothing.
+- No other module changes. Apps from the `http-service` scaffold list `metric.Module` already, so they get the metrics
+  with the next `telemetry` release and no template changes.

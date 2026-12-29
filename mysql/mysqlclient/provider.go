@@ -97,7 +97,7 @@ func NewProvider(p ProviderParams) Provider {
 
 		// The address goes on outside the instrumentation, so the error caller sees names the server while otelsql
 		// records the driver's own error type.
-		db := sql.OpenDB(connector{Connector: inner, addr: driverCfg.Addr})
+		db := sql.OpenDB(connector{Connector: inner, addr: driverCfg.Addr, timeout: driverCfg.Timeout})
 
 		db.SetMaxOpenConns(spec.Config.Pool.maxConns())
 		db.SetMaxIdleConns(spec.Config.Pool.maxIdleConns())
@@ -201,15 +201,22 @@ func (l driverLogger) Print(v ...any) {
 	l.logger.LogAttrs(context.Background(), slog.LevelWarn, "mysql driver", slog.String("text", fmt.Sprint(v...)))
 }
 
-// connector names the server's address in a failure to connect, which the driver's authentication errors don't.
+// connector names the server's address in a failure to connect, which the driver's authentication errors don't, and
+// bounds the whole of opening a connection, where the driver's own Timeout stops at the dial. database/sql reopens the
+// connections waiting queries need from one goroutine, with a context that never ends, so without the bound a server
+// that accepts and never answers would leave the pool unable to open another.
 type connector struct {
 	driver.Connector
 
-	addr string
+	addr    string
+	timeout time.Duration
 }
 
-// Connect opens a connection, prefixing a failure with the server's address.
+// Connect opens a connection within the timeout, prefixing a failure with the server's address.
 func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
 	conn, err := c.Connector.Connect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to %s: %w", c.addr, err)

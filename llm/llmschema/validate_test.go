@@ -3,8 +3,10 @@ package llmschema_test
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +101,47 @@ func TestValidateRefusesRepeatedMembers(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "/n", got[0].Pointer)
 	assert.Contains(t, got[0].Message, "duplicate")
+}
+
+func TestValidateRefusesNumbersItCantCompare(t *testing.T) {
+	limited := `{"type": "number", "minimum": 0, "maximum": 1}`
+	unique := `{"type": "array", "items": {"type": "number"}, "uniqueItems": true}`
+
+	for name, tt := range map[string]struct {
+		property, value, pointer string
+	}{
+		"huge":                {limited, `1e9999999`, "/n"},
+		"tiny":                {limited, `1e-9999999`, "/n"},
+		"negative, upper E":   {limited, `-2.5E+9999999`, "/n"},
+		"past an int":         {limited, `1e99999999999999999999`, "/n"},
+		"integer":             {`{"type": "integer", "minimum": 0}`, `1e9999999`, "/n"},
+		"among unique values": {unique, `[` + strings.Repeat(`0,`, 24) + `1e9999999]`, "/n/24"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			schema := jsontext.Value(`{"type": "object", "properties": {"n": ` + tt.property + `},
+				"required": ["n"], "additionalProperties": false}`)
+
+			got := violations(t, llmschema.Validate(schema, []byte(`{"n": `+tt.value+`}`)))
+			require.Len(t, got, 1)
+			assert.Equal(t, tt.pointer, got[0].Pointer)
+			assert.Contains(t, got[0].Message, "exponent")
+		})
+	}
+}
+
+// The validator compares numbers as big.Rats, so Validate refuses the numbers big.Rat does and takes the rest.
+func TestValidateTakesEveryNumberBigRatDoes(t *testing.T) {
+	for _, number := range []string{
+		"0", "-1.5", "1e400", "1E+400", "1e-400",
+		"1e1000000", "1e1000001", "1e-1000000", "1e-1000001",
+		"0.1e1000001", "0.1e1000002", "0.1e-999999", "0.1e-1000000",
+		"0." + strings.Repeat("1", 1_000_000), "0." + strings.Repeat("1", 1_000_001),
+	} {
+		_, ok := new(big.Rat).SetString(number)
+		err := llmschema.Validate(jsontext.Value(`{"type": "number"}`), []byte(number))
+
+		assert.Equal(t, ok, err == nil, "%.20s, %d bytes: %v", number, len(number), err)
+	}
 }
 
 func TestValidateRefusesNonJSON(t *testing.T) {

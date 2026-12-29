@@ -56,7 +56,7 @@ A missing host, a port out of range, and a negative limit each fail validation u
 | Spec.Config | The pool's operator settings. |
 | Settings | A pool's developer settings, the same in every environment. Each zero field means its default. Checked by the Provider, which names each problem's field path. |
 | Settings.Params | Session variables set as each connection opens, such as time_zone or sql_mode, with values as MySQL's SET takes them: a string quoted, such as "'+00:00'". time_zone, matched in any case, defaults to '+00:00'; see Times scan in UTC. |
-| Settings.ConnectTimeout | Bounds dialling a connection. Zero means DefaultConnectTimeout. |
+| Settings.ConnectTimeout | Bounds opening a connection, from the dial to the last session variable. Zero means DefaultConnectTimeout. |
 | Settings.ReadTimeout | Bounds each read from a connection. Zero means none. |
 | Settings.WriteTimeout | Bounds each write to a connection. Zero means none. |
 | Settings.Pool | How long the pool keeps its connections. |

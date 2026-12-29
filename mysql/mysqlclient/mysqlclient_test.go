@@ -383,6 +383,48 @@ func TestMySQL(t *testing.T) {
 	})
 }
 
+func TestMySQLPoolRecoversFromAnUnansweredHandshake(t *testing.T) {
+	t.Parallel()
+
+	p := newProxy(t, startServer(t))
+
+	spec := p.server.spec()
+	spec.Config.Host, spec.Config.Port = "127.0.0.1", p.port
+	spec.Config.Pool.MaxConns = 1
+	spec.ConnectTimeout = 5 * time.Second
+
+	db := buildSpec(t, mysqlclient.ProviderParams{}, spec)
+
+	held, err := db.Conn(t.Context())
+	require.NoError(t, err)
+
+	// A query waits for the pool's only connection, so database/sql reopens the connection itself once it's lost, from
+	// the one goroutine it has for that, with a context that never ends.
+	waiting := make(chan error, 1)
+
+	go func() { waiting <- db.PingContext(t.Context()) }()
+
+	require.Eventually(t, func() bool { return db.Stats().WaitCount == 1 }, 10*time.Second, time.Millisecond)
+
+	p.silent.Store(true)
+	p.drop()
+	require.Error(t, held.PingContext(t.Context()))
+	_ = held.Close()
+
+	require.Eventually(t, func() bool { return p.unanswered.Load() == 1 }, 10*time.Second, time.Millisecond)
+
+	p.silent.Store(false)
+
+	select {
+	case err = <-waiting:
+		require.ErrorIs(t, err, context.DeadlineExceeded, "the waiting query gets the failed attempt")
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the unanswered attempt never ended")
+	}
+
+	require.NoError(t, db.PingContext(t.Context()), "the pool works again once the server answers")
+}
+
 func TestMySQLTLS(t *testing.T) {
 	t.Parallel()
 

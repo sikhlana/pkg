@@ -6,9 +6,9 @@ Sets OpenTelemetry up for an fx app: who the app is, how trace context propagate
 
 Each setting comes from the Config when it's set there, and otherwise from the OpenTelemetry environment variables listed for it; the sampler, below, comes only from the environment. A set field reaches the exporter as an explicit option, which beats the variables; an empty one reaches it as no option, and the SDK reads the variables itself, so their own syntax and precedence apply: a per-signal variable such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` beats its generic form, and a per-signal endpoint is used as-is, without `/v1/traces` appended.
 
-Export is on when the Config or the environment sets an endpoint, `OTEL_SDK_DISABLED` isn't `true` (any case) and `OTEL_TRACES_EXPORTER` isn't `none` (any case). Without one, nothing is exported and nothing connects; the module doesn't fall back to OTLP's localhost default. `OTEL_TRACES_EXPORTER` is read as a comma-separated list: with export on, any entry other than `otlp` fails startup with `ErrUnsupportedExporter`. The endpoint variable the exporter would read (the `TRACES_` one when it's set, otherwise the generic one, and neither when the Config sets an endpoint) fails startup with `ErrInvalidEndpointVariable` when it isn't an http or https URL with a host, since the SDK would otherwise drop it for localhost. An http endpoint in the Config means plaintext even when `OTEL_EXPORTER_OTLP_CERTIFICATE` or its siblings are set.
+Export is on when the Config or the environment sets an endpoint, `OTEL_SDK_DISABLED` isn't `true` (any case) and `OTEL_TRACES_EXPORTER` isn't `none` (any case). Without one, nothing is exported and nothing connects; the module doesn't fall back to OTLP's localhost default. `OTEL_TRACES_EXPORTER` is read as a comma-separated list: when the module builds the provider and `OTEL_SDK_DISABLED` isn't `true`, any entry other than `otlp`, or `none` on its own, fails startup with `ErrUnsupportedExporter`, whether or not an endpoint is set. The endpoint variable the exporter would read (the `TRACES_` one when it's set, otherwise the generic one, and neither when the Config sets an endpoint) fails startup with `ErrInvalidEndpointVariable` when it isn't an http or https URL with a host, since the SDK would otherwise drop it for localhost. An http endpoint in the Config means plaintext even when `OTEL_EXPORTER_OTLP_CERTIFICATE` or its siblings are set.
 
-Metrics follow the same rules with their own variables: `OTEL_METRICS_EXPORTER`, and the `METRICS_` forms such as `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, whose endpoint is used as-is, without `/v1/metrics` appended. They have no Config of their own: the shared Config applies, and the SDK reads `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds between exports, 60000 by default), `OTEL_METRIC_EXPORT_TIMEOUT` (milliseconds per export, 30000 by default) and `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` (cumulative by default). A malformed interval or timeout is logged at Error and the default used.
+Metrics follow the same rules with their own variables: `OTEL_METRICS_EXPORTER`, and the `METRICS_` forms such as `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, whose endpoint is used as-is, without `/v1/metrics` appended. They have no Config of their own: the shared Config applies, and the SDK reads `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds between exports, 60000 by default), `OTEL_METRIC_EXPORT_TIMEOUT` (milliseconds per export, 30000 by default), `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` (the most data points in one export request, no limit by default) and `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` (cumulative by default). A malformed interval, timeout or batch size is logged at Error and the default used.
 
 Spans are sampled as `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` say, which the SDK reads; no Config has a sampler. The sampler is always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off or parentbased_traceidratio, trimmed and compared case-insensitively, and unset or blank means parentbased_always_on. The argument is the ratio, from 0 to 1, for traceidratio and parentbased_traceidratio, 1 when unset; beside any other sampler, or without one, it's ignored. When the module builds the tracer provider, an unknown sampler fails startup with `ErrInvalidSampler`, and a ratio sampler's argument that isn't a number from 0 to 1 with `ErrInvalidSamplerArg`, since the SDK would otherwise fall back to a default and, for a bad ratio, sample everything.
 
@@ -22,11 +22,50 @@ Shared by every signal.
 |-------|------|-----------|-------------|
 | endpoint | string | OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT | The collector's base URL, an http or https URL with a host (the http_url validate tag), such as http://collector:4318. The HTTP exporters append /v1/traces or /v1/metrics; the gRPC exporters use only its host and port. The scheme picks plaintext (http) or TLS (https). |
 | headers | map of string to string | OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_TRACES_HEADERS, OTEL_EXPORTER_OTLP_METRICS_HEADERS | Sent with every export request. Names and values must be valid HTTP field names and values. |
-| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY, OTEL_EXPORTER_OTLP_INSECURE and their TRACES_ and METRICS_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
+| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY and their TRACES_ and METRICS_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
 
 Timeouts, compression, batching, the protocol and the sampler have no Config fields; set them with their `OTEL_*` variables.
 
 Migrating from an earlier version: `headers` entries can no longer come from `_FILE` variables, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION_FILE`, since `config/configloader` dropped its `_FILE` twin. Set them in the config file, or override an entry the file defines through its env name, such as `MY_SVC_TELEMETRY_HEADERS_AUTHORIZATION`. In the `tls` section, `reload_interval`, `ca_file`, `cert_file` and `key_file` now fail the load: drop the first, and move each path to `ca`, `cert` or `key` as a `file:` URI. The trace package's Config is gone: move the `trace` section's `sampler` and `sampler_arg`, and any `<APP>_TRACE_SAMPLER` or `<APP>_TRACE_SAMPLER_ARG`, to `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`, and drop the field holding it from the app's config, with its validation. A `trace` section left in the config file fails the load, but `<APP>_TRACE_*` variables left behind are silently ignored.
+
+When moving past 0.8.0:
+
+- An app that calls `Start` from `go.opentelemetry.io/contrib/instrumentation/runtime` removes the call, whether it passes the injected meter provider or, under `telemetry.InstallGlobals`, no provider at all, which reaches the same one. The module makes the call now, and with both the values add up: GOMAXPROCS, goroutines and memory read double, without an error.
+- The scheme of an endpoint variable now always picks plaintext or TLS, where `OTEL_EXPORTER_OTLP_INSECURE` and its per-signal forms used to override it. A deployment that sets one against the scheme changes the scheme and drops the variable: `true` beside `https://` becomes `http://`, or a plaintext collector receives nothing and only failed exports are logged, and `false` beside `http://` becomes `https://`, or everything, headers included, is sent in plaintext with no warning.
+- An app that lists `metric.Module` but takes no meter provider now has its metric settings checked, which nothing read before. An `OTEL_METRICS_EXPORTER` other than `otlp` or `none`, a malformed endpoint variable, a protocol the metric exporter doesn't speak, such as `http/json`, or a TLS file that can't be read fails its startup. For the protocol, set `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` to `http/protobuf`, or to `grpc` with the gRPC exporter; `OTEL_METRICS_EXPORTER=none` turns metrics off, and all of these checks with them.
+- With the collector down and spans left to send, an app that exports traces over HTTP now takes up to three quarters of its stop timeout to stop, 11.25 seconds by default, where it took no time: OpenTelemetry's exporter now retries a refused connection. Lower `OTEL_EXPORTER_OTLP_TIMEOUT` for a command that must exit quickly, which also shortens how long exports are retried during an outage.
+- Over HTTP, `OTEL_EXPORTER_OTLP_TIMEOUT`, 10 seconds by default, now limits an export with all its retries, as it already did over gRPC. It used to limit each attempt, and exports were retried for up to 30 seconds. An outage longer than the timeout now loses spans and metrics, with only the failed exports logged. Where outages last longer, raise it: 30000 brings the 30 seconds back, and beyond that `OTEL_BSP_EXPORT_TIMEOUT` and `OTEL_METRIC_EXPORT_TIMEOUT`, also 30000 by default, have to be raised with it, up to the minute after which the exporters stop retrying.
+- `OTEL_GO_X_CARDINALITY_LIMIT` is no longer read, so a deployment that sets it is back to 2,000 series per metric, with the rest folded into one and nothing logged. An app that needs another limit supplies its own meter provider, built with `sdkmetric.WithCardinalityLimit`; see "Your own provider".
+
+### Go runtime metrics
+
+With metric export on, the module also exports OpenTelemetry's [Go runtime metrics](https://opentelemetry.io/docs/specs/semconv/runtime/go-metrics/). Nothing has to be set, and no setting turns off only these; drop `go.*` in the collector instead.
+
+| Metric | Description |
+|--------|-------------|
+| go.memory.used | Memory the runtime uses, for stacks and for everything else. |
+| go.memory.limit | The memory limit, from GOMEMLIMIT or debug.SetMemoryLimit. Exported only when there is one. |
+| go.memory.allocated | Bytes allocated on the heap. |
+| go.memory.allocations | Objects allocated on the heap. |
+| go.memory.gc.goal | The heap size the garbage collector aims to end its cycle at. |
+| go.goroutine.count | Live goroutines. |
+| go.processor.limit | GOMAXPROCS. |
+| go.config.gogc | GOGC. |
+| go.schedule.duration | A histogram of how long goroutines that could run waited for a CPU. |
+
+Three more show garbage collection itself: `go.memory.gc.cycles` counts completed cycles, `go.cpu.time` splits CPU time between the app's code, the collector, the scavenger that returns memory to the system, and idling, and `go.memory.gc.pause.duration` is a histogram of the pauses. They're what ties a latency spike to garbage collection. Each is exported only when `OTEL_GO_X_RUNTIME_METRICS_OPTIN`, a comma-separated list that OpenTelemetry's instrumentation reads, names it:
+
+```bash
+OTEL_GO_X_RUNTIME_METRICS_OPTIN=go.memory.gc.cycles,go.cpu.time,go.memory.gc.pause.duration
+```
+
+Values are read from the runtime at most every 15 seconds. With `OTEL_METRIC_EXPORT_INTERVAL` at 15000 or less, some exports repeat the last ones, and so does the export on stop when the one before it was under 15 seconds earlier.
+
+The two histograms differ from the rest:
+
+- Each has 162 buckets, which some backends bill as a series each. Drop one by name in the collector if that costs too much.
+- Their temporality is always cumulative, whatever `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` says.
+- Go reports how many values fell in each bucket, not the values, so their sums are underestimates. Read percentiles from them, not averages.
 
 ## Exported Members
 
@@ -59,6 +98,7 @@ Migrating from an earlier version: `headers` entries can no longer come from `_F
 | ErrorSink | The error sink Module installs while the app runs. A signal's constructor takes it, so the signal's stop hooks run before the sink is uninstalled. |
 | ErrorSinkParams | NewErrorSink's inputs: Lifecycle and Logger. |
 | NewErrorSink | Appends a hook that installs Logger as the error sink on start and uninstalls it on stop. |
+| FlushContext | Returns a context that ends after three quarters of the time left until the given one's deadline, or with it when it has none. The signals flush under it on stop, so a collector that's down doesn't make stopping fail; use it in the stop hook of a provider of your own. |
 | LogMiddleware | A log.Middleware that adds trace_id and span_id, as hex, to records logged inside a valid span. Its zero value is ready to use. |
 | LogMiddleware.Handle | Adds the span context's ids to the record, when there is a valid one, and passes it on. |
 | LogMiddleware.Order | 500, log's band for attribute injectors, so samplers run before it and redactors see its attributes. |
@@ -108,7 +148,7 @@ Migrating from an earlier version: `headers` entries can no longer come from `_F
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the app's metric.MeterProvider, built by New. Needs telemetry.Module and a *slog.Logger. |
+| Module | Provides the app's metric.MeterProvider, built by New, and builds it even when nothing takes it. Needs telemetry.Module and a *slog.Logger. |
 | Params | New's inputs: Lifecycle, Logger, Resource and ErrorSink, and the optional Telemetry, Exporter and Supplied. |
 | Params.Lifecycle | Takes New's start hook, which begins the periodic export, and its stop hook, which exports once more and shuts the provider down. |
 | Params.Logger | Receives shutdown failures and the exporter's tlsconfig records. |
@@ -116,8 +156,8 @@ Migrating from an earlier version: `headers` entries can no longer come from `_F
 | Params.ErrorSink | Orders New's stop hook before the error sink is uninstalled, so errors from the final export are logged. |
 | Params.Telemetry | The shared export settings, which decide whether metrics export and reach the exporter. Optional: the zero value leaves everything to the environment. |
 | Params.Exporter | Builds the metric exporter, wired with AsExporter or WithExporter. Optional: without one, metrics go over OTLP HTTP. |
-| Params.Supplied | A provider New returns unchanged and never shuts down, wired with AsMeterProvider or WithMeterProvider. Optional. |
-| New | Returns the supplied provider, a noop provider when export is off, or an SDK provider whose exporter is built with it, which exports periodically from start and once more on stop. Checks the environment's protocol; an exporter that can't be built fails building the app. Metrics go out only on the export interval and on stop: the returned provider's ForceFlush doesn't export. |
+| Params.Supplied | A provider New returns unchanged and never shuts down, wired with AsMeterProvider or WithMeterProvider. It gets no Go runtime metrics. Optional. |
+| New | Returns the supplied provider, a noop provider when export is off, or an SDK provider whose exporter is built with it, which exports periodically from start and once more on stop, the Go runtime metrics included. Checks the environment's protocol; an exporter that can't be built fails building the app. Metrics go out only on the export interval and on stop: the returned provider's ForceFlush doesn't export. |
 | ExporterProvider | Builds a metric exporter from the shared Config, passing set fields as options. |
 | Exporter | An ExporterProvider and the protocols its exporters speak. |
 | Exporter.Provider | Builds the metric exporter. It must not connect until it first exports, since New builds it before the app starts. |
@@ -275,10 +315,43 @@ trace.WithTracerProvider(tp)
 trace.AsTracerProvider(func(lc fx.Lifecycle) *sdktrace.TracerProvider { /* ... */ })
 ```
 
-`metric.WithMeterProvider(mp)` and `metric.AsMeterProvider` do the same for metrics.
+`metric.WithMeterProvider(mp)` and `metric.AsMeterProvider` do the same for metrics. A constructor given to `metric.AsMeterProvider` always runs, since `metric.Module` builds the provider whether or not anything takes it.
+
+A supplied meter provider gets no Go runtime metrics from the module. To add them, give the reader their producer and start the instrumentation on the provider. Here `runtime` is `go.opentelemetry.io/contrib/instrumentation/runtime`, `res` is the resource `telemetry.Module` provides, which names the service, and `exporter` is yours:
+
+```go
+fx.Provide(metric.AsMeterProvider(
+	func(lc fx.Lifecycle, logger *slog.Logger, res *resource.Resource) (*sdkmetric.MeterProvider, error) {
+		reader := sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithProducer(runtime.NewProducer()))
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res), sdkmetric.WithReader(reader))
+
+		// Limited and logged, not returned, so a collector that's down doesn't fail the app's stop.
+		lc.Append(fx.StopHook(func(ctx context.Context) {
+			flushCtx, cancel := telemetry.FlushContext(ctx)
+			defer cancel()
+
+			if err := mp.Shutdown(flushCtx); err != nil {
+				logger.LogAttrs(ctx, slog.LevelWarn, "shutting down the meter provider failed", slog.Any("error", err))
+			}
+		}))
+
+		if err := runtime.Start(runtime.WithMeterProvider(mp)); err != nil {
+			return nil, fmt.Errorf("registering go runtime metrics: %w", err)
+		}
+
+		return mp, nil
+	},
+))
+```
+
+When you can't configure the provider's reader, `Start` alone gives everything but the two histograms, `go.schedule.duration` and `go.memory.gc.pause.duration`. A vendor's provider may already report the runtime itself, so check before adding either.
 
 #### Starting and stopping
 
-A built tracer provider gets its exporter on start, so spans ended before then are dropped, and an app that fails before starting leaves nothing running. A TLS file that can't be read fails start. The provider is shut down when the app stops, flushing buffered spans within the stop hook's deadline. A collector that's down or slow never fails the app: failed exports and a failed shutdown are logged at Warn. Keep the app's stop timeout (kernel's, or `fx.StopTimeout`) above the exporter's timeout, `OTEL_EXPORTER_OTLP_TIMEOUT`, 10 seconds by default, or the last batch can be cut off.
+A built tracer provider gets its exporter on start, so spans ended before then are dropped, and an app that fails before starting leaves nothing running. A TLS file that can't be read fails start. The provider is shut down when the app stops, flushing buffered spans. A collector that's down or slow never fails the app: failed exports and a failed shutdown are logged at Warn.
 
-A built meter provider builds its exporter with it, so a TLS file that can't be read fails building the app, before start. It aggregates from the first measurement but exports nothing and connects nowhere until start; measurements recorded before then go out with the first export. From start it exports every `OTEL_METRIC_EXPORT_INTERVAL`, and on stop it collects and exports once more within the stop hook's deadline. Those are the only times metrics go out: the provider's `ForceFlush` doesn't export, so stop the app through fx to flush. The gRPC exporter's client holds idle goroutines from when it's built, which end on stop. A collector that never answers holds stopping until the stop timeout, and fx then reports its deadline error; failed exports and shutdowns themselves are logged at Warn.
+A built meter provider builds its exporter with it, so a TLS file that can't be read fails building the app, before start. It aggregates from the first measurement but exports nothing and connects nowhere until start; measurements recorded before then go out with the first export. From start it exports every `OTEL_METRIC_EXPORT_INTERVAL`, and on stop it collects and exports once more. Those are the only times metrics go out: the provider's `ForceFlush` doesn't export, so stop the app through fx to flush. The gRPC exporter's client holds idle goroutines from when it's built, which end on stop. A failed metric export or shutdown is logged at Warn and never makes stopping fail.
+
+`metric.Module` builds the provider even when nothing in the app takes it, so when several commands share one list of modules, each of them exports on stop, a short one that records nothing included. Such a command adds series of its own on every run, since the resource has a random `service.instance.id`. Set `OTEL_METRICS_EXPORTER=none` for a command that shouldn't export.
+
+On stop, the span flush and the final metric export each take at most three quarters of the time left until the app's stop timeout (kernel's, or `fx.StopTimeout`), as `telemetry.FlushContext` gives them: 11.25 seconds by default for the first of the two. fx's stop hooks share that timeout, and stopping fails when it passes, so without the limit a collector that's down would fail the stop and leave the other signal, and the hooks after both, no time. What a flush hasn't sent by its limit is lost and logged at Warn; a longer stop timeout gives it more. A collector that's down can still hold stopping for most of the timeout. Lower `OTEL_EXPORTER_OTLP_TIMEOUT` for a command that must exit quickly; it limits an export with all its retries, so a running app then gives up sooner during an outage too.

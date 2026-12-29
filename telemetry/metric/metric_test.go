@@ -5,8 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"math"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -128,6 +133,16 @@ func TestEnvironmentFailsBuilding(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.contains)
 		})
 	}
+}
+
+func TestUnsupportedExporterWithNothingRecorded(t *testing.T) {
+	setup(t)
+	t.Setenv("OTEL_METRICS_EXPORTER", "prometheus")
+
+	app := fx.New(fx.NopLogger, telemetry.Module, metric.Module, fx.Supply(slog.New(slog.DiscardHandler)))
+
+	require.ErrorIs(t, app.Err(), telemetry.ErrUnsupportedExporter)
+	assert.Contains(t, app.Err().Error(), "prometheus")
 }
 
 func TestEndpointLayers(t *testing.T) {
@@ -308,7 +323,7 @@ func TestFlushedOnStop(t *testing.T) {
 func TestCollectorHangsOnStop(t *testing.T) {
 	setup(t)
 
-	l := newListener(t)
+	rec := &recorder{}
 
 	var mp otelmetric.MeterProvider
 
@@ -316,8 +331,8 @@ func TestCollectorHangsOnStop(t *testing.T) {
 		fx.NopLogger,
 		telemetry.Module,
 		metric.Module,
-		fx.Supply(slog.New(slog.DiscardHandler)),
-		fx.Supply(telemetry.Config{Endpoint: l.endpoint()}),
+		fx.Supply(slog.New(rec)),
+		fx.Supply(telemetry.Config{Endpoint: newListener(t).endpoint()}),
 		fx.Populate(&mp),
 	)
 	require.NoError(t, app.Start(t.Context()))
@@ -327,16 +342,121 @@ func TestCollectorHangsOnStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
-	began := time.Now()
-	err := app.Stop(ctx)
+	require.NoError(t, app.Stop(ctx))
+	assert.NotEmpty(t, rec.at(slog.LevelWarn), "the export cut off is logged")
+}
 
-	assert.Less(t, time.Since(began), 1500*time.Millisecond, "the final export is bounded by the stop deadline")
-	assert.Positive(t, l.accepted.Load(), "the final export reached the collector")
+func TestSlowCollectorOnStop(t *testing.T) {
+	setup(t)
 
-	// The exporter retries until the hook's context ends, and fx reports a hook still running at its deadline as the
-	// deadline's error, even though the hook itself returns nil.
-	if err != nil {
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+	synctest.Test(t, func(t *testing.T) {
+		c := &collector{}
+
+		var mp otelmetric.MeterProvider
+
+		app := fxtest.New(t,
+			telemetry.Module,
+			metric.Module,
+			metricsOver(transport{collector: c, delay: fx.DefaultTimeout / 3}),
+			fx.Supply(slog.New(slog.DiscardHandler)),
+			fx.Supply(telemetry.Config{Endpoint: "http://collector:4318"}),
+			fx.Populate(&mp),
+		)
+		app.RequireStart()
+
+		count(t, mp)
+
+		ctx, cancel := context.WithTimeout(t.Context(), fx.DefaultTimeout)
+		defer cancel()
+
+		require.NoError(t, app.Stop(ctx))
+		assert.Len(t, c.served(), 1, "received by the time stopping returns")
+	})
+}
+
+func TestOnlyTheTracesCollectorIsDead(t *testing.T) {
+	setup(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		// The SDK goes on retrying the span in the background, and the bubble can't end before it gives up.
+		defer time.Sleep(time.Minute)
+
+		c := &collector{}
+
+		var (
+			mp otelmetric.MeterProvider
+			tp oteltrace.TracerProvider
+		)
+
+		app := fxtest.New(t,
+			telemetry.Module,
+			// Built first, so metrics stop last, with what the span flush leaves.
+			metric.Module,
+			trace.Module,
+			metricsOver(transport{collector: c}),
+			tracesOver(transport{}),
+			fx.Supply(slog.New(slog.DiscardHandler)),
+			fx.Supply(telemetry.Config{Endpoint: "http://collector:4318"}),
+			fx.Populate(&mp, &tp),
+		)
+		app.RequireStart()
+
+		count(t, mp)
+
+		_, span := tp.Tracer("test").Start(t.Context(), "served")
+		span.End()
+
+		ctx, cancel := context.WithTimeout(t.Context(), fx.DefaultTimeout)
+		defer cancel()
+
+		require.NoError(t, app.Stop(ctx))
+		assert.Len(t, c.served(), 1, "received by the time stopping returns")
+	})
+}
+
+func TestFinalExportDeadline(t *testing.T) {
+	tests := []struct {
+		name string
+		stop time.Duration
+		want time.Duration
+	}{
+		{name: "three quarters of the time left to stop", stop: 20 * time.Second, want: 15 * time.Second},
+		{name: "the SDK's own timeout without a stop deadline", want: 30 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+
+			exporter := &stubExporter{}
+
+			app := fxtest.New(t,
+				telemetry.Module,
+				metric.Module,
+				metric.WithExporter(metric.Exporter{
+					Provider: func(context.Context, telemetry.Config, *slog.Logger) (sdkmetric.Exporter, error) {
+						return exporter, nil
+					},
+					Protocols: []string{telemetry.ProtocolHTTPProtobuf},
+				}),
+				fx.Supply(slog.New(slog.DiscardHandler)),
+				fx.Supply(telemetry.Config{Endpoint: "http://127.0.0.1:4318"}),
+			)
+			app.RequireStart()
+
+			ctx := t.Context()
+
+			if tt.stop > 0 {
+				var cancel context.CancelFunc
+
+				ctx, cancel = context.WithTimeout(ctx, tt.stop)
+				defer cancel()
+			}
+
+			require.NoError(t, app.Stop(ctx))
+			require.Len(t, exporter.left, 1)
+			assert.InDelta(t, tt.want, exporter.left[0], float64(time.Second))
+		})
 	}
 }
 
@@ -367,7 +487,7 @@ func TestBuildFailure(t *testing.T) {
 			Endpoint: "https://127.0.0.1:4318",
 			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(filepath.Join(t.TempDir(), "missing.pem"))},
 		}),
-		fx.Invoke(func(lc fx.Lifecycle, _ otelmetric.MeterProvider) {
+		fx.Invoke(func(lc fx.Lifecycle) {
 			lc.Append(fx.StartHook(func() { started = true }))
 		}),
 	)
@@ -400,6 +520,87 @@ func TestLaterConstructorFails(t *testing.T) {
 	assert.Zero(t, l.accepted.Load(), "no connection attempted")
 }
 
+func TestRuntimeMetricsWithNothingRecorded(t *testing.T) {
+	setup(t)
+
+	c := newCollector(t)
+
+	app := fxtest.New(t,
+		telemetry.Module,
+		metric.Module,
+		fx.Supply(slog.New(slog.DiscardHandler)),
+		fx.Supply(telemetry.Config{Endpoint: c.URL}),
+	)
+	app.RequireStart()
+	app.RequireStop()
+
+	assert.Subset(t, c.names(), runtimeMetrics)
+}
+
+func TestMemoryLimit(t *testing.T) {
+	// limited exports from a process whose Go memory limit is limit, and returns the collector.
+	limited := func(t *testing.T, limit int64) *collector {
+		t.Helper()
+
+		setup(t)
+
+		previous := debug.SetMemoryLimit(limit)
+
+		t.Cleanup(func() { debug.SetMemoryLimit(previous) })
+
+		c := newCollector(t)
+
+		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+
+		return c
+	}
+
+	t.Run("set", func(t *testing.T) {
+		requests := limited(t, 1<<30).metrics()
+
+		require.Len(t, requests, 1)
+		require.Contains(t, requests[0].Counters, "go.memory.limit")
+		assert.Equal(t, int64(1073741824), requests[0].Counters["go.memory.limit"].Value)
+	})
+
+	t.Run("not set", func(t *testing.T) {
+		names := limited(t, math.MaxInt64).names()
+
+		assert.Subset(t, names, runtimeMetrics)
+		assert.NotContains(t, names, "go.memory.limit")
+	})
+}
+
+func TestGarbageCollectionDetail(t *testing.T) {
+	t.Run("named in the variable", func(t *testing.T) {
+		setup(t)
+		t.Setenv("OTEL_GO_X_RUNTIME_METRICS_OPTIN", strings.Join(gcMetrics, ","))
+
+		c := newCollector(t)
+
+		runtime.GC()
+		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+
+		assert.Subset(t, c.names(), gcMetrics)
+		assert.Subset(t, c.names(), runtimeMetrics, "beside the default metrics")
+	})
+
+	t.Run("not named", func(t *testing.T) {
+		setup(t)
+
+		c := newCollector(t)
+
+		run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+
+		names := c.names()
+		require.Subset(t, names, runtimeMetrics)
+
+		for _, name := range gcMetrics {
+			assert.NotContains(t, names, name)
+		}
+	})
+}
+
 func TestSuppliedProvider(t *testing.T) {
 	setup(t)
 
@@ -427,6 +628,35 @@ func TestSuppliedProvider(t *testing.T) {
 
 	assert.Empty(t, c.all())
 	assert.Empty(t, rec.at(slog.LevelWarn))
+}
+
+func TestSuppliedProviderGetsNoRuntimeMetrics(t *testing.T) {
+	setup(t)
+
+	reader := sdkmetric.NewManualReader()
+
+	run(t, &recorder{},
+		fx.Supply(telemetry.Config{Endpoint: newCollector(t).URL}),
+		metric.WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))),
+	)
+
+	var rm metricdata.ResourceMetrics
+
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+
+	var names []string
+
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			names = append(names, m.Name)
+		}
+	}
+
+	require.Contains(t, names, "served", "the provider records")
+
+	for _, name := range names {
+		assert.False(t, strings.HasPrefix(name, "go."), "%s recorded", name)
+	}
 }
 
 func TestSuppliedProviderLogsNothing(t *testing.T) {

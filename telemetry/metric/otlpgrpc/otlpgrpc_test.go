@@ -9,11 +9,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	otelmetric "go.opentelemetry.io/otel/metric"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
@@ -23,6 +25,8 @@ import (
 	"go.saifmahmud.name/pkg/telemetry"
 	"go.saifmahmud.name/pkg/telemetry/metric"
 	"go.saifmahmud.name/pkg/telemetry/metric/otlpgrpc"
+	"go.saifmahmud.name/pkg/telemetry/trace"
+	traceotlpgrpc "go.saifmahmud.name/pkg/telemetry/trace/otlpgrpc"
 )
 
 // collector is an in-process OTLP gRPC metrics service that keeps the metric names and metadata it receives.
@@ -89,7 +93,11 @@ func setup(t *testing.T) {
 		"OTEL_SDK_DISABLED", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
 		"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_METRICS_HEADERS", "OTEL_EXPORTER_OTLP_INSECURE",
 		"OTEL_EXPORTER_OTLP_METRICS_INSECURE", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
-		"OTEL_METRICS_EXPORTER", "OTEL_METRIC_EXPORT_INTERVAL", "OTEL_METRIC_EXPORT_TIMEOUT",
+		"OTEL_METRICS_EXPORTER", "OTEL_METRIC_EXPORT_INTERVAL", "OTEL_METRIC_EXPORT_MAX_BATCH_SIZE",
+		"OTEL_METRIC_EXPORT_TIMEOUT", "OTEL_GO_X_RUNTIME_METRICS_OPTIN", "OTEL_EXPORTER_OTLP_TIMEOUT",
+		"OTEL_EXPORTER_OTLP_METRICS_TIMEOUT", "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_EXPORTER", "OTEL_TRACES_SAMPLER", "OTEL_BSP_EXPORT_TIMEOUT",
+		"OTEL_BSP_MAX_QUEUE_SIZE",
 	} {
 		t.Setenv(name, "")
 	}
@@ -128,8 +136,67 @@ func TestExportsOverGRPC(t *testing.T) {
 	app.RequireStop()
 
 	metrics, authorization := c.received()
-	assert.Equal(t, []string{"served"}, metrics)
+	assert.Contains(t, metrics, "served")
 	assert.Equal(t, []string{"Bearer x"}, authorization)
+}
+
+func TestRuntimeMetricsOverGRPC(t *testing.T) {
+	setup(t)
+
+	c, endpoint := newCollector(t)
+
+	app := fxtest.New(t,
+		telemetry.Module,
+		metric.Module,
+		otlpgrpc.ProvideExporter(),
+		fx.Supply(slog.New(slog.DiscardHandler)),
+		fx.Supply(telemetry.Config{Endpoint: endpoint}),
+	)
+	app.RequireStart()
+	app.RequireStop()
+
+	metrics, _ := c.received()
+	assert.Subset(t, metrics, []string{"go.goroutine.count", "go.schedule.duration"})
+}
+
+func TestDeadCollectorWhileTracesExportToo(t *testing.T) {
+	setup(t)
+
+	// Each span is an export of its own, and together they take 4 seconds to fail, longer than the app has to stop.
+	const spans = 20
+
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "200")
+	t.Setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "1")
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	endpoint := "http://" + l.Addr().String()
+	require.NoError(t, l.Close())
+
+	var tp oteltrace.TracerProvider
+
+	app := fxtest.New(t,
+		telemetry.Module,
+		metric.Module,
+		trace.Module,
+		otlpgrpc.ProvideExporter(),
+		traceotlpgrpc.ProvideExporter(),
+		fx.Supply(slog.New(slog.DiscardHandler)),
+		fx.Supply(telemetry.Config{Endpoint: endpoint}),
+		fx.Populate(&tp),
+	)
+	app.RequireStart()
+
+	for range spans {
+		_, span := tp.Tracer("test").Start(t.Context(), "served")
+		span.End()
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	require.NoError(t, app.Stop(ctx))
 }
 
 func TestProtocolMustBeGRPC(t *testing.T) {

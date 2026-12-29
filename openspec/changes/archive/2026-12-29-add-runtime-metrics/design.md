@@ -302,3 +302,18 @@ Round 4 (2026-12-29), documentation only:
 2. The migration steps didn't say that `OTEL_GO_X_CARDINALITY_LIMIT` is no longer read. They do now, and point to a
    supplied provider with `sdkmetric.WithCardinalityLimit`. Checked with 3,000 series and a limit of 5,000: all come
    out, against 2,000 without it.
+
+## Outcome
+
+Built in one pull request: `telemetry` 0.9.0. Decisions 1 to 6 were built as designed. Decision 7 came out of the
+implementation review and is on its third version, for the reasons it gives. The review took five rounds and the last
+found nothing.
+
+The reasons marked for `docs/telemetry.md` are in its sections on the Go runtime's metrics and on a down collector.
+
+Open follow-ups, none needed by this change:
+
+- The module has no setting for the limit of 2,000 series per metric, now that OpenTelemetry's variable is gone.
+- `telemetry/trace/otlpgrpc`'s test `setup` doesn't empty the `OTEL_BSP_*` variables, so
+  `OTEL_BSP_EXPORT_TIMEOUT=1` in a developer's shell fails its tests.
+- Nothing sets GOMEMLIMIT from the container's limit, which `go.memory.limit` now makes visible.

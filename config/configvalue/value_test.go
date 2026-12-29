@@ -196,27 +196,8 @@ func TestValueNeverPrintsItsLiteral(t *testing.T) {
 
 	built := client{password: configvalue.Literal("hunter2"), key: configvalue.Literal([]byte("hunter2"))}
 
-	// The literal as text, and the start of its bytes as each verb prints them.
-	leaks := []string{"hunter2", "104 117 110", "0x68, 0x75, 0x6e", "68756e", "68 75 6e", "150 165 156"}
-
 	for _, c := range []client{decoded, built} {
-		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "% x", "%o", "%t", "%g", "%p"} {
-			for _, printed := range []any{c.password, c.key, &c.password, c, &c, []client{c}} {
-				out := fmt.Sprintf(verb, printed)
-
-				for _, leak := range leaks {
-					assert.NotContains(t, out, leak, "%s of %T", verb, printed)
-				}
-			}
-		}
-
-		var buf bytes.Buffer
-
-		slog.New(slog.NewTextHandler(&buf, nil)).Info("started", slog.Any("client", c))
-
-		for _, leak := range leaks {
-			assert.NotContains(t, buf.String(), leak)
-		}
+		assertHidden(t, c.password, c.key, &c.password, c, &c, []client{c})
 	}
 
 	assert.Equal(t, "[redacted]", fmt.Sprintf("%#v", decoded.password))

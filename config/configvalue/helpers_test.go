@@ -1,7 +1,9 @@
 package configvalue_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/config/configvalue"
@@ -44,6 +47,33 @@ func fileURI[T any](t *testing.T, path string) configvalue.Value[T] {
 	require.NoError(t, v.UnmarshalText([]byte("file://"+path)))
 
 	return v
+}
+
+// assertHidden asserts that neither formatting any of printed, whatever the verb, nor logging it shows the literal
+// hunter2, as text or as bytes.
+func assertHidden(t *testing.T, printed ...any) {
+	t.Helper()
+
+	// The literal as text, and the start of its bytes as each verb prints them.
+	leaks := []string{"hunter2", "104 117 110", "0x68, 0x75, 0x6e", "68756e", "68 75 6e", "150 165 156"}
+
+	for _, v := range printed {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "% x", "%o", "%t", "%g", "%p"} {
+			out := fmt.Sprintf(verb, v)
+
+			for _, leak := range leaks {
+				assert.NotContains(t, out, leak, "%s of %T", verb, v)
+			}
+		}
+
+		var buf bytes.Buffer
+
+		slog.New(slog.NewTextHandler(&buf, nil)).Info("started", slog.Any("value", v))
+
+		for _, leak := range leaks {
+			assert.NotContains(t, buf.String(), leak, "a record of %T", v)
+		}
+	}
 }
 
 // recorder is a slog.Handler that keeps every record it's handed.

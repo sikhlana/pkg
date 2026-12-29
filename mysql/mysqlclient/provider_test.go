@@ -2,9 +2,11 @@ package mysqlclient_test
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"testing"
 	"time"
@@ -96,6 +98,32 @@ func TestProviderConnectFailureNamesTheAddress(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connecting to 127.0.0.1:")
+}
+
+func TestProviderConnectTimeoutBoundsTheHandshake(t *testing.T) {
+	t.Parallel()
+
+	// Nothing accepts from the listener, so the kernel completes the TCP connection and no greeting follows.
+	l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	addr, err := netip.ParseAddrPort(l.Addr().String())
+	require.NoError(t, err)
+
+	db := buildSpec(t, mysqlclient.ProviderParams{}, mysqlclient.Spec{
+		Config:         mysqlclient.Config{Host: addr.Addr().String(), Port: int(addr.Port())},
+		ConnectTimeout: 100 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	err = db.PingContext(ctx)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "connecting to 127.0.0.1:")
+	assert.NoError(t, ctx.Err(), "the connect timeout ended the attempt, not the caller's context")
 }
 
 // The globals are process-wide, so the test can't run in parallel.

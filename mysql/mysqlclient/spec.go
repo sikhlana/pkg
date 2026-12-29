@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	// DefaultConnectTimeout bounds dialling a connection when Settings.ConnectTimeout is zero.
+	// DefaultConnectTimeout bounds opening a connection when Settings.ConnectTimeout is zero.
 	DefaultConnectTimeout = 10 * time.Second
 
 	// DefaultConnMaxLifetime is how long a connection is kept after it opens when PoolSettings.ConnMaxLifetime is zero.
@@ -34,7 +34,8 @@ type Settings struct {
 	// TIMESTAMP columns scan as the instants they hold whatever the server's own zone.
 	Params map[string]string
 
-	// ConnectTimeout bounds dialling a connection. Zero means [DefaultConnectTimeout].
+	// ConnectTimeout bounds opening a connection, from the dial to the last session variable. Zero means
+	// [DefaultConnectTimeout].
 	ConnectTimeout time.Duration `validate:"gte=0"`
 
 	// ReadTimeout bounds each read from a connection. Zero means none, so a query is bounded by its context alone.

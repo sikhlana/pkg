@@ -18,7 +18,7 @@ A store error is returned from every call, read-through included, and never read
 
 ## Flexible keeps freshness on the store's clock
 
-A flexible value is stored for its lifetime with a marker key for its fresh window, both expiring on the store's clock, so replicas never compare wall clocks. Once the marker lapses, the read returns the stale value at once, and the one replica that claims the refresh, through an atomic add bounded by the value's remaining lifetime, reloads it in the background. A claim bounded by the remaining lifetime can't outlive the value it guards, and a failed refresh gives its claim up, so the next stale read tries again.
+A flexible value is stored for its lifetime with a marker key for its fresh window, both expiring on the store's clock, so replicas never compare wall clocks. Once the marker lapses, the read returns the stale value at once, and the one replica that claims the refresh, through an atomic add bounded by the value's remaining lifetime, reloads it in the background. A claim bounded by the remaining lifetime can't outlive the value it guards, and a failed refresh gives its claim up, so the next stale read tries again. The claim is made on a context of its own, not the read's: a store can write a claim and lose the reply when a client disconnects, and a claim nobody knows they hold would keep the value stale for the rest of its lifetime. A read that ends first still returns at once, and its claim carries on to the refresh. Each claim holds a token, so one whose reply is lost all the same can be given up without touching another replica's.
 
 ## Instances are declared in code, and config is keyed by instance
 

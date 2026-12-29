@@ -1,6 +1,7 @@
 package fxwiring_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -140,6 +141,102 @@ func TestSingletonSettingsFromAConstructor(t *testing.T) {
 	app.RequireStop()
 
 	assert.Equal(t, Settings{Level: len("from-config")}, got.settings)
+}
+
+func TestSingletonSettingsConstructorMissingADependencyFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	type region struct{}
+
+	settings := fx.Provide(fxwiring.AsSettings[Settings](wiring, func(cfg config) Settings {
+		return Settings{Level: len(cfg.value)}
+	}))
+
+	for name, tc := range map[string]struct {
+		opts    fx.Option
+		missing string
+	}{
+		"its own": {settings, "missing type: fxwiring_test.config"},
+		"its dependency's": {
+			fx.Options(settings, fx.Provide(func(region) config { return config{} })),
+			"missing type: fxwiring_test.region",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := failing(
+				wiring.Singleton(func(s Settings) *service { return &service{settings: s} }),
+				tc.opts,
+				fx.Invoke(func(*service) {}),
+			)
+
+			require.ErrorContains(t, app.Err(), tc.missing)
+			assert.ErrorContains(t, app.Err(), "test:settings::", "the error names the module's settings")
+		})
+	}
+}
+
+func TestSettingsConstructorOfAnUnusedModuleIsNotRun(t *testing.T) {
+	t.Parallel()
+
+	fxtest.New(t,
+		wiring.Singleton(func(s Settings) *service { return &service{settings: s} }),
+		fx.Provide(fxwiring.AsSettings[Settings](wiring, func(config) (Settings, error) {
+			return Settings{}, errors.New("no settings")
+		})),
+	).RequireStart().RequireStop()
+}
+
+func TestSettingsConstructorsSuppliedTwiceFailStartupUnused(t *testing.T) {
+	t.Parallel()
+
+	constructor := func() Settings { return Settings{Level: 1} }
+
+	for name, second := range map[string]fx.Option{
+		"a constructor": fx.Provide(fxwiring.AsSettings[Settings](wiring, constructor)),
+		"a value":       fxwiring.Settings(wiring, Settings{Level: 2}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := failing(
+				wiring.Singleton(func(s Settings) *service { return &service{settings: s} }),
+				fx.Provide(fxwiring.AsSettings[Settings](wiring, constructor)),
+				second,
+			)
+
+			require.ErrorContains(t, app.Err(), `already provided`)
+			assert.ErrorContains(t, app.Err(), `fxwiring_test.Settings[name="test:settings::supplied"]`)
+		})
+	}
+}
+
+func TestSettingsConstructorKeepsItsShape(t *testing.T) {
+	t.Parallel()
+
+	type extra struct{ level int }
+
+	var (
+		got  *service
+		more extra
+		runs int
+	)
+
+	fxtest.New(t,
+		wiring.Singleton(func(s Settings) *service { return &service{settings: s} }),
+		fx.Supply(&dep{id: "shared"}),
+		fx.Provide(fxwiring.AsSettings[Settings](wiring, func(p serviceParams, _ ...config) (Settings, extra, error) {
+			runs++
+
+			return Settings{Level: len(p.Dep.id)}, extra{level: 1}, nil
+		})),
+		fx.Populate(&got, &more),
+	).RequireStart().RequireStop()
+
+	assert.Equal(t, Settings{Level: len("shared")}, got.settings)
+	assert.Equal(t, extra{level: 1}, more, "its other results are still provided")
+	assert.Equal(t, 1, runs)
 }
 
 func TestSingletonHoldsFurtherOptions(t *testing.T) {

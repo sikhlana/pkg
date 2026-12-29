@@ -13,7 +13,7 @@ None. The start and stop timeouts are developer settings, passed to `Run` in `Op
 | Run | Builds an fx app from options, checks its runners, starts it, runs the runners until the first returns, stops it, and returns the crash and stop errors joined, or nil. |
 | Options | Run's developer settings. The zero value uses the defaults. |
 | Options.StartTimeout | Bounds the OnStart hooks. Zero means DefaultStartTimeout. |
-| Options.StopTimeout | Bounds the OnStop hooks. Zero means DefaultStopTimeout. |
+| Options.StopTimeout | Bounds the OnStop hooks, and all that's left of a start that ends early. Zero means DefaultStopTimeout. |
 | DefaultStartTimeout | 15 seconds, fx's own default. |
 | DefaultStopTimeout | 15 seconds, fx's own default. |
 | Func | A runner's body. It runs until its work is done or its context is done. Returning nil, or its context's error once that context is done, is clean; anything else is a crash. A one-shot runner the caller's context stops crashes on anything but nil. |
@@ -76,7 +76,7 @@ How a run goes:
 - **Started, then run.** The OnStart hooks run under the start timeout, then every runner starts in its own goroutine, on a context carrying the caller's values.
 - **The first return stops the rest,** whatever it returns, and so does the caller's context ending. `Run` waits for every runner. One that ignores its context keeps `Run` waiting; `cli.SignalContext` hands the second Ctrl-C back to the operating system, which ends the process.
 - **Clean or crash.** nil is clean, and so is the runner's context's own error once that context is done: cancelled by the first return or the caller, or past the caller's deadline. Anything else is a crash, `running <name>: <error>`. A one-shot runner the caller's context stops first, by a signal, a cancel or a deadline, crashes on anything but nil, `running <name>: interrupted (<cause>): <error>`, matching `ErrInterrupted`, the context's cause and what it returned. Stopped by another runner's return, it ends like any other runner. A panic is recovered into a crash, `running <name>: panic: <value>`, matching `ErrPanicked`, and a runner that exits through `runtime.Goexit` is one, `running <name>: exited without returning`, matching `ErrExited`. The app still stops through its OnStop hooks.
-- **Stopped.** The OnStop hooks run under the stop timeout, on a context that keeps the caller's values without its cancellation.
+- **Stopped.** The OnStop hooks run under the stop timeout, on a context that keeps the caller's values without its cancellation. A start that ends early, by a failing hook, the start timeout or the caller's context, stops what had already started the same way. An OnStart hook still running then shares that stop timeout: `Run` waits for it to return, and leaves it behind when the time runs out.
 - **Startup failures** are returned as their root cause, without fx's and dig's wrapping: `building the app: <error>` for a constructor or invoke, a panicking one included, and `starting the app: <error>` for an OnStart hook. A start that fails because the caller's context ended, cancelled or past its deadline, is a clean exit and `Run` returns nil, unless the app registers a one-shot runner: its work never ran, so the start fails with `starting the app: interrupted (<cause>)`, matching `ErrInterrupted` and the context's cause. Any other start failure is returned, even if the context has ended since.
 - **Errors keep their chains,** so a runner returning `cli.Exit(3, err)` still exits 3 through `cli.Execute`, and an interrupted one-shot runner's crash carries the context's cause, the `*cli.SignalError` under `cli.SignalContext`, which `cli.Execute` turns into the signal's exit code.
 
@@ -174,5 +174,7 @@ lc.Append(fx.Hook{
 	},
 })
 ```
+
+`Run` wraps every hook to give it its context, so fx's log lines name `kernelrun` as a hook's caller, and as its callee too for one given as an `fx.Hook` struct. `fx.StartHook`, `fx.StopHook` and `fx.StartStopHook` record the function's own name, so a hook built with them is still named when it fails. For the same reason an app can't decorate `fx.Lifecycle` at its root: `Run` already does.
 
 `fx.Shutdowner` is never heard: fx only delivers its requests to `app.Done` and `app.Wait`, which `Run` doesn't call. Return from a runner instead. This repo's lint config bans `fx.Shutdowner`.

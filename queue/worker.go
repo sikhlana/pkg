@@ -36,7 +36,8 @@ const (
 const SettleTimeout = 5 * time.Second
 
 // stopReserve is how much of Stop's context it keeps for the app's later stop steps: settlements still running that
-// long before its deadline are cancelled, and half that long before it Stop returns, whatever attempts still run.
+// long before its deadline are cancelled, and half that long before it Stop returns, whatever attempts still run. The
+// Producer cuts off its sends in flight by the same reserve.
 const stopReserve = time.Second
 
 // WorkerParams is NewWorker's input.

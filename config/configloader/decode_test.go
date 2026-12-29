@@ -2,6 +2,7 @@ package configloader_test
 
 import (
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"testing"
@@ -68,6 +69,81 @@ func TestBadNumberNamesTheKeyAndTypeButNotTheValue(t *testing.T) {
 	require.ErrorContains(t, err, "int")
 	assert.NotContains(t, err.Error(), "hunter2")
 	assert.Zero(t, cfg)
+}
+
+// integers is a config with a field of each kind of integer a number in a file can be too large, too small or not whole
+// for.
+type integers struct {
+	Port    uint16        `mapstructure:"port"`
+	Budget  uint64        `mapstructure:"budget"`
+	Workers int           `mapstructure:"workers"`
+	Offset  int8          `mapstructure:"offset"`
+	Timeout time.Duration `mapstructure:"timeout"`
+	Level   slog.Level    `mapstructure:"level"`
+	Retries *uint8        `mapstructure:"retries"`
+	Ports   []uint16      `mapstructure:"ports"`
+}
+
+func TestNumberItsFieldCantHoldFails(t *testing.T) {
+	for _, tt := range []struct{ file, contents, key, typ, value string }{
+		{"config.yaml", "port: 70000", "port", "uint16", "70000"},
+		{"config.toml", "port = 70000", "port", "uint16", "70000"},
+		{"config.json", `{"port": 70000}`, "port", "uint16", "70000"},
+		{"config.yaml", "port: -1", "port", "uint16", "-1"},
+		{"config.yaml", "budget: -1", "budget", "uint64", "-1"},
+		{"config.json", `{"budget": -1}`, "budget", "uint64", "-1"},
+		{"config.yaml", "budget: 1e30", "budget", "uint64", "e+30"},
+		{"config.yaml", "workers: 2.5", "workers", "int", "2.5"},
+		{"config.json", `{"workers": 2.5}`, "workers", "int", "2.5"},
+		{"config.yaml", "workers: 9223372036854775808", "workers", "int", "9223372036854775808"},
+		{"config.json", `{"workers": 9223372036854775808}`, "workers", "int", "9.22"},
+		{"config.yaml", "workers: .inf", "workers", "int", "Inf"},
+		{"config.yaml", "workers: .nan", "workers", "int", "NaN"},
+		{"config.yaml", "offset: 300", "offset", "int8", "300"},
+		{"config.yaml", "offset: -129", "offset", "int8", "-129"},
+		{"config.yaml", "timeout: 1.5", "timeout", "time.Duration", "1.5"},
+		{"config.yaml", "level: 0.5", "level", "slog.Level", "0.5"},
+		{"config.yaml", "retries: 256", "retries", "uint8", "256"},
+		{"config.yaml", "ports: [80, 70000]", "ports[1]", "uint16", "70000"},
+	} {
+		t.Run(tt.file+" "+tt.contents, func(t *testing.T) {
+			isolate(t)
+
+			cfg, err := configloader.Load(configloader.Options[integers]{
+				Name:     name,
+				Filename: writeFile(t, t.TempDir(), tt.file, tt.contents+"\n"),
+			})
+			require.ErrorIs(t, err, configloader.ErrUndecodableValue, "loaded %+v", cfg)
+			require.ErrorContains(t, err, "'"+tt.key+"'")
+			require.ErrorContains(t, err, tt.typ)
+			assert.NotContains(t, err.Error(), tt.value)
+		})
+	}
+}
+
+func TestNumberItsFieldCanHoldLoads(t *testing.T) {
+	want := integers{
+		Port: math.MaxUint16, Budget: 1 << 53, Workers: -3, Offset: math.MinInt8, Timeout: time.Second,
+		Level: slog.LevelWarn, Retries: new(uint8(math.MaxUint8)), Ports: []uint16{0, 80},
+	}
+
+	for file, contents := range map[string]string{
+		"config.yaml": "port: 65535\nbudget: 9007199254740992\nworkers: -3.0\noffset: -128\ntimeout: 1000000000\n" +
+			"level: 4\nretries: 255\nports: [0, 80]\n",
+		"config.json": `{"port": 65535, "budget": 9007199254740992, "workers": -3, "offset": -128,
+			"timeout": 1000000000, "level": 4, "retries": 255, "ports": [0, 80]}`,
+	} {
+		t.Run(file, func(t *testing.T) {
+			isolate(t)
+
+			cfg, err := configloader.Load(configloader.Options[integers]{
+				Name:     name,
+				Filename: writeFile(t, t.TempDir(), file, contents),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, want, cfg)
+		})
+	}
 }
 
 func TestBadTextDecodedValueNamesTheKeyButNotTheValue(t *testing.T) {

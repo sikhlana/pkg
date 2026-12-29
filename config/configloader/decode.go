@@ -3,6 +3,7 @@ package configloader
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 func (l *loader) decode(cfg any, allowUnknown bool) error {
 	hooks := viper.DecodeHook(mapstructure.ComposeDecodeHookFunc(
 		scrubbed(mapstructure.StringToTimeDurationHookFunc()),
+		wholeNumber,
 		scalarToText,
 		scrubbed(mapstructure.TextUnmarshallerHookFunc()),
 		// After the text hook, so a type such as net.IP, a []byte that decodes itself from text, isn't split on commas.
@@ -86,10 +88,59 @@ func scrubbed(hook mapstructure.DecodeHookFunc) mapstructure.DecodeHookFuncValue
 	return func(from, to reflect.Value) (any, error) {
 		out, err := mapstructure.DecodeHookExec(hook, from, to)
 		if err != nil {
-			return nil, fmt.Errorf("cannot parse value as %s", to.Type())
+			return nil, unparsable(to)
 		}
 
 		return out, nil
+	}
+}
+
+// unparsable returns the error of a value that can't be read as to's type, naming only the type.
+func unparsable(to reflect.Value) error {
+	return fmt.Errorf("cannot parse value as %s", to.Type())
+}
+
+// wholeNumber refuses a number headed for an integer that can't hold it: one out of its range, or with a fraction.
+// mapstructure checks only numbers given as text and converts any other, so without this a file's 70000 would load into
+// a uint16 as 4464, where validation can't tell.
+func wholeNumber(from, to reflect.Value) (any, error) {
+	if (to.CanInt() || to.CanUint()) && !holds(to, from) {
+		return nil, unparsable(to)
+	}
+
+	return from.Interface(), nil
+}
+
+// holds reports whether the integer to can hold from, when from is a number. Any other value is left to decoding.
+func holds(to, from reflect.Value) bool {
+	switch {
+	case from.CanInt():
+		n := from.Int()
+
+		if to.CanInt() {
+			return !to.OverflowInt(n)
+		}
+
+		return n >= 0 && !to.OverflowUint(uint64(n))
+	case from.CanUint():
+		n := from.Uint()
+
+		if to.CanInt() {
+			return n <= math.MaxInt64 && !to.OverflowInt(int64(n))
+		}
+
+		return !to.OverflowUint(n)
+	case from.CanFloat():
+		f := from.Float()
+
+		// The bounds come before the conversions, whose results for a float out of range depend on the platform.
+		if to.CanInt() {
+			return f == math.Trunc(f) && f >= math.MinInt64 && f < 1<<63 && !to.OverflowInt(int64(f))
+		}
+
+		return f == math.Trunc(f) && f >= 0 && f < 1<<64 && !to.OverflowUint(uint64(f))
+	default:
+		return true
 	}
 }
 

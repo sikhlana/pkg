@@ -165,6 +165,23 @@ func TestVerifyChangedToken(t *testing.T) {
 	}
 }
 
+func TestVerifyChangedLastCharacter(t *testing.T) {
+	k := newKeyring(t, key("a"))
+
+	// The payloads' lengths differ, so between them the claims' last character has spare bits and only data.
+	for _, payload := range []string{"user-42", "user-42000"} {
+		token := sign(t, k, payload)
+
+		for i := range strings.Split(token, ".") {
+			for _, changed := range changedLast(token, i) {
+				_, err := verify(t, k, purpose, changed)
+
+				require.ErrorIs(t, err, crypt.ErrInvalid, "%q, segment %d", payload, i)
+			}
+		}
+	}
+}
+
 func TestVerifyMalformed(t *testing.T) {
 	k := newKeyring(t, key("a"))
 

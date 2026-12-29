@@ -137,6 +137,27 @@ func TestOpenLiteralBytes(t *testing.T) {
 	}
 }
 
+// opened keeps an opened value in an unexported field, where fmt calls none of its methods.
+type opened struct {
+	count *configvalue.Reloader[int]
+}
+
+func TestReloaderNeverPrintsALiteralSource(t *testing.T) {
+	var decoded configvalue.String
+
+	require.NoError(t, decoded.UnmarshalText([]byte("hunter2")))
+
+	r, err := configvalue.Open(func(contents [][]byte) (int, error) { return len(contents), nil },
+		configvalue.Options[int]{}, decoded, configvalue.Literal("hunter2"), configvalue.Literal([]byte("hunter2")))
+	require.NoError(t, err)
+
+	single, err := decoded.Open(configvalue.Options[string]{})
+	require.NoError(t, err)
+
+	assertHidden(t, r, single, opened{count: r}, &opened{count: r})
+	assert.Equal(t, 3, r.Get(t.Context()))
+}
+
 func TestOpenUnsupportedLiteralSource(t *testing.T) {
 	type opaque struct{ A int }
 

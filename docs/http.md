@@ -82,7 +82,7 @@ Echo's `Group.Use` normally registers not-found routes for the group's prefix, s
 
 ### Where decorated middleware lands
 
-A decoration of the Provider at the app's root reaches every router, as it reaches every httpserver server, and gets the `*echo.Echo` to change. Its `e.Use` runs innermost: the Provider has already installed the standard stack, and Echo appends a later `Use`, so it runs after CORS, CSRF, the body limit and the context timeout, just before the route, and inside the panic recovery and the span reporting. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in httpserver's chain instead.
+A decoration of the Provider at the app's root reaches every router, as it reaches every httpserver server, and gets the `*echo.Echo` to change. Its `e.Use` runs innermost: the Provider has already installed the standard stack, and Echo appends a later `Use`, so it runs after CORS, the body limit, CSRF and the context timeout, just before the route, and inside the panic recovery and the span reporting. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in httpserver's chain instead.
 
 ### Tracing is split between the two
 

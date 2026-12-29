@@ -33,7 +33,14 @@ type Source interface {
 // input is a source resolved for reading: a file, or a literal's bytes when path is empty.
 type input struct {
 	path string
-	data []byte
+
+	// data is behind two pointers for the reason Value's literal is: fmt would print it in a Reloader's inputs.
+	data **[]byte
+}
+
+// literalInput returns the input of a literal whose bytes are data.
+func literalInput(data []byte) input {
+	return input{data: new(&data)}
 }
 
 // source returns the file backing v or its literal's bytes: its original text, the bytes of a []byte or a string, the
@@ -46,20 +53,20 @@ func (v Value[T]) source() (input, error) {
 	case v.path != "":
 		return input{path: v.path}, nil
 	case (*v.literal).text != nil:
-		return input{data: (*v.literal).text}, nil
+		return literalInput((*v.literal).text), nil
 	}
 
 	value := (*v.literal).value
 
 	switch l := any(value).(type) {
 	case []byte:
-		return input{data: l}, nil
+		return literalInput(l), nil
 	case string:
-		return input{data: []byte(l)}, nil
+		return literalInput([]byte(l)), nil
 	case int:
-		return input{data: strconv.AppendInt(nil, int64(l), 10)}, nil
+		return literalInput(strconv.AppendInt(nil, int64(l), 10)), nil
 	case float64:
-		return input{data: strconv.AppendFloat(nil, l, 'g', -1, 64)}, nil
+		return literalInput(strconv.AppendFloat(nil, l, 'g', -1, 64)), nil
 	}
 
 	if m, ok := any(&value).(encoding.TextMarshaler); ok {
@@ -68,7 +75,7 @@ func (v Value[T]) source() (input, error) {
 			return input{}, fmt.Errorf("%w as %s", ErrInvalidValue, typeName[T]())
 		}
 
-		return input{data: text}, nil
+		return literalInput(text), nil
 	}
 
 	return input{}, fmt.Errorf("%w: a literal %s gives no bytes", ErrUnsupportedType, typeName[T]())
@@ -143,7 +150,7 @@ func (v Value[T]) Open(o Options[T]) (*Reloader[T], error) {
 	if v.literal != nil {
 		value := (*v.literal).value
 
-		return open(func([][]byte) (T, error) { return value, nil }, o, []input{{}}, nil)
+		return open(func([][]byte) (T, error) { return value, nil }, o, []input{literalInput(nil)}, nil)
 	}
 
 	return Open(decodeContents[T], o, v)
@@ -330,7 +337,7 @@ func (r *Reloader[T]) read() ([][]byte, error) {
 
 	for _, in := range r.inputs {
 		if in.path == "" {
-			contents = append(contents, in.data)
+			contents = append(contents, **in.data)
 
 			continue
 		}

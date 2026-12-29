@@ -79,7 +79,7 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 | New | Returns the Verifiers of the declared issuers, over their entries in a Config. When the app starts, it logs at warn each issuer with an entry that no handler asked for, when at least one was asked for, and starts fetching the JWKS of each one asked for without waiting; when it stops, it stops fetching. An app that asks for no verifier fetches nothing. |
 | Params | New's input: Lifecycle, Config, Declared, an optional Logger and an optional HTTPClient. |
 | Params.Declared | The settings of each declared issuer, by name. Under fx, the Module fills it from DeclareIssuer. |
-| Params.HTTPClient | The client the JWKS are fetched through, supplied by AsHTTPClient or WithHTTPClient under a tag of the module's own. Nil means a client with a 10-second timeout. |
+| Params.HTTPClient | The client the JWKS are fetched through, supplied by AsHTTPClient or WithHTTPClient under a tag of the module's own. Nil means a client with a 10-second timeout, and a client without a timeout is copied and given the same one. |
 | AsHTTPClient | Annotates an http.Client, or a constructor returning one, as the client the verifiers fetch through, such as httpclient's instrumented client or one trusting a private CA. Wrap it in fx.Supply or fx.Provide. |
 | WithHTTPClient | Supplies the client the verifiers fetch through. |
 | Verifiers | Hands out a Verifier per declared issuer, and keeps the JWKS of every issuer asked for current. Safe for concurrent use. |
@@ -335,7 +335,7 @@ The leeway is the developer's because it bounds how stale an expired token may b
 
 **What a token must carry.** A kid naming a key in the JWKS, which every mainstream provider sets: a token without one is refused and forces no refresh. And an exp: a token that never expires is refused, as RFC 8725 advises.
 
-**The HTTP client.** Without one, the JWKS are fetched by a client with a 10-second timeout. Supply your own with WithHTTPClient, such as one trusting a private CA, or with AsHTTPClient around a constructor, such as one handing over httpclient's instrumented client:
+**The HTTP client.** Without one, the JWKS are fetched by a client with a 10-second timeout. One that sets no timeout, such as an http.Client with only a Transport, gets the same 10 seconds, since a fetch that never ended would stop the scheduled refreshes. Supply your own with WithHTTPClient, such as one trusting a private CA, or with AsHTTPClient around a constructor, such as one handing over httpclient's instrumented client:
 
 ```go
 type jwksClientParams struct {

@@ -1,7 +1,9 @@
 package crypt
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"slices"
 
@@ -11,6 +13,9 @@ import (
 
 // headerPurpose is the private protected-header parameter carrying an encrypted value's purpose.
 const headerPurpose = "pur"
+
+// strictBase64 is unpadded base64url that rejects a last character with bits set past the data.
+var strictBase64 = base64.RawURLEncoding.Strict()
 
 // Encrypt returns plaintext encrypted under the first key for purpose, as a compact JWE (A256KW, A256GCM) naming the
 // key in its kid header and the purpose in its pur header. Every call wraps a fresh content key, so encrypting the
@@ -128,20 +133,38 @@ func pinnedEncryptHeaders(msg *jwe.Message, purpose string) (string, bool) {
 	return kid, true
 }
 
-// isCompact reports whether value is a compact serialisation of parts base64url segments: only the base64url
-// alphabet and the dots between them, so no JSON serialisation gets through.
+// isCompact reports whether value is a compact serialisation of parts base64url segments, each as isEncoded wants it:
+// only the base64url alphabet and the dots between them, so no JSON serialisation gets through.
 func isCompact(value []byte, parts int) bool {
-	dots := 0
+	segments := 0
 
-	for _, c := range value {
+	for segment := range bytes.SplitSeq(value, []byte(".")) {
+		if !isEncoded(segment) {
+			return false
+		}
+
+		segments++
+	}
+
+	return segments == parts
+}
+
+// isEncoded reports whether segment is base64url exactly as an encoder writes it. The last character can have bits
+// left over after the data, which an encoder leaves zero and jwx's decoder ignores, so without this check a segment
+// with that character changed would still open.
+func isEncoded(segment []byte) bool {
+	for _, c := range segment {
 		switch {
-		case c == '.':
-			dots++
 		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
 		default:
 			return false
 		}
 	}
 
-	return dots == parts-1
+	// Only a final group of fewer than four characters has bits left over.
+	var decoded [2]byte
+
+	_, err := strictBase64.Decode(decoded[:], segment[len(segment)-len(segment)%4:])
+
+	return err == nil
 }

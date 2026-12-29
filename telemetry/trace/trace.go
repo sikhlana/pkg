@@ -46,8 +46,9 @@ type Params struct {
 // traces, it returns a noop provider that carries an incoming span context forward and exports nothing. Otherwise it
 // returns an SDK provider with Resource, sampling as OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG say: on start it
 // builds the span exporter and attaches it through a batch span processor, and on stop it shuts the provider down,
-// flushing buffered spans within the stop hook's deadline. Spans ended before start are dropped, and nothing runs in
-// the background before start. A failed export or shutdown is logged at Warn, never returned.
+// flushing buffered spans under [telemetry.FlushContext], so a collector that never answers doesn't make stopping fail.
+// Spans ended before start are dropped, and nothing runs in the background before start. A failed export or shutdown is
+// logged at Warn, never returned.
 //
 // New fails with [telemetry.Config.Enabled]'s errors for a bad OTEL_TRACES_EXPORTER or endpoint variable, with
 // [ErrUnsupportedProtocol] when the environment's protocol isn't one [Exporter] speaks, and with [ErrInvalidSampler]
@@ -95,7 +96,10 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
-			if err := tp.Shutdown(ctx); err != nil {
+			flushCtx, cancel := telemetry.FlushContext(ctx)
+			defer cancel()
+
+			if err := tp.Shutdown(flushCtx); err != nil {
 				p.Logger.LogAttrs(
 					ctx,
 					slog.LevelWarn,

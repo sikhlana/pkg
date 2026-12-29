@@ -59,6 +59,9 @@ var otelVars = []string{
 	"OTEL_TRACES_EXPORTER",
 	"OTEL_TRACES_SAMPLER",
 	"OTEL_TRACES_SAMPLER_ARG",
+	"OTEL_BSP_EXPORT_TIMEOUT",
+	"OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
 }
 
 // setup empties every variable in otelVars and restores OpenTelemetry's globals after the test, so neither the
@@ -125,6 +128,21 @@ func newTLSCollector(t *testing.T, cert tls.Certificate) *collector {
 	t.Cleanup(c.Close)
 
 	return c
+}
+
+// newHungCollector starts a collector that accepts requests and never answers them until the test ends, and returns its
+// URL.
+func newHungCollector(t *testing.T) string {
+	t.Helper()
+
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-done }))
+
+	// Released before it's closed, since Close waits for the requests it's serving.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(done) })
+
+	return srv.URL
 }
 
 func (c *collector) handle(t *testing.T) func(http.ResponseWriter, *http.Request) {

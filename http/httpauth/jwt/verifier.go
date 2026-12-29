@@ -110,7 +110,7 @@ func newVerifiers(p Params, t timings) *Verifiers {
 		sources:   map[string]*keySource{},
 	}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: v.start, OnStop: v.stop})
+	p.Lifecycle.Append(fx.StartStopHook(v.start, v.stop))
 
 	return v
 }

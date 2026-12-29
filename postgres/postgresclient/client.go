@@ -54,7 +54,7 @@ func newClient(name string, spec Spec, p clientParams) (*pgxpool.Pool, error) {
 	}
 
 	c := &client{name: name, pool: pool, mp: p.MeterProvider}
-	p.Lifecycle.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
+	p.Lifecycle.Append(fx.StartStopHook(c.start, c.stop))
 
 	return pool, nil
 }

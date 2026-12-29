@@ -44,18 +44,16 @@ func ProvideRunner(name string) fx.Option {
 			return nil, fmt.Errorf("%w: %q", ErrUnknownServer, name)
 		}
 
-		lc.Append(fx.Hook{
-			OnStart: func(ctx context.Context) error {
+		lc.Append(fx.StartStopHook(
+			func(ctx context.Context) error {
 				if err := s.Listen(ctx); err != nil {
 					return fmt.Errorf("binding server %q: %w", name, err)
 				}
 
 				return nil
 			},
-			OnStop: func(context.Context) error {
-				return s.Close()
-			},
-		})
+			s.Close,
+		))
 
 		return s.Serve, nil
 	}, fx.ParamTags("", NameTag(name)+` optional:"true"`))

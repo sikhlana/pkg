@@ -190,7 +190,7 @@ func newCachesOver(
 
 	slices.Sort(c.declared)
 
-	lc.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
+	lc.Append(fx.StartStopHook(c.start, c.stop))
 
 	return c
 }

@@ -505,6 +505,41 @@ func TestValueNumbersLoad(t *testing.T) {
 	assert.Equal(t, []byte("abc,def"), key.Get(t.Context()))
 }
 
+// The JSON parser gives every number as a float64, whose shortest form has an exponent from a million up.
+func TestValueNumbersLoadFromJSON(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Limit    configvalue.Int    `mapstructure:"limit"`
+		Offset   configvalue.Int    `mapstructure:"offset"`
+		Ratio    configvalue.Float  `mapstructure:"ratio"`
+		Password configvalue.String `mapstructure:"password"`
+	}
+
+	cfg, err := configloader.Load(configloader.Options[config]{
+		Name: name,
+		Filename: writeFile(t, t.TempDir(), "config.json",
+			`{"limit": 1000000, "offset": -1234567, "ratio": 0.0000005, "password": 12345678}`),
+	})
+	require.NoError(t, err)
+
+	limit, err := cfg.Limit.Open(configvalue.Options[int]{})
+	require.NoError(t, err)
+	assert.Equal(t, 1000000, limit.Get(t.Context()))
+
+	offset, err := cfg.Offset.Open(configvalue.Options[int]{})
+	require.NoError(t, err)
+	assert.Equal(t, -1234567, offset.Get(t.Context()))
+
+	ratio, err := cfg.Ratio.Open(configvalue.Options[float64]{})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.0000005, ratio.Get(t.Context()), 0)
+
+	password, err := cfg.Password.Open(configvalue.Options[string]{})
+	require.NoError(t, err)
+	assert.Equal(t, "12345678", password.Get(t.Context()), "a number for a string keeps its digits")
+}
+
 func TestValueNumberFromTheEnvironment(t *testing.T) {
 	isolate(t)
 

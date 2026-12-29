@@ -32,7 +32,8 @@ type Options struct {
 	// StartTimeout bounds the OnStart hooks. Zero means DefaultStartTimeout.
 	StartTimeout time.Duration
 
-	// StopTimeout bounds the OnStop hooks. Zero means DefaultStopTimeout.
+	// StopTimeout bounds the OnStop hooks, and all that's left of a start that ends early. Zero means
+	// DefaultStopTimeout.
 	StopTimeout time.Duration
 }
 
@@ -55,15 +56,23 @@ type runParams struct {
 // ([ErrPanicked]) or a [runtime.Goexit] ([ErrExited]) is a crash too, and each crash is wrapped with the runner's name.
 //
 // OnStop hooks run on a context with ctx's values but not its cancellation, bounded by the stop timeout, carrying the
-// outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil.
+// outcome for runerr.From. Run returns the joined crash errors and any stop failure, or nil. A start that ends early, by
+// a failing hook, the start timeout or ctx, runs the OnStop hooks of what had started the same way, with the outcome
+// [runerr.ErrNotStarted]; an OnStart hook still running then has the same stop timeout to return.
+//
+// To do that, Run decorates the app's [fx.Lifecycle], so opts can't decorate it at the app's root as well.
 //
 // Run never subscribes to signals or hears fx.Shutdowner; ctx is the only outside stop. With a *slog.Logger in the
 // graph, crashes and stop failures log at Error and the lifecycle at Debug.
 func Run(ctx context.Context, o Options, opts ...fx.Option) error {
-	var p runParams
+	var (
+		p runParams
+		s startup
+	)
 
 	app := fx.New(
 		fx.RecoverFromPanics(),
+		s.decorate(),
 		fx.Options(opts...),
 		fx.Invoke(func(in runParams) { p = in }),
 	)
@@ -78,7 +87,7 @@ func Run(ctx context.Context, o Options, opts ...fx.Option) error {
 
 	logger := cmp.Or(p.Logger, slog.New(slog.DiscardHandler))
 
-	if err := start(ctx, app, o.startTimeout()); err != nil {
+	if err := s.run(ctx, app, o.startTimeout(), o.stopTimeout()); err != nil {
 		switch {
 		case !endedBy(ctx, err):
 			return fmt.Errorf("starting the app: %w", dig.RootCause(err))
@@ -125,15 +134,6 @@ func check(runners []Runner) error {
 	}
 
 	return nil
-}
-
-// start runs the app's OnStart hooks under timeout. Their context carries runerr.ErrNotStarted, which only OnStop
-// hooks read, and only when fx rolls back a failed start on this context.
-func start(ctx context.Context, app *fx.App, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(runerr.With(ctx, runerr.ErrNotStarted), timeout)
-	defer cancel()
-
-	return app.Start(ctx)
 }
 
 // runAll runs every runner until the first returns, cancels the rest, waits for them and returns their crash errors,

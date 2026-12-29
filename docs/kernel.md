@@ -56,11 +56,15 @@ Every crash still stops the app through its OnStop hooks. A panic is recovered i
 
 The OnStop hooks run on a context that keeps the caller's values without its cancellation, so a signal doesn't cut their cleanup short, bounded by the stop timeout. It carries the run's outcome for `runerr.From`: nil after a clean run, the crash errors after a crash.
 
-fx rolls back a failed start with the start context, not the stop context. That context carries `runerr.ErrNotStarted`, so a hook taking its clean path only on nil never mistakes a failed start for a clean run.
+A start that ends early is stopped the same way, with the outcome `runerr.ErrNotStarted`, so a hook taking its clean path only on nil never mistakes a failed start for a clean run.
+
+fx alone doesn't do that. It rolls a failed start back on the context the OnStart hooks ran on, and it runs no OnStop hook once that context has ended. A signal or the start timeout ends exactly that context, so nothing that had started was stopped: no telemetry flushed, no pool closed. Calling `app.Stop` afterwards doesn't help, since the abandoned rollback has already marked the app stopped. So `Run` gives the two kinds of hook a context each. OnStart hooks get one that ends with the caller's or at the start timeout; fx itself, and the OnStop hooks it rolls back with, get one that goes on for the stop timeout after that. An OnStart hook that ignores its context uses up the same stop timeout, so a start that ends early is over within it.
+
+fx passes hooks the context the app was started with, so the only way to swap it is to wrap each hook, which `Run` does by decorating `fx.Lifecycle`. The price is in fx's log lines: a hook's caller is always `kernelrun`, and so is its callee for a hook given as an `fx.Hook` struct, while `fx.StartStopHook` and its siblings record the function's own name first. The error a hook fails with is unchanged. Leaving the start to fx would keep the names, but a start ended by a signal or its timeout would then stop nothing.
 
 ## The lifecycle rule for loop modules
 
-A loop module prepares in OnStart (binding its listener, opening its subscription), serves in its runner until the runner's context ends, and releases in OnStop what OnStart acquired. A setup failure is then a startup failure, reported before any runner starts, and a finished `Start` means everything is ready. It also makes a cancelled start harmless: fx rolls back with a context that may already be done, but nothing is serving yet.
+A loop module prepares in OnStart (binding its listener, opening its subscription), serves in its runner until the runner's context ends, and releases in OnStop what OnStart acquired. A setup failure is then a startup failure, reported before any runner starts, and a finished `Start` means everything is ready. It also makes a cancelled start simple to undo: nothing is serving yet, and what OnStart acquired is released by the OnStop hooks.
 
 ## Named instances register through ProvideRunner too
 

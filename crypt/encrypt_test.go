@@ -94,6 +94,23 @@ func TestDecryptChangedByte(t *testing.T) {
 	}
 }
 
+func TestDecryptChangedLastCharacter(t *testing.T) {
+	k := newKeyring(t, key("a"))
+
+	// The ciphertext's last character carries only data after 12 bytes, and spare bits after 13 and 14.
+	for _, plaintext := range []string{"twelve bytes", "thirteen byte", "fourteen bytes"} {
+		value := encrypt(t, k, plaintext)
+
+		for i := range strings.Split(string(value), ".") {
+			for _, changed := range changedLast(string(value), i) {
+				_, err := k.Decrypt(t.Context(), purpose, []byte(changed))
+
+				require.ErrorIs(t, err, crypt.ErrInvalid, "%q, segment %d", plaintext, i)
+			}
+		}
+	}
+}
+
 func TestDecryptUnknownKid(t *testing.T) {
 	value := encrypt(t, newKeyring(t, key("b")), "secret")
 

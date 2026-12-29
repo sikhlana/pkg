@@ -16,7 +16,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.1
 	go.saifmahmud.name/pkg/kernelrun v0.7.0
 	go.uber.org/fx v1.24.0
 	modernc.org/sqlite v1.64.0

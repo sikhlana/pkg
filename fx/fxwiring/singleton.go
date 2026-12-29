@@ -41,9 +41,10 @@ func Settings[S any](w Wiring, s S) fx.Option {
 // struct named Settings, or if v is of any other type, such as another package's Settings or a constructor returning a
 // pointer to S, since the build would never see what it provides.
 //
-// An S goes in [fx.Supply], as [Settings] does, and a constructor goes in [fx.Provide]. A constructor passed to
-// fx.Supply supplies the func itself, and the build's Settings stay zero with no error, since fx can't tell an unused
-// value under the tag from one never given.
+// An S goes in [fx.Supply], as [Settings] does, and a constructor goes in [fx.Provide]. A constructor whose dependencies
+// aren't all provided fails startup once something uses the module. A constructor passed to fx.Supply supplies the func
+// itself, and the build's Settings stay zero with no error, since fx can't tell an unused value under the tag from one
+// never given.
 func AsSettings[S any](w Wiring, v any) any {
 	want := settingsType[S]("AsSettings", w)
 	t := reflect.TypeOf(v)
@@ -57,7 +58,45 @@ func AsSettings[S any](w Wiring, v any) any {
 			w.module, reflect.TypeOf(v), want))
 	}
 
+	if fn := reflect.ValueOf(v); isConstructor(fn.Type()) {
+		return w.settingsConstructor(fn)
+	}
+
 	return fx.Annotate(v, fx.ResultTags(w.settingsTag()))
+}
+
+// settingsConstructor returns a constructor fx can provide in place of fn, which returns the module's Settings first.
+// It provides them twice: under the settings tag, where a second one fails startup whether or not anything uses the
+// module, and in the settings group, for [Wiring.singletonBuild] to find out that fn can't be called.
+func (w Wiring) settingsConstructor(fn reflect.Value) any {
+	ft := fn.Type()
+	outs := slices.Collect(ft.Outs())
+
+	provided := reflect.StructOf([]reflect.StructField{
+		{Name: "Out", Type: reflect.TypeFor[fx.Out](), Anonymous: true},
+		{Name: "Tagged", Type: outs[0], Tag: reflect.StructTag(w.settingsTag())},
+		{Name: "Grouped", Type: outs[0], Tag: reflect.StructTag(w.settingsGroup())},
+	})
+	outs[0] = provided
+
+	call := fn.Call
+
+	if ft.IsVariadic() {
+		call = fn.CallSlice
+	}
+
+	return reflect.MakeFunc(reflect.FuncOf(slices.Collect(ft.Ins()), outs, ft.IsVariadic()),
+		func(args []reflect.Value) []reflect.Value {
+			results := call(args)
+			both := reflect.New(provided).Elem()
+
+			both.FieldByName("Tagged").Set(results[0])
+			both.FieldByName("Grouped").Set(results[0])
+
+			results[0] = both
+
+			return results
+		}).Interface()
 }
 
 // settingsType returns S, panicking as fn, naming w's module, unless it's a struct named Settings.
@@ -76,8 +115,15 @@ func (w Wiring) settingsTag() string {
 	return fmt.Sprintf(`name:"%s:settings::supplied"`, w.module)
 }
 
+// settingsGroup is the group a constructor's Settings join beside their name.
+func (w Wiring) settingsGroup() string {
+	return fmt.Sprintf(`group:"%s:settings::constructed"`, w.module)
+}
+
 // singletonBuild returns the constructor fx provides for the module: build, taking its Settings optionally under the
-// settings tag and its other inputs through one [fx.In] struct.
+// settings tag and its other inputs through one [fx.In] struct. The struct also takes the settings group, which build
+// never sees: dig gives an optional input its zero value when its constructor's own dependencies are missing, as if
+// nothing provided it, but fails for a group's.
 func (w Wiring) singletonBuild(build any) (any, error) {
 	bt := reflect.TypeOf(build)
 
@@ -95,7 +141,11 @@ func (w Wiring) singletonBuild(build any) (any, error) {
 	tags := make([]string, len(inputs))
 	tags[len(tags)-1] = w.settingsTag() + ` optional:"true"`
 
-	return adapt(reflect.ValueOf(build), nil, tags, params), nil
+	return adapt(reflect.ValueOf(build), nil, tags, params, reflect.StructField{
+		Name: "Constructed",
+		Type: reflect.SliceOf(inputs[len(inputs)-1]),
+		Tag:  reflect.StructTag(w.settingsGroup()),
+	}), nil
 }
 
 // singletonShapeError reports, as [ErrInvalidBuild], a build of type bt that doesn't take what [Wiring.Singleton]

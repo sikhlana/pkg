@@ -230,8 +230,15 @@ func isIn(t reflect.Type) bool {
 // adapt returns a constructor fx can provide in place of build, which fx won't let take [fx.ParamTags] beside an
 // [fx.In] struct. It takes one struct embedding fx.In, with a field per tag, under that tag, for build's parameters
 // after leading, and build's trailing fx.In struct as a nested, untagged field when params is set; it calls build with
-// leading, then the fields in order, and returns what build returns.
-func adapt(build reflect.Value, leading []reflect.Value, tags []string, params bool) any {
+// leading, then those fields in order, and returns what build returns. The struct ends with the fields in required, which
+// fx fills too, so what they need must be there, but which build doesn't get.
+func adapt(
+	build reflect.Value,
+	leading []reflect.Value,
+	tags []string,
+	params bool,
+	required ...reflect.StructField,
+) any {
 	bt := build.Type()
 	fields := []reflect.StructField{{Name: "In", Type: reflect.TypeFor[fx.In](), Anonymous: true}}
 
@@ -247,13 +254,14 @@ func adapt(build reflect.Value, leading []reflect.Value, tags []string, params b
 		fields = append(fields, reflect.StructField{Name: "Params", Type: bt.In(bt.NumIn() - 1)})
 	}
 
-	in := reflect.StructOf(fields)
+	passed := len(fields)
+	in := reflect.StructOf(append(fields, required...))
 
 	return reflect.MakeFunc(reflect.FuncOf([]reflect.Type{in}, slices.Collect(bt.Outs()), false),
 		func(args []reflect.Value) []reflect.Value {
 			values := slices.Clone(leading)
 
-			for i := 1; i < in.NumField(); i++ {
+			for i := 1; i < passed; i++ {
 				values = append(values, args[0].Field(i))
 			}
 

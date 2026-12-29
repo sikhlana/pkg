@@ -36,7 +36,11 @@ A named instance's constructor returns a Spec: the operator's Config in a field 
 
 ## Settings bound to the module's own type
 
-dig keys a value by its type and tag, and a singleton's Settings input is optional, so Settings of the wrong type (a pointer, another package's struct named Settings) would never reach the build, and it would quietly run on its defaults. `fxwiring.Settings[S]` and `fxwiring.AsSettings[S]` are bound to the module's exact type: a wrong value doesn't compile, and a wrong constructor panics at wiring. One gap stays, because fx can't tell an unused value under a tag from one never given: a constructor wrapped in `fx.Supply` instead of `fx.Provide` supplies the function itself, so the pairing is a stated rule.
+dig keys a value by its type and tag, and a singleton's Settings input is optional, so Settings of the wrong type (a pointer, another package's struct named Settings) would never reach the build, and it would quietly run on its defaults. `fxwiring.Settings[S]` and `fxwiring.AsSettings[S]` are bound to the module's exact type: a wrong value doesn't compile, and a wrong constructor panics at wiring.
+
+An optional input hides one more mistake: dig also gives it the zero value when its constructor can't be called because one of its own dependencies isn't provided. A value group's members don't have that exception, so `AsSettings` provides a constructor's Settings into a group as well as under the tag, and the singleton's build asks for both and uses the tagged one. A missing dependency then fails startup in every command that uses the module, and a command that doesn't use it never runs the constructor. The tag stays because dig refuses a second provider of it whether or not the module is used, which a group can't. The price is the adapter's again: fx's messages name the constructor `reflect.makeFuncStub`.
+
+One gap stays, because fx can't tell an unused value under a tag from one never given: a constructor wrapped in `fx.Supply` instead of `fx.Provide` supplies the function itself, so the pairing is a stated rule.
 
 ## Declare, then check
 

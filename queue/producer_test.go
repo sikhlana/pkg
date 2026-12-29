@@ -3,6 +3,7 @@ package queue_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -371,4 +372,137 @@ func TestCloseGivesUpOnASendBlockedOnTheBroker(t *testing.T) {
 	require.ErrorIs(t, <-b.ended, context.Canceled, "the blocked send's context was cancelled")
 	require.ErrorIs(t, <-sent, context.Canceled)
 	require.ErrorIs(t, p.Send(t.Context(), "orders", order{}), queue.ErrNotStarted)
+}
+
+// outage is a backend that holds a Send as amqpqueue does while the broker is down, until its context ends, or for
+// good when stuck is set. It records how its send half is closed, and closing it waits for its context to end when slow
+// is set.
+type outage struct {
+	stuck   chan struct{}
+	slow    bool
+	sending chan struct{}
+
+	cutOff   time.Time
+	closedOn error
+	closedBy time.Time
+}
+
+// OpenSender returns the send half.
+func (o *outage) OpenSender(context.Context) (queue.SendCloser, error) {
+	return o, nil
+}
+
+// OpenReceiver isn't used.
+func (*outage) OpenReceiver(context.Context, string, queue.ReceiveOptions) (queue.Receiver, error) {
+	return nil, errBroken
+}
+
+// Send signals it's under way, waits for ctx to end and records when it did.
+func (o *outage) Send(ctx context.Context, _ string, _ queue.Message) error {
+	close(o.sending)
+	<-ctx.Done()
+
+	o.cutOff = time.Now()
+
+	if o.stuck != nil {
+		<-o.stuck
+	}
+
+	return ctx.Err()
+}
+
+// Close records the state of ctx and its deadline.
+func (o *outage) Close(ctx context.Context) error {
+	o.closedOn = ctx.Err()
+	o.closedBy, _ = ctx.Deadline()
+
+	if o.slow {
+		<-ctx.Done()
+	}
+
+	return nil
+}
+
+func TestCloseLeavesLaterStopHooksTime(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		stopTimeout time.Duration
+		sendTimeout time.Duration
+		stuck, slow bool
+
+		// wantCutOff is how long before the stop deadline the send's context ends.
+		wantCutOff time.Duration
+	}{
+		"a send with no deadline":           {stopTimeout: 15 * time.Second, wantCutOff: time.Second},
+		"a send whose deadline comes later": {stopTimeout: 15 * time.Second, sendTimeout: time.Minute, wantCutOff: time.Second},
+		"a send whose deadline comes first": {
+			stopTimeout: 15 * time.Second, sendTimeout: 5 * time.Second, wantCutOff: 10 * time.Second,
+		},
+		"what a worker leaves of the stop": {stopTimeout: 500 * time.Millisecond, wantCutOff: 250 * time.Millisecond},
+		"a send that ignores its context":  {stopTimeout: 15 * time.Second, stuck: true, wantCutOff: time.Second},
+		"a send half slow to close":        {stopTimeout: 15 * time.Second, slow: true, wantCutOff: time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				b := &outage{slow: tt.slow, sending: make(chan struct{})}
+
+				if tt.stuck {
+					b.stuck = make(chan struct{})
+					defer close(b.stuck)
+				}
+
+				var p *queue.Producer
+
+				flushed := errBroken
+				app := fx.New(
+					fx.NopLogger,
+					// Registered before the Producer's hook, so it stops after it, as a telemetry flush or a pool does.
+					fx.Invoke(func(lc fx.Lifecycle) {
+						lc.Append(fx.StopHook(func(ctx context.Context) { flushed = ctx.Err() }))
+					}),
+					queue.Module,
+					fx.Supply(queue.Config{}),
+					queue.ProvideBackend(fakeMode, func() queue.Backend { return b }),
+					queue.DeclareQueue("orders"),
+					fx.Populate(&p),
+				)
+				require.NoError(t, app.Err())
+				require.NoError(t, app.Start(t.Context()))
+
+				ctx := context.WithoutCancel(t.Context())
+
+				if tt.sendTimeout > 0 {
+					var cancel context.CancelFunc
+
+					ctx, cancel = context.WithTimeout(ctx, tt.sendTimeout)
+					defer cancel()
+				}
+
+				go func() { _ = p.Send(ctx, "orders", order{ID: 1}) }()
+
+				<-b.sending
+
+				stopCtx, cancel := context.WithTimeout(t.Context(), tt.stopTimeout)
+				defer cancel()
+
+				deadline, _ := stopCtx.Deadline()
+
+				require.NoError(t, app.Stop(stopCtx))
+				synctest.Wait()
+
+				assert.Equal(
+					t,
+					tt.wantCutOff,
+					deadline.Sub(b.cutOff),
+					"how long before the deadline the send is cut off",
+				)
+				require.NoError(t, b.closedOn, "the send half is closed on a live context")
+				assert.True(t, b.closedBy.Before(deadline), "closing the send half can't use up the stop")
+				require.NoError(t, flushed, "the hook registered before the Producer runs, on a live context")
+			})
+		})
+	}
 }

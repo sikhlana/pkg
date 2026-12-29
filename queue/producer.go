@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
@@ -251,8 +252,10 @@ func (p *Producer) open(ctx context.Context) error {
 }
 
 // close closes the backend's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
-// the sends in flight until ctx ends, then cancels their contexts, so a send blocked on the broker can't hold the app's
-// stop past its deadline, and closes the send half on what's left of ctx.
+// the sends in flight until stopReserve before ctx's deadline, or halfway to it when less than twice that is left, as a
+// Worker stopping first can leave, then cancels their contexts, gives them half the reserve to return and closes the
+// send half by a quarter of it before the deadline. Every step ends short of ctx because fx skips the stop hooks still
+// to run once it has ended. Without a deadline, the sends are cancelled when ctx ends.
 func (p *Producer) close(ctx context.Context) error {
 	p.mu.Lock()
 	s, cancelSends := p.sender, p.cancelSends
@@ -272,15 +275,47 @@ func (p *Producer) close(ctx context.Context) error {
 		close(done)
 	}()
 
-	select {
-	case <-done:
-	case <-ctx.Done():
-		cancelSends()
+	var reserve time.Duration
+
+	if deadline, ok := ctx.Deadline(); ok {
+		reserve = min(stopReserve, time.Until(deadline)/2)
 	}
 
-	if err := s.Close(ctx); err != nil {
+	if !waitUntilBefore(ctx, reserve, done) {
+		cancelSends()
+		waitUntilBefore(ctx, reserve/2, done)
+	}
+
+	closeCtx, cancel := endingBefore(ctx, reserve/4)
+	defer cancel()
+
+	if err := s.Close(closeCtx); err != nil {
 		return fmt.Errorf("closing sender: %w", err)
 	}
 
 	return nil
+}
+
+// waitUntilBefore waits for done until d before ctx's deadline, or until ctx ends, reporting whether done came first.
+func waitUntilBefore(ctx context.Context, d time.Duration, done <-chan struct{}) bool {
+	ctx, cancel := endingBefore(ctx, d)
+	defer cancel()
+
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// endingBefore returns a copy of ctx that ends d before ctx's deadline, or with ctx when it has none.
+func endingBefore(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+
+	return context.WithDeadline(ctx, deadline.Add(-d))
 }

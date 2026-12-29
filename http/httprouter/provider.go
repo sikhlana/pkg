@@ -31,17 +31,17 @@ type Handler interface {
 // with no handlers answers every request with a 404. A handler that panics while registering fails the build with an
 // error matching ErrRouteRegistration. opts set per-build settings, such as WithName, and a nil Option is skipped.
 //
-// The router it returns removes a trailing slash before routing, then runs report, Recover, CORS and CSRF when enabled,
-// the body limit and the context timeout, in that order, before the route's own middleware and handler. Middleware a
-// caller adds with e.Use runs after all of them, just before the route's. Bodies a codec in ProviderParams.Codecs claims
-// bind through httpnegotiation, and every other body through Echo's binder; httpnegotiation.Respond negotiates among
-// the same codecs, and fails with httpnegotiation.ErrNoCodec when there are none. Codecs of equal order with
-// overlapping claims fail the build with an error matching httpnegotiation.ErrDuplicateMediaType. Errors render as
-// RFC 9457 problem details through httpproblem, with ProviderParams.Extractors' members. c.Validate and c.ValidateCtx
-// validate through httpvalidation with ProviderParams.Validators, c.ValidateCtx handing rules the request's context,
-// and a validation failure renders as a 422 problem. c.RealIP() is
-// clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver server serving the request, or
-// the remote address's host for a router served any other way.
+// The router it returns removes a trailing slash before routing, then runs report, Recover, CORS when enabled, the body
+// limit, CSRF when enabled and the context timeout, in that order, before the route's own middleware and handler.
+// Middleware a caller adds with e.Use runs after all of them, just before the route's. Bodies a codec in
+// ProviderParams.Codecs claims bind through httpnegotiation, and every other body through Echo's binder;
+// httpnegotiation.Respond negotiates among the same codecs, and fails with httpnegotiation.ErrNoCodec when there are
+// none. Codecs of equal order with overlapping claims fail the build with an error matching
+// httpnegotiation.ErrDuplicateMediaType. Errors render as RFC 9457 problem details through httpproblem, with
+// ProviderParams.Extractors' members. c.Validate and c.ValidateCtx validate through httpvalidation with
+// ProviderParams.Validators, c.ValidateCtx handing rules the request's context, and a validation failure renders as a
+// 422 problem. c.RealIP() is clientip.FromRequest's answer: resolved through the trusted proxies of the httpserver
+// server serving the request, or the remote address's host for a router served any other way.
 type Provider func(spec Spec, handlers []Handler, opts ...Option) (*echo.Echo, error)
 
 // ProviderParams is NewProvider's input.
@@ -185,20 +185,22 @@ func install(e *echo.Echo, spec Spec, logger *slog.Logger) error {
 		configs = append(configs, corsConfig(spec.Config.CORS, spec.Settings.CORS))
 	}
 
+	// Before CSRF, which reads the whole body for a token in a form.
+	configs = append(configs, middleware.BodyLimitConfig{LimitBytes: int64(spec.bodyLimit())})
+
 	if spec.Settings.CSRF.Enabled {
-		configs = append(configs, csrfConfig(spec.Config.CSRF, spec.Settings.CSRF))
+		configs = append(configs, limitedCSRF{csrfConfig(spec.Config.CSRF, spec.Settings.CSRF)})
 	}
 
-	configs = append(configs,
-		middleware.BodyLimitConfig{LimitBytes: int64(spec.bodyLimit())},
-		middleware.ContextTimeoutConfig{Timeout: spec.contextTimeout()},
-	)
+	configs = append(configs, middleware.ContextTimeoutConfig{Timeout: spec.contextTimeout()})
 
 	use, err := build(configs...)
 	if err != nil {
 		return err
 	}
 
+	// Ahead of routing, so middleware an app adds there runs inside it.
+	e.Pre(returnForm())
 	e.Pre(pre...)
 	e.Use(report(logger))
 	e.Use(use...)

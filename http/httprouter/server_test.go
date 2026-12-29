@@ -366,9 +366,8 @@ func TestDecoratedProviderRunsInsideTheStandardStack(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.Status)
 	assert.Equal(t, "deadline=true cors=https://app.example.com csrf=true", seen.Load())
 
-	// Sec-Fetch-Site gets the request past CSRF, which runs before the body limit.
-	sameOrigin := http.Header{echo.HeaderSecFetchSite: {"same-origin"}}
-	tooLarge := call(t, http.MethodPost, "/echo", "12345", sameOrigin, server, decorate(observe))
+	// The body limit runs before CSRF, which would refuse the request for its missing token.
+	tooLarge := call(t, http.MethodPost, "/echo", "12345", nil, server, decorate(observe))
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, tooLarge.Status)
 	assert.Equal(t, int32(1), calls.Load(), "runs after the body limit")

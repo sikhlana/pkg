@@ -125,8 +125,9 @@ Every router handles requests the same way, whatever its handlers:
 1. A trailing slash is removed before routing, so GET /users/ reaches GET /users.
 2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it.
 3. A panic is recovered, logged with its stack and rendered as a 500; http.ErrAbortHandler still aborts the response.
-4. CORS, then CSRF, when enabled. CORS runs first, so a preflight is answered without a token.
-5. The body limit, then the context timeout, then the route's own middleware and handler.
+4. CORS, when enabled, before CSRF, so a preflight is answered without a token.
+5. The body limit, then CSRF, when enabled, which reads the whole body to find a token in a form.
+6. The context timeout, then the route's own middleware and handler.
 
 Errors render as RFC 9457 problem details, application/problem+json, through [http/httpproblem](../httpproblem/README.md), with the members of the app's extractors. An error shapes its problem through httpproblem's interfaces: its StatusCode() int, as Echo's and httpnegotiation's errors carry, and its own title, detail, type, code, instance and extension members. Every problem carries code, the error's own or the status's text in snake_case, and instance, the error's own or the request's escaped path; response bodies gain both from 0.5.0. Echo's errors render as before: an *echo.ProblemError, or the problem a ProblemErrorer returns, keeps its members, with a nil problem rendering as a 500; an *echo.HTTPError renders with its status and its message as the detail, while the error it wraps contributes the rest, its detail too when the message is empty. Any other error without a status is a 500 whose detail doesn't reveal its message. An error's response headers, httpproblem's Headerer, are written from the chain the handler returned, so they stay when that chain holds an Echo error the router adapts: from 0.12.0, a Headerer around an *echo.HTTPError built with a message, an *echo.ProblemError or a ProblemErrorer keeps its headers. The span's status follows the status rendered. c.RealIP() follows the server's [trusted_proxies](../httpserver/README.md#trusted_proxies): it's the client IP httpserver resolves through them, and the remote address's host when the server trusts nothing or the router is served outside httpserver.
 
@@ -554,7 +555,7 @@ fx.Decorate(func(p httprouter.Provider, m *Metrics) httprouter.Provider {
 })
 ```
 
-Middleware a decoration adds runs innermost: after CORS, CSRF, the body limit and the context timeout, just before the route's own middleware, and inside the panic recovery and the span reporting, so its panics are recovered, logged and rendered like a handler's. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in `httpserver.ProvideMiddleware` instead.
+Middleware a decoration adds runs innermost: after CORS, the body limit, CSRF and the context timeout, just before the route's own middleware, and inside the panic recovery and the span reporting, so its panics are recovered, logged and rendered like a handler's. Middleware that has to see a request before CORS or CSRF, such as auth that must check a preflight, belongs in `httpserver.ProvideMiddleware` instead.
 
 #### Logging
 

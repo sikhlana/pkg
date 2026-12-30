@@ -638,6 +638,35 @@ func TestToolParametersGivenAsJSONTextAreSentAsWritten(t *testing.T) {
 	}}, h.Requests()[0].body["tools"])
 }
 
+func TestToolParametersKeepTheirOrderAndNumbers(t *testing.T) {
+	t.Parallel()
+
+	const parameters = `{"title":"Decide","properties":{"reasoning":{"type":"string"},` +
+		`"answer":{"type":"integer","maximum":9007199254740993}},"required":["reasoning","answer"]`
+
+	for name, tt := range map[string]struct{ given, sent string }{
+		"as written": {parameters + `,"type":"object"}`, parameters + `,"type":"object"}`},
+
+		// The Messages API refuses a tool whose schema names no type.
+		"without a type": {parameters + `}`, `{"type":"object",` + parameters[1:] + `}`},
+		"empty":          {`{}`, `{"type":"object"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHost(t, reply(message("ok", "end_turn")))
+
+			req := ask("decide")
+			req.Tools = []llmclient.Tool{{Name: "decide", Description: "Decides.", Parameters: tt.given}}
+
+			_, err := client(t, config(h), h.Client()).Complete(t.Context(), req)
+			require.NoError(t, err)
+
+			assert.Contains(t, h.Requests()[0].raw, `"input_schema":`+tt.sent)
+		})
+	}
+}
+
 func TestCompleteUsesTheTimeoutCoreResolved(t *testing.T) {
 	t.Parallel()
 

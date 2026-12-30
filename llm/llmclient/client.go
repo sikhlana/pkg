@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,18 +196,25 @@ func httpClient(p Params, spec Spec) (*http.Client, error) {
 	return &hc, nil
 }
 
-// checkToolParameters returns [ErrUnsupportedSetting] unless t's parameters are a JSON object.
-func checkToolParameters(t Tool) error {
-	raw, err := t.ParametersJSON()
-	if err != nil {
-		return err
+// encodeTools returns a copy of tools with their parameters as JSON text, or [ErrUnsupportedSetting] when a tool's
+// aren't a JSON object.
+func encodeTools(tools []Tool) ([]Tool, error) {
+	out := slices.Clone(tools)
+
+	for i, t := range out {
+		raw, err := t.ParametersJSON()
+		if err != nil {
+			return nil, err
+		}
+
+		if raw.Kind() != '{' {
+			return nil, fmt.Errorf("%w: parameters of tool %s aren't a JSON object", ErrUnsupportedSetting, t.Name)
+		}
+
+		out[i].Parameters = raw
 	}
 
-	if raw.Kind() != '{' {
-		return fmt.Errorf("%w: parameters of tool %s aren't a JSON object", ErrUnsupportedSetting, t.Name)
-	}
-
-	return nil
+	return out, nil
 }
 
 // openKey returns a function giving the API key's current value, re-read as a file-backed key rotates, or the empty
@@ -509,8 +517,8 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(string) e
 	return result, err
 }
 
-// prepare checks req against the model and replaces its schema with the wire form. Nothing has been sent when it
-// fails, so its callers return every error it gives as an invalid request.
+// prepare checks req against the model, encodes its tools' parameters and replaces its schema with the wire form.
+// Nothing has been sent when it fails, so its callers return every error it gives as an invalid request.
 func (c *Client) prepare(req Request) (Request, error) {
 	if n := len(req.Messages); n == 0 || req.Messages[n-1].empty() {
 		return Request{}, ErrEmptyFinalMessage
@@ -522,10 +530,10 @@ func (c *Client) prepare(req Request) (Request, error) {
 		}
 	}
 
-	for _, t := range req.Tools {
-		if err := checkToolParameters(t); err != nil {
-			return Request{}, err
-		}
+	var err error
+
+	if req.Tools, err = encodeTools(req.Tools); err != nil {
+		return Request{}, err
 	}
 
 	caps := c.model.Capabilities()
@@ -539,16 +547,17 @@ func (c *Client) prepare(req Request) (Request, error) {
 	}
 
 	if req.Schema != nil {
-		if err := checkSchemaName(req.Schema.Name); err != nil {
+		if err = checkSchemaName(req.Schema.Name); err != nil {
 			return Request{}, err
 		}
 
-		wire, err := c.model.Wire(req.Schema.Schema)
-		if err != nil {
+		shaped := &Schema{Name: req.Schema.Name}
+
+		if shaped.Schema, err = c.model.Wire(req.Schema.Schema); err != nil {
 			return Request{}, fmt.Errorf("shaping schema %s for provider %s: %w", req.Schema.Name, c.provider, err)
 		}
 
-		req.Schema = &Schema{Name: req.Schema.Name, Schema: wire}
+		req.Schema = shaped
 	}
 
 	return req, nil

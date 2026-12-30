@@ -771,6 +771,23 @@ func TestToolParametersGivenAsJSONTextAreSentAsWritten(t *testing.T) {
 	}}, tools[0])
 }
 
+func TestToolParametersKeepTheirOrderAndNumbers(t *testing.T) {
+	t.Parallel()
+
+	const parameters = `{"type":"object","properties":{"reasoning":{"type":"string"},` +
+		`"answer":{"type":"integer","maximum":9007199254740993}},"required":["reasoning","answer"]}`
+
+	h := newHost(t, reply(completion("ok", "stop")))
+
+	req := ask("decide")
+	req.Tools = []llmclient.Tool{{Name: "decide", Description: "Decides.", Parameters: parameters}}
+
+	_, err := client(t, config(h), h.Client()).Complete(t.Context(), req)
+	require.NoError(t, err)
+
+	assert.Contains(t, h.Requests()[0].raw, `"parameters":`+parameters)
+}
+
 func TestAnEmptyEarlierTurnIsLeftOut(t *testing.T) {
 	t.Parallel()
 

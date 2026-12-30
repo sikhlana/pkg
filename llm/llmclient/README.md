@@ -110,7 +110,7 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, or set on Para
 | RoleAssistant | An assistant turn. |
 | ImagePart | One inline image, sent as base64: Bytes, MIME and OpenAI's Detail. |
 | Schema | The schema an answer must match: Name and the full Schema. |
-| Tool | One tool the model may call: Name, Description and Parameters as a JSON schema, given as JSON text ([]byte, string or jsontext.Value) or a value that encodes to it. |
+| Tool | One tool the model may call: Name, Description and Parameters as a JSON schema, given as JSON text ([]byte, string or jsontext.Value) or a value that encodes to it. Sent as written, except that anthropic adds a type of object to a schema without one, which its API refuses. A Model receives Parameters encoded, as a jsontext.Value. |
 | Tool.ParametersJSON | Returns the parameters as JSON: JSON text as written, failing with ErrUnsupportedSetting when it isn't valid, and anything else encoded. Both built-in providers send parameters through it. |
 | ToolCall | One call the model asked for: Name and the JSON Arguments. |
 | TokenLogprob | One output token's Token and Logprob. |

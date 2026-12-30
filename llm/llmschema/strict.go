@@ -240,14 +240,11 @@ func acceptsAnything(s *jsonschema.Schema) bool {
 		s.Properties == nil && s.Items == nil && s.PrefixItems == nil
 }
 
+// nullableSchema is [nullableValue] for the reflector's schema type.
 func nullableSchema(s *jsonschema.Schema) bool {
-	if s.Type == typeNull {
-		return true
-	}
+	raw, err := json.Marshal(s)
 
-	return slices.ContainsFunc(slices.Concat(s.AnyOf, s.OneOf), func(b *jsonschema.Schema) bool {
-		return b.Type == typeNull
-	})
+	return err == nil && nullableValue(raw)
 }
 
 // strictValue is the strict pass over a JSON schema node, returning its strict copy.
@@ -479,20 +476,51 @@ func stringList(v jsontext.Value) ([]string, error) {
 	return out, nil
 }
 
-// nullableValue reports whether a schema object accepts null through its type or an anyOf or
-// oneOf branch.
+// nullableValue reports whether a schema object accepts null: its type or an anyOf or oneOf branch
+// names it, and no keyword beside that refuses it.
 func nullableValue(v jsontext.Value) bool {
 	members, err := readObject(v)
 	if err != nil {
 		return false
 	}
 
-	if slices.Contains(typesOf(members), typeNull) {
+	named := slices.Contains(typesOf(members), typeNull) ||
+		slices.ContainsFunc(branches(members, kwAnyOf), isNullSchema) ||
+		slices.ContainsFunc(branches(members, kwOneOf), isNullSchema)
+
+	return named && !refusesNull(v)
+}
+
+// refusesNull reports whether a schema fails null: its type, enum or const leaves null out, or every
+// branch refuses it. A $ref isn't followed, so it never counts as refusing.
+func refusesNull(v jsontext.Value) bool {
+	if v.Kind() == 'f' {
 		return true
 	}
 
-	return slices.ContainsFunc(branches(members, kwAnyOf), isNullSchema) ||
-		slices.ContainsFunc(branches(members, kwOneOf), isNullSchema)
+	members, err := readObject(v)
+	if err != nil {
+		return false
+	}
+
+	if has(members, kwType) && !slices.Contains(typesOf(members), typeNull) {
+		return true
+	}
+
+	if constant, at := lookup(members, "const"); at >= 0 && constant.Kind() != 'n' {
+		return true
+	}
+
+	isNull := func(v jsontext.Value) bool { return v.Kind() == 'n' }
+
+	if has(members, "enum") && !slices.ContainsFunc(branches(members, "enum"), isNull) {
+		return true
+	}
+
+	accepts := func(v jsontext.Value) bool { return !refusesNull(v) }
+
+	return has(members, kwAnyOf) && !slices.ContainsFunc(branches(members, kwAnyOf), accepts) ||
+		has(members, kwOneOf) && !slices.ContainsFunc(branches(members, kwOneOf), accepts)
 }
 
 func isNullSchema(v jsontext.Value) bool {

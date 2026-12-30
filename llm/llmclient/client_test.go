@@ -1268,6 +1268,37 @@ func TestNewWithoutAProviderFailsNamingTheClient(t *testing.T) {
 	assert.Contains(t, err.Error(), `"chat"`)
 }
 
+// countedParameters are tool parameters that count how often they're encoded.
+type countedParameters struct {
+	encoded *atomic.Int32
+}
+
+func (p countedParameters) MarshalJSON() ([]byte, error) {
+	p.encoded.Add(1)
+
+	return []byte(`{"type":"object"}`), nil
+}
+
+func TestToolParametersReachTheModelEncoded(t *testing.T) {
+	t.Parallel()
+
+	var encoded atomic.Int32
+
+	m := &fakeModel{}
+	given := countedParameters{&encoded}
+	req := ask("hi")
+	req.Tools = []llmclient.Tool{{Name: "lookup", Description: "Looks up.", Parameters: given}}
+
+	_, err := newClient(t, m, config("local"), &spyRecorder{}).Complete(t.Context(), req)
+	require.NoError(t, err)
+
+	want := llmclient.Tool{Name: "lookup", Description: "Looks up.", Parameters: jsontext.Value(`{"type":"object"}`)}
+
+	assert.Equal(t, []llmclient.Tool{want}, m.Requests()[0].Tools)
+	assert.Equal(t, int32(1), encoded.Load())
+	assert.Equal(t, given, req.Tools[0].Parameters, "the caller's request is left as it was")
+}
+
 func TestInvalidToolParametersAreRefusedBeforeSending(t *testing.T) {
 	t.Parallel()
 

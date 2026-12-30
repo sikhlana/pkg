@@ -22,6 +22,7 @@ type received struct {
 	path   string
 	header http.Header
 	body   map[string]any
+	raw    string
 }
 
 // host is a fake OpenAI-compatible host that answers every request with respond.
@@ -51,7 +52,7 @@ func (h *host) serve(w http.ResponseWriter, r *http.Request) {
 
 	_ = json.Unmarshal(raw, &body)
 
-	rec := received{path: r.URL.Path, header: r.Header.Clone(), body: body}
+	rec := received{path: r.URL.Path, header: r.Header.Clone(), body: body, raw: string(raw)}
 
 	h.mu.Lock()
 	h.requests = append(h.requests, rec)

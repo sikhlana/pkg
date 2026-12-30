@@ -85,10 +85,14 @@ func (c *tagChecker) checkStruct(v reflect.Value, at path) {
 	}
 
 	for _, failure := range failures {
-		c.violations = append(c.violations, newError(
-			at.join(c.resolve(v, failure.StructNamespace())),
-			&RuleError{Tag: failure.Tag(), Param: failure.Param()},
-		))
+		rule := &RuleError{Tag: failure.Tag(), Param: failure.Param()}
+
+		// go-playground names every alternative of a failed or-group with its parameter, then gives the last one's again.
+		if strings.Contains(rule.Tag, "|") {
+			rule.Param = ""
+		}
+
+		c.violations = append(c.violations, newError(at.join(c.resolve(v, failure.StructNamespace())), rule))
 	}
 }
 

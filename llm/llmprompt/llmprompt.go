@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -160,12 +161,24 @@ func functions() []string {
 	}
 }
 
+// allowed returns the functions prompts may call, sprig's own but for sortAlpha: sprig's sorts a
+// []string in place, and that's the caller's own list when a prompt passes it one.
 func allowed() template.FuncMap {
 	all := sprig.TxtFuncMap()
 	out := template.FuncMap{}
 
 	for _, name := range functions() {
 		out[name] = all[name]
+	}
+
+	if sortAlpha, ok := all["sortAlpha"].(func(any) []string); ok {
+		out["sortAlpha"] = func(list any) []string {
+			if s, isStrings := list.([]string); isStrings {
+				list = slices.Clone(s)
+			}
+
+			return sortAlpha(list)
+		}
 	}
 
 	return out

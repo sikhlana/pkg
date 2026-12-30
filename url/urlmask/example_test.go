@@ -31,6 +31,16 @@ func ExampleRaw() {
 	// ***
 }
 
+func ExampleNew() {
+	m := urlmask.New("page", "lang")
+
+	fmt.Println(m.Raw("https://example.com/search?page=2&token=abc&lang=en"))
+	fmt.Println(m.Param("page", "2"), m.Param("token", "abc"))
+	// Output:
+	// https://example.com/search?page=2&token=***&lang=en
+	// 2 ***
+}
+
 func ExampleValue() {
 	u, err := url.Parse("https://example.com/search?q=secret")
 	if err != nil {

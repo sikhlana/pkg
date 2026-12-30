@@ -90,6 +90,14 @@ httpserver's Provider wraps every server in otelhttp when the app has telemetry,
 
 Echo sets `c.Path()` even when no route matched: to the node's template for a 405, and to `/*` for a request a not-found route caught. The route info's name and method decide instead, so the router never names a span after a route that didn't serve the request. Echo puts the same template in `req.Pattern`, though, and otelhttp names the span and labels the metrics from it after the handler returns, so a 405's span is still named after the route's template, without `http.route` on the span. Starting the span in the router was rejected because it would need the tracer provider and propagator injected, and would miss requests rejected before Echo; echo-otel was rejected because it starts a second span inside otelhttp's.
 
+### Server errors are logged as well as recorded
+
+The span can't be the only record of a server error. With no OTLP endpoint set the tracer is a no-op, and a sampled-out span records nothing, so an error the client saw as a bare 500 would be lost. The same middleware therefore logs one Error record for each error that renders as a 5xx, traced or not, and one for a recovered panic. It logs there rather than in the error handler, which never sees the panic's stack or an error returned after the response was sent, and which any middleware can call twice.
+
+What counts is the status the error renders with, not the one that was sent. A handler that fails after sending a 200 is the failure a client can least detect, while Echo's own `RequestLogger` can render a 404 and then return the same error, which is no failure at all. An error a handler built on purpose is logged too, unlike in grpcserver: an `*echo.HTTPError` hides the error it wraps, so a deliberate 503 can carry a cause nobody sees.
+
+An error the client's own disconnect causes is left out, but a cancelled context doesn't prove a disconnect: net/http also cancels it when the server's read or write timeout cuts an HTTP/1.1 connection. So an error is skipped only when the context is cancelled, the error isn't a deadline's, and it's either the cancellation itself or came after the response had started, when it's most likely a failed write. Anything else is logged even though the client has gone, because clients give up most when a dependency is slow, which is when its errors matter. Where net/http can't say what happened, a stray record is better than a lost one.
+
 ## Health probes and drain
 
 [http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived [add-httphealth](../openspec/changes/archive/2026-12-04-add-httphealth/design.md) change.

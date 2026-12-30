@@ -157,3 +157,24 @@ Text only: the README's Logging section and Risks.
 Left as it is: resolving the rendered status in `report` calls the error's `StatusCode`, so a nil pointer whose
 `StatusCode` panics on it, returned after the response was sent, now drops an untraced connection that used to survive.
 The same error returned before anything was sent already dropped it before this change, in the error handler.
+
+## Outcome
+
+Built as designed, in one pull request: `http/httprouter` 0.17.0 and `http/httpproblem` 0.4.1. Two details differ from the
+decisions above:
+
+- The record's error text goes through `fmt.Sprint` rather than the error's own `Error` (review round 1).
+- Naming the span and adding the route to the labeler moved, unchanged, into a function of their own, since `report` had
+  grown past the linter's complexity limit.
+
+The rationale is in `docs/http.md`, under a heading of its own after "Tracing is split between the two" rather than
+inside it.
+
+Open follow-ups:
+
+- A nil pointer returned as an error still drops a traced request's connection, since the span's recording calls its
+  `Error`. It did so before this change.
+- A client's disconnect still marks its span as a 500 and counts as one in the server metrics (Non-Goals).
+- The HTTP/2 limits in Risks come from reading net/http's source. No test covers them.
+- A real failure isn't logged when the client has gone and a middleware had already rendered the error's own 500, since
+  the response was sent.

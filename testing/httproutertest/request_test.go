@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
@@ -186,6 +188,52 @@ func TestDoFromCleanupIsNotCancelled(t *testing.T) {
 			assert.Equal(t, "<nil>", rec.Body.String(), "a request from cleanup arrives live")
 		})
 	})
+}
+
+// TestDoAcceptsResponseControllerCalls checks the calls a streaming or uploading handler makes on its connection work
+// as they do on a running server, through the server's telemetry too.
+func TestDoAcceptsResponseControllerCalls(t *testing.T) {
+	t.Parallel()
+
+	calls := map[string]func(rc *http.ResponseController) error{
+		"/flush":          (*http.ResponseController).Flush,
+		"/full-duplex":    (*http.ResponseController).EnableFullDuplex,
+		"/read-deadline":  func(rc *http.ResponseController) error { return rc.SetReadDeadline(time.Now().Add(time.Hour)) },
+		"/write-deadline": func(rc *http.ResponseController) error { return rc.SetWriteDeadline(time.Time{}) },
+	}
+
+	handler := func() httprouter.Handler {
+		return httprouter.RegisterFunc(func(g *echo.Group) {
+			for path, call := range calls {
+				g.GET(path, func(c *echo.Context) error {
+					if err := call(http.NewResponseController(c.Response())); err != nil {
+						return err
+					}
+
+					return c.String(http.StatusOK, "done")
+				})
+			}
+		})
+	}
+
+	_, tracer := recordingTracer(t)
+
+	for name, opts := range map[string][]fx.Option{
+		"plain": {appModules()}, "with telemetry": {appModules(), tracer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := httproutertest.NewHandler(t, handler, opts...)
+
+			for path := range calls {
+				rec := env.Do(t, http.MethodGet, path, nil)
+
+				assert.Equal(t, http.StatusOK, rec.Code, "%s: %s", path, rec.Body)
+				assert.Equal(t, "done", rec.Body.String(), path)
+			}
+		})
+	}
 }
 
 func TestDoServesATLSServerOverTLS(t *testing.T) {

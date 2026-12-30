@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -30,6 +31,9 @@ import (
 // WithContentType, by the first claiming that media type that can encode it. A body no codec can encode fails t,
 // naming its type. An encoded body is set after the options run, so no option can change it; WithContentType still
 // picks the codec. Accept stays unset unless WithAccept sets it, so the server answers with its own default.
+//
+// A handler's http.ResponseController can flush, set deadlines and enable full duplex, as on a running server, though a
+// deadline never passes. It can't hijack the connection, since there's none.
 func (e *Env) Do(t testing.TB, method, target string, body any, opts ...RequestOption) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -75,9 +79,28 @@ func (e *Env) Do(t testing.TB, method, target string, body any, opts ...RequestO
 
 	rec := httptest.NewRecorder()
 
-	e.handler.ServeHTTP(rec, req)
+	e.handler.ServeHTTP(responseWriter{rec}, req)
 
 	return rec
+}
+
+// responseWriter is a recorder that also takes the calls an http.ResponseController makes on a server's connection to
+// extend its deadlines and to answer while reading the body. With no connection they have nothing to change, so each
+// succeeds, as it does on a running server. Hijack stays unsupported.
+type responseWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (responseWriter) SetReadDeadline(time.Time) error {
+	return nil
+}
+
+func (responseWriter) SetWriteDeadline(time.Time) error {
+	return nil
+}
+
+func (responseWriter) EnableFullDuplex() error {
+	return nil
 }
 
 // serverName returns the server name a TLS handshake for host would carry: the host without its port, or nothing for

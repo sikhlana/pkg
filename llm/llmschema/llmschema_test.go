@@ -422,6 +422,44 @@ func TestReflectReadsTextMarshalersAsStrings(t *testing.T) {
 	require.NoError(t, llmschema.Validate(s, raw))
 }
 
+// levels is shared by every schema textLevel extends, with room for an append to write into.
+var levels = append(make([]any, 0, 4), "low", "high")
+
+// textLevel is an int written as text that names its values through JSONSchemaExtend.
+type textLevel int
+
+func (l textLevel) MarshalText() ([]byte, error) {
+	return []byte(levels[l].(string)), nil
+}
+
+func (textLevel) JSONSchemaExtend(s *jsonschema.Schema) {
+	s.Enum = levels
+}
+
+func TestReflectExtendsTextMarshalers(t *testing.T) {
+	type alert struct {
+		Level    textLevel   `json:"level"`
+		Previous textLevel   `json:"previous,omitempty"`
+		History  []textLevel `json:"history"`
+		Wider    textLevel   `json:"wider"              jsonschema:"enum=none"`
+	}
+
+	s, err := llmschema.Reflect[alert]()
+	require.NoError(t, err)
+
+	want := `{"type": "string", "enum": ["low", "high"]}`
+
+	assert.JSONEq(t, want, marshal(t, s.Properties.Value("level")))
+	assert.JSONEq(t, `{"anyOf": [`+want+`, {"type": "null"}]}`, marshal(t, s.Properties.Value("previous")))
+	assert.JSONEq(t, `{"type": "array", "items": `+want+`}`, marshal(t, s.Properties.Value("history")))
+	assert.JSONEq(
+		t,
+		`{"type": "string", "enum": ["low", "high", "none"]}`,
+		marshal(t, s.Properties.Value("wider")),
+	)
+	assert.Equal(t, []any{"low", "high", nil, nil}, levels[:4], "a field's own enum leaves the shared list alone")
+}
+
 func TestReflectRefusesJSONMarshalers(t *testing.T) {
 	type priced struct {
 		Amount jsonAmount `json:"amount"`

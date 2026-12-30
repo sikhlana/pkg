@@ -122,9 +122,9 @@ func trimFinalNewline(text string) string {
 	return strings.TrimSuffix(text, "\n")
 }
 
-// Render executes the named prompt with data. A template reading a map key data lacks fails, with
-// an error naming the prompt, rather than rendering a placeholder. A name not in the set fails with
-// [ErrUnknownPrompt].
+// Render executes the named prompt with data. A template reading a map key data lacks, as a field or
+// with index, fails with an error naming the prompt, rather than rendering a placeholder; dig reads
+// one that may be missing. A name not in the set fails with [ErrUnknownPrompt].
 func (s *Set) Render(name string, data any) (string, error) {
 	t := s.templates.Lookup(name)
 
@@ -162,9 +162,9 @@ func functions() []string {
 	}
 }
 
-// allowed returns the functions prompts may call, sprig's own but for two. sprig's sortAlpha sorts a
-// []string in place, and that's the caller's own list when a prompt passes it one. sprig's trunc
-// counts bytes, so it can cut a character in two.
+// allowed returns the functions prompts may call: sprig's, but for two, and [index] and [dig].
+// sprig's sortAlpha sorts a []string in place, and that's the caller's own list when a prompt passes
+// it one. sprig's trunc counts bytes, so it can cut a character in two.
 func allowed() template.FuncMap {
 	all := sprig.TxtFuncMap()
 	out := template.FuncMap{}
@@ -173,7 +173,7 @@ func allowed() template.FuncMap {
 		out[name] = all[name]
 	}
 
-	out["trunc"] = trunc
+	out["trunc"], out["index"], out["dig"] = trunc, index, dig
 
 	if sortAlpha, ok := all["sortAlpha"].(func(any) []string); ok {
 		out["sortAlpha"] = func(list any) []string {

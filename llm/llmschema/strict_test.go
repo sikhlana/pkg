@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/invopop/jsonschema"
@@ -41,6 +42,31 @@ var strictCases = []struct {
 		in:   `{"type": "object", "properties": {"b": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}`,
 		want: `{"type": "object", "properties": {"b": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
 			"required": ["b"], "additionalProperties": false}`,
+	},
+	{
+		name: "a null branch beside an enum without null is wrapped",
+		in: `{"type": "object", "properties": {
+				"b": {"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["x", "y"]},
+				"c": {"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["x", null]}
+			}}`,
+		want: `{"type": "object", "properties": {
+				"b": {"anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["x", "y"]}, {"type": "null"}]},
+				"c": {"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["x", null]}
+			}, "required": ["b", "c"], "additionalProperties": false}`,
+	},
+	{
+		name: "a null branch beside a const is wrapped",
+		in:   `{"type": "object", "properties": {"b": {"anyOf": [{"type": "string"}, {"type": "null"}], "const": "x"}}}`,
+		want: `{"type": "object", "properties": {
+				"b": {"anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}], "const": "x"}, {"type": "null"}]}
+			}, "required": ["b"], "additionalProperties": false}`,
+	},
+	{
+		name: "a null branch beside a type without null is wrapped",
+		in:   `{"type": "object", "properties": {"b": {"type": "string", "anyOf": [{"type": "string"}, {"type": "null"}]}}}`,
+		want: `{"type": "object", "properties": {
+				"b": {"anyOf": [{"type": "string", "anyOf": [{"type": "string"}, {"type": "null"}]}, {"type": "null"}]}
+			}, "required": ["b"], "additionalProperties": false}`,
 	},
 	{
 		name: "nested objects and array items are closed",
@@ -274,6 +300,35 @@ func TestStrictFragment(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
+
+// A type naming null isn't in strictCases: invopop's schema holds one type.
+func TestStrictFragmentOptionalPropertyAdmitsNull(t *testing.T) {
+	for name, tt := range map[string]struct {
+		property string
+		wrapped  bool
+	}{
+		"no other keyword":          {`{"type":["string","null"]}`, false},
+		"an enum with null":         {`{"type":["string","null"],"enum":["a",null]}`, false},
+		"a null const":              {`{"type":["string","null"],"const":null}`, false},
+		"a branch that takes null":  {`{"type":["string","null"],"anyOf":[{"type":"string"},{"type":["integer","null"]}]}`, false},
+		"a branch by reference":     {`{"type":["string","null"],"anyOf":[{"$ref":"#/$defs/note"}]}`, false},
+		"an enum without null":      {`{"type":["string","null"],"enum":["a","b"]}`, true},
+		"a const":                   {`{"type":["string","null"],"const":"a"}`, true},
+		"no branch that takes null": {`{"type":["string","null"],"oneOf":[{"type":"string"},{"enum":["a"]}]}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := llmschema.StrictFragment(jsontext.Value(
+				`{"type":"object","properties":{"b":` + tt.property + `},"$defs":{"note":{"type":["string","null"]}}}`,
+			))
+			require.NoError(t, err)
+
+			b := member(t, member(t, got, "properties"), "b")
+
+			assert.Equal(t, tt.wrapped, strings.HasSuffix(string(b), `,{"type":"null"}]}`), "%s", b)
+			assert.NoError(t, llmschema.Validate(got, []byte(`{"b":null}`)))
 		})
 	}
 }

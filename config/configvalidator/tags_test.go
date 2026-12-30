@@ -3,6 +3,7 @@ package configvalidator_test
 import (
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,23 @@ func TestTagViolationNamesTheRule(t *testing.T) {
 	assert.Equal(t, "http.port", got[0].Key)
 	assert.Equal(t, &configvalidator.RuleError{Tag: "min", Param: "1024"}, got[0].Err)
 	assert.EqualError(t, err, "http.port: fails min=1024")
+}
+
+func TestFailedOrGroupHoldsItsParametersInTheTag(t *testing.T) {
+	type config struct {
+		Heartbeat time.Duration `mapstructure:"heartbeat" validate:"eq=0|min=1s"`
+		Host      string        `mapstructure:"host"      validate:"min=20|ip"`
+		Limit     int           `mapstructure:"limit"     validate:"eq=0|min=8,max=16"`
+	}
+
+	err := configvalidator.Validate(&config{Heartbeat: time.Millisecond, Host: "db", Limit: 20})
+
+	assert.Equal(t, []string{
+		"heartbeat: fails eq=0|min=1s",
+		"host: fails min=20|ip",
+		"limit: fails max=16",
+	}, messages(t, err))
+	assert.Equal(t, &configvalidator.RuleError{Tag: "eq=0|min=1s"}, violations(t, err)[0].Err)
 }
 
 func TestTagsSkipDormantStruct(t *testing.T) {

@@ -29,6 +29,9 @@ type (
 	// propertyAliaser names, per property, a value whose type the reflector reflects in place of
 	// the field's.
 	propertyAliaser interface{ JSONSchemaProperty(prop string) any }
+
+	// schemaExtender changes the schema the reflector made for the type.
+	schemaExtender interface{ JSONSchemaExtend(s *jsonschema.Schema) }
 )
 
 // Reflect returns the [jsonschema.Schema] of T, fully inlined with no $ref, $schema or $id, and
@@ -37,7 +40,8 @@ type (
 // branch. A field tagged jsonschema:"required", and a pointer field without omitempty or omitzero,
 // stay required and non-null. Every constraint the jsonschema struct tags declare is kept, including
 // those a provider drops on the wire, so [Validate] enforces them. A type with a MarshalText method
-// and no schema of its own, such as [net/netip.Addr], is a string, as encoding/json writes it.
+// and no schema of its own, such as [net/netip.Addr], is a string, as encoding/json writes it, which
+// its JSONSchemaExtend method can add to, such as an enum of its values.
 //
 // Each call reflects afresh and returns a schema no other call shares, so the caller can constrain
 // it freely. It fails with [ErrRecursiveType] when T refers to itself, with [ErrOpenObject] when T
@@ -184,23 +188,33 @@ func fieldName(f reflect.StructField) (string, bool) {
 	return f.Name, true
 }
 
-// providedSchema returns a copy of the schema a type's JSONSchema method supplies, or nil for any
-// other type. The method may return a schema it shares, with other calls or with another field,
+// providedSchema returns a copy of the schema a type's JSONSchema method supplies, a string schema
+// for a type written as text, or nil for any other type, which the reflector reads itself. A type's
+// methods may return a schema they share, or a list in it, with other calls or with another field,
 // and the reflector writes a field's tags into the schema it gets, as do the strict pass and the
 // caller's runtime constraints, so each use gets its own copy.
 func providedSchema(t reflect.Type) *jsonschema.Schema {
-	if !t.Implements(reflect.TypeFor[schemaProvider]()) {
-		// encoding/json writes a TextMarshaler as a string, whatever its fields.
-		if marshallingOf(t) == marshalsText {
-			return &jsonschema.Schema{Type: typeString}
-		}
+	if t.Implements(reflect.TypeFor[schemaProvider]()) {
+		provider, _ := reflect.TypeAssert[schemaProvider](reflect.New(t))
 
+		return cloneSchema(provider.JSONSchema())
+	}
+
+	if marshallingOf(t) != marshalsText {
 		return nil
 	}
 
-	provider, _ := reflect.TypeAssert[schemaProvider](reflect.New(t))
+	// encoding/json writes a TextMarshaler as a string, whatever its fields.
+	s := &jsonschema.Schema{Type: typeString}
 
-	return cloneSchema(provider.JSONSchema())
+	// The reflector extends only the schemas it makes itself.
+	if t.Implements(reflect.TypeFor[schemaExtender]()) {
+		extender, _ := reflect.TypeAssert[schemaExtender](reflect.New(t))
+
+		extender.JSONSchemaExtend(s)
+	}
+
+	return cloneSchema(s)
 }
 
 // cloneSchema returns a deep copy of s that shares no node, list or map the reflector, the strict

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
@@ -306,16 +305,20 @@ func (m *model) params(req llmclient.Request) (sdk.ChatCompletionNewParams, erro
 		tools := make([]sdk.ChatCompletionToolUnionParam, 0, len(req.Tools))
 
 		for _, t := range req.Tools {
-			parameters, err := functionParameters(t)
+			parameters, err := t.ParametersJSON()
 			if err != nil {
 				return sdk.ChatCompletionNewParams{}, fmt.Errorf("encoding the parameters of tool %s: %w", t.Name, err)
 			}
 
-			function := shared.FunctionDefinitionParam{Name: t.Name, Parameters: parameters}
+			function := shared.FunctionDefinitionParam{Name: t.Name}
 
 			if t.Description != "" {
 				function.Description = sdk.String(t.Description)
 			}
+
+			// Raw, so the schema is sent as written: the SDK's own field is a map, which loses the property order and rounds
+			// large numbers.
+			function.SetExtraFields(map[string]any{"parameters": parameters})
 
 			tools = append(tools, sdk.ChatCompletionFunctionTool(function))
 		}
@@ -384,22 +387,6 @@ func imageMessage(msg llmclient.Message) sdk.ChatCompletionMessageParamUnion {
 	}
 
 	return sdk.UserMessage(parts)
-}
-
-// functionParameters converts a tool's parameter schema to the SDK's map.
-func functionParameters(t llmclient.Tool) (shared.FunctionParameters, error) {
-	raw, err := t.ParametersJSON()
-	if err != nil {
-		return nil, err
-	}
-
-	var out shared.FunctionParameters
-
-	if err = json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-
-	return out, nil
 }
 
 // stop maps a finish reason.

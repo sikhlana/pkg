@@ -65,7 +65,8 @@ type Tool struct {
 	Description string
 
 	// Parameters is the tool's parameters as a JSON schema, sent as written: JSON text as a []byte, string or
-	// jsontext.Value, or a value that encodes to it. See [Tool.ParametersJSON].
+	// jsontext.Value, or a value that encodes to it. See [Tool.ParametersJSON]. A [Model]'s Complete receives it encoded,
+	// as a jsontext.Value. anthropic adds a type of object to a schema without one, which its API refuses.
 	Parameters any
 }
 

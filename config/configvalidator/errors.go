@@ -91,10 +91,11 @@ func (e *Error) path() path {
 // RuleError is the cause of a violation found by a validate tag. It names the rule and never the value, since config
 // values include secrets.
 type RuleError struct {
-	// Tag is the rule that failed, such as "min" or "oneof".
+	// Tag is the rule that failed, such as "min" or "oneof", or every alternative of an or-group with its parameter, such
+	// as "eq=0|min=1s".
 	Tag string
 
-	// Param is the rule's parameter, such as "1024" or "read write", or empty when it has none.
+	// Param is the rule's parameter, such as "1024" or "read write", or empty when it has none or Tag is an or-group.
 	Param string
 }
 

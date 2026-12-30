@@ -359,11 +359,31 @@ func TestAClockTimeRunsAtMostOnce(t *testing.T) {
 			want: []string{"Oct 31 01:00 +02", "Oct 31 02:00 +02", "Oct 31 03:00 +00"},
 		},
 		{
+			// Lord Howe falls back half an hour, from +11 to +1030, so 01:30 and 01:45 come round again.
+			name: "a job skips a repeated half hour",
+			cron: "*/15 * * * *",
+			zone: "Australia/Lord_Howe",
+			from: utc(time.April, 3, 14, 20),
+			to:   utc(time.April, 3, 15, 50),
+			want: []string{
+				"Apr 4 01:30 +11", "Apr 4 01:45 +11", "Apr 4 02:00 +1030", "Apr 4 02:15 +1030",
+			},
+		},
+		{
 			name: "a clock time daylight saving skips waits for the next day",
 			cron: "30 1 * * *",
 			from: utc(time.March, 27, 22, 0),
 			to:   utc(time.March, 29, 3, 0),
 			want: []string{"Mar 29 01:30 BST"},
+		},
+		{
+			// Cairo's clocks go from 00:00 to 01:00.
+			name: "a skipped midnight waits for the next day",
+			cron: "0 0 * * *",
+			zone: "Africa/Cairo",
+			from: utc(time.April, 28, 12, 0),
+			to:   utc(time.May, 1, 12, 0),
+			want: []string{"Apr 29 00:00 EET", "May 1 00:00 EEST"},
 		},
 	}
 
@@ -378,6 +398,97 @@ func TestAClockTimeRunsAtMostOnce(t *testing.T) {
 
 				r := start(t, &lock.Local{},
 					provide("digest", tt.cron, rec.job(nil), schedule.WithTimezone(cmp.Or(tt.zone, "Europe/London"))))
+
+				sleepUntil(tt.to)
+				r.stop()
+
+				assert.Equal(t, tt.want, rec.ticks())
+			})
+		})
+	}
+}
+
+// TestADaysJobKeepsItsDaysWhenMidnightIsSkipped runs a 09:00 job on some days of the week or month from the day before
+// a zone's clocks go forward at midnight. Go reads the missing midnight as 01:00 that day in Cairo and Beirut, and as
+// 23:00 the day before in Santiago.
+func TestADaysJobKeepsItsDaysWhenMidnightIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		cron     string
+		zone     string
+		from, to time.Time
+		want     []string
+	}{
+		{
+			name: "Cairo, the day before",
+			cron: "0 9 * * THU",
+			zone: "Africa/Cairo",
+			from: utc(time.April, 29, 0, 0),
+			to:   utc(time.May, 7, 0, 0),
+			want: []string{"Apr 29 09:00 EET", "May 6 09:00 EEST"},
+		},
+		{
+			name: "Cairo, the day itself",
+			cron: "0 9 * * FRI",
+			zone: "Africa/Cairo",
+			from: utc(time.April, 29, 0, 0),
+			to:   utc(time.May, 8, 0, 0),
+			want: []string{"Apr 30 09:00 EEST", "May 7 09:00 EEST"},
+		},
+		{
+			name: "Cairo, by day of the month",
+			cron: "0 9 30 * *",
+			zone: "Africa/Cairo",
+			from: utc(time.April, 29, 0, 0),
+			to:   utc(time.May, 31, 0, 0),
+			want: []string{"Apr 30 09:00 EEST", "May 30 09:00 EEST"},
+		},
+		{
+			name: "Beirut, the day before",
+			cron: "0 9 * * SAT",
+			zone: "Asia/Beirut",
+			from: utc(time.March, 27, 0, 0),
+			to:   utc(time.April, 4, 0, 0),
+			want: []string{"Mar 27 09:00 EET", "Apr 3 09:00 EEST"},
+		},
+		{
+			name: "Beirut, the day itself",
+			cron: "0 9 * * SUN",
+			zone: "Asia/Beirut",
+			from: utc(time.March, 27, 0, 0),
+			to:   utc(time.April, 5, 0, 0),
+			want: []string{"Mar 28 09:00 EEST", "Apr 4 09:00 EEST"},
+		},
+		{
+			name: "Santiago, the day before",
+			cron: "0 9 * * SAT",
+			zone: "America/Santiago",
+			from: utc(time.September, 4, 6, 0),
+			to:   utc(time.September, 12, 0, 0),
+			want: []string{"Sep 4 09:00 -04", "Sep 11 09:00 -03"},
+		},
+		{
+			name: "Santiago, the day itself",
+			cron: "0 9 * * SUN",
+			zone: "America/Santiago",
+			from: utc(time.September, 4, 6, 0),
+			to:   utc(time.September, 13, 0, 0),
+			want: []string{"Sep 5 09:00 -03", "Sep 12 09:00 -03"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				sleepUntil(tt.from)
+
+				var rec recorder
+
+				r := start(t, &lock.Local{}, provide("digest", tt.cron, rec.job(nil), schedule.WithTimezone(tt.zone)))
 
 				sleepUntil(tt.to)
 				r.stop()

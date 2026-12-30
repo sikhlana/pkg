@@ -19,11 +19,6 @@ const runLockTTL = time.Minute
 // much behind still finds it.
 const claimMargin = 5 * time.Minute
 
-// fallWindow is how far either side of a tick its claim looks for a fall in its zone's UTC offset, which brings a
-// clock time round again: after it, to keep the claim until the repeat, and before it, to name the repeat by the first
-// occurrence. It's the largest fall in current zone data, Antarctica/Troll's two hours from +02 to +00.
-const fallWindow = 2 * time.Hour
-
 // claimFormat is the UTC instant a claim's name carries: a fixed width, so no key makes two claims' names equal.
 const claimFormat = "20060102T1504Z"
 
@@ -130,7 +125,7 @@ func (s *Scheduler) attempt(ctx context.Context, r run) result {
 		return acquireFailed(ctx, fmt.Errorf("claiming tick: %w", err))
 	}
 
-	// Already held: another replica ran the tick, or its clock time already ran in an hour daylight saving repeats.
+	// Already held: another replica ran the tick.
 	if !claimed {
 		return result{outcome: outcomeClaimedElsewhere}
 	}
@@ -278,11 +273,10 @@ func (r run) call(ctx context.Context) result {
 }
 
 // claimName returns the name r's tick is claimed under: schedule:tick:<name>[:<key>]:<instant>, the instant being the
-// first occurrence of the tick's clock time, in UTC. A clock time daylight saving repeats so finds its first
-// occurrence's claim, two zones that put a tick on the same instant, as a timezone change between replicas' reads can
-// (UTC and Europe/London in winter), share one claim, and zones that put it on different instants keep apart.
+// tick in UTC. Two zones that put a tick on the same instant, as a timezone change between replicas' reads can (UTC and
+// Europe/London in winter), share one claim, and zones that put it on different instants keep apart.
 func (r run) claimName() string {
-	stamp := firstOccurrence(r.tick).UTC().Format(claimFormat)
+	stamp := r.tick.UTC().Format(claimFormat)
 
 	if r.key == "" {
 		return "schedule:tick:" + r.task.name + ":" + stamp
@@ -291,37 +285,9 @@ func (r run) claimName() string {
 	return "schedule:tick:" + r.task.name + ":" + r.key + ":" + stamp
 }
 
-// firstOccurrence returns the first instant tick's clock time occurred in its zone: an earlier instant when the zone's
-// UTC offset fell within fallWindow before tick and the clock time read the same before the fall, and tick otherwise.
-func firstOccurrence(tick time.Time) time.Time {
-	_, at := tick.Zone()
-	_, before := tick.Add(-fallWindow).Zone()
-
-	if fall := before - at; fall > 0 {
-		earlier := tick.Add(-time.Duration(fall) * time.Second)
-
-		if earlier.Format(time.DateTime) == tick.Format(time.DateTime) {
-			return earlier
-		}
-	}
-
-	return tick
-}
-
-// claimTTL returns how long r's claim lasts: until the item's following tick plus claimMargin, plus, within
-// fallWindow before daylight saving falls back, the size of the fall, so the claim is still held when the clock time
-// comes round again.
+// claimTTL returns how long r's claim lasts: until the item's following tick plus claimMargin.
 func (r run) claimTTL() time.Duration {
-	ttl := r.following.Sub(r.tick) + claimMargin
-
-	_, at := r.tick.Zone()
-	_, later := r.tick.Add(fallWindow).Zone()
-
-	if fall := at - later; fall > 0 {
-		ttl += time.Duration(fall) * time.Second
-	}
-
-	return ttl
+	return r.following.Sub(r.tick) + claimMargin
 }
 
 // lockName returns the name of r's run lock, which a job holds while it runs unless it allows overlap:

@@ -167,7 +167,7 @@ import _ "time/tzdata"
 In a zone with daylight saving, a schedule follows the local clock:
 
 - A clock time the clocks jump over doesn't run that day: 30 1 * * * in Europe/London doesn't run on 28 March 2027, and next runs at 01:30 BST on 29 March.
-- A clock time the clocks repeat runs once, at its first occurrence, since a tick is claimed under the instant its clock time first occurs: 30 1 * * * runs at 01:30 BST on 31 October 2027, and not again at 01:30 GMT. A job running hourly or more often skips the repeated hour's ticks too: */15 * * * * runs at 01:00, 01:15, 01:30 and 01:45 BST, then next at 02:00 GMT.
+- A clock time the clocks repeat runs once, at its first occurrence: 30 1 * * * runs at 01:30 BST on 31 October 2027, and not again at 01:30 GMT. A job running hourly or more often skips the repeated hour's ticks too: */15 * * * * runs at 01:00, 01:15, 01:30 and 01:45 BST, then next at 02:00 GMT.
 
 Use UTC for anything that runs hourly or more often. In a zone with daylight saving, schedule other jobs outside 01:00-03:00 local.
 
@@ -302,7 +302,7 @@ func (d *Digests) Run(ctx context.Context, tenant string) error {
 
 #### Instrumentation
 
-With a trace.TracerProvider or metric.MeterProvider in the graph, each tick records a span, schedule.run, on every replica that reaches it, carrying schedule.job, schedule.key for an entry, schedule.tick (RFC 3339) and schedule.outcome: succeeded, failed, panicked, overlapped, lock_failed, stopped, late, or claimed_elsewhere when the tick's claim was already held: another replica ran it, or its clock time already ran in a repeated hour. It's marked failed for failed, panicked and lock_failed, and lock's claim and run-lock spans nest under it. Metrics carry the job's or source's name and never an entry key, since keys are per tenant or per row:
+With a trace.TracerProvider or metric.MeterProvider in the graph, each tick records a span, schedule.run, on every replica that reaches it, carrying schedule.job, schedule.key for an entry, schedule.tick (RFC 3339) and schedule.outcome: succeeded, failed, panicked, overlapped, lock_failed, stopped, late, or claimed_elsewhere when the tick's claim was already held, because another replica ran it. It's marked failed for failed, panicked and lock_failed, and lock's claim and run-lock spans nest under it. Metrics carry the job's or source's name and never an entry key, since keys are per tenant or per row:
 
 - schedule.runs, by schedule.job and schedule.outcome, for every outcome but claimed_elsewhere;
 - schedule.run.duration, in seconds, by the same, for the runs whose function started;

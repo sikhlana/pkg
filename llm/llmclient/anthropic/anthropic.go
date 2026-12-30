@@ -359,38 +359,33 @@ func messages(msgs []llmclient.Message) []sdk.MessageParam {
 	return out
 }
 
-// inputSchema splits a tool's parameter schema into the SDK's fields, sent as written.
+// inputSchema returns a tool's parameter schema as written, but for a type of object added to one that has none, which
+// the Messages API refuses.
 func inputSchema(t llmclient.Tool) (sdk.ToolInputSchemaParam, error) {
 	raw, err := t.ParametersJSON()
 	if err != nil {
 		return sdk.ToolInputSchemaParam{}, err
 	}
 
-	var fields map[string]any
+	var schema struct {
+		Type jsontext.Value `json:"type"`
+		Rest jsontext.Value `json:",embed"`
+	}
 
-	if err = json.Unmarshal(raw, &fields); err != nil {
+	if err = json.Unmarshal(raw, &schema); err != nil {
 		return sdk.ToolInputSchemaParam{}, err
 	}
 
-	out := sdk.ToolInputSchemaParam{Properties: fields["properties"], ExtraFields: map[string]any{}}
+	if schema.Type == nil {
+		schema.Type = jsontext.Value(`"object"`)
 
-	if required, ok := fields["required"].([]any); ok {
-		for _, field := range required {
-			if s, isString := field.(string); isString {
-				out.Required = append(out.Required, s)
-			}
+		if raw, err = json.Marshal(schema); err != nil {
+			return sdk.ToolInputSchemaParam{}, err
 		}
 	}
 
-	for key, value := range fields {
-		switch key {
-		case "type", "properties", "required":
-		default:
-			out.ExtraFields[key] = value
-		}
-	}
-
-	return out, nil
+	// Raw, so the schema keeps its property order and its numbers, as Format's does.
+	return param.Override[sdk.ToolInputSchemaParam](raw), nil
 }
 
 // revise folds a message_delta's usage into message_start's. Its counts are cumulative: output always replaces, and

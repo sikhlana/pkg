@@ -13,7 +13,7 @@ import (
 var wiring = fxwiring.For("httpserver")
 
 // serverNames and middlewareTargets carry the names ProvideServer and ProvideMiddleware were given, for Module's
-// check. They're strings, so collecting them builds nothing.
+// check and ProvideRunner's. They're strings, so collecting them builds nothing.
 const (
 	serverNames       = `group:"httpserver:server_names"`
 	middlewareTargets = `group:"httpserver:middleware_targets"`

@@ -1,6 +1,8 @@
 package llmprompt_test
 
 import (
+	"strconv"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -79,6 +81,51 @@ func TestRenderWithStringHelpers(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "a, b ACM none", got)
+}
+
+func TestRenderLeavesTheDataAsItWas(t *testing.T) {
+	set, err := llmprompt.Parse(
+		fstest.MapFS{"topics.md": file(`{{join ", " .Topics}} / {{sortAlpha .Topics | join ", "}}`)},
+	)
+	require.NoError(t, err)
+
+	topics := []string{"b", "a"}
+
+	for range 2 {
+		got, renderErr := set.Render("topics.md", map[string]any{"Topics": topics})
+		require.NoError(t, renderErr)
+		assert.Equal(t, "b, a / a, b", got)
+	}
+
+	assert.Equal(t, []string{"b", "a"}, topics)
+}
+
+// Under -race, as make test runs, a render that writes to the set or to the list they share is reported too.
+func TestRenderConcurrently(t *testing.T) {
+	set, err := llmprompt.Parse(
+		fstest.MapFS{"topics.md": file(`{{.Tenant}}: {{sortAlpha .Topics | join ", "}}`)},
+	)
+	require.NoError(t, err)
+
+	var (
+		wg     sync.WaitGroup
+		topics = []string{"c", "b", "a"}
+		got    = make([]string, 8)
+		errs   = make([]error, len(got))
+	)
+
+	for i := range got {
+		wg.Go(func() {
+			got[i], errs[i] = set.Render("topics.md", map[string]any{"Tenant": i, "Topics": topics})
+		})
+	}
+
+	wg.Wait()
+
+	for i := range got {
+		require.NoError(t, errs[i])
+		assert.Equal(t, strconv.Itoa(i)+": a, b, c", got[i])
+	}
 }
 
 func TestParseRefusesNonDeterministicFunctions(t *testing.T) {

@@ -64,7 +64,7 @@ func Load[T any](o Options[T]) (T, error) {
 	}
 
 	// Before any default or env binding, so these are the file's keys alone.
-	fileKeys := l.v.AllKeys()
+	fileKeys := append(l.v.AllKeys(), l.empty...)
 
 	t, err := newTable(l.prefix, reflect.TypeFor[T](), reflect.ValueOf(&o.Defaults).Elem(), fileKeys)
 	if err != nil {
@@ -90,7 +90,7 @@ func Load[T any](o Options[T]) (T, error) {
 
 	var cfg T
 
-	err = l.decode(&cfg, o.AllowUnknownKeys)
+	err = l.decode(&cfg, t.entries, o.AllowUnknownKeys)
 	if err != nil {
 		return zero, fmt.Errorf("decoding config: %w", err)
 	}
@@ -141,6 +141,9 @@ type loader struct {
 	name   string
 	prefix string
 	logger *slog.Logger
+
+	// empty are the keys the config file names but leaves empty, as null or an empty map, which v doesn't hold.
+	empty []string
 }
 
 // newLoader checks name and returns a loader for it, reporting through logger, or nowhere when it's nil.

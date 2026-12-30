@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,43 @@ func TestCursorRoundTrip(t *testing.T) {
 		got, err := httppagination.DecodeCursor[orderKey](t.Context(), k, scope, text)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
+	}
+}
+
+func TestCursorKeepsAnyKeyItEncodes(t *testing.T) {
+	type columns struct {
+		At      time.Time `json:"at"`
+		Score   float64   `json:"score"`
+		Name    *string   `json:"name"`
+		Tag     string    `json:"tag,omitempty"`
+		ID      int64     `json:"id"`
+		Ignored string    `json:"-"`
+	}
+
+	k := newKeyring(t, key("a"))
+	dhaka := time.FixedZone("", 6*60*60)
+
+	for name, want := range map[string]columns{
+		"zero": {},
+		"full": {
+			At:    time.Date(2026, 12, 5, 0, 0, 0, 123456789, dhaka),
+			Score: 0.1,
+			Name:  new("ä<b>"),
+			Tag:   "t",
+			ID:    1<<63 - 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[columns]{Key: want})
+			require.NoError(t, err)
+
+			got, err := httppagination.DecodeCursor[columns](t.Context(), k, scope, text)
+			require.NoError(t, err)
+			assert.True(t, want.At.Equal(got.Key.At))
+
+			got.Key.At = want.At
+			assert.Equal(t, want, got.Key)
+		})
 	}
 }
 
@@ -66,35 +104,50 @@ func TestCursorAnotherScope(t *testing.T) {
 }
 
 func TestCursorPayloadNotFittingTheKeyType(t *testing.T) {
-	k := newKeyring(t, key("a"))
-
-	type stringID struct {
-		ID string `json:"id"`
-	}
-
-	type other struct {
-		Other int `json:"other"`
-	}
-
-	wrongType, err := httppagination.EncodeCursor(
-		t.Context(),
-		k,
-		scope,
-		httppagination.Cursor[stringID]{Key: stringID{"7"}},
+	type (
+		// createdAt and id are orderKey before a deploy added its other column.
+		createdAt struct {
+			CreatedAt time.Time `json:"created_at"`
+		}
+		id struct {
+			ID int `json:"id"`
+		}
+		stringID struct {
+			CreatedAt time.Time `json:"created_at"`
+			ID        string    `json:"id"`
+		}
+		other struct {
+			CreatedAt time.Time `json:"created_at"`
+			ID        int       `json:"id"`
+			Other     int       `json:"other"`
+		}
 	)
-	require.NoError(t, err)
 
-	unknownMember, err := httppagination.EncodeCursor(
-		t.Context(),
-		k,
-		scope,
-		httppagination.Cursor[other]{Key: other{7}},
-	)
-	require.NoError(t, err)
+	for name, encodeKey := range map[string]func(t *testing.T, k *crypt.Keyring) string{
+		"without the last column":  encodeAs(createdAt{at(7).CreatedAt}),
+		"without the first column": encodeAs(id{7}),
+		"a column of another type": encodeAs(stringID{at(7).CreatedAt, "7"}),
+		"an unknown column":        encodeAs(other{at(7).CreatedAt, 7, 7}),
+		"no columns":               encodeAs(struct{}{}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newKeyring(t, key("a"))
 
-	for _, text := range []string{wrongType, unknownMember} {
-		_, err = httppagination.DecodeCursor[orderKey](t.Context(), k, scope, text)
-		require.ErrorIs(t, err, httppagination.ErrInvalidCursor)
+			_, err := httppagination.DecodeCursor[orderKey](t.Context(), k, scope, encodeKey(t, k))
+			require.ErrorIs(t, err, httppagination.ErrInvalidCursor)
+		})
+	}
+}
+
+// encodeAs returns a function that signs a cursor at key, of a type of its own, for the tests' scope.
+func encodeAs[K any](key K) func(t *testing.T, k *crypt.Keyring) string {
+	return func(t *testing.T, k *crypt.Keyring) string {
+		t.Helper()
+
+		text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[K]{Key: key})
+		require.NoError(t, err)
+
+		return text
 	}
 }
 

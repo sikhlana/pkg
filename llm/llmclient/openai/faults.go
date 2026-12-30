@@ -1,9 +1,11 @@
 package openai
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
 
 	sdk "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/ssestream"
@@ -12,9 +14,11 @@ import (
 )
 
 // providerError returns err as a [llmclient.ProviderError], carrying the error's type and code, when it's the SDK's
-// API error or a mid-stream error, which has no status, and as it is otherwise. The client reads the code first, so a
-// prompt the content filter refused, code content_filter, reads as a refusal and not a rejected request.
-func providerError(err error) error {
+// API error or a mid-stream error, which has no status. The client reads the code first, so a prompt the content
+// filter refused, code content_filter, reads as a refusal and not a rejected request. Any other error carries the
+// status alone when answer, the last one the host gave and nil for none, has an error status, and is returned as it is
+// otherwise.
+func providerError(err error, answer *http.Response) error {
 	if apiErr, ok := errors.AsType[*sdk.Error](err); ok {
 		return &llmclient.ProviderError{
 			Provider:   name,
@@ -29,6 +33,14 @@ func providerError(err error) error {
 		errorType, code := streamError(streamErr)
 
 		return &llmclient.ProviderError{Provider: name, Type: errorType, Code: code, Err: streamErr}
+	}
+
+	// The SDK returns only its decoding error for a body it can't decode, such as {"error":"overloaded"} from a
+	// compatible host. A call whose context ended while the body was read failed for that, whatever the status.
+	ended := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+
+	if answer != nil && answer.StatusCode >= http.StatusBadRequest && !ended {
+		return &llmclient.ProviderError{Provider: name, StatusCode: answer.StatusCode, Err: err}
 	}
 
 	return err

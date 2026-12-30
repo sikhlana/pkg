@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"net/http"
 	"strings"
 
 	sdk "github.com/openai/openai-go/v3"
@@ -108,9 +109,11 @@ func (m *model) Complete(ctx context.Context, req llmclient.Request) (llmclient.
 		return llmclient.Response{}, err
 	}
 
-	resp, err := m.chat.New(ctx, params, m.requestOptions(req)...)
+	var answer *http.Response
+
+	resp, err := m.chat.New(ctx, params, m.requestOptions(req, &answer)...)
 	if err != nil {
-		return llmclient.Response{}, fmt.Errorf("calling chat completions: %w", providerError(err))
+		return llmclient.Response{}, fmt.Errorf("calling chat completions: %w", providerError(err, answer))
 	}
 
 	// Usage first: a response with no choice, or a filtered one, was still billed.
@@ -163,7 +166,9 @@ func (m *model) Stream(
 
 	params.StreamOptions = sdk.ChatCompletionStreamOptionsParam{IncludeUsage: sdk.Bool(true)}
 
-	stream := m.chat.NewStreaming(ctx, params, m.requestOptions(req)...)
+	var answer *http.Response
+
+	stream := m.chat.NewStreaming(ctx, params, m.requestOptions(req, &answer)...)
 	defer stream.Close()
 
 	var (
@@ -208,7 +213,7 @@ func (m *model) Stream(
 	}
 
 	if err = stream.Err(); err != nil {
-		return result, fmt.Errorf("streaming chat completion: %w", providerError(err))
+		return result, fmt.Errorf("streaming chat completion: %w", providerError(err, answer))
 	}
 
 	if refused {
@@ -225,12 +230,14 @@ func (m *model) Stream(
 // Embed sends one embeddings call for every input, placing each vector at its index. An index repeated or outside the
 // inputs fails with [llmclient.ErrEmbeddingMismatch]; the [llmclient.Embedder] catches an input left without one.
 func (m *model) Embed(ctx context.Context, inputs []string) ([][]float32, llmclient.Usage, error) {
+	var answer *http.Response
+
 	resp, err := m.embeddings.New(ctx, sdk.EmbeddingNewParams{
 		Model: m.model,
 		Input: sdk.EmbeddingNewParamsInputUnion{OfArrayOfStrings: inputs},
-	}, option.WithAPIKey(m.apiKey()))
+	}, option.WithAPIKey(m.apiKey()), option.WithResponseInto(&answer))
 	if err != nil {
-		return nil, llmclient.Usage{}, fmt.Errorf("calling embeddings: %w", providerError(err))
+		return nil, llmclient.Usage{}, fmt.Errorf("calling embeddings: %w", providerError(err, answer))
 	}
 
 	used := llmclient.Usage{InputTokens: resp.Usage.PromptTokens}
@@ -259,9 +266,10 @@ func (m *model) Embed(ctx context.Context, inputs []string) ([][]float32, llmcli
 	return out, used, nil
 }
 
-// requestOptions returns the per-call options: the API key's current value and the idempotency key.
-func (m *model) requestOptions(req llmclient.Request) []option.RequestOption {
-	opts := []option.RequestOption{option.WithAPIKey(m.apiKey())}
+// requestOptions returns the per-call options: the API key's current value, the idempotency key and answer, which the
+// SDK points at the host's last answer, or leaves nil when the last attempt got none.
+func (m *model) requestOptions(req llmclient.Request, answer **http.Response) []option.RequestOption {
+	opts := []option.RequestOption{option.WithAPIKey(m.apiKey()), option.WithResponseInto(answer)}
 
 	if req.IdempotencyKey != "" {
 		opts = append(opts, option.WithHeader(idempotencyHeader, req.IdempotencyKey))

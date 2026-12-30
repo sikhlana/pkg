@@ -24,7 +24,7 @@ An explicit config file is the only file read. Without one, the first file found
 - **`$HOME/.config` is used as written,** on macOS too, rather than `os.UserConfigDir()`, whose macOS answer is `~/Library/Application Support`.
 - **A file that fails to parse is reported by format and position only.** Parsers quote what they choke on (dotenv quotes the whole line), and a typo beside a secret would put the secret in the error.
 
-Viper's own search looks for one file name across directories, so the loader searches itself and hands viper the file it found.
+Viper's own search looks for one file name across directories, so the loader searches itself. It decodes the file it found itself too, with viper's decoders, and hands viper the settings: viper has no key for an empty map and takes a null one for a leaf, so a map entry the file leaves empty, for the environment to fill, would vanish without a word.
 
 ## Layering
 

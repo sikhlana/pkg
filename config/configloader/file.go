@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,15 +40,14 @@ func (l *loader) readFile(filename string, searchPaths []string) error {
 		filename = found
 	}
 
-	l.v.SetConfigFile(filename)
-
-	if err := l.v.ReadInConfig(); err != nil {
-		return fmt.Errorf("reading config file %q: %w", filename, fileError(filename, err))
+	settings, err := readSettings(filename)
+	if err != nil {
+		return fmt.Errorf("reading config file %q: %w", filename, err)
 	}
 
 	l.logger.Info("loaded config file", slog.String("path", filename))
 
-	return l.dropNulls()
+	return l.take(settings)
 }
 
 // search returns the path of the first config file among the candidates, trying each format viper can decode in turn,
@@ -125,45 +125,86 @@ func decodableExts() []string {
 	})
 }
 
-// dropNulls rebuilds the loader's viper from the file's settings without the keys the file leaves empty. Viper takes a
-// null key, such as a section whose children are all commented out, for a leaf that hides every key beneath it, so
-// an env variable bound beneath it would be read but never decoded.
-func (l *loader) dropNulls() error {
-	settings := l.v.AllSettings()
+// take puts settings, the config file's, into the loader's viper without the keys they leave empty, which it keeps in
+// l.empty. Viper takes a null key, such as a section whose children are all commented out, for a leaf that hides every
+// key beneath it, so an env variable bound beneath it would be read but never decoded, and an empty map for nothing at
+// all.
+func (l *loader) take(settings map[string]any) error {
+	l.empty = emptyKeys("", reflect.ValueOf(settings))
 
-	l.v = viper.New()
+	file := viper.New()
 
-	if err := l.v.MergeConfigMap(settings); err != nil {
+	if err := file.MergeConfigMap(settings); err != nil {
+		return fmt.Errorf("reading config file: %w", err)
+	}
+
+	// AllSettings leaves out the null keys and the empty maps.
+	if err := l.v.MergeConfigMap(file.AllSettings()); err != nil {
 		return fmt.Errorf("reading config file: %w", err)
 	}
 
 	return nil
 }
 
-// fileError returns err, a failure to read the config file at path, in a form safe to show. An extension viper doesn't
-// know, and one it knows but has no decoder for, fail with ErrUnsupportedFormat, naming the extension as written. A
-// parse failure loses the parser's message, which can quote the file's contents, and keeps the format and the position
-// the parser reports. Any other failure, such as a missing file, is returned as it is.
-func fileError(path string, err error) error {
+// emptyKeys returns the keys at and beneath key, lowercased as viper has them, that hold nothing in v, a decoded file's
+// value: null or an empty map. The root's key is empty, and never one of them.
+func emptyKeys(key string, v reflect.Value) []string {
+	if v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+
+	if key != "" && (!v.IsValid() || v.Kind() == reflect.Map && v.Len() == 0) {
+		return []string{key}
+	}
+
+	if v.Kind() != reflect.Map {
+		return nil
+	}
+
+	var keys []string
+
+	for name, value := range v.Seq2() {
+		// YAML allows names that aren't strings, such as 1, which viper reads by their text too.
+		keys = append(keys, emptyKeys(joinKey(key, strings.ToLower(fmt.Sprint(name))), value)...)
+	}
+
+	return keys
+}
+
+// readSettings returns the settings in the config file at path, decoded by viper's decoder for its extension, so they
+// include the keys the file leaves empty, which viper itself doesn't show. An extension viper doesn't know, and one it
+// knows but has no decoder for, fail with ErrUnsupportedFormat, naming the extension as written. A parse failure fails
+// with ErrMalformedFile, without the parser's message, which can quote the file's contents, but with the format and the
+// position the parser reports. Any other failure, such as a missing file, is returned as it is.
+func readSettings(path string) (map[string]any, error) {
 	format := strings.TrimPrefix(filepath.Ext(path), ".")
 
-	if _, ok := errors.AsType[viper.UnsupportedConfigError](err); ok {
-		return unsupportedFormat(format)
+	if !slices.Contains(searchExts, format) {
+		return nil, unsupportedFormat(format)
 	}
 
-	if _, ok := errors.AsType[viper.ConfigParseError](err); !ok {
-		return err
+	decoder, err := viper.NewCodecRegistry().Decoder(format)
+	if err != nil {
+		return nil, unsupportedFormat(format)
 	}
 
-	if _, noDecoder := viper.NewCodecRegistry().Decoder(format); noDecoder != nil {
-		return unsupportedFormat(format)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 
-	if at := position(path, err); at != "" {
-		return fmt.Errorf("%w: %s syntax error at %s", ErrMalformedFile, format, at)
+	settings := map[string]any{}
+
+	err = decoder.Decode(data, settings)
+	if err == nil {
+		return settings, nil
 	}
 
-	return fmt.Errorf("%w: %s syntax error", ErrMalformedFile, format)
+	if at := position(data, err); at != "" {
+		return nil, fmt.Errorf("%w: %s syntax error at %s", ErrMalformedFile, format, at)
+	}
+
+	return nil, fmt.Errorf("%w: %s syntax error", ErrMalformedFile, format)
 }
 
 // unsupportedFormat returns ErrUnsupportedFormat naming ext, a file's extension without its dot, or saying there's
@@ -176,9 +217,9 @@ func unsupportedFormat(ext string) error {
 	return fmt.Errorf("%w: extension .%s", ErrUnsupportedFormat, ext)
 }
 
-// position returns where in the file at path the parse failure err happened, as the parser reports it, or an empty
-// string when it reports nothing usable.
-func position(path string, err error) string {
+// position returns where in data, a config file's contents, the parse failure err happened, as the parser reports it,
+// or an empty string when it reports nothing usable.
+func position(data []byte, err error) string {
 	if decodeErr, ok := errors.AsType[*toml.DecodeError](err); ok {
 		row, column := decodeErr.Position()
 
@@ -186,7 +227,7 @@ func position(path string, err error) string {
 	}
 
 	if syntaxErr, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return offsetPosition(path, syntaxErr.Offset)
+		return offsetPosition(data[:syntaxErr.Offset])
 	}
 
 	if match := lineNumber.FindStringSubmatch(err.Error()); match != nil {
@@ -196,16 +237,8 @@ func position(path string, err error) string {
 	return ""
 }
 
-// offsetPosition turns a byte offset into the file at path into a line and column, or reports the offset alone when
-// the file can't be read again.
-func offsetPosition(path string, offset int64) string {
-	data, err := os.ReadFile(path)
-
-	if err != nil || offset < 0 || offset > int64(len(data)) {
-		return fmt.Sprintf("byte %d", offset)
-	}
-
-	before := data[:offset]
+// offsetPosition returns the line and column that follow before, a file's contents up to an offset.
+func offsetPosition(before []byte) string {
 	line := bytes.Count(before, []byte("\n")) + 1
 	column := len(before) - bytes.LastIndexByte(before, '\n')
 

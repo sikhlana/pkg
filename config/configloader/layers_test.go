@@ -174,6 +174,130 @@ func TestMapEntryCantBeCreatedFromTheEnvironment(t *testing.T) {
 	assert.NotContains(t, cfg.Databases, "audit")
 }
 
+func TestEmptyMapEntryInTheFileIsFilledFromTheEnvironment(t *testing.T) {
+	for _, tt := range []struct{ name, file, contents string }{
+		{"an empty map", "config.yaml", "databases: {reporting: {}}"},
+		{"children commented out", "config.yaml", "databases:\n  reporting:\n    # host: db"},
+		{"a child with no value", "config.yaml", "databases:\n  reporting:\n    host:"},
+		{"a mixed-case name", "config.json", `{"databases": {"Reporting": {}}}`},
+		{"an empty table", "config.toml", "[databases.reporting]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolate(t)
+			t.Setenv("MY_SVC_DATABASES_REPORTING_HOST", "db")
+			t.Setenv("MY_SVC_DATABASES_REPORTING_PASSWORD", "from-env")
+
+			cfg, err := configloader.Load(configloader.Options[testConfig]{
+				Name:     name,
+				Filename: writeFile(t, t.TempDir(), tt.file, tt.contents+"\n"),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]DBConfig{"reporting": {Host: "db", Password: "from-env"}}, cfg.Databases)
+		})
+	}
+}
+
+func TestEmptyMapEntryInTheFileLoads(t *testing.T) {
+	type tenant struct {
+		Databases map[string]*DBConfig `mapstructure:"databases"`
+	}
+
+	type config struct {
+		Databases map[string]DBConfig `mapstructure:"databases"`
+		Labels    map[string]string   `mapstructure:"labels"`
+		Tenants   map[string]tenant   `mapstructure:"tenants"`
+	}
+
+	for _, tt := range []struct {
+		name, contents string
+		defaults, want config
+	}{
+		{
+			name:     "with nothing set",
+			contents: "databases: {reporting: {}}",
+			want:     config{Databases: map[string]DBConfig{"reporting": {}}},
+		},
+		{
+			name:     "beside its default",
+			contents: "databases:\n  reporting:",
+			defaults: config{Databases: map[string]DBConfig{"reporting": {Host: "db"}}},
+			want:     config{Databases: map[string]DBConfig{"reporting": {Host: "db"}}},
+		},
+		{
+			name:     "named by a number",
+			contents: "databases: {1: {}}",
+			want:     config{Databases: map[string]DBConfig{"1": {}}},
+		},
+		{
+			name:     "within an entry, behind a pointer",
+			contents: "tenants: {acme: {databases: {main: }}, initech: {}}",
+			want: config{Tenants: map[string]tenant{
+				"acme":    {Databases: map[string]*DBConfig{"main": {}}},
+				"initech": {},
+			}},
+		},
+		{
+			name:     "but not one that holds a value of its own",
+			contents: "labels: {team: }",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolate(t)
+
+			cfg, err := configloader.Load(configloader.Options[config]{
+				Name:     name,
+				Filename: configFile(t, tt.contents+"\n"),
+				Defaults: tt.defaults,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg)
+		})
+	}
+}
+
+func TestEmptyMapEntryHoldingAValueIsSettableFromTheEnvironment(t *testing.T) {
+	isolate(t)
+	t.Setenv("MY_SVC_LABELS_TEAM", "core")
+
+	cfg, err := configloader.Load(configloader.Options[testConfig]{
+		Name:     name,
+		Filename: configFile(t, "labels:\n  team:\n"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"team": "core"}, cfg.Labels)
+}
+
+func TestEmptyMapEntryIsValidated(t *testing.T) {
+	isolate(t)
+
+	type config struct {
+		Databases map[string]struct {
+			Host string `mapstructure:"host" validate:"required"`
+		} `mapstructure:"databases" validate:"dive"`
+	}
+
+	_, err := configloader.Load(configloader.Options[config]{
+		Name:     name,
+		Filename: configFile(t, "databases: {reporting: {}}\n"),
+	})
+	require.ErrorContains(t, err, "databases.reporting.host")
+}
+
+func TestEmptyOptionalSectionInTheFileStaysNil(t *testing.T) {
+	for _, contents := range []string{"cache: {}\n", "cache:\n", "cache:\n  ttl:\n", "databases: {}\n", "databases:\n"} {
+		t.Run(contents, func(t *testing.T) {
+			isolate(t)
+
+			cfg, err := configloader.Load(configloader.Options[testConfig]{
+				Name:     name,
+				Filename: configFile(t, contents),
+			})
+			require.NoError(t, err)
+			assert.Zero(t, cfg)
+		})
+	}
+}
+
 func TestSectionNamedVariableShadowsNothing(t *testing.T) {
 	isolate(t)
 	t.Setenv("MY_SVC_HTTP", "shadow")

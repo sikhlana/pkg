@@ -128,6 +128,13 @@ func TestConformanceFailsBrokenStore(t *testing.T) {
 			mentions: "read missing",
 		},
 		{
+			name:     "increment returning its result through a float",
+			kind:     "incrrounds",
+			only:     "increment_reads_integers_and_refuses_a_non-integer_and_an_overflow",
+			fails:    []string{"increment_reads_integers_and_refuses_a_non-integer_and_an_overflow"},
+			mentions: `incrementing "9007199254740992" by 1`,
+		},
+		{
 			name:     "open returning no store",
 			kind:     "nilstore",
 			only:     "a_missing_key_reads_as_missing",
@@ -221,6 +228,8 @@ func brokenStore(t *testing.T, kind string, shared, same *cache.Memory) cache.St
 		return &putDeletingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "incrmissing":
 		return &incrementMissingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
+	case "incrrounds":
+		return &incrementRoundingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "nilstore":
 		return nil
 	case "same":
@@ -502,6 +511,18 @@ type incrementMissingStore struct {
 
 func (*incrementMissingStore) Increment(context.Context, string, int64) (int64, bool, error) {
 	return 0, false, nil
+}
+
+// incrementRoundingStore is a store: a [cache.Memory] whose Increment stores the right number and returns it rounded
+// to a float64, as a Redis script returning INCRBY's reply does.
+type incrementRoundingStore struct {
+	*cache.Memory
+}
+
+func (s *incrementRoundingStore) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	n, found, err := s.Memory.Increment(ctx, key, by)
+
+	return int64(float64(n)), found, err
 }
 
 // errClosedForGood is what closedForGoodStore's Put fails with once it has been closed.

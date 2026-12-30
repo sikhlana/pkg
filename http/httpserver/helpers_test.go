@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -387,11 +389,14 @@ func fetch(ctx context.Context, addr net.Addr) (int, string, error) {
 	return resp.StatusCode, string(body), err
 }
 
-// refused reports whether a new connection to addr is refused.
-func refused(addr net.Addr) bool {
-	conn, err := net.DialTimeout("tcp", addr.String(), 100*time.Millisecond)
+// refused reports whether a new connection to addr is refused. It sets no timeout: on a busy machine a dial can be slow
+// while the server still accepts, and that isn't a refusal.
+func refused(ctx context.Context, addr net.Addr) bool {
+	var d net.Dialer
+
+	conn, err := d.DialContext(ctx, "tcp", addr.String())
 	if err != nil {
-		return true
+		return errors.Is(err, syscall.ECONNREFUSED)
 	}
 
 	_ = conn.Close()

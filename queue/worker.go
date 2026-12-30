@@ -32,7 +32,8 @@ const (
 // SettleTimeout is the time the worker gives attempts to wind down and settle: Worker.Stop cuts attempts off that long
 // before its deadline, so they can wind down and their messages be handed back; a lease is renewed that long past its
 // handler's timeout or the cut-off; and every settlement is bounded by it. The app's later stop steps are guaranteed
-// only about half a second of the stop context, half of stopReserve, whatever handlers do.
+// only about half a second of the stop context, half of stopReserve, whatever handlers do, and half of that when the
+// broker doesn't answer the close either.
 const SettleTimeout = 5 * time.Second
 
 // stopReserve is how much of Stop's context it keeps for the app's later stop steps: settlements still running that
@@ -301,28 +302,25 @@ func (w *Worker) Serve(ctx context.Context) error {
 
 // Stop waits for the attempts in flight once Serve has returned, until SettleTimeout before ctx's deadline, or
 // until ctx ends when it has none, then cancels the rest and hands each one's message back to its queue, so another
-// consumer takes it at once and the cut-off attempt doesn't count; then it closes the receiving halves. An attempt
-// whose handler returns nil once cancelled is acknowledged. Every settlement is bounded by SettleTimeout, and
-// those still running stopReserve before ctx's deadline are cancelled, so the app's later stop steps still run. A
-// Worker built by hand calls it once Serve has returned.
+// consumer takes it at once and the cut-off attempt doesn't count; then it closes the receiving halves, together and
+// for no longer than closeTimeout. An attempt whose handler returns nil once cancelled is acknowledged. Every
+// settlement is bounded by SettleTimeout, and those still running stopReserve before ctx's deadline are cancelled.
+// Both keep some of ctx for the app's later stop steps. A Worker built by hand calls it once Serve has returned.
 func (w *Worker) Stop(ctx context.Context) error {
 	w.drain(ctx)
 
-	// Without a deadline ctx has ended by now, so the receivers close on a bounded context of their own.
-	closeCtx := ctx
+	closeCtx, cancel := closeContext(ctx)
+	defer cancel()
 
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
+	errs := make([]error, len(w.consumers))
 
-		closeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), SettleTimeout)
-		defer cancel()
+	var closing sync.WaitGroup
+
+	for i, c := range w.consumers {
+		closing.Go(func() { errs[i] = w.closeConsumer(closeCtx, c) })
 	}
 
-	errs := make([]error, 0, len(w.consumers))
-
-	for _, c := range w.consumers {
-		errs = append(errs, w.closeConsumer(closeCtx, c))
-	}
+	closing.Wait()
 
 	return errors.Join(errs...)
 }

@@ -50,6 +50,9 @@ type fakeBackend struct {
 	// closeNeedsLiveContext makes a receiver's Close fail on a context that has ended, as a broker's would.
 	closeNeedsLiveContext bool
 
+	// closeHangs makes a receiver's Close wait for its context to end, as a broker's does in an outage.
+	closeHangs bool
+
 	// deliveryLimit, when set, is how many deliveries the broker allows before it dead-letters a message natively, so
 	// opening a queue whose maximum attempts are more fails with ErrPolicyUnsupported.
 	deliveryLimit int
@@ -233,7 +236,11 @@ func (r fakeReceiver) Receive(ctx context.Context) (queue.Delivery, error) {
 func (r fakeReceiver) Close(ctx context.Context) error {
 	r.f.record("close-receiver:" + r.name)
 
-	if r.f.closeNeedsLiveContext {
+	if r.f.closeHangs {
+		<-ctx.Done()
+	}
+
+	if r.f.closeHangs || r.f.closeNeedsLiveContext {
 		return ctx.Err()
 	}
 

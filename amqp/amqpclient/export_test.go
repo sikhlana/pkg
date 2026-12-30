@@ -25,7 +25,7 @@ func NewDialer(
 	serverName string,
 	dial func(ctx context.Context, network, addr string) (net.Conn, error),
 ) func(network, addr string) (net.Conn, error) {
-	return (&dialer{timeout: timeout, tls: tlsConfig, serverName: serverName, dial: dial}).Dial
+	return (&dialer{timeout: timeout, writeTimeout: timeout, tls: tlsConfig, serverName: serverName, dial: dial}).Dial
 }
 
 // NewLibraryLogger returns the logger a connection hands go-rabbitmq.

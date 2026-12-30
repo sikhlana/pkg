@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1275,6 +1276,76 @@ func TestWorkerStopWithoutADeadlineClosesOnALiveContext(t *testing.T) {
 
 	require.NoError(t, w.Stop(ctx))
 	assert.Equal(t, []string{"open-receiver:orders", "close-receiver:orders"}, f.recorded())
+}
+
+func TestWorkerStopLeavesTimeWhenClosingHangs(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		stopTimeout time.Duration
+		stuck       bool
+
+		// want is how long Stop takes.
+		want time.Duration
+	}{
+		"nothing in flight":                      {stopTimeout: 15 * time.Second, want: 5 * time.Second},
+		"a short stop":                           {stopTimeout: 4 * time.Second, want: 3 * time.Second},
+		"an attempt that ignores its cancelling": {stopTimeout: 15 * time.Second, stuck: true, want: 14750 * time.Millisecond},
+		"a stop too short for its usual reserve": {stopTimeout: time.Second, want: 500 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				f := newFakeBackend()
+				f.closeHangs = true
+
+				unblock := make(chan struct{})
+				defer close(unblock)
+
+				handler := func(context.Context, order) error {
+					<-unblock
+
+					return nil
+				}
+
+				w, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
+					Config:  queue.Config{Mode: fakeMode},
+					Backend: f,
+					Handlers: []queue.Handler{
+						queue.NewHandler("orders", handler),
+						queue.NewHandler("renders", handler),
+					},
+				})
+				require.NoError(t, err)
+				require.NoError(t, w.Start(t.Context()))
+
+				ctx, cancel := context.WithCancel(t.Context())
+				served := make(chan error, 1)
+
+				go func() { served <- w.Serve(ctx) }()
+
+				if tt.stuck {
+					f.push("orders", newDelivery(jsonMessage(t, "m1", order{}), 1))
+				}
+
+				synctest.Wait()
+				cancel()
+				require.NoError(t, <-served)
+
+				stopCtx, stop := context.WithTimeout(t.Context(), tt.stopTimeout)
+				defer stop()
+
+				began := time.Now()
+				err = w.Stop(stopCtx)
+
+				assert.Equal(t, tt.want, time.Since(began), "Stop returned, leaving the rest to the later stop steps")
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorContains(t, err, `"orders"`)
+				require.ErrorContains(t, err, `"renders"`)
+			})
+		})
+	}
 }
 
 func TestWorkerPanicDuringStopIsLoggedWithItsStack(t *testing.T) {

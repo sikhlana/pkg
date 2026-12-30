@@ -2,11 +2,13 @@ package amqpqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/amqp/amqpclient"
@@ -98,6 +100,30 @@ func (b *Backend) OpenSender(context.Context) (queue.SendCloser, error) {
 	b.mu.Unlock()
 
 	return s, nil
+}
+
+// closeHalf runs closing, which closes a half's connection last, and returns its error, or ctx's when ctx ends first,
+// leaving it to finish in the background. go-rabbitmq's closes take no context. They wait for a write the broker isn't
+// reading, for the dial of a reconnect, and on a half-open connection for a reply that never comes. A connection
+// already gone counts as closed.
+func closeHalf(ctx context.Context, closing func() error) error {
+	done := make(chan error, 1)
+
+	go func() { done <- closing() }()
+
+	var err error
+
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	if err == nil || errors.Is(err, amqp.ErrClosed) {
+		return nil
+	}
+
+	return fmt.Errorf("closing connection: %w", err)
 }
 
 // OpenReceiver validates the Config, builds the queue-receive connection and starts a consumer on the queue name that

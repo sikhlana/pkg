@@ -103,7 +103,8 @@ func classifyCode(code string) (mapping, bool) {
 	switch code {
 	case "23505":
 		return mapping{sentinel: faults.ErrUniqueViolation, category: faults.Constraint}, true
-	case "23503":
+	case "23503", "23001":
+		// PostgreSQL 18 and later report a RESTRICT key as 23001, and 23503 for the rest.
 		return mapping{sentinel: faults.ErrForeignKeyViolation, category: faults.Constraint}, true
 	case "23502":
 		return mapping{sentinel: faults.ErrNotNullViolation, category: faults.Constraint}, true

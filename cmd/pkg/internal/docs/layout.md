@@ -60,8 +60,9 @@ README at the version the project pins. Never guess an API.
   `DefaultRunnerName` constant and its own `ProvideRunner()`; the command lists it. Work that only succeeds by
   finishing, such as an import, registers with `kernelrun.ProvideOneShot(name, constructor)`, so a signal that stops
   it first fails the command with the signal's exit code. A loop registers with `kernelrun.ProvideRunner`, so a
-  signal stops it cleanly; it prepares in OnStart, serves in the runner until its context ends, releases in OnStop. Never start goroutines from
-  `fx.Invoke`, and never use `fx.Shutdowner`: return from the runner.
+  signal stops it cleanly; it prepares in OnStart, serves in the runner until its context ends, releases in OnStop.
+  Build its hooks with `fx.StartStopHook`, `fx.StartHook` or `fx.StopHook`, never an `fx.Hook` struct, so fx's log
+  lines name them. Never start goroutines from `fx.Invoke`, and never use `fx.Shutdowner`: return from the runner.
 - **Request id**: an `httpserver.ProvideMiddleware` per server: keep a well-formed incoming `X-Request-Id`, else mint
   a UUIDv7; carry it on `context.Context`.
 - **Operator config for a cli-tool**: copy the http-service's `internal/config` pattern (with only the sections the

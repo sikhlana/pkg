@@ -92,7 +92,7 @@ func newReceiver(ctx context.Context, p receiverParams) (*receiver, error) {
 
 	r.consumer, err = r.start(ctx)
 	if err != nil {
-		return nil, errors.Join(err, r.closeConnection())
+		return nil, errors.Join(err, closeHalf(ctx, conn.Close))
 	}
 
 	return r, nil
@@ -116,16 +116,20 @@ func (r *receiver) Receive(ctx context.Context) (queue.Delivery, error) {
 // Close stops consuming and closes the connection. It cancels the consumer first, when a delivery has shown its
 // channel, so the broker sends nothing more; a delivery go-rabbitmq hands over meanwhile goes back to the queue at
 // once, without counting as a redelivery. One a stuck attempt still holds is redelivered by the broker when the
-// connection closes, and its later settlement fails with queue.ErrLeaseLost.
+// connection closes, and its later settlement fails with queue.ErrLeaseLost. When ctx ends first it returns, leaving
+// the rest to finish in the background.
 func (r *receiver) Close(ctx context.Context) error {
 	var err error
 
 	r.closeOnce.Do(func() {
 		close(r.done)
-		r.cancelConsumer()
-		r.consumer.CloseWithContext(ctx)
 
-		err = r.closeConnection()
+		err = closeHalf(ctx, func() error {
+			r.cancelConsumer()
+			r.consumer.CloseWithContext(ctx)
+
+			return r.conn.Close()
+		})
 	})
 
 	return err
@@ -164,15 +168,6 @@ func (r *receiver) start(ctx context.Context) (*rabbitmq.Consumer, error) {
 	consumer.CloseWithContext(context.WithoutCancel(ctx))
 
 	return nil, err
-}
-
-// closeConnection closes the receiving half's connection.
-func (r *receiver) closeConnection() error {
-	if err := r.conn.Close(); err != nil {
-		return fmt.Errorf("closing connection: %w", err)
-	}
-
-	return nil
 }
 
 // handle hands d to a Receive, leaving its settlement to the worker, or hands it back to the queue once the receiver

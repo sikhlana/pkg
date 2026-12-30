@@ -119,7 +119,7 @@ entry := httpvalidation.FieldError{
 FieldRule registers a validate tag, and StructRule a check on a type. Both take go-playground's own function types and receive the context validation was given. A few things follow from go-playground's behaviour:
 
 - A tag go-playground reserves (required, omitempty, dive and the like), an empty one, one containing a character it reserves such as "," or "|", or a missing function fails the build with ErrInvalidRule rather than panicking.
-- Any other built-in tag, such as email, may be reused, which replaces it for every struct in the app.
+- Any other built-in tag, such as email, may be reused, which replaces it for every struct in the app. So may one that stands for several, such as country_code.
 - A field rule isn't called for a nil pointer field, which fails with the rule's tag, as it does with a built-in one. Put omitnil or omitempty before the tag where the field is optional.
 - A tag no rule registers panics when a struct carrying it is validated; a router's Recover turns that into a 500, and a handler test that validates its request catches it.
 

@@ -240,6 +240,42 @@ func TestChangedModuleInvariantShowsInItsRow(t *testing.T) {
 	assert.NotContains(t, summary, "### Repository")
 }
 
+// TestMarkdownShowsEachProblemsDetail checks the report says why a listing or a stopped comparison failed, since outside
+// GitHub Actions no annotation does, and prints a comparison's own report once.
+func TestMarkdownShowsEachProblemsDetail(t *testing.T) {
+	r := check.Report{
+		Base: "main",
+		Modules: []check.Module{
+			{Dir: "kernel", BaseVersion: "0.2.0", Version: "0.2.1", APIBase: "v0.2.0", APIReport: "comparing kernel"},
+			{Dir: "logger", BaseVersion: "0.3.0", Version: "0.3.1"},
+		},
+		Problems: []report.Problem{
+			{
+				File:    "tools/release/go.mod",
+				Message: "listing tools/release's dependencies failed",
+				Detail:  "no such host",
+			},
+			{File: "kernel/go.mod", Module: "kernel", Message: "the comparison failed", Detail: "comparing kernel"},
+			{
+				File:    "logger/go.mod",
+				Module:  "logger",
+				Message: "listing logger's dependencies failed",
+				Detail:  "no go.sum entry",
+			},
+			{File: "logger/VERSION", Module: "logger", Message: "logger needs a higher version"},
+		},
+	}
+
+	summary := r.Markdown()
+
+	assert.Contains(t, summary, "\n<details><summary>tools/release/go.mod: listing tools/release's dependencies failed"+
+		"</summary>\n\n```text\nno such host\n```\n\n</details>\n")
+	assert.Contains(t, summary, "\n<details><summary>logger/go.mod: listing logger's dependencies failed</summary>\n\n"+
+		"```text\nno go.sum entry\n```\n\n</details>\n")
+	assert.Equal(t, 1, strings.Count(summary, "comparing kernel"), "a comparison's report is printed once")
+	assert.Equal(t, 3, strings.Count(summary, "<details>"), "a problem without a detail has no block")
+}
+
 func TestMajorMismatch(t *testing.T) {
 	f := setup(t)
 	f.Write("logger/VERSION", "2.0.0\n")

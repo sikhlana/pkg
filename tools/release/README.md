@@ -37,7 +37,7 @@ Fails a pull request when any of these breaks:
 
 Once a module fails a `VERSION` rule, its tag check and gorelease are skipped: they'd only repeat the same mistake.
 
-It prints a markdown report, one row per changed module plus each gorelease report. In GitHub Actions it also writes the job summary and attaches an error annotation to the file to fix.
+It prints a markdown report, one row per changed module plus each gorelease report and the output behind any other problem, such as the go command's when a module's dependencies can't be listed. In GitHub Actions it also writes the job summary and attaches an error annotation to the file to fix.
 
 It runs the gorelease on `PATH`, the one `mise.toml` pins, looked up the first time a module needs it; `--gorelease <path>` names another.
 

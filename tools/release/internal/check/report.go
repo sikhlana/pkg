@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.saifmahmud.name/pkg/tools/release/internal/report"
@@ -45,7 +46,7 @@ func (r Report) Failed() bool {
 }
 
 // Markdown renders the report for the job summary: a row per changed module with its base version, new version and
-// outcome, the problems not tied to a changed module, and each module's gorelease report.
+// outcome, the problems not tied to a changed module, each module's gorelease report, and each problem's other output.
 func (r Report) Markdown() string {
 	var b strings.Builder
 
@@ -82,11 +83,26 @@ func (r Report) Markdown() string {
 			continue
 		}
 
-		fmt.Fprintf(&b, "\n<details><summary>%s: API comparison against %s</summary>\n\n", m.Dir, m.APIBase)
-		fmt.Fprintf(&b, "```text\n%s\n```\n\n</details>\n", m.APIReport)
+		b.WriteString(output(fmt.Sprintf("%s: API comparison against %s", m.Dir, m.APIBase), m.APIReport))
+	}
+
+	for _, p := range r.Problems {
+		if p.Detail != "" && !r.printed(p) {
+			b.WriteString(output(p.File+": "+p.Message, p.Detail))
+		}
 	}
 
 	return b.String()
+}
+
+// output renders text, a tool's output, as a collapsed block under title.
+func output(title, text string) string {
+	return fmt.Sprintf("\n<details><summary>%s</summary>\n\n```text\n%s\n```\n\n</details>\n", title, text)
+}
+
+// printed reports whether p's detail is its module's gorelease report, which the report already shows.
+func (r Report) printed(p report.Problem) bool {
+	return slices.ContainsFunc(r.Modules, func(m Module) bool { return m.Dir == p.Module && m.APIReport == p.Detail })
 }
 
 func (r Report) outcome(dir string) string {

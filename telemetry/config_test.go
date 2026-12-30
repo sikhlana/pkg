@@ -1,7 +1,10 @@
 package telemetry_test
 
 import (
+	"encoding/pem"
 	"errors"
+	"log/slog"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -322,6 +325,50 @@ func TestConfigUseTLS(t *testing.T) {
 	assert.False(t, telemetry.Config{Endpoint: "http://collector:4318", TLS: enabled}.UseTLS(), "plaintext endpoint")
 	assert.False(t, telemetry.Config{TLS: enabled}.UseTLS(), "endpoint from the environment")
 	assert.False(t, telemetry.Config{Endpoint: "https://collector:4318"}.UseTLS(), "tls disabled")
+}
+
+func TestConfigTLSConfig(t *testing.T) {
+	t.Parallel()
+
+	certs := httptest.NewTLSServer(nil)
+	t.Cleanup(certs.Close)
+
+	ca := configvalue.Literal(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certs.Certificate().Raw}))
+
+	for _, tt := range []struct {
+		name, endpoint, serverName string
+		ca                         configvalue.Bytes
+		want                       string
+	}{
+		{name: "an IP address", endpoint: "https://10.0.0.5:4318", ca: ca, want: "10.0.0.5"},
+		{name: "an IPv6 address", endpoint: "https://[2001:db8::5]:4318", ca: ca, want: "2001:db8::5"},
+		{name: "a server name set", endpoint: "https://10.0.0.5:4318", ca: ca, serverName: "otel", want: "otel"},
+		{name: "a host name, which crypto/tls passes on", endpoint: "https://collector:4318", ca: ca},
+		{name: "no CA, so crypto/tls verifies the address", endpoint: "https://10.0.0.5:4318"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := telemetry.Config{
+				Endpoint: tt.endpoint,
+				TLS:      tlsconfig.ClientConfig{Enabled: true, CA: tt.ca, ServerName: tt.serverName},
+			}
+
+			got, err := cfg.TLSConfig(slog.New(slog.DiscardHandler))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.ServerName)
+			assert.Equal(t, tt.serverName, cfg.TLS.ServerName, "the Config is left as it was")
+		})
+	}
+}
+
+func TestConfigTLSConfigDisabled(t *testing.T) {
+	t.Parallel()
+
+	got, err := telemetry.Config{Endpoint: "https://10.0.0.5:4318"}.TLSConfig(slog.New(slog.DiscardHandler))
+
+	require.NoError(t, err)
+	assert.Nil(t, got)
 }
 
 func TestConfigEndpointURL(t *testing.T) {

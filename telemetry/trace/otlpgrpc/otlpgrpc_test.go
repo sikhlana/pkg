@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -78,18 +80,42 @@ func (c *collector) received() ([]string, []string) {
 func newCollector(t *testing.T) (*collector, string) {
 	t.Helper()
 
+	c, addr := serve(t)
+
+	return c, "http://" + addr
+}
+
+// newTLSCollector serves a collector as newCollector does, over TLS, and returns it with its https:// endpoint and the
+// CA to verify it with.
+func newTLSCollector(t *testing.T) (*collector, string, configvalue.Bytes) {
+	t.Helper()
+
+	// httptest's own certificate is valid for 127.0.0.1 and is its own CA.
+	certs := httptest.NewTLSServer(nil)
+	t.Cleanup(certs.Close)
+
+	c, addr := serve(t, grpc.Creds(credentials.NewServerTLSFromCert(&certs.TLS.Certificates[0])))
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certs.Certificate().Raw})
+
+	return c, "https://" + addr, configvalue.Literal(ca)
+}
+
+// serve serves a collector with opts on 127.0.0.1:0 until the test ends, and returns it with its address.
+func serve(t *testing.T, opts ...grpc.ServerOption) (*collector, string) {
+	t.Helper()
+
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	c := &collector{}
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(opts...)
 	coltracepb.RegisterTraceServiceServer(srv, c)
 
 	go func() { _ = srv.Serve(l) }()
 
 	t.Cleanup(srv.Stop)
 
-	return c, "http://" + l.Addr().String()
+	return c, l.Addr().String()
 }
 
 // setup empties the variables the test depends on and restores OpenTelemetry's error handler after it.
@@ -138,6 +164,33 @@ func TestExportsOverGRPC(t *testing.T) {
 	spans, authorization := c.received()
 	assert.Equal(t, []string{"served"}, spans)
 	assert.Equal(t, []string{"Bearer x"}, authorization)
+}
+
+func TestTLSToAPrivateCA(t *testing.T) {
+	setup(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "1000")
+
+	c, endpoint, ca := newTLSCollector(t)
+
+	var tp oteltrace.TracerProvider
+
+	app := fxtest.New(t,
+		telemetry.Module,
+		trace.Module,
+		otlpgrpc.ProvideExporter(),
+		fx.Supply(slog.New(slog.DiscardHandler)),
+		fx.Supply(telemetry.Config{Endpoint: endpoint, TLS: tlsconfig.ClientConfig{Enabled: true, CA: ca}}),
+		fx.Populate(&tp),
+	)
+	app.RequireStart()
+
+	_, span := tp.Tracer("test").Start(t.Context(), "served")
+	span.End()
+
+	app.RequireStop()
+
+	spans, _ := c.received()
+	assert.Equal(t, []string{"served"}, spans)
 }
 
 func TestProtocolMustBeGRPC(t *testing.T) {

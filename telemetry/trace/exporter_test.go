@@ -97,7 +97,7 @@ func TestTLS(t *testing.T) {
 
 		run(t, &recorder{}, fx.Supply(telemetry.Config{
 			Endpoint: c.URL,
-			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(trusted.CAFile), ServerName: "127.0.0.1"},
+			TLS:      tlsconfig.ClientConfig{Enabled: true, CA: fileURI(trusted.CAFile)},
 		}))
 
 		assert.Equal(t, []string{"served"}, c.spans())

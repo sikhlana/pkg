@@ -423,6 +423,32 @@ func (o *outage) Close(ctx context.Context) error {
 	return nil
 }
 
+func TestClosingAnIdleSendHalfIsBounded(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		b := &outage{slow: true}
+		lc := fxtest.NewLifecycle(t)
+		_, err := queue.NewProducer(queue.ProducerParams{
+			Lifecycle: lc,
+			Config:    queue.Config{Mode: fakeMode},
+			Backend:   b,
+			Queues:    []string{"orders"},
+		})
+		require.NoError(t, err)
+
+		lc.RequireStart()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+
+		began := time.Now()
+
+		require.NoError(t, lc.Stop(ctx))
+		assert.Equal(t, 5*time.Second, time.Since(began), "a broker that doesn't answer leaves most of the stop")
+	})
+}
+
 func TestCloseLeavesLaterStopHooksTime(t *testing.T) {
 	t.Parallel()
 

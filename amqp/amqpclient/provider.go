@@ -116,10 +116,12 @@ func connectionSettings(spec Spec, o options, logger *slog.Logger) (*resolver, a
 	}
 
 	d := &dialer{
-		timeout:    spec.connectTimeout(),
-		tls:        tlsConfig,
-		serverName: cfg.TLS.ServerName,
-		dial:       (&net.Dialer{}).DialContext,
+		timeout: spec.connectTimeout(),
+		// One and a half heartbeats, as long as amqp091 gives a read.
+		writeTimeout: spec.heartbeat() * 3 / 2,
+		tls:          tlsConfig,
+		serverName:   cfg.TLS.ServerName,
+		dial:         (&net.Dialer{}).DialContext,
 	}
 
 	return r, amqp.Config{
@@ -166,24 +168,46 @@ func amqpURL(user *url.Userinfo, addr string) string {
 // dialer opens the transport for one connection attempt: TCP, then TLS when it's enabled, verified under the host
 // dialled unless server_name is set.
 type dialer struct {
-	timeout    time.Duration
-	tls        *tls.Config
-	serverName string
-	dial       func(ctx context.Context, network, addr string) (net.Conn, error)
+	timeout      time.Duration
+	writeTimeout time.Duration
+	tls          *tls.Config
+	serverName   string
+	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+// boundedConn is a connection each of whose writes fails after timeout. amqp091 bounds only reads. A write to a broker
+// that has stopped reading would block until TCP gives up, and hold the lock amqp091 needs to close the connection, so
+// the publishers and consumers on it would never move to the one go-rabbitmq dials in its place.
+type boundedConn struct {
+	net.Conn
+
+	timeout time.Duration
+}
+
+// Write writes b within the connection's timeout.
+func (c *boundedConn) Write(b []byte) (int, error) {
+	if err := c.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, err
+	}
+
+	return c.Conn.Write(b)
 }
 
 // Dial connects to addr within the timeout and leaves the deadline on the connection, so the AMQP handshake runs under
-// it too; amqp091 clears it once the connection is open.
+// it too; amqp091 clears it once the connection is open. Each write to the connection gets the write timeout.
 func (d *dialer) Dial(network, addr string) (net.Conn, error) {
 	deadline := time.Now().Add(d.timeout)
 
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
-	conn, err := d.dial(ctx, network, addr)
+	tcpConn, err := d.dial(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
+
+	// Under TLS, so the connection amqp091 gets is still the *tls.Conn.
+	conn := &boundedConn{Conn: tcpConn, timeout: d.writeTimeout}
 
 	err = conn.SetDeadline(deadline)
 	if err != nil {

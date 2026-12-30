@@ -913,6 +913,75 @@ func TestConcurrentReceivesGetEveryMessageOnce(t *testing.T) {
 	h.none(t, time.Second)
 }
 
+func TestClosingReturnsAtItsContextInAnOutage(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	for name, drop := range map[string]bool{"on a half-open connection": false, "while reconnecting": true} {
+		for _, half := range []string{"receiver", "sender"} {
+			t.Run(half+" "+name, func(t *testing.T) {
+				t.Parallel()
+
+				l := b.link(t)
+				h := openHalves(t, l.config(), queue.ReceiveOptions{})
+
+				// Runs before the halves' own closing, which would wait the outage out.
+				t.Cleanup(func() { l.setDown(true) })
+
+				l.cutOff(drop)
+
+				if drop {
+					require.Eventually(t, func() bool { return l.dials.Load() >= 2 }, eventually, time.Millisecond,
+						"both halves are dialling again")
+				}
+
+				closing := h.recv.Close
+
+				if half == "sender" {
+					closing = h.sender.Close
+				}
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+
+				closed := make(chan error, 1)
+
+				go func() { closed <- closing(ctx) }()
+
+				select {
+				case err := <-closed:
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+				case <-time.After(3 * time.Second):
+					require.FailNow(t, "closing outlasted its context")
+				}
+			})
+		}
+	}
+}
+
+func TestClosingAfterTheConnectionDroppedSucceeds(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	l := b.link(t)
+	h := openHalves(t, l.config(), queue.ReceiveOptions{})
+
+	l.setDown(true)
+
+	ctx, cancel := context.WithTimeout(t.Context(), eventually)
+	defer cancel()
+
+	require.Eventually(t, func() bool { return l.dials.Load() >= 2 }, eventually, time.Millisecond,
+		"both halves have noticed, and are dialling again")
+
+	require.NoError(t, h.recv.Close(ctx), "a connection already gone is closed")
+	require.NoError(t, h.sender.Close(ctx), "a connection already gone is closed")
+}
+
 func TestSettlingAfterTheReceiverClosesFailsAsLeaseLost(t *testing.T) {
 	t.Parallel()
 

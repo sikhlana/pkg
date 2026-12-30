@@ -30,7 +30,7 @@ The mapped codes. A sentinel written faults.Err... lives in [faults](../../fault
 | Sentinel | SQLSTATE | Category |
 |----------|----------|----------|
 | faults.ErrUniqueViolation | 23505 | Constraint |
-| faults.ErrForeignKeyViolation | 23503 | Constraint |
+| faults.ErrForeignKeyViolation | 23503, and 23001 for a RESTRICT key from PostgreSQL 18 on | Constraint |
 | faults.ErrNotNullViolation | 23502 | Constraint |
 | faults.ErrCheckViolation | 23514 | Constraint |
 | ErrExclusionViolation | 23P01 | Constraint |

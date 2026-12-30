@@ -344,6 +344,11 @@ type link struct {
 	b broker
 	l net.Listener
 
+	// silent makes the link pass nothing on and leave new connections unanswered. dials counts the connections made while
+	// the link is silent or down.
+	silent atomic.Bool
+	dials  atomic.Int32
+
 	mu    sync.Mutex
 	down  bool
 	conns []net.Conn
@@ -386,13 +391,23 @@ func (p *link) config() amqpqueue.Config {
 	return cfg
 }
 
-// forward carries client's bytes to the broker and back, or closes it while the link is down.
+// forward carries client's bytes to the broker and back, closes it while the link is down, or holds it unanswered while
+// the link is silent.
 func (p *link) forward(client net.Conn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.down {
 		_ = client.Close()
+
+		p.dials.Add(1)
+
+		return
+	}
+
+	if p.silent.Load() {
+		p.conns = append(p.conns, client)
+		p.dials.Add(1)
 
 		return
 	}
@@ -406,15 +421,39 @@ func (p *link) forward(client net.Conn) {
 
 	p.conns = append(p.conns, client, upstream)
 
-	go func() {
-		_, _ = io.Copy(upstream, client)
-		_ = upstream.Close()
-	}()
+	go p.carry(upstream, client)
+	go p.carry(client, upstream)
+}
 
-	go func() {
-		_, _ = io.Copy(client, upstream)
-		_ = client.Close()
-	}()
+// carry copies src to dst until either closes, dropping what it reads while the link is silent.
+func (p *link) carry(dst, src net.Conn) {
+	defer func() { _ = dst.Close() }()
+
+	for buf := make([]byte, 32<<10); ; {
+		n, err := src.Read(buf)
+		if err != nil {
+			return
+		}
+
+		if p.silent.Load() {
+			continue
+		}
+
+		if _, err = dst.Write(buf[:n]); err != nil {
+			return
+		}
+	}
+}
+
+// cutOff silences the link, as a network partition does, dropping its connections first when drop is set, so the client
+// dials again and gets no answer.
+func (p *link) cutOff(drop bool) {
+	p.silent.Store(true)
+
+	if drop {
+		p.setDown(true)
+		p.setDown(false)
+	}
 }
 
 // setDown drops every connection and refuses new ones, or accepts them again.

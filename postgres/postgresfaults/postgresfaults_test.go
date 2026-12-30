@@ -26,6 +26,7 @@ func TestFromMappedCodes(t *testing.T) {
 	}{
 		{code: "23505", sentinel: faults.ErrUniqueViolation, category: faults.Constraint},
 		{code: "23503", sentinel: faults.ErrForeignKeyViolation, category: faults.Constraint},
+		{code: "23001", sentinel: faults.ErrForeignKeyViolation, category: faults.Constraint},
 		{code: "23502", sentinel: faults.ErrNotNullViolation, category: faults.Constraint},
 		{code: "23514", sentinel: faults.ErrCheckViolation, category: faults.Constraint},
 		{code: "23P01", sentinel: postgresfaults.ErrExclusionViolation, category: faults.Constraint},

@@ -34,14 +34,20 @@ func ProvideRunner() fx.Option {
 
 		p.Lifecycle.Append(fx.StartHook(w.prepare))
 
+		// Stop closes the halves together, so these hooks close one only when a start fails before every half has opened.
 		for _, c := range w.consumers {
 			p.Lifecycle.Append(fx.StartStopHook(
 				func(ctx context.Context) error { return w.open(ctx, c) },
-				func(ctx context.Context) error { return w.closeConsumer(ctx, c) },
+				func(ctx context.Context) error {
+					ctx, cancel := closeContext(ctx)
+					defer cancel()
+
+					return w.closeConsumer(ctx, c)
+				},
 			))
 		}
 
-		p.Lifecycle.Append(fx.StopHook(w.drain))
+		p.Lifecycle.Append(fx.StopHook(w.Stop))
 
 		return w.Serve
 	})

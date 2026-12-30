@@ -83,7 +83,8 @@ type SendCloser interface {
 	// contexts and calls Close, which may then run beside a Send still returning.
 	Send(ctx context.Context, name string, m Message) error
 
-	// Close releases what OpenSender acquired.
+	// Close releases what OpenSender acquired. It must return when ctx ends, which is before the app's stop does, so
+	// the stop hooks after it still run; it may finish in the background.
 	Close(ctx context.Context) error
 }
 
@@ -95,7 +96,8 @@ type Receiver interface {
 
 	// Close releases what OpenReceiver acquired. The worker calls it once no Receive is running and, normally, every
 	// delivery is settled; but a handler that ignores its context may still hold one when Stop gives up on it, and a
-	// later settlement of that delivery must fail cleanly, not panic.
+	// later settlement of that delivery must fail cleanly, not panic. The worker closes its queues' receivers together.
+	// Close must return when ctx ends, as SendCloser's must.
 	Close(ctx context.Context) error
 }
 

@@ -52,12 +52,14 @@ end
 return 1`
 
 	// incrementSource adds ARGV[1] to the key, keeping its expiry, as INCRBY does, only when the key exists, and returns
-	// the result, or nil when the key holds nothing.
+	// the result, or nil when the key holds nothing. The result is read back as the text Redis holds, since Lua keeps
+	// INCRBY's reply as a double, which rounds it past 2^53.
 	incrementSource = `
 if redis.call("EXISTS", KEYS[1]) == 0 then
 	return false
 end
-return redis.call("INCRBY", KEYS[1], ARGV[1])`
+redis.call("INCRBY", KEYS[1], ARGV[1])
+return redis.call("GET", KEYS[1])`
 )
 
 // Params is [New]'s input, a plain struct: [Module] builds one store per instance resolving to redis, and a caller

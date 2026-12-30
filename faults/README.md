@@ -48,7 +48,7 @@ None. `faults` is a set of types, sentinels and plain functions with nothing for
 | Sentinel | Postgres | MySQL | Redis | AMQP |
 |----------|----------|-------|-------|------|
 | ErrUniqueViolation | 23505 | 1062 | | |
-| ErrForeignKeyViolation | 23503 | 1451, 1452, 1216, 1217 | | |
+| ErrForeignKeyViolation | 23503, 23001 | 1451, 1452, 1216, 1217 | | |
 | ErrNotNullViolation | 23502 | 1048, 1364 | | |
 | ErrCheckViolation | 23514 | 3819 | | |
 | ErrInvalidValue | 22P02 | 1366, 1292, 1265 | | |

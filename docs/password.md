@@ -18,6 +18,8 @@ Memory comes from operator config, since it follows the replica's memory limit, 
 
 Each hash takes its memory for the length of the derivation: 100 sign-ins at once at 64 MiB need 6.4 GB. A semaphore caps how many run together, and a caller waiting for a slot gives up when its context ends, hashing nothing. Rate limiting per client doesn't bound total memory, so the two work together. The cap defaults to the number of CPUs available, which follows cores rather than memory: on a large node, or one without a CPU limit, set it against the memory limit, remembering that an old or corrupt hash derives with its own memory, up to 1 GiB.
 
+The cap bounds what the running hashes hold, not what finished ones leave behind. x/crypto allocates a fresh buffer for each hash and offers no way to reuse one, and Go's collector lets garbage build up before it runs, so a long queue holds several times the running hashes' memory. A `GOMEMLIMIT` makes the collector keep up, though not exactly, so the replica's limit needs room above it ([sizing](../password/README.md#sizing-memory-with-max_concurrent)).
+
 ## Sign-in shouldn't reveal accounts
 
 When a user doesn't exist, skipping `Verify` answers faster than a real check, so response times reveal which accounts exist. The README's sign-in example verifies an unknown user against a dummy hash made at startup, answers every failure the same way, and treats a corrupt stored hash like a wrong password after verifying against the dummy, so known and unknown users look the same from outside.

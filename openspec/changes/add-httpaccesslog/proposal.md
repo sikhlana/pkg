@@ -22,7 +22,8 @@ only the router and the gRPC server know, and it must not leak the tokens that t
   logged as the response they got.
 - httprouter and grpcserver report the route and the RPC through a small record on the request's context that httpserver
   owns. They fill it only when something put it there, and an app wires nothing for it.
-- urlmask gains a masker with a list of names whose values are shown.
+- urlmask gains a masker with a list of names whose values are shown. It also stops showing part of a path parameter's
+  value that holds an escaped `/`, when the path has a character that should have been escaped.
 - `pkg docs httpaccesslog` says where the middleware goes in a scaffold. The scaffold itself doesn't list the module.
 
 ## Capabilities
@@ -33,7 +34,8 @@ only the router and the gRPC server know, and it must not leak the tokens that t
 
 ### Modified Capabilities
 
-- `urlmask`: a consumer can name the query and path parameters whose values are safe to show.
+- `urlmask`: a consumer can name the query and path parameters whose values are safe to show, and a path parameter's value
+  is masked whole however the path is escaped.
 - `httpserver`: layers inside a server can report a request's route and RPC to middleware outside them.
 - `httprouter`: the matched route and its path values are reported.
 - `grpcserver`: a call's procedure, code and the code's HTTP equivalent are reported.

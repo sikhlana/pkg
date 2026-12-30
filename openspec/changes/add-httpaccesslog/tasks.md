@@ -6,29 +6,33 @@ code it covers.
 
 ## 1. Tier 1: url/urlmask, a list of names to show
 
-- [ ] 1.1 Add `Masker` and `New` as design.md Decision 5 describes, with the package's functions calling the zero
+- [x] 1.1 Add `Masker` and `New` as design.md Decision 5 describes, with the package's functions calling the zero
   `Masker`. Test every scenario of the urlmask delta, that the functions and `New()` give the same result for each
   existing test input, and that `Value` masks only when handled. Done when they pass and the existing tests pass
   unchanged
-- [ ] 1.2 Add a fuzz test beside `FuzzRaw`: with a list, every entry of the result is one whose decoded name is listed,
+- [x] 1.2 Add a fuzz test beside `FuzzRaw`: with a list, every entry of the result is one whose decoded name is listed,
   or is masked as without a list. Done when it and `FuzzRaw` each run clean for a minute under `go test -fuzz`
-- [ ] 1.3 `url/urlmask/README.md`: the `Masker` rows, a usage paragraph on listing names, and that names compare after
+- [x] 1.3 `url/urlmask/README.md`: the `Masker` rows, a usage paragraph on listing names, and that names compare after
   unescaping; and reword Configuration, which says the module is plain functions with one masking policy. Leave the
   overview paragraph as it is. Done when every new export has a row and nothing says the policy can't vary
-- [ ] 1.4 Bump `url/urlmask/VERSION` from 0.2.0 to 0.3.0 (minor: new exports)
-- [ ] 1.5 Verify `url/urlmask`
+- [x] 1.4 Bump `url/urlmask/VERSION` from 0.2.0 to 0.3.0 (minor: new exports)
+- [x] 1.5 Verify `url/urlmask`
+- [x] 1.6 Mask a path parameter's value whole in a path that isn't validly escaped, as the urlmask delta's requirement on
+  it says, masking what `String` prints for a URL whose `RawPath` disagrees with its `Path`. Extend `FuzzRaw` to catch a
+  value holding `%2F` in such a path. Done when the scenario and the fuzz test pass, everything else comes out as on main,
+  and 1.5 has passed again
 
 ## 2. Tier 1: http/httpserver, the request record
 
-- [ ] 2.1 Add the package `http/httpserver/requestinfo` as design.md Decision 1 describes, standard library only. Test
+- [x] 2.1 Add the package `http/httpserver/requestinfo` as design.md Decision 1 describes, standard library only. Test
   the httpserver delta's scenarios through a real server's chain, with a middleware that copies the request in between,
   the unreported case, a later report replacing an earlier one, and a report racing a read under `-race`. Done when they
   pass
-- [ ] 2.2 `http/httpserver/README.md`: a `httpserver/requestinfo` table beside clientip's, and a usage section showing a
+- [x] 2.2 `http/httpserver/README.md`: a `httpserver/requestinfo` table beside clientip's, and a usage section showing a
   middleware reading the record and a handler reporting to it. Done when every export has a row
-- [ ] 2.3 Bump `http/httpserver/VERSION` from 0.11.1 to 0.12.0 (minor: new exports)
-- [ ] 2.4 Verify `http/httpserver`
-- [ ] 2.5 Run `make sweep`. If it fails, fix, and repeat 1.5, 2.4 and the sweep until it passes
+- [x] 2.3 Bump `http/httpserver/VERSION` from 0.11.1 to 0.12.0 (minor: new exports)
+- [x] 2.4 Verify `http/httpserver`
+- [x] 2.5 Run `make sweep`. If it fails, fix, and repeat 1.5, 2.4 and the sweep until it passes
 
 ## 3. Tier 2: http/httprouter reports the route (waits for httpserver 0.12.0 to be published)
 
@@ -69,13 +73,16 @@ code it covers.
   `WriteHeader(500)` after a flush, and `WriteHeader(502)` after a `ReadFrom` whose source fails at once; and an abort
   after nothing, after a write, after a flush and after that failed `ReadFrom`. For "A line holds nothing else from the
   request", search the encoded record for each planted secret. Done when they pass under `-race`
-- [ ] 5.4 `errors.go`: `ErrInvalidName` and `ErrInvalidBuild`, fxwiring's. `module.go`: `Module` and `ProvideMiddleware`
+- [ ] 5.4 In `middleware.go`, use the `Info` already on the request's context, and add one only when there's none
+  (design.md Decision 1). Test that a middleware outside it that added its own still reads the route and the RPC the
+  handler reports, and that the line carries them too. Done when they pass
+- [ ] 5.5 `errors.go`: `ErrInvalidName` and `ErrInvalidBuild`, fxwiring's. `module.go`: `Module` and `ProvideMiddleware`
   as design.md Decision 2 describes, checking the name first. Test under fxtest with the real modules: two servers with
   one logged, a misspelled server, an invalid name reported once, the same server twice, a constructor returning the
   Config, one taking annotations and one returning an error, and an app with no logger. Done when they pass
-- [ ] 5.5 Add benchmarks for a request below `min_status`, a logged one and the bare handler, and write their numbers
+- [ ] 5.6 Add benchmarks for a request below `min_status`, a logged one and the bare handler, and write their numbers
   into design.md Decision 9. Done when the numbers are there with the command that produced them
-- [ ] 5.6 `http/httpaccesslog/README.md`: Configuration and Exported Members, and a Usage section covering:
+- [ ] 5.7 `http/httpaccesslog/README.md`: Configuration and Exported Members, and a Usage section covering:
   - a server in fx with its config section, and a table of the keys a line holds;
   - staging at Info, and the two production set-ups of design.md Decision 7, with what each still leaves out:
     `level: debug`, which shows nothing until `--debug`, and the failures that then have no line at all; and
@@ -87,8 +94,8 @@ code it covers.
     200 when the library writes the handshake itself), streams, and the client IP being possible personal data.
 
   Done when `make lint`'s README check passes and every export has a row
-- [ ] 5.7 Add the root README's Modules row, in order. Done when it's there and the table's columns are even
-- [ ] 5.8 Verify `http/httpaccesslog`
+- [ ] 5.8 Add the root README's Modules row, in order. Done when it's there and the table's columns are even
+- [ ] 5.9 Verify `http/httpaccesslog`
 
 ## 6. Tier 2: cmd/pkg
 

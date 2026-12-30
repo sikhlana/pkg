@@ -139,6 +139,28 @@ The remote address is the last hop: X-Forwarded-For is read only when it's trust
 | NewContext | Returns a context carrying a Resolver, for FromRequest. The server adds its own to every request's base context. |
 | ErrInvalidTrustedProxy | An Additional entry that is neither an IP address nor a CIDR range. Carries the entry and its index. |
 
+### httpserver/requestinfo
+
+| Name | Description |
+|------|-------------|
+| Info | The record of one request that the layers inside a server report its route or RPC to. The zero Info holds nothing and is ready to use. Safe for concurrent use. |
+| NewContext | Returns a context carrying an Info, for a middleware to pass on. Hides an Info the context already carries, so use that one when FromContext finds it. The server itself never adds one. |
+| FromContext | Returns the Info a context carries, and false when nothing records the request, so a layer has nothing to report to. |
+| Info.SetRoute | Reports the route the request matched, replacing an earlier one. Keeps the Values slice it's given, so pass a copy of one that's reused. |
+| Info.Route | Returns the route last reported, and false when none was. |
+| Info.SetRPC | Reports the call the request made, replacing an earlier one. |
+| Info.RPC | Returns the call last reported, and false when none was. |
+| Route | The route a request matched. |
+| Route.Template | The route as it was registered, such as /users/:id. |
+| Route.Values | The request's path values, in the route's order. |
+| Value | One path value. |
+| Value.Name | The value's name in the route. |
+| Value.Value | The value the request sent. |
+| RPC | The call a request made. |
+| RPC.Procedure | The full name of the method called, without a leading slash. |
+| RPC.Code | The code the caller received, by its gRPC name. Empty until the call returns. |
+| RPC.Status | The code's HTTP equivalent, which can differ from the status sent. Zero until the call returns. |
+
 ## Usage
 
 ### Standalone
@@ -450,6 +472,63 @@ e.IPExtractor = clientip.FromRequest
 ```
 
 A handler that replaces its request's context with one not derived from it, such as `context.Background()`, drops the resolver and gets the remote address. Serving without httpserver, build a `Resolver` with `clientip.New` and call its `ClientIP`, or put it on each request's context with `clientip.NewContext`. [docs/client-ip.md](../../docs/client-ip.md) says how resolution works and what to trust.
+
+#### What a request was
+
+Middleware outside a router can't see which route matched, and middleware outside an RPC server can't see which call was made or how it ended. `requestinfo` carries both outwards: the middleware puts an `Info` on the request's context, a layer inside reports to it, and the middleware reads it once the rest of the chain has returned. This one names the route of a slow request:
+
+```go
+type slowLog struct {
+	logger *slog.Logger
+}
+
+func (slowLog) Order() int {
+	return -2000
+}
+
+func (m slowLog) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	inner := r
+
+	info, ok := requestinfo.FromContext(r.Context())
+	if !ok {
+		info = new(requestinfo.Info)
+		inner = r.WithContext(requestinfo.NewContext(r.Context(), info))
+	}
+
+	// otelhttp names the span, and net/http removes an upload's temporary files, through the request they passed in.
+	// Deferred, it also serves a middleware further out that recovers a panic.
+	defer func() {
+		r.Pattern, r.MultipartForm = inner.Pattern, inner.MultipartForm
+	}()
+
+	start := time.Now()
+
+	next.ServeHTTP(w, inner)
+
+	if route, routed := info.Route(); routed && time.Since(start) > time.Second {
+		m.logger.WarnContext(r.Context(), "slow request", slog.String("route", route.Template))
+	}
+}
+```
+
+It uses the `Info` another middleware has already added, when there is one, since a second would hide the first from the layers inside. A layer finds the `Info` with `FromContext`, however many middleware copied the request in between, and reports nothing when there's none. A handler behind a router that doesn't report, such as `http.ServeMux`, can do it itself:
+
+```go
+func (h *Users) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	if info, ok := requestinfo.FromContext(r.Context()); ok {
+		info.SetRoute(requestinfo.Route{
+			Template: "/users/{id}",
+			Values:   []requestinfo.Value{{Name: "id", Value: id}},
+		})
+	}
+
+	h.write(w, id)
+}
+```
+
+A path value can be a secret, such as a reset token, so mask the values before logging them: [url/urlmask](../../url/urlmask/README.md)'s `Masker.Param` takes the name and the value. A middleware that answers before the handler has returned, as a timeout does, can read the `Info` while the handler still reports to it.
 
 #### Logging
 

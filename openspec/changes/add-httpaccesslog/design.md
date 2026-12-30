@@ -61,6 +61,11 @@ func FromContext(ctx context.Context) (*Info, bool)
 runs. The package imports only the standard library and sits beside `clientip`, which is carried the same way. httpserver
 itself never creates an `Info`.
 
+A middleware uses the `Info` it finds on the context, and adds one only when there's none. A context carries one `Info`,
+so a second hides the first from the layers inside: two middleware that each added their own would leave the outer one
+with no route and no RPC. httpaccesslog runs outermost, but an app's own middleware can still sit outside it, and the
+layers inside report the same either way.
+
 Alternatives considered:
 
 - **An Echo middleware and an interceptor the app adds.** Rejected. An app's interceptor can't see the final code, as
@@ -151,6 +156,11 @@ The package's functions become the zero `Masker`'s methods, so they can't drift.
 written, even with an empty value: the rule that masks a bare entry exists because it might be a token, and one that
 equals a listed name isn't. Names compare after unescaping, as a server reads them. `Param` serves path values, which
 arrive as a name and a value.
+
+Entries end at `&` and `;`, in a path as in a query, as they did before there was a list. In a path only `;` separates
+parameters, so a server reads what follows an `&` as part of the value. A listed name therefore counts only up to its
+parameter's first `&`, and what follows is masked as without a list: `;id=1&token=SECRET` is more likely a query written
+in the wrong place than an id with an `&` in it.
 
 Two names shouldn't be listed, and the README says so. A Connect GET request carries its message in the `message` query
 parameter, so listing it would log a body. `*` isn't "everything": it's the name of a wildcard's value, the rest of a
@@ -268,3 +278,41 @@ Nothing changes for an app that doesn't add the middleware. An app that does and
 
 At archive: `docs/http.md` gains a section on httpaccesslog from Decisions 1, 5 and 6, and `docs/grpc.md` the status
 mapping from Decision 4.
+
+## Review record
+
+### Tier 1, round 1
+
+1. **Comparing two `urlmask.Value` attributes panicked** (Decision 5). The log value holds a `Masker`, whose map made it
+   uncomparable, so `slog.Value.Equal` panicked, for the package's `Value` too, which used to compare. A `Masker` now
+   keeps its names behind a pointer, nil when none is listed, so two values of one URL from one `Masker`, or from the
+   package, are equal.
+2. **A listed name uncovered part of an unlisted path parameter** (Decision 5). `;token=ab&id=cd`, with `id` listed, came
+   out as `;token=***&id=cd`, because path parameters were split on `&` as queries are. They were then split on `;` alone,
+   which round 2 replaced.
+3. **The httpserver README's middleware lost an upload's temporary files after a panic** (Decision 1). It copied `Pattern`
+   and `MultipartForm` back after the handler returned, so a panic recovered further out left the files behind. The copy
+   is now deferred. A panic nothing recovers leaves them with or without the middleware: net/http removes them only for
+   a request that finishes.
+4. **Nothing said a middleware reuses the `Info` it finds.** Decision 1 now does, and task 5.4 covers it.
+
+### Tier 1, round 2
+
+1. **Splitting path parameters on `;` alone showed a secret after an `&` in a listed one** (Decision 5).
+   `;id=1&token=SECRET`, with `id` listed, came out unchanged. They are split on both characters again, as before this
+   change, and a listed name counts only up to its parameter's first `&`. Round 1's rule for a bare token ahead of an
+   `&` went with it.
+2. **An escaped `/` in a value showed the rest of it when the path wasn't validly escaped.** This is older than this
+   change. `/café;token=ab%2FSECRET` came out as `/caf%C3%A9;token=***/SECRET`: net/url prints such a path by escaping
+   its decoded form, where the `%2F` is already a separator, and that form was what got masked. The path is now masked
+   as it was written first, and then as it's printed. The second pass is still needed, because an escaped `;` is printed
+   as a real one, so `/café%3Btoken=SECRET` prints a parameter that wasn't there. A URL built by hand whose `RawPath`
+   disagrees with its `Path` is masked only as it's printed. FuzzRaw now checks that what path parameters hold never
+   changes the result.
+
+Over every string of up to 7 tokens drawn from a letter, `"`, `%2F`, `%3B`, `%26`, `%3D`, `/`, `;`, `&` and `=`, 11.1
+million of them, the functions give what they gave before this change for a query, a validly escaped path and a URL
+built by hand. For a path that isn't validly escaped, nothing a parameter holds is shown, and nothing that used to be
+masked is either, except the name of a parameter whose value starts with an escaped separator or is only escaped `=`s,
+such as `;name=%2F`: a validly escaped path already showed it. A listed value there comes out as net/url re-escapes it,
+its `%2F` as a `/`.

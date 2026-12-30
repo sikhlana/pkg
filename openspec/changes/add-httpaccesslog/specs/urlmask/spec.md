@@ -5,9 +5,9 @@
 ### Requirement: Listed names keep their values
 
 A consumer SHALL be able to name the parameters whose values are safe to show. An entry of a query, or a parameter of a
-path segment, whose name is listed SHALL be kept as written, in place of the masking the other requirements give it.
-Every other entry, and everything else in a URL, SHALL be masked as without a list. With no names listed the result
-SHALL be the same as without a list.
+path segment, whose name is listed SHALL be kept as written. In a path parameter, whatever follows an `&` SHALL be
+masked, listed or not. Every other entry, and everything else in a URL, SHALL be masked as without a list. With no names
+listed the result SHALL be the same as without a list.
 
 #### Scenario: Listed and unlisted names
 - **WHEN** the query `page=2&token=abc&lang=en` is masked with `page` and `lang` listed
@@ -24,6 +24,10 @@ SHALL be the same as without a list.
 #### Scenario: A path parameter
 - **WHEN** a URL with the path `/cart;v=2;jsessionid=8F3A1C` is masked with `v` listed
 - **THEN** its path becomes `/cart;v=2;jsessionid=***`
+
+#### Scenario: An ampersand in a path parameter
+- **WHEN** URLs with the paths `/cart;id=1&token=SECRET` and `/cart;token=ab&id=cd` are masked with `id` listed
+- **THEN** their paths become `/cart;id=1&token=***` and `/cart;token=***&id=***`
 
 #### Scenario: Nothing listed
 - **WHEN** the query `page=2&tok` is masked with an empty list
@@ -45,6 +49,15 @@ decoded SHALL be masked.
 #### Scenario: An undecodable name
 - **WHEN** the query `pa%zz=2` is masked with `page` and `pa%zz` listed
 - **THEN** the result is `pa%zz=***`
+
+### Requirement: A path parameter's value is masked whole
+
+A path parameter's value SHALL be masked whole however the path is escaped, a `/` escaped inside it included, even when
+the path holds a character that should have been escaped and wasn't.
+
+#### Scenario: A path that isn't validly escaped
+- **WHEN** `https://e.com/café;token=ab%2FSECRET` is masked
+- **THEN** the result is `https://e.com/caf%C3%A9;token=***`
 
 ### Requirement: A single value is masked by its name
 

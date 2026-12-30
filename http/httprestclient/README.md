@@ -115,7 +115,7 @@ SetJSONEscapeHTML(false) makes resty encode JSON request bodies itself, bypassin
 
 A JSON response with anything but whitespace after its value, such as a second value, fails to decode under codec 0.2.0 or later, the version an app's build selects once it requires httpnegotiation 0.5.0: the standard JSON codec fails with codec.ErrTrailingData, as protojson always failed. An upstream API that sends trailing data needs a codec of the app's own for its media type.
 
-resty looks a decoder up by the response's whole Content-Type, parameters included, so a server answering application/x-protobuf; charset=binary finds no decoder and the body isn't decoded. httprouter writes the bare media type; for other servers, call SetResponseForceContentType on the request.
+resty looks a decoder up by the response's whole Content-Type, parameters included. A client has one for each type its codecs claim and each they write, parameters included, which is how httprouter answers with the same codecs. A server answering with other parameters, such as application/x-protobuf; charset=binary, finds no decoder and the body isn't decoded: call SetResponseForceContentType on the request.
 
 ### With fx
 

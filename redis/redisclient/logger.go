@@ -116,18 +116,10 @@ func newLoggerInstall(p loggerInstallParams) loggerInstall {
 
 	var uninstallLogger func()
 
-	p.Lifecycle.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			uninstallLogger = InstallLogger(p.Logger)
-
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			uninstallLogger()
-
-			return nil
-		},
-	})
+	p.Lifecycle.Append(fx.StartStopHook(
+		func() { uninstallLogger = InstallLogger(p.Logger) },
+		func() { uninstallLogger() },
+	))
 
 	return loggerInstall{}
 }

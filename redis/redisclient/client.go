@@ -59,7 +59,7 @@ func newClient(name string, spec Spec, p clientParams) (redis.UniversalClient, e
 		return nil, err
 	}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
+	p.Lifecycle.Append(fx.StartStopHook(c.start, c.stop))
 
 	return rdb, nil
 }

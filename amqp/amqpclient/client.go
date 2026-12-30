@@ -50,7 +50,7 @@ func newClient(name string, spec Spec, p clientParams) (*rabbitmq.Conn, error) {
 	}
 
 	c := &client{name: name, conn: conn}
-	p.Lifecycle.Append(fx.Hook{OnStop: c.stop})
+	p.Lifecycle.Append(fx.StopHook(c.stop))
 
 	return conn, nil
 }

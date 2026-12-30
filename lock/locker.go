@@ -95,7 +95,7 @@ func New(p Params) (*Locker, error) {
 
 	l := &Locker{store: p.Store, logger: logger, instr: instr}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: l.open, OnStop: l.close})
+	p.Lifecycle.Append(fx.StartStopHook(l.open, l.close))
 
 	return l, nil
 }

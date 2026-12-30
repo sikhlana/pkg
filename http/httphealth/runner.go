@@ -31,18 +31,16 @@ type runnerParams struct {
 // when the app stops.
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
-		p.Lifecycle.Append(fx.Hook{
-			OnStart: func(ctx context.Context) error {
+		p.Lifecycle.Append(fx.StartStopHook(
+			func(ctx context.Context) error {
 				if err := p.Server.Listen(ctx); err != nil {
 					return fmt.Errorf("binding health server: %w", err)
 				}
 
 				return nil
 			},
-			OnStop: func(context.Context) error {
-				return p.Server.Close()
-			},
-		})
+			p.Server.Close,
+		))
 
 		return func(ctx context.Context) error {
 			serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))

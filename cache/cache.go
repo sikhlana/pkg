@@ -97,7 +97,7 @@ func New(p Params) (*Cache, error) {
 
 	c := newCache(p.Store, p.Under, p.Logger, instr)
 
-	p.Lifecycle.Append(fx.Hook{OnStart: c.open, OnStop: c.close})
+	p.Lifecycle.Append(fx.StartStopHook(c.open, c.close))
 
 	return c, nil
 }

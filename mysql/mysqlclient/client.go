@@ -51,7 +51,7 @@ func newClient(name string, spec Spec, p clientParams) (*sql.DB, error) {
 	}
 
 	c := &client{name: name, db: db, mp: p.MeterProvider}
-	p.Lifecycle.Append(fx.Hook{OnStart: c.start, OnStop: c.stop})
+	p.Lifecycle.Append(fx.StartStopHook(c.start, c.stop))
 
 	return db, nil
 }

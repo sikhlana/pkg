@@ -107,18 +107,10 @@ type ErrorSinkParams struct {
 func NewErrorSink(p ErrorSinkParams) ErrorSink {
 	var uninstallSink func()
 
-	p.Lifecycle.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			uninstallSink = InstallErrorSink(p.Logger)
-
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			uninstallSink()
-
-			return nil
-		},
-	})
+	p.Lifecycle.Append(fx.StartStopHook(
+		func() { uninstallSink = InstallErrorSink(p.Logger) },
+		func() { uninstallSink() },
+	))
 
 	return ErrorSink{}
 }

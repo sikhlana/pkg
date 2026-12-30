@@ -32,24 +32,16 @@ func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
 		w := p.Worker
 
-		p.Lifecycle.Append(fx.Hook{OnStart: func(context.Context) error {
-			w.prepare()
-
-			return nil
-		}})
+		p.Lifecycle.Append(fx.StartHook(w.prepare))
 
 		for _, c := range w.consumers {
-			p.Lifecycle.Append(fx.Hook{
-				OnStart: func(ctx context.Context) error { return w.open(ctx, c) },
-				OnStop:  func(ctx context.Context) error { return w.closeConsumer(ctx, c) },
-			})
+			p.Lifecycle.Append(fx.StartStopHook(
+				func(ctx context.Context) error { return w.open(ctx, c) },
+				func(ctx context.Context) error { return w.closeConsumer(ctx, c) },
+			))
 		}
 
-		p.Lifecycle.Append(fx.Hook{OnStop: func(ctx context.Context) error {
-			w.drain(ctx)
-
-			return nil
-		}})
+		p.Lifecycle.Append(fx.StopHook(w.drain))
 
 		return w.Serve
 	})

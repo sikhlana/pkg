@@ -28,7 +28,7 @@ type runnerParams struct {
 // command without it still broadcasts, but receives nothing.
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
-		p.Lifecycle.Append(fx.Hook{OnStart: p.Receiver.Start, OnStop: p.Receiver.Stop})
+		p.Lifecycle.Append(fx.StartStopHook(p.Receiver.Start, p.Receiver.Stop))
 
 		return p.Receiver.Serve
 	})

@@ -130,7 +130,7 @@ func New(s Settings, p Params) (*Limiters, error) {
 		limiters: map[string]*Limiter{},
 	}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: l.warnUnused})
+	p.Lifecycle.Append(fx.StartHook(l.warnUnused))
 
 	return l, nil
 }

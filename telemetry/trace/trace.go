@@ -84,8 +84,8 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 
 	tp := sdktrace.NewTracerProvider(sdktrace.WithResource(p.Resource))
 
-	p.Lifecycle.Append(fx.Hook{
-		OnStart: func(ctx context.Context) error {
+	p.Lifecycle.Append(fx.StartStopHook(
+		func(ctx context.Context) error {
 			spans, err := exporter.Provider(ctx, p.Telemetry, p.Logger)
 			if err != nil {
 				return fmt.Errorf("building span exporter: %w", err)
@@ -95,7 +95,7 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 
 			return nil
 		},
-		OnStop: func(ctx context.Context) error {
+		func(ctx context.Context) {
 			flushCtx, cancel := telemetry.FlushContext(ctx)
 			defer cancel()
 
@@ -107,10 +107,8 @@ func New(p Params) (oteltrace.TracerProvider, error) {
 					slog.Any("error", err),
 				)
 			}
-
-			return nil
 		},
-	})
+	))
 
 	return tp, nil
 }

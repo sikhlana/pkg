@@ -96,7 +96,7 @@ func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
 		p.Receiver.broadcaster = b
 	}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: b.open, OnStop: b.close})
+	p.Lifecycle.Append(fx.StartStopHook(b.open, b.close))
 
 	return b, nil
 }

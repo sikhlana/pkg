@@ -26,7 +26,7 @@ type runnerParams struct {
 // deadline and abandoning any still running then. A command without it runs nothing.
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
-		p.Lifecycle.Append(fx.Hook{OnStop: p.Scheduler.Stop})
+		p.Lifecycle.Append(fx.StopHook(p.Scheduler.Stop))
 
 		return p.Scheduler.Serve
 	})

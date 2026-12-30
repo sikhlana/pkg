@@ -12,7 +12,7 @@ require (
 	go.saifmahmud.name/pkg/config/configsize v0.1.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.1
 	go.saifmahmud.name/pkg/http/httpclient v0.5.0
 	go.saifmahmud.name/pkg/http/httpserver v0.11.0
 	go.saifmahmud.name/pkg/kernelrun v0.5.0

@@ -139,7 +139,7 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 		instr:    instr,
 	}
 
-	p.Lifecycle.Append(fx.Hook{OnStart: pr.open, OnStop: pr.close})
+	p.Lifecycle.Append(fx.StartStopHook(pr.open, pr.close))
 
 	return pr, nil
 }

@@ -12,7 +12,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.1.1
 	go.saifmahmud.name/pkg/kernelrun v0.6.0
 	go.saifmahmud.name/pkg/lock v0.4.0
 	go.saifmahmud.name/pkg/testing/locktest v0.2.0

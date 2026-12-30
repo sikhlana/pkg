@@ -104,8 +104,8 @@ func New(p Params) (otelmetric.MeterProvider, error) {
 
 	var exporting *sdkmetric.MeterProvider
 
-	p.Lifecycle.Append(fx.Hook{
-		OnStart: func(context.Context) error {
+	p.Lifecycle.Append(fx.StartStopHook(
+		func() {
 			// A PeriodicReader starts exporting as soon as it's built, and collects only once a provider registers it.
 			// No instrument is created on this provider, so it exports only what the bridge produces, under the same
 			// resource.
@@ -113,10 +113,8 @@ func New(p Params) (otelmetric.MeterProvider, error) {
 				sdkmetric.WithResource(p.Resource),
 				sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics, sdkmetric.WithProducer(bridge{reader}))),
 			)
-
-			return nil
 		},
-		OnStop: func(ctx context.Context) error {
+		func(ctx context.Context) {
 			flushCtx, cancel := telemetry.FlushContext(ctx)
 			defer cancel()
 
@@ -132,10 +130,8 @@ func New(p Params) (otelmetric.MeterProvider, error) {
 					slog.Any("error", err),
 				)
 			}
-
-			return nil
 		},
-	})
+	))
 
 	return mp, nil
 }

@@ -16,8 +16,9 @@ import (
 // HandlerGroup is the fx group tag of handlers provided directly, such as one [NewHandler] builds, annotated into it.
 // Each counts as a queue the app handles, so the Producer sends to it and the operator may give it an entry under
 // Config.Queues; reading their queues builds them, so they're built in every command that lists Module, not only with
-// the Worker, and a malformed queue name among them fails building the app with ErrInvalidQueue. ProvideHandler's
-// handlers aren't in it, and are built only with the Worker.
+// the Worker, and a malformed queue name among them fails building the app with ErrInvalidQueue. One that takes the
+// Producer or Sender builds that in every command too, which opens the backend's send half. ProvideHandler's handlers
+// aren't in it, and are built only with the Worker.
 const HandlerGroup = `group:"queue:handler"`
 
 // builtHandler names a ProvideHandler constructor's result inside the private module that pairs it with its queue;
@@ -82,13 +83,16 @@ type handledParams struct {
 	Config     Config
 	Registered []handlerQueue `group:"queue:handler::registered"`
 	Direct     []Handler      `group:"queue:handler"`
+
+	DirectQueues *directQueues
 }
 
-// directParams is the input of directQueues.
-type directParams struct {
-	fx.In
-
-	Direct []Handler `group:"queue:handler"`
+// directQueues carries the queues of the handlers in HandlerGroup from checkHandled to the Producer, whichever comes
+// first. It depends on nothing, so a handler in the group can take the Producer: a Producer that took the group itself
+// would depend on the handler in turn.
+type directQueues struct {
+	names    []string
+	producer *Producer
 }
 
 // handlerQueue is a queue name ProvideHandler registered a handler on.
@@ -234,38 +238,51 @@ func checkHandlerQueues(names []string) error {
 // checkHandled checks the queues the app handles, ProvideHandler's by name without building their handlers and
 // HandlerGroup's: ErrInvalidQueue for a HandlerGroup handler's malformed queue name, which ProvideHandler checks
 // itself, ErrDuplicateHandler for a queue handled twice, then ErrUndeclared for each key under Config.Queues naming
-// none of them.
+// none of them. It then declares HandlerGroup's queues to the Producer, without building one.
 func checkHandled(p handledParams) error {
-	names := make([]string, 0, len(p.Registered)+len(p.Direct))
-
-	for _, q := range p.Registered {
-		names = append(names, string(q))
-	}
+	direct := make([]string, 0, len(p.Direct))
 
 	for _, h := range p.Direct {
 		if err := checkQueue(h.queue); err != nil {
 			return fmt.Errorf("registering handler: %w", err)
 		}
 
-		names = append(names, h.queue)
+		direct = append(direct, h.queue)
+	}
+
+	names := slices.Clone(direct)
+
+	for _, q := range p.Registered {
+		names = append(names, string(q))
 	}
 
 	if err := checkHandlerQueues(names); err != nil {
 		return err
 	}
 
-	return checkEntries(p.Config, names)
-}
-
-// directQueues returns the queues of the handlers in HandlerGroup, which the Producer sends to.
-func directQueues(p directParams) []string {
-	names := make([]string, 0, len(p.Direct))
-
-	for _, h := range p.Direct {
-		names = append(names, h.queue)
+	if err := checkEntries(p.Config, names); err != nil {
+		return err
 	}
 
-	return names
+	p.DirectQueues.declare(direct)
+
+	return nil
+}
+
+// declare declares names to the Producer, once there is one.
+func (d *directQueues) declare(names []string) {
+	d.names = names
+
+	if d.producer != nil {
+		d.producer.declare(names)
+	}
+}
+
+// attach declares the names already here to p, and has later ones declared to it.
+func (d *directQueues) attach(p *Producer) {
+	d.producer = p
+
+	p.declare(d.names)
 }
 
 // decide returns how an attempt with result r at attempt number attempt of a queue with policy p is settled, taking

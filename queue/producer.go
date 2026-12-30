@@ -50,8 +50,8 @@ type ProducerParams struct {
 	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
 	Backend Backend `name:"queue:backend::selected"`
 
-	// Queues are the queues the Producer sends to: those the app declares, by ProvideHandler or DeclareQueue. A name
-	// given twice counts once.
+	// Queues are the queues the Producer sends to: those the app declares, by ProvideHandler or DeclareQueue. Module
+	// adds those of the handlers in HandlerGroup. A name given twice counts once.
 	Queues []string `group:"queue:queue::sendable"`
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that encodes messages.
@@ -70,8 +70,8 @@ type Producer struct {
 	backend Backend
 	queues  map[string]struct{}
 
-	// declared describes the declared queues for an undeclared send's error, built once, since input may drive those
-	// sends.
+	// declared describes the declared queues for an undeclared send's error, built before the sends, since input may
+	// drive those.
 	declared string
 	chain    codec.Chain
 	instr    *instruments
@@ -125,23 +125,38 @@ func NewProducer(p ProducerParams) (*Producer, error) {
 		return nil, err
 	}
 
-	queues := make(map[string]struct{}, len(p.Queues))
-
-	for _, name := range p.Queues {
-		queues[name] = struct{}{}
-	}
-
 	pr := &Producer{
-		backend:  p.Backend,
-		queues:   queues,
-		declared: nameList("declared", slices.Sorted(maps.Keys(queues))),
-		chain:    chain,
-		instr:    instr,
+		backend: p.Backend,
+		queues:  make(map[string]struct{}, len(p.Queues)),
+		chain:   chain,
+		instr:   instr,
 	}
 
+	pr.declare(p.Queues)
 	p.Lifecycle.Append(fx.StartStopHook(pr.open, pr.close))
 
 	return pr, nil
+}
+
+// newModuleProducer returns NewProducer's Producer, sending to the queues of the handlers in HandlerGroup as well.
+func newModuleProducer(p ProducerParams, direct *directQueues) (*Producer, error) {
+	pr, err := NewProducer(p)
+	if err != nil {
+		return nil, err
+	}
+
+	direct.attach(pr)
+
+	return pr, nil
+}
+
+// declare adds names to the queues p sends to. It isn't safe beside a send, so it's called only while the app is built.
+func (p *Producer) declare(names []string) {
+	for _, name := range names {
+		p.queues[name] = struct{}{}
+	}
+
+	p.declared = nameList("declared", slices.Sorted(maps.Keys(p.queues)))
 }
 
 // Send encodes v through the first codec in the chain that can encode it, a proto message as binary protobuf and any

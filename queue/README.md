@@ -118,7 +118,7 @@ fx.Options(
 | NewHandler | Returns a Handler for a queue that decodes each message into a new T, or the type T points to, and calls a function with it. |
 | HandlerOption | An optional behaviour of a handler. |
 | ProvideHandler | Registers the handler a constructor builds from the graph on a queue, and declares the queue for sending and for a queues entry. The constructor is built only with the Worker. |
-| HandlerGroup | The fx group tag of handlers provided directly, such as one NewHandler builds, annotated into it. Each counts as a queue the app handles, for Send and for a queues entry, so it's built in every command that lists Module, not only with the Worker, and a malformed queue name fails building the app with ErrInvalidQueue. ProvideHandler's handlers aren't in it. |
+| HandlerGroup | The fx group tag of handlers provided directly, such as one NewHandler builds, annotated into it. Each counts as a queue the app handles, for Send and for a queues entry, so it's built in every command that lists Module, not only with the Worker, and a malformed queue name fails building the app with ErrInvalidQueue. One that takes the Producer or Sender builds that in every command too, which opens the backend's send half. ProvideHandler's handlers aren't in it. |
 | DeliveryFrom | Returns the delivery an attempt is handling: its message's ID, queue, attempt and metadata. |
 | DeliveryInfo | What DeliveryFrom returns. |
 | DeliveryInfo.ID | The message's ID, the same on every attempt. |

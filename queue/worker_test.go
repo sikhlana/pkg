@@ -625,6 +625,87 @@ func TestHandlerProvidedStraightIntoTheGroupIsHandled(t *testing.T) {
 	}
 }
 
+func TestHandlerProvidedStraightIntoTheGroupMaySend(t *testing.T) {
+	t.Parallel()
+
+	followUp := func(send func(context.Context, string, any, ...queue.SendOption) error) queue.Handler {
+		return queue.NewHandler("emails", func(ctx context.Context, o order) error { return send(ctx, "receipts", o) })
+	}
+
+	for name, constructor := range map[string]any{
+		"through Sender":   func(s queue.Sender) queue.Handler { return followUp(s.Send) },
+		"through Producer": func(p *queue.Producer) queue.Handler { return followUp(p.Send) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeBackend()
+			a := start(t, receiving(f, queue.Config{}, queue.DeclareQueue("receipts"),
+				fx.Provide(fx.Annotate(constructor, fx.ResultTags(queue.HandlerGroup)))))
+			d := newDelivery(jsonMessage(t, "m1", order{ID: 7}), 1)
+
+			f.push("emails", d)
+
+			assert.Equal(t, settled{kind: "ack"}, d.wait(t))
+			require.NoError(t, a.Sender.Send(t.Context(), "emails", order{ID: 8}), "its queue is one the app sends to")
+
+			sent := f.sends()
+
+			require.Len(t, sent, 2)
+			assert.Equal(t, "receipts", sent[0].name)
+			assert.Equal(t, "emails", sent[1].name)
+
+			err := a.Sender.Send(t.Context(), "nowhere", order{})
+
+			require.ErrorIs(t, err, queue.ErrUndeclared)
+			assert.ErrorContains(t, err, "declared: emails, receipts")
+		})
+	}
+}
+
+func TestQueueOfAHandlerInTheGroupIsDeclaredWheneverTheProducerIsBuilt(t *testing.T) {
+	t.Parallel()
+
+	direct := fx.Provide(fx.Annotate(func() queue.Handler {
+		return queue.NewHandler("emails", func(context.Context, order) error { return nil })
+	}, fx.ResultTags(queue.HandlerGroup)))
+
+	// fx runs the modules' invokes in the order they're listed, so the first app builds the Producer before Module reads
+	// the group, and the second after.
+	for name, list := range map[string]func(module, sends fx.Option) fx.Option{
+		"before Module reads the group": func(module, sends fx.Option) fx.Option { return fx.Options(sends, module) },
+		"after it":                      func(module, sends fx.Option) fx.Option { return fx.Options(module, sends) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var sender queue.Sender
+
+			module := on(newFakeBackend(), queue.Config{}, direct)
+			app := fxtest.New(t, fx.NopLogger, list(module, fx.Module("sends", fx.Populate(&sender))))
+
+			app.RequireStart()
+			defer app.RequireStop()
+
+			require.NoError(t, sender.Send(t.Context(), "emails", order{ID: 1}))
+		})
+	}
+}
+
+func TestHandlerProvidedStraightIntoTheGroupOpensNothing(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeBackend()
+	app := fxtest.New(t, fx.NopLogger, on(f, queue.Config{}, fx.Provide(fx.Annotate(func() queue.Handler {
+		return queue.NewHandler("emails", func(context.Context, order) error { return nil })
+	}, fx.ResultTags(queue.HandlerGroup)))))
+
+	app.RequireStart()
+	app.RequireStop()
+
+	assert.Empty(t, f.recorded(), "a command that injects no Producer opens no sender")
+}
+
 func TestHandlerProvidedStraightIntoTheGroupOnAMalformedQueue(t *testing.T) {
 	t.Parallel()
 

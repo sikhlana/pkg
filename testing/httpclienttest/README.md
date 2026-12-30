@@ -29,7 +29,7 @@ None. The fake takes no settings of its own: under fx each client is still built
 | Record.Decode | Decodes the body through the first of the fake's codecs claiming its Content-Type that can decode into the target. A missing or unclaimed content type, an empty body, claiming codecs that can't decode into the target, and a decode error each fail the test, showing the content type and the body. |
 | Answer | How the fake answers a pattern's requests. Only this package's constructors make one. |
 | Response | An Answer with a status, headers and, for Body and Value, a body. A HEAD request gets the status and headers without the body. |
-| Response.WithHeader | Returns a copy of the response with a header value added, for a Retry-After or the like. |
+| Response.WithHeader | Returns a copy of the response with a header value added, for a Retry-After or the like. A Content-Length set here goes out as it is to a HEAD request, as the response's length, and on a 304, so a test can give a size without the body; without one a response carries its body's length. On any other response one that isn't the body's length fails the test, naming the method, URL and pattern, and the client gets an error matching ErrNotFaked. |
 | Status | Answers with a status and an empty body. |
 | Body | Answers with a status and bytes unchanged under a content type, whatever the codecs. An empty content type sends no Content-Type. |
 | Value | Answers with a status and a value encoded as httpnegotiation.Respond would: by the codec best matching the request's Accept among those able to encode it, or the first without one. An Accept nothing on offer matches fails the test, naming the header and the types on offer, and the client gets an error matching httpnegotiation.ErrNotAcceptable. Any other encoding failure fails the test the same way. |
@@ -37,7 +37,7 @@ None. The fake takes no settings of its own: under fx each client is still built
 | Delay | Answers with another answer after a delay, or fails the request with its context's error as soon as the context ends, so client timeouts and caller deadlines apply. |
 | Sequence | Answers a pattern's requests with its answers in turn, one each. A request after the last is a stray, recorded under the pattern, and its client gets an error matching both ErrNotFaked and ErrSequenceExhausted. |
 | Func | Answers with the Answer a function picks from the request, given as the pattern matched it, so PathValue reads its wildcards and its Body holds the whole body. A nil pick, a pick returning nil, and a nil answer in a Sequence or Delay each fail the test, naming the method, URL and pattern, and the client gets an error matching ErrNotFaked. |
-| ErrNotFaked | The error a client gets for a request the fake couldn't answer, after it has failed the test: a stray, a request an exhausted Sequence matched, or one whose answer turned out nil. It carries the method and URL. |
+| ErrNotFaked | The error a client gets for a request the fake couldn't answer, after it has failed the test: a stray, a request an exhausted Sequence matched, one whose answer turned out nil, or one whose answer's Content-Length contradicts its body. It carries the method and URL. |
 | ErrSequenceExhausted | The error, besides ErrNotFaked, a client gets for a request matched by a Sequence with no answers left. |
 
 ## Usage

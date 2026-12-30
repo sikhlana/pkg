@@ -23,8 +23,8 @@ None. `configvalidator` checks other modules' Configs, and the loader's, and has
 | Error.Error | Returns key: cause, or the cause alone when Key is empty. A nil Err reads as invalid. |
 | Error.Unwrap | Returns Err. |
 | RuleError | The cause of a failed validate tag. Names the rule and never the value. |
-| RuleError.Tag | The rule that failed, such as min or oneof. |
-| RuleError.Param | The rule's parameter, such as 1024 or read write, or empty. |
+| RuleError.Tag | The rule that failed, such as min or oneof. When every alternative of a rule such as eq=0 or min=1s failed, all of them with their parameters, separated by a pipe. |
+| RuleError.Param | The rule's parameter, such as 1024 or read write, or empty, as it is when Tag holds several alternatives. |
 | RuleError.Error | Returns fails tag=param, or fails tag when there's no parameter. |
 | ErrNilConfig | Returned by Validate for a nil config, and by ValidateField for a nil field, under the field's key when the parent holds exactly one nil pointer of that type. |
 | KeySegment | Returns the key segment a struct field adds, and false when it has no key. The key rules every Error follows. |

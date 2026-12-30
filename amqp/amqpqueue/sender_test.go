@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/wagslane/go-rabbitmq"
 
 	"go.saifmahmud.name/pkg/amqp/amqpclient"
+	"go.saifmahmud.name/pkg/amqp/amqpfaults"
 	"go.saifmahmud.name/pkg/amqp/amqpqueue"
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/faults"
@@ -138,6 +140,61 @@ func TestRefusedPublishFailsPromptlyWithItsCause(t *testing.T) {
 
 	require.ErrorIs(t, err, faults.ErrAccessDenied, "the user may not write to the default exchange")
 	assert.Less(t, time.Since(began), 10*time.Second, "failed at once rather than retrying until the context ended")
+}
+
+func TestARefusedMessageFailsAlone(t *testing.T) {
+	t.Parallel()
+
+	// beside is how many sends, and how many dead letters, are in flight beside the refused message.
+	const beside = 4
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	h := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: beside})
+
+	var held [beside]queue.Delivery
+
+	for i := range held {
+		h.send(t, "orders", strconv.Itoa(i))
+		held[i] = h.receive(t)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), eventually)
+	defer cancel()
+
+	var (
+		wg              sync.WaitGroup
+		refused         error
+		sent, dead      [beside]error
+		writing, larger = make(chan struct{}), make([]byte, 16<<20+1) // One byte over RabbitMQ's default limit.
+	)
+
+	wg.Go(func() {
+		close(writing)
+
+		refused = h.sender.Send(ctx, "sink", queue.Message{ID: "refused", Body: larger})
+	})
+
+	<-writing
+	time.Sleep(2 * time.Millisecond) // The rest wait for it to be written, and are on its channel when that closes.
+
+	for i := range beside {
+		wg.Go(func() { sent[i] = h.sender.Send(ctx, "sink", queue.Message{ID: "beside"}) })
+		wg.Go(func() { dead[i] = held[i].DeadLetter(ctx, "requested") })
+	}
+
+	wg.Wait()
+
+	require.ErrorIs(t, refused, amqpfaults.ErrPreconditionFailed)
+
+	for i := range beside {
+		require.NoError(t, sent[i], "a send beside the refused one")
+		require.NoError(t, dead[i], "a dead letter beside the refused one")
+	}
+
+	assert.Equal(t, beside, depth(t, b.raw(t), "orders.dlq"))
+	h.none(t, time.Second)
 }
 
 func TestSendResumesWhenTheBrokerRestartsWhileBlocking(t *testing.T) {

@@ -31,3 +31,9 @@ connect-go v2 sends only an error a handler builds on purpose with its message; 
 ## One span per call, named after the procedure
 
 httpserver already starts a span for every request when the app has telemetry, so grpcserver starts none and names that span after the procedure instead, as httprouter names it after the route, with OpenTelemetry's RPC attributes and the code the client actually receives. A second span from connect-go's own instrumentation would have nested inside the first and needed providers httpserver already holds. A method no service registered is recorded as `_OTHER`, keeping the name the client sent on the span alone, so a client posting made-up method names can't create unbounded metric series.
+
+## A call's status is its code's, not the wire's
+
+A failed gRPC call is an HTTP 200 with its code in the trailers, so an access log that recorded the status sent would show every failure as a success. grpcserver reports each call's procedure and final code to httpserver's `requestinfo`, with the code's HTTP equivalent as the Connect protocol defines it, and [httpaccesslog](http.md#httpaccesslog-one-line-per-request-and-no-tokens-in-it) logs and filters by that: `INTERNAL` is a 500 whichever protocol carried it. It differs from a load balancer's log, which records the 200.
+
+connect-go has the same table and doesn't export it, so grpcserver keeps its own, and a test compares it with the status a real server answers for each code. The report comes from the outermost built-in interceptor, which sees the code after a panic became `Internal` and a shutdown became `Unavailable`; an app's interceptor, inside those, can't.

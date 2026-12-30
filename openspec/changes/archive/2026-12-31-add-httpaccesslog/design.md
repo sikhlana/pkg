@@ -430,3 +430,27 @@ handler could fill, and one that names something about 30 ns more, or 150 ns whe
    for a request that matched none, by the rule httprouter's `matchedRoute` uses, so its 405 and a `Show` on the whole
    router are covered too.
 3. **Nothing said that a reported code can differ from the client's** (Risks). It does now.
+
+## Outcome
+
+Built in two pull requests: `url/urlmask` 0.3.0 and `http/httpserver` 0.12.0, then `http/httprouter` 0.18.0,
+`grpc/grpcserver` 0.4.0, `http/httpaccesslog` 0.1.0 and `cmd/pkg` 0.1.5. The review records above hold every deviation.
+The largest are the names a handler lists for its own routes, added during tier 2, and urlmask's older leak in paths that
+aren't validly escaped, fixed with tier 1.
+
+The rationale is in `docs/http.md`, under "httpaccesslog: one line per request, and no tokens in it", and in
+`docs/grpc.md`, under "A call's status is its code's, not the wire's".
+
+Open follow-ups:
+
+- grpcserver reports a Connect GET answered with a 304 as `UNKNOWN` and 500, and the code an interceptor's error gives
+  even when the client got another. The span has both gaps too (Risks).
+- A plain Echo router mounted inside a reported route, which lists a name the outer route also uses, shows the outer
+  route's value: the plain router reports no route of its own. An httprouter router does, so it isn't affected.
+- A request trailer the client didn't announce doesn't reach a handler behind the access log, as behind any middleware
+  that copies the request: net/http adds it to the original alone.
+- Middleware outside the access log whose response writer has only `Unwrap` hides a flush or a hijack made through
+  `http.ResponseController`, so a status written after one is logged as sent.
+- `level: false` loads as Info, as an unset level does.
+- The httpserver test `TestDrainDelayKeepsAccepting` fails on a busy machine, since its helper takes its own timeout for
+  a refusal. It's older than this change.

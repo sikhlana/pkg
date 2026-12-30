@@ -98,6 +98,28 @@ What counts is the status the error renders with, not the one that was sent. A h
 
 An error the client's own disconnect causes is left out, but a cancelled context doesn't prove a disconnect: net/http also cancels it when the server's read or write timeout cuts an HTTP/1.1 connection. So an error is skipped only when the context is cancelled, the error isn't a deadline's, and it's either the cancellation itself or came after the response had started, when it's most likely a failed write. Anything else is logged even though the client has gone, because clients give up most when a dependency is slow, which is when its errors matter. Where net/http can't say what happened, a stray record is better than a lost one.
 
+## httpaccesslog: one line per request, and no tokens in it
+
+[httpaccesslog](../http/httpaccesslog/README.md) is middleware an app adds to the servers it wants logged. It isn't part of httpserver, which settled on a general chain over a slot for each concern, and an app behind a load balancer that keeps its own log may want none.
+
+### The layers inside report outwards
+
+The access log has to run outermost, to see the requests auth and CORS turn away and the 500 a recovered panic became. From there it can't know which route matched or how a gRPC call ended. So it puts a record on the request's context, httpserver's `requestinfo.Info`, and httprouter and grpcserver report to it when it's there.
+
+An Echo middleware and a gRPC interceptor for the app to add were rejected: an app's own run inside the ones that decide the outcome, so they'd miss the route of a request the body limit refused and the final code of a call that panicked. The record lives in httpserver because both layers already require it, so neither depends on the access log. `req.Pattern` can't stand in for it: middleware that copies the request hides it, Echo sets it for a 405 too, and an RPC has none.
+
+### Names are listed as safe, never as secret
+
+Every value from the URL is `***` until someone lists its name. A list of secret names fails open: the first `reset_token` nobody thinks of is in the logs for as long as they're kept. Forgetting a safe name costs a `***` the first time someone needs it.
+
+One list per server doesn't scale past a few handlers, and it can't say that `id` is a number on one route and an invitation's secret on another. So the server's settings list only what's safe on every route, and the handler that owns a route lists the rest where it registers it. A handler's names belong to the route they were listed on, its template and its values, so a router inside another never shows its own `:id` because the outer one listed that name.
+
+The path is never logged. When a route matched, its template and masked values say all the path does. When none did, nothing knows which segment is a secret, and `/reste/8F3A1C` is a mistyped reset link.
+
+### The level is the operator's
+
+The app's own level is a flag of the run, but how loud an access log should be differs between environments, so its level is config. Production can set it to debug, and see nothing until a run is started with the debug flag. Every line has the one level, whatever its status, since most failures already have an Error record and a second would alert twice.
+
 ## Health probes and drain
 
 [http/httphealth/README.md](../http/httphealth/README.md) says how to serve the probes, and httpserver's README how to set a drain delay. The full discussion is in the archived [add-httphealth](../openspec/changes/archive/2026-12-04-add-httphealth/design.md) change.

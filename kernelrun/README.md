@@ -126,6 +126,8 @@ func ProvideRunner(name string) fx.Option {
 ```go
 // Server binds its listener in an OnStart hook, serves on it here and closes it in an OnStop hook.
 func (s *Server) Serve(ctx context.Context) error {
+	drained := make(chan error, 1)
+
 	go func() {
 		<-ctx.Done()
 
@@ -134,14 +136,16 @@ func (s *Server) Serve(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 
-		_ = s.srv.Shutdown(shutdownCtx)
+		drained <- s.srv.Shutdown(shutdownCtx)
 	}()
 
 	if err := s.srv.Serve(s.listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 
-	return nil
+	// http.Server.Serve returns as soon as Shutdown is called, so returning here too would let Run close the server
+	// on the requests still in flight.
+	return <-drained
 }
 ```
 

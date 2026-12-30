@@ -2,8 +2,10 @@ package amqpclient_test
 
 import (
 	"context"
+	"crypto/tls"
 	"log/slog"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -235,6 +237,71 @@ func TestBuildFailsWithinTheConnectTimeoutWhenTLSStalls(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Less(t, time.Since(begun), 5*time.Second)
+}
+
+func TestAWriteTheBrokerDoesntReadFails(t *testing.T) {
+	t.Parallel()
+
+	ca := newAuthority(t)
+	certPEM, keyPEM := ca.leaf(t, []string{"localhost"}, nil)
+
+	pair, pairErr := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, pairErr)
+
+	for name, tt := range map[string]struct {
+		server *tls.Config
+		client tlsconfig.ClientConfig
+	}{
+		"plain": {},
+		"tls": {
+			server: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12},
+			client: tlsconfig.ClientConfig{Enabled: true, CA: configvalue.Literal(ca.pem), ServerName: "localhost"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// Writes get one and a half heartbeats.
+			const allowed = 1500 * time.Millisecond
+
+			_, cfg, err := amqpclient.ConnectionSettings(amqpclient.Spec{
+				Config:    amqpclient.Config{Addrs: []string{"localhost:5672"}, User: "orders", TLS: tt.client},
+				Heartbeat: time.Second,
+			})
+			require.NoError(t, err)
+
+			conn, err := cfg.Dial("tcp", deafListener(t, tt.server))
+			require.NoError(t, err)
+
+			t.Cleanup(func() { _ = conn.Close() })
+
+			// As amqp091 does once the connection is open.
+			require.NoError(t, conn.SetDeadline(time.Time{}))
+
+			// Each write gets its own time, so a connection may sit idle for longer.
+			time.Sleep(allowed + 100*time.Millisecond)
+
+			_, err = conn.Write([]byte("small enough for the socket to hold"))
+			require.NoError(t, err)
+
+			began := time.Now()
+			failed := make(chan error, 1)
+
+			go func() {
+				_, writeErr := conn.Write(make([]byte, 64<<20))
+
+				failed <- writeErr
+			}()
+
+			select {
+			case err = <-failed:
+				require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+				assert.GreaterOrEqual(t, time.Since(began), allowed)
+			case <-time.After(allowed + 3*time.Second):
+				require.FailNow(t, "the write is still blocked")
+			}
+		})
+	}
 }
 
 func TestBuildConnects(t *testing.T) {

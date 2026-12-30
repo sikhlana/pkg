@@ -188,6 +188,44 @@ func silentListener(t *testing.T) string {
 	return l.Addr().String()
 }
 
+// deafListener accepts connections on 127.0.0.1, completing the TLS handshake with cfg unless it's nil, and never reads
+// from them afterwards, as a broker under a memory alarm or one the network has cut off. It returns its address.
+func deafListener(t *testing.T, cfg *tls.Config) string {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+
+	go func() {
+		for {
+			conn, acceptErr := l.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			go func() {
+				defer func() { _ = conn.Close() }()
+
+				if cfg != nil {
+					_ = tls.Server(conn, cfg).HandshakeContext(t.Context())
+				}
+
+				<-done
+			}()
+		}
+	}()
+
+	t.Cleanup(func() {
+		_ = l.Close()
+
+		close(done)
+	})
+
+	return l.Addr().String()
+}
+
 // AMQP 0-9-1 connection class methods the fake broker speaks.
 const (
 	classConnection = 10

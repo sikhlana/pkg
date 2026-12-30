@@ -199,6 +199,38 @@ func TestWalkEntersUnexportedEmbeddedStructs(t *testing.T) {
 	)
 }
 
+func TestWalkCallsUnexportedEmbeddedValidators(t *testing.T) {
+	// Two embedded Validate methods hide each other, so config has none and each section's own is called.
+	type config struct {
+		sslSection   `mapstructure:",squash"`
+		*poolSection `mapstructure:",squash"`
+	}
+
+	err := configvalidator.Validate(&config{poolSection: &poolSection{}})
+
+	assert.Equal(t, []string{"cert_path: missing cert", "size: too small"}, messages(t, err))
+}
+
+func TestWalkEntersUnexportedEmbeddedInterfaces(t *testing.T) {
+	type config struct {
+		plugin `mapstructure:"plugin"`
+	}
+
+	err := configvalidator.Validate(&config{plugin: tracer{Exporter: Check{Reason: "exporter"}}})
+
+	assert.Equal(t, []string{"plugin.exporter: exporter"}, messages(t, err))
+}
+
+func TestWalkEntersUnexportedEmbeddedMaps(t *testing.T) {
+	type config struct {
+		sites `mapstructure:"sites" validate:"dive"`
+	}
+
+	err := configvalidator.Validate(&config{sites: sites{"a": {Reason: "a"}, "b": {URL: "b", Reason: "b"}}})
+
+	assert.Equal(t, []string{"sites.a.url: fails required", "sites.b: b"}, messages(t, err))
+}
+
 func TestValidatorReturningTypedNilOrNoCause(t *testing.T) {
 	type config struct {
 		OK  TypedNil `mapstructure:"ok"`

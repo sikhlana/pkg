@@ -95,8 +95,9 @@ func cases(openAnother func(t *testing.T, first cache.Store) cache.Store) []conf
 //   - increment takes negative amounts;
 //   - increment keeps the key's lifetime;
 //   - increment of a missing key reports it missing and creates nothing;
-//   - increment reads "0" and "-5", and fails with [cache.ErrNotInteger] for a value that isn't a decimal integer
-//     ("abc", "1.5"), and with [cache.ErrOverflow] for a result that wouldn't fit an int64, changing nothing;
+//   - increment reads "0", "-5" and 2^53, returning the exact result past the integers a float64 holds, and fails with
+//     [cache.ErrNotInteger] for a value that isn't a decimal integer ("abc", "1.5"), and with [cache.ErrOverflow] for a
+//     result that wouldn't fit an int64, changing nothing;
 //   - a call with a cancelled context returns within a second;
 //   - flush removes the store's keys and leaves those of a second store opened with open, and a flush with a
 //     cancelled context returns within a second;
@@ -599,12 +600,13 @@ func incrementDoesNotCreate(t *testing.T, s cache.Store) {
 	assert.Nil(t, value, "reading a missing key after incrementing it")
 }
 
-// incrementReadsIntegers checks an increment reads the decimal integers "0" and "-5", and fails with
-// [cache.ErrNotInteger] for a value that isn't one, and with [cache.ErrOverflow] for a result that wouldn't fit an
-// int64, both leaving the value as it was. Which forms beyond those a store refuses ("+5", "007") is the store's own
-// tests' to check, against [cache.Store]'s canonical form.
+// incrementReadsIntegers checks an increment reads the decimal integers "0", "-5" and 2^53, whose successor a store
+// that passes its result through a float64 rounds, and fails with [cache.ErrNotInteger] for a value that isn't one, and
+// with [cache.ErrOverflow] for a result that wouldn't fit an int64, both leaving the value as it was. Which forms
+// beyond those a store refuses ("+5", "007") is the store's own tests' to check, against [cache.Store]'s canonical
+// form.
 func incrementReadsIntegers(t *testing.T, s cache.Store) {
-	for value, want := range map[string]int64{"0": 1, "-5": -4} {
+	for value, want := range map[string]int64{"0": 1, "-5": -4, "9007199254740992": 9007199254740993} {
 		key := newKey()
 
 		put(t, s, key, []byte(value), longTTL)

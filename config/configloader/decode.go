@@ -10,29 +10,39 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/spf13/viper"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 )
 
-// decode decodes every layer into cfg, rejecting keys that match no field unless allowUnknown is set.
-func (l *loader) decode(cfg any, allowUnknown bool) error {
-	hooks := viper.DecodeHook(mapstructure.ComposeDecodeHookFunc(
-		scrubbed(mapstructure.StringToTimeDurationHookFunc()),
-		wholeNumber,
-		scalarToText,
-		unlessDecoded(scrubbed(mapstructure.TextUnmarshallerHookFunc())),
-		// After the text hook, so a type such as net.IP, a []byte that decodes itself from text, isn't split on commas.
-		splitList,
-	))
-
-	unmarshal := l.v.UnmarshalExact
-
-	if allowUnknown {
-		unmarshal = l.v.Unmarshal
+// decode decodes every layer into cfg, with each of entries, the keys of map entries, there even when no layer sets a
+// key of it. It rejects keys that match no field unless allowUnknown is set.
+func (l *loader) decode(cfg any, entries []string, allowUnknown bool) error {
+	// As viper's own Unmarshal and UnmarshalExact decode, but from settings that can hold an empty map.
+	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Result:           cfg,
+		WeaklyTypedInput: true,
+		ErrorUnused:      !allowUnknown,
+		DecodeHook: mapstructure.ComposeDecodeHookFunc(
+			scrubbed(mapstructure.StringToTimeDurationHookFunc()),
+			wholeNumber,
+			scalarToText,
+			unlessDecoded(scrubbed(mapstructure.TextUnmarshallerHookFunc())),
+			// After the text hook, so a type such as net.IP, a []byte that decodes itself from text, isn't split on
+			// commas.
+			splitList,
+		),
+	})
+	if err != nil {
+		return err
 	}
 
-	err := unmarshal(cfg, hooks)
+	settings := l.v.AllSettings()
+
+	for _, entry := range entries {
+		define(settings, entry)
+	}
+
+	err = decoder.Decode(settings)
 	causes := decodeCauses(err)
 
 	switch {
@@ -43,6 +53,24 @@ func (l *loader) decode(cfg any, allowUnknown bool) error {
 		return fmt.Errorf("%w: %w", ErrUnknownKeys, err)
 	default:
 		return err
+	}
+}
+
+// define puts an empty map at key in settings, and at each key above it, where there's nothing. A value that isn't a map
+// is left for decoding to refuse.
+func define(settings map[string]any, key string) {
+	for segment := range strings.SplitSeq(key, ".") {
+		if settings[segment] == nil {
+			settings[segment] = map[string]any{}
+		}
+
+		next, ok := settings[segment].(map[string]any)
+
+		if !ok {
+			return
+		}
+
+		settings = next
 	}
 }
 

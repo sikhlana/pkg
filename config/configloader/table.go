@@ -32,11 +32,15 @@ type table struct {
 
 	// open are the keys of structs with a ,remain field, which take any key beneath them. The root's key is empty.
 	open map[string]bool
+
+	// entries are the keys of the map entries the file defines that are sections themselves. One the file leaves empty,
+	// and nothing else sets a key of, has no leaf to load it.
+	entries []string
 }
 
 // newTable walks t, the config type, with configvalidator's key rules, giving every leaf an env name under prefix. A
-// map field takes its entries from the file's keys and from defaults, the value of Options.Defaults.
-// It fails when the config type or defaults hold something that can't be loaded.
+// map field takes its entries from the file's keys, those it leaves empty included, and from defaults, the value of
+// Options.Defaults. It fails when the config type or defaults hold something that can't be loaded.
 func newTable(prefix string, t reflect.Type, defaults reflect.Value, fileKeys []string) (*table, error) {
 	b := &tableBuilder{
 		prefix:   prefix,
@@ -239,6 +243,7 @@ func (b *tableBuilder) walkEntries(t reflect.Type, def reflect.Value, key string
 	}
 
 	names := make([]string, 0, len(defs))
+	inFile := map[string]bool{}
 
 	for name := range defs {
 		names = append(names, name)
@@ -254,13 +259,20 @@ func (b *tableBuilder) walkEntries(t reflect.Type, def reflect.Value, key string
 		if rest, ok := strings.CutPrefix(fileKey, prefix); ok {
 			name, _, _ := strings.Cut(rest, ".")
 			names = append(names, name)
+			inFile[name] = true
 		}
 	}
 
 	slices.Sort(names)
 
 	for _, name := range slices.Compact(names) {
-		b.walk(t.Elem(), defs[name], joinKey(key, name))
+		entry := joinKey(key, name)
+
+		b.walk(t.Elem(), defs[name], entry)
+
+		if inFile[name] && b.sections[entry] {
+			b.entries = append(b.entries, entry)
+		}
 	}
 }
 

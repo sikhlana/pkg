@@ -77,12 +77,21 @@ func (w *walker) visit(v reflect.Value, at path) {
 	}
 }
 
-// visitFields visits struct v's exported and embedded fields, except those tagged validate:"-".
+// visitFields visits struct v's exported and embedded fields, except those tagged validate:"-". v is addressable, as
+// everything the walk visits is.
 func (w *walker) visitFields(v reflect.Value, at path) {
 	for f, field := range v.Fields() {
-		if reachable(f) && f.Tag.Get("validate") != "-" {
-			w.visit(field, at.child(fieldSegment(f)))
+		if !reachable(f) || f.Tag.Get("validate") == "-" {
+			continue
 		}
+
+		// Reflect marks an unexported embedded field read-only, so its Validate method couldn't be called, nor what it
+		// holds copied. The same field reached through its address has no mark.
+		if !f.IsExported() {
+			field = reflect.NewAt(f.Type, field.Addr().UnsafePointer()).Elem()
+		}
+
+		w.visit(field, at.child(fieldSegment(f)))
 	}
 }
 
@@ -137,13 +146,8 @@ func embedsNilValidator(v reflect.Value) bool {
 	return false
 }
 
-// asValidator returns v as a Validator, through its value or, when v is addressable, its address. A value reached
-// through an unexported field can't be used this way, and isn't one.
+// asValidator returns v as a Validator, through its value or, when v is addressable, its address.
 func asValidator(v reflect.Value) (Validator, bool) {
-	if !v.CanInterface() {
-		return nil, false
-	}
-
 	if validator, ok := reflect.TypeAssert[Validator](v); ok {
 		return validator, true
 	}

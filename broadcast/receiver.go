@@ -94,6 +94,10 @@ type queue struct {
 	subscribers []Subscriber
 	deliveries  chan delivery
 
+	// takesOwn is set when a subscriber takes the process's own messages, so without one their local copies aren't
+	// queued.
+	takesOwn bool
+
 	// dropping is set from the topic's first drop until it next queues a message, so only the first drop of an
 	// episode logs.
 	dropping atomic.Bool
@@ -148,6 +152,7 @@ func NewReceiver(s Settings, p ReceiverParams) (*Receiver, error) {
 
 		q.subscribers = append(q.subscribers, sub)
 		q.failing = append(q.failing, false)
+		q.takesOwn = q.takesOwn || !sub.skipSelf
 	}
 
 	chain, err := newChain(p.Codecs)
@@ -317,12 +322,12 @@ func (r *Receiver) deliver(ctx context.Context, f []byte) {
 	}
 }
 
-// enqueueOwn queues the local copy of a message the process broadcast for its topic's subscribers. While the receiver
-// doesn't serve, the copy is dropped and counted.
+// enqueueOwn queues the local copy of a message the process broadcast for its topic's subscribers, unless they all skip
+// it. While the receiver doesn't serve, the copy is dropped and counted.
 func (r *Receiver) enqueueOwn(ctx context.Context, m message) {
 	q := r.queues[m.topic]
 
-	if q == nil {
+	if q == nil || !q.takesOwn {
 		return
 	}
 

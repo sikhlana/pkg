@@ -59,7 +59,7 @@ The suite checks that:
 - increment takes negative amounts;
 - increment keeps the key's lifetime;
 - increment of a missing key reports it missing and creates nothing;
-- increment reads 0 and -5, and fails with cache.ErrNotInteger for a value that isn't a decimal integer (abc, 1.5), and with cache.ErrOverflow for a result that wouldn't fit an int64, changing nothing. Check in the store's own tests that it also refuses the forms outside cache.Store's canonical form, such as +5, 007 and a leading space;
+- increment reads 0, -5 and 2^53, returning the exact result past the integers a float64 holds, and fails with cache.ErrNotInteger for a value that isn't a decimal integer (abc, 1.5), and with cache.ErrOverflow for a result that wouldn't fit an int64, changing nothing. Check in the store's own tests that it also refuses the forms outside cache.Store's canonical form, such as +5, 007 and a leading space;
 - a call with a cancelled context returns within a second;
 - flush removes the store's keys and leaves those of a second store opened with open;
 - a store opened, closed and opened again reads back a value put after reopening, as when an app starts again.

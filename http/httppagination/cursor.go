@@ -49,7 +49,7 @@ func EncodeCursor[K any](ctx context.Context, k *crypt.Keyring, scope string, c 
 		direction = directionPrev
 	}
 
-	payload, err := json.Marshal(cursorPayload[K]{Key: c.Key, Direction: direction, Scope: scopeSum(scope)})
+	payload, err := encodePayload(cursorPayload[K]{Key: c.Key, Direction: direction, Scope: scopeSum(scope)})
 	if err != nil {
 		return "", fmt.Errorf("encoding cursor key: %w", err)
 	}
@@ -77,12 +77,23 @@ func DecodeCursor[K any](ctx context.Context, k *crypt.Keyring, scope, text stri
 		return Cursor[K]{}, fmt.Errorf("%w: decoding key: %w", ErrInvalidCursor, err)
 	}
 
+	// A column the payload lacks, as after a deploy adds one to K, decodes as zero, which could restart the scroll. The
+	// key it decoded into then encodes to something else.
+	if payload, encodeErr := encodePayload(p); encodeErr != nil || !bytes.Equal(payload, opened.Value) {
+		return Cursor[K]{}, fmt.Errorf("%w: another key type", ErrInvalidCursor)
+	}
+
 	// The sum is inside the signed payload, so only the server can have made it, and nothing secret is compared.
 	if !bytes.Equal(p.Scope, scopeSum(scope)) {
 		return Cursor[K]{}, fmt.Errorf("%w: another scope", ErrInvalidCursor)
 	}
 
 	return Cursor[K]{Key: p.Key, Backward: p.Direction == directionPrev}, nil
+}
+
+// encodePayload returns p as JSON, the same bytes each time.
+func encodePayload[K any](p cursorPayload[K]) ([]byte, error) {
+	return json.Marshal(p, json.Deterministic(true))
 }
 
 // Scope returns the listing a cursor for the request URL u is bound to: its escaped path and its query parameters

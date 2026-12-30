@@ -48,7 +48,7 @@ func newInstrumentation(
 
 // wrap returns base inside a client span and the HTTP client metrics per round trip, with the trace context injected
 // into each request, or base itself when i is nil. An external client's requests carry no baggage.
-func (i *instrumentation) wrap(base *http.Transport, external bool) http.RoundTripper {
+func (i *instrumentation) wrap(base roundTripper, external bool) http.RoundTripper {
 	if i == nil {
 		return base
 	}
@@ -84,7 +84,7 @@ func (p withoutBaggage) Inject(ctx context.Context, carrier propagation.TextMapC
 type instrumentedTransport struct {
 	*otelhttp.Transport
 
-	base *http.Transport
+	base roundTripper
 }
 
 // CloseIdleConnections closes the base transport's idle connections.

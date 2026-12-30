@@ -192,6 +192,67 @@ func TestRuleOverridesBuiltInTag(t *testing.T) {
 	)
 }
 
+// The three tags are aliases of several built-in ones in go-playground, which looks an alias up first.
+func TestRuleOverridesBuiltInAlias(t *testing.T) {
+	type request struct {
+		Country string `json:"country" validate:"country_code"`
+		EU      string `json:"eu"      validate:"eu_country_code"`
+		Color   string `json:"color"   validate:"iscolor"`
+	}
+
+	answering := func(ok bool) []httpvalidation.Rule {
+		var rules []httpvalidation.Rule
+
+		for _, tag := range []string{"country_code", "eu_country_code", "iscolor"} {
+			rules = append(rules, httpvalidation.FieldRule(tag, func(context.Context, validator.FieldLevel) bool {
+				return ok
+			}))
+		}
+
+		return rules
+	}
+
+	assert.Equal(t,
+		[]httpvalidation.FieldError{
+			{Path: path("country"), In: "body", Rule: "country_code"},
+			{Path: path("eu"), In: "body", Rule: "eu_country_code"},
+			{Path: path("color"), In: "body", Rule: "iscolor"},
+		},
+		fields(t, request{Country: "US", EU: "DE", Color: "#ffffff"}, answering(false)...),
+		"values the built-in tags pass",
+	)
+	assert.NoError(t,
+		newStructValidator(t, answering(true)...).Validate(t.Context(), request{Country: "x", EU: "x", Color: "x"}),
+		"values the built-in tags fail",
+	)
+}
+
+func TestRuleOverridingAnAliasTakesPartInATag(t *testing.T) {
+	type request struct {
+		Param  string  `json:"param"  validate:"country_code=EU"`
+		Either string  `json:"either" validate:"country_code|eq=none"`
+		After  string  `json:"after"  validate:"required,country_code"`
+		Nil    *string `json:"nil"    validate:"country_code"`
+	}
+
+	// ships passes DE, and FR only for the parameter EU.
+	ships := httpvalidation.FieldRule("country_code", func(_ context.Context, fl validator.FieldLevel) bool {
+		return fl.Field().String() == "DE" || fl.Field().String() == "FR" && fl.Param() == "EU"
+	})
+
+	assert.Equal(t,
+		[]httpvalidation.FieldError{
+			{Path: path("after"), In: "body", Rule: "country_code"},
+			{Path: path("nil"), In: "body", Rule: "country_code"},
+		},
+		fields(t, request{Param: "FR", Either: "none", After: "FR"}, ships),
+	)
+	assert.Equal(t,
+		[]httpvalidation.FieldError{{Path: path("param"), In: "body", Rule: "country_code", Param: "EU"}},
+		fields(t, request{Param: "US", Either: "DE", After: "DE", Nil: new("DE")}, ships),
+	)
+}
+
 func TestRuleNilPointerField(t *testing.T) {
 	type request struct {
 		SKU      *string `json:"sku"      validate:"sku"`

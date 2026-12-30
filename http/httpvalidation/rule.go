@@ -30,6 +30,10 @@ var reservedTags = map[string]struct{}{
 // reservedTagChars are the characters go-playground panics on in a registered tag.
 const reservedTagChars = ".[],|=+()`~!@#$%^&*\\\"/?<>{}"
 
+// aliasPrefix starts the tag a field rule's check is registered under a second time, for the rule's own tag to be an
+// alias of.
+const aliasPrefix = "httpvalidation:"
+
 // Rule is a custom check the built-in struct validator runs: a field rule for a validate tag, or a struct rule for a
 // type. Only FieldRule and StructRule make one.
 type Rule interface {
@@ -69,7 +73,16 @@ func (r fieldRule) register(v *validator.Validate, seen *seenRules) error {
 
 	seen.tags[r.tag] = struct{}{}
 
-	return v.RegisterValidationCtx(r.tag, r.fn)
+	if err := v.RegisterValidationCtx(r.tag, r.fn); err != nil {
+		return err
+	}
+
+	// go-playground reads a tag it has an alias for, such as country_code, as the tags the alias stands for, without
+	// looking for a check registered under it, and has no way to remove one. An alias of the rule's own replaces it;
+	// it's set for every tag, since go-playground doesn't say which it has aliases for.
+	v.RegisterAlias(r.tag, aliasPrefix+r.tag)
+
+	return v.RegisterValidationCtx(aliasPrefix+r.tag, r.fn)
 }
 
 // validTag reports whether go-playground accepts tag for a custom rule.

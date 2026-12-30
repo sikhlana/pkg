@@ -21,10 +21,10 @@ var wiring = fxwiring.For("queue")
 // it opens nothing until the Producer is injected; receiving also needs ProvideRunner.
 var Module = wiring.Singleton(newModuleWorker,
 	fx.Decorate(resolveMode),
+	fx.Provide(fx.Private, func() *directQueues { return &directQueues{} }),
 	fx.Provide(
 		fx.Annotate(selectBackend, fx.ResultTags(selectedBackend)),
-		fx.Annotate(NewProducer, fx.As(fx.Self()), fx.As(new(Sender))),
-		fx.Annotate(directQueues, fx.ResultTags(`group:"queue:queue::sendable,flatten"`)),
+		fx.Annotate(newModuleProducer, fx.As(fx.Self()), fx.As(new(Sender))),
 	),
 	fx.Invoke(checkHandled),
 	fx.Invoke(fx.Annotate(func(Backend) {}, fx.ParamTags(selectedBackend))),

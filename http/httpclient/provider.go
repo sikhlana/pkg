@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -71,21 +70,21 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}
 
-		proxy, err := openProxy(cfg.Proxy, logger, s.ReloadInterval)
+		rt, err := withProxy(transport(s, tlsConfig), cfg.Proxy, logger, s.ReloadInterval)
 		if err != nil {
 			return nil, fmt.Errorf("building proxy: %w", err)
 		}
 
 		return &http.Client{
-			Transport: instr.wrap(transport(s, tlsConfig, proxy), cfg.External),
+			Transport: instr.wrap(rt, cfg.External),
 			Timeout:   s.timeout(),
 		}, nil
 	}
 }
 
-// transport returns baseTransport with s applied over it. Proxy is always replaced, so the clone's
+// transport returns baseTransport with s applied over it. Proxy is always cleared, so the clone's
 // http.ProxyFromEnvironment never survives.
-func transport(s Settings, tlsConfig *tls.Config, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+func transport(s Settings, tlsConfig *tls.Config) *http.Transport {
 	t := baseTransport()
 
 	dialer := &net.Dialer{Timeout: s.dialTimeout(), KeepAlive: s.keepAlive()}
@@ -95,7 +94,7 @@ func transport(s Settings, tlsConfig *tls.Config, proxy func(*http.Request) (*ur
 	t.ResponseHeaderTimeout = s.ResponseHeaderTimeout
 	t.IdleConnTimeout = s.idleConnTimeout()
 	t.TLSClientConfig = tlsConfig
-	t.Proxy = proxy
+	t.Proxy = nil
 
 	// Zero keeps net/http's default, which for MaxIdleConns isn't the "no limit" a zero on the field would mean.
 	if s.MaxIdleConns > 0 {

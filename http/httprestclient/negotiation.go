@@ -14,37 +14,46 @@ import (
 // jsonKey is resty's fallback key for every content type containing "json", where its own JSON coders live.
 const jsonKey = "json"
 
-// register registers with c, for each exact media type codecs claim, one encoder and one decoder walking that type's
-// chain, and the application/json chain under resty's json key when a codec claims application/json, so responses
-// such as application/json; charset=utf-8 and application/problem+json reach it too. codecs are in chain order.
+// register registers with c, for each of contentTypes, one encoder and one decoder walking the chain of its media type,
+// and the application/json chain under resty's json key when a codec claims application/json, so responses such as
+// application/json; charset=utf-8 and application/problem+json reach it too. codecs are in chain order.
 func register(c *resty.Client, codecs []httpnegotiation.Codec) {
-	for _, mt := range exactClaims(codecs) {
-		chain := chainOf(codecs, mt)
+	for _, ct := range contentTypes(codecs) {
+		mt, _, _ := strings.Cut(ct, ";")
+		chain := chainOf(codecs, strings.TrimSpace(mt))
+
+		// A codec writes ct, but none claims it, so there's nothing to decode it with either.
+		if len(chain) == 0 {
+			continue
+		}
+
 		enc, dec := encoder(chain), decoder(chain)
 
-		c.AddContentTypeEncoder(mt, enc).AddContentTypeDecoder(mt, dec)
+		c.AddContentTypeEncoder(ct, enc).AddContentTypeDecoder(ct, dec)
 
-		if mt == "application/json" {
+		if ct == "application/json" {
 			c.AddContentTypeEncoder(jsonKey, enc).AddContentTypeDecoder(jsonKey, dec)
 		}
 	}
 }
 
-// exactClaims returns the exact media types codecs claim, lowercased, each once, in chain order.
-func exactClaims(codecs []httpnegotiation.Codec) []string {
-	var claims []string
+// contentTypes returns the exact media types codecs claim and the Content-Types they write, lowercased, each once, in
+// chain order. A written type may carry parameters, or be claimed only through a range, and resty looks a coder up by
+// the whole of it.
+func contentTypes(codecs []httpnegotiation.Codec) []string {
+	var types []string
 
 	for _, codec := range codecs {
-		for _, mt := range codec.MediaTypes() {
-			mt = strings.ToLower(mt)
+		for _, ct := range slices.Concat(codec.MediaTypes(), []string{codec.ContentType()}) {
+			ct = strings.ToLower(ct)
 
-			if !strings.HasSuffix(mt, "/*") && !slices.Contains(claims, mt) {
-				claims = append(claims, mt)
+			if ct != "" && !strings.HasSuffix(ct, "/*") && !slices.Contains(types, ct) {
+				types = append(types, ct)
 			}
 		}
 	}
 
-	return claims
+	return types
 }
 
 // chainOf returns the codecs claiming mt, exactly or through its type's range, in chain order.

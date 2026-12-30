@@ -46,7 +46,7 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 
 **Loopback targets always go direct.** A request to localhost or a loopback address skips the proxy whatever url and no_proxy say, as under net/http's own proxy selection.
 
-**An invalid URL fails the build** with ErrInvalidProxyURL: one that doesn't parse, has another scheme, or has no host. A rotated file that doesn't hold a valid URL is logged at Warn and the last good proxy stays in use. New credentials apply to the next request: net/http never reuses a connection dialled with the old ones.
+**An invalid URL fails the build** with ErrInvalidProxyURL: one that doesn't parse, has another scheme, or has no host. A rotated file that doesn't hold a valid URL is logged at Warn and the last good proxy stays in use. A new URL or new credentials apply to the next request after the file is checked, which never reuses a connection made through the old proxy; requests already in flight finish on theirs.
 
 **Credentials stay out of errors and records.** Neither ever contains the URL; records name the file's path.
 

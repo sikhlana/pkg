@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -70,6 +71,49 @@ func allCodecs() []httpnegotiation.Codec {
 // plainName is a result or body that isn't a protobuf message.
 type plainName struct {
 	Name string `json:"name"`
+}
+
+// note is the only type a noteCodec takes.
+type note struct {
+	Text string
+}
+
+// noteCodec writes a note as "note:<text>", claiming one media type and writing another.
+type noteCodec struct {
+	claims, writes string
+}
+
+func (c noteCodec) MediaTypes() []string {
+	return []string{c.claims}
+}
+
+func (c noteCodec) ContentType() string {
+	return c.writes
+}
+
+func (noteCodec) CanDecode(target any) bool {
+	_, ok := target.(*note)
+
+	return ok
+}
+
+func (noteCodec) CanEncode(v any) bool {
+	_, ok := v.(note)
+
+	return ok
+}
+
+func (noteCodec) Decode(r io.Reader, target any) error {
+	b, err := io.ReadAll(r)
+	target.(*note).Text = strings.TrimPrefix(string(b), "note:")
+
+	return err
+}
+
+func (noteCodec) Encode(w io.Writer, v any) error {
+	_, err := io.WriteString(w, "note:"+v.(note).Text)
+
+	return err
 }
 
 // echoServer is a backend answering every request with its content type and body, recording the last request's
@@ -210,6 +254,46 @@ func TestNegotiationProblemResponse(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, res.StatusCode())
 	assert.Equal(t, "Not Found", problem.Title)
 	assert.Equal(t, http.StatusNotFound, problem.Status)
+}
+
+func TestNegotiationTypeACodecWrites(t *testing.T) {
+	for name, codec := range map[string]noteCodec{
+		"with a parameter":                 {claims: "text/csv", writes: "text/csv; charset=utf-8"},
+		"with a parameter, in capitals":    {claims: "text/csv", writes: "Text/CSV; Charset=UTF-8"},
+		"like JSON, with a parameter":      {claims: "application/vnd.note+json", writes: "application/vnd.note+json; version=1"},
+		"like XML, with a parameter":       {claims: "application/vnd.note+xml", writes: "application/vnd.note+xml; charset=utf-8"},
+		"claimed by a range":               {claims: "text/*", writes: "text/csv"},
+		"claimed by a range, parametrised": {claims: "text/*", writes: "text/csv; charset=utf-8"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newEchoServer(t, http.StatusOK, codec.writes, []byte("note:there"))
+
+			var got note
+
+			_, err := standalone(t, s.srv.URL, httpnegotiation.JSON{}, codec).R().
+				SetContext(t.Context()).
+				SetBody(note{Text: "hi"}).
+				SetResult(&got).
+				Post("/")
+
+			require.NoError(t, err)
+
+			header, body := s.last()
+
+			assert.Equal(t, codec.writes, header.Get("Content-Type"))
+			assert.Equal(t, "note:hi", string(body))
+			assert.Equal(t, "there", got.Text)
+		})
+	}
+}
+
+func TestNegotiationTypeACodecWritesButNoCodecClaims(t *testing.T) {
+	s := newEchoServer(t, http.StatusOK, "text/plain", nil)
+	c := standalone(t, s.srv.URL, httpnegotiation.JSON{}, noteCodec{claims: "text/csv", writes: "text/note"})
+
+	_, err := c.R().SetContext(t.Context()).SetBody(note{Text: "hi"}).Post("/")
+
+	assert.ErrorContains(t, err, "content-type encoder not found for text/note")
 }
 
 func TestNegotiationAccept(t *testing.T) {

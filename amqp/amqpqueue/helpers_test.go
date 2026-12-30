@@ -338,6 +338,117 @@ func (b broker) config() amqpqueue.Config {
 	return amqpqueue.Config{Client: b.client()}
 }
 
+// link is a proxy to a broker whose connections a test can drop, as a failing network does, faster and more precisely
+// timed than dropConnections.
+type link struct {
+	b broker
+	l net.Listener
+
+	mu    sync.Mutex
+	down  bool
+	conns []net.Conn
+}
+
+// link returns a proxy to the broker, closed when the test ends.
+func (b broker) link(t *testing.T) *link {
+	t.Helper()
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	p := &link{b: b, l: l}
+
+	go func() {
+		for {
+			client, acceptErr := l.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			p.forward(client)
+		}
+	}()
+
+	t.Cleanup(func() {
+		_ = l.Close()
+
+		p.setDown(true)
+	})
+
+	return p
+}
+
+// config returns the backend's section for the broker through the link.
+func (p *link) config() amqpqueue.Config {
+	cfg := p.b.config()
+	cfg.Client.Addrs = []string{p.l.Addr().String()}
+
+	return cfg
+}
+
+// forward carries client's bytes to the broker and back, or closes it while the link is down.
+func (p *link) forward(client net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.down {
+		_ = client.Close()
+
+		return
+	}
+
+	upstream, err := net.Dial("tcp", p.b.addr)
+	if err != nil {
+		_ = client.Close()
+
+		return
+	}
+
+	p.conns = append(p.conns, client, upstream)
+
+	go func() {
+		_, _ = io.Copy(upstream, client)
+		_ = upstream.Close()
+	}()
+
+	go func() {
+		_, _ = io.Copy(client, upstream)
+		_ = client.Close()
+	}()
+}
+
+// setDown drops every connection and refuses new ones, or accepts them again.
+func (p *link) setDown(down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.down = down
+
+	if down {
+		for _, c := range p.conns {
+			_ = c.Close()
+		}
+
+		p.conns = nil
+	}
+}
+
+// flap drops the link's connections, waits for the broker to take back the one message a consumer behind the link
+// holds from orders, then lets the consumer reconnect and fetch it again.
+func (p *link) flap(t *testing.T) {
+	t.Helper()
+
+	ch := p.b.raw(t)
+
+	p.setDown(true)
+	waitDepth(t, ch, 1)
+	p.setDown(false)
+	waitDepth(t, ch, 0)
+
+	// The broker has sent it, and nothing outside the client shows when it's been read.
+	time.Sleep(200 * time.Millisecond)
+}
+
 // reconnectQuickly returns next with every connection it builds reconnecting after 200ms, rather than amqpclient's
 // default 5s, so a test that drops connections doesn't wait the default out. The backend builds its connections at
 // amqpclient's defaults, so tests change them only here.
@@ -460,14 +571,14 @@ func depth(t *testing.T, ch *amqp.Channel, name string) int {
 	return q.Messages
 }
 
-// waitDepth waits until name holds want messages ready, failing the test with the last read's error or count when it
+// waitDepth waits until orders holds want messages ready, failing the test with the last read's error or count when it
 // never does, rather than failing it off the wait's goroutine. A failed read isn't recovered from: the broker closes
 // ch on a failed passive declare, so the reads after it fail too.
-func waitDepth(t *testing.T, ch *amqp.Channel, name string, want int) {
+func waitDepth(t *testing.T, ch *amqp.Channel, want int) {
 	t.Helper()
 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		q, err := ch.QueueDeclarePassive(name, true, false, false, false, nil)
+		q, err := ch.QueueDeclarePassive("orders", true, false, false, false, nil)
 
 		if assert.NoError(c, err) {
 			assert.Equal(c, want, q.Messages)

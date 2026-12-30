@@ -43,7 +43,7 @@ type Backend struct {
 	provider amqpclient.Provider
 	logger   *slog.Logger
 
-	// margin is added to the worker's hold on a message for each consumer's timeout. Tests lower it.
+	// margin is added to twice the worker's hold on a message for each consumer's timeout. Tests lower it.
 	margin time.Duration
 
 	mu     sync.Mutex
@@ -101,8 +101,8 @@ func (b *Backend) OpenSender(context.Context) (queue.SendCloser, error) {
 }
 
 // OpenReceiver validates the Config, builds the queue-receive connection and starts a consumer on the queue name that
-// declares nothing, with opts.Concurrency workers and prefetch and a consumer timeout of opts.HandlerTimeout plus a
-// minute, returning once it consumes. It fails with ErrSendNotOpen while the send half isn't open, and with the
+// declares nothing, with opts.Concurrency workers and prefetch and a consumer timeout of twice opts.HandlerTimeout plus
+// a minute, returning once it consumes. It fails with ErrSendNotOpen while the send half isn't open, and with the
 // broker's error, naming the queue, when the queue doesn't exist.
 func (b *Backend) OpenReceiver(ctx context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
 	if err := validate(b.cfg); err != nil {

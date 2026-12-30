@@ -17,8 +17,8 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// defaultConsumerTimeoutMargin is added to the worker's hold on a message for the consumer timeout RabbitMQ applies,
-// so the broker never takes back a message a winding-down attempt still settles.
+// defaultConsumerTimeoutMargin is added to twice the worker's hold on a message for the consumer timeout RabbitMQ
+// applies, so the broker never takes back a message a winding-down attempt still settles.
 const defaultConsumerTimeoutMargin = time.Minute
 
 // receiverParams is newReceiver's input.
@@ -56,10 +56,12 @@ type receiver struct {
 	mu sync.Mutex
 
 	// channel is the channel the consumer's latest delivery arrived on, and tag the consumer's tag on it: go-rabbitmq
-	// exposes neither otherwise. cancelled is the channel the consumer was last cancelled on by the receiver itself.
-	channel   *amqp.Channel
-	tag       string
-	cancelled *amqp.Channel
+	// exposes neither otherwise. channelClosed is ready once channel has closed. cancelled is the channel the consumer
+	// was last cancelled on by the receiver itself.
+	channel       *amqp.Channel
+	channelClosed <-chan *amqp.Error
+	tag           string
+	cancelled     *amqp.Channel
 
 	// cancelDone closes once the consumer's cancel on the cancelled channel has completed, so no handler hands a
 	// delivery back before the broker has stopped sending to the consumer, which would deliver it straight back.
@@ -81,9 +83,11 @@ func newReceiver(ctx context.Context, p receiverParams) (*receiver, error) {
 		tiers:       p.tiers,
 		logger:      p.logger,
 		concurrency: p.opts.Concurrency,
-		timeout:     (p.opts.HandlerTimeout + p.margin).Milliseconds(),
-		deliveries:  make(chan rabbitmq.Delivery),
-		done:        make(chan struct{}),
+		// Twice the hold: the broker counts from when it sends a message, and one sent after a dropped channel can wait
+		// for a worker still holding the message the drop took back.
+		timeout:    (2*p.opts.HandlerTimeout + p.margin).Milliseconds(),
+		deliveries: make(chan rabbitmq.Delivery),
+		done:       make(chan struct{}),
 	}
 
 	r.consumer, err = r.start(ctx)
@@ -94,13 +98,18 @@ func newReceiver(ctx context.Context, p receiverParams) (*receiver, error) {
 	return r, nil
 }
 
-// Receive returns the next delivery, waiting until ctx ends.
+// Receive returns the next delivery, waiting until ctx ends. It passes over one whose channel has closed, since the
+// broker has taken it back and may have given it to another consumer.
 func (r *receiver) Receive(ctx context.Context) (queue.Delivery, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case d := <-r.deliveries:
-		return newDelivery(r, d), nil
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case d := <-r.deliveries:
+			if next := newDelivery(r, d); !next.channelClosed() {
+				return next, nil
+			}
+		}
 	}
 }
 
@@ -167,14 +176,16 @@ func (r *receiver) closeConnection() error {
 }
 
 // handle hands d to a Receive, leaving its settlement to the worker, or hands it back to the queue once the receiver
-// has closed. It hands d back itself, inside the handler, since go-rabbitmq waits only for handlers before closing the
-// channel, and only after cancelling the consumer, so the broker doesn't deliver it straight back: a message still
-// held when the channel closes counts as a redelivery, which RabbitMQ's basic.nack doesn't.
+// has closed. It drops d when d's channel closes first, since the broker has taken it back. It hands d back itself,
+// inside the handler, since go-rabbitmq waits only for handlers before closing the channel, and only after cancelling
+// the consumer, so the broker doesn't deliver it straight back: a message still held when the channel closes counts as
+// a redelivery, which RabbitMQ's basic.nack doesn't.
 func (r *receiver) handle(d rabbitmq.Delivery) rabbitmq.Action {
-	r.watch(d)
+	channelClosed := r.watch(d)
 
 	select {
 	case r.deliveries <- d:
+	case <-channelClosed: //nolint:errcheck // go-rabbitmq logs the exception.
 	case <-r.done:
 		r.cancelConsumer()
 
@@ -187,14 +198,23 @@ func (r *receiver) handle(d rabbitmq.Delivery) rabbitmq.Action {
 	return rabbitmq.Manual
 }
 
-// watch records the channel and consumer tag d arrived through, for Close to cancel the consumer on.
-func (r *receiver) watch(d rabbitmq.Delivery) {
+// watch records the channel and consumer tag d arrived through, for Close to cancel the consumer on, and returns a
+// channel that's ready once d's channel has closed.
+func (r *receiver) watch(d rabbitmq.Delivery) <-chan *amqp.Error {
 	ch := d.Acknowledger.(*amqp.Channel) //nolint:errcheck,forcetypeassert // go-rabbitmq's deliveries carry their channel.
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// Once per channel, since amqp091 keeps every listener until the channel closes. It sends the exception, when there
+	// is one, and then closes the listener, so every delivery waiting on it learns.
+	if ch != r.channel {
+		r.channelClosed = ch.NotifyClose(make(chan *amqp.Error, 1))
+	}
+
 	r.channel, r.tag = ch, d.ConsumerTag
+
+	return r.channelClosed
 }
 
 // cancelConsumer cancels the consumer on the channel its latest delivery showed, once per channel; a caller arriving

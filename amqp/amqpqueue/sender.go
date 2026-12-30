@@ -29,6 +29,9 @@ type sender struct {
 	pub      atomic.Pointer[rabbitmq.Publisher]
 	renewing atomic.Bool
 
+	// writing holds an element while a publish is being written to the connection, one at a time.
+	writing chan struct{}
+
 	// shut is set once Close has begun, so a publish fails at once rather than waiting on a channel that won't come
 	// back; closed tells the Backend the half has closed.
 	shut      atomic.Bool
@@ -71,7 +74,7 @@ func newSender(provider amqpclient.Provider, cfg amqpclient.Config, logger *slog
 		return nil, fmt.Errorf("building connection: %w", err)
 	}
 
-	s := &sender{conn: conn, logger: logger}
+	s := &sender{conn: conn, logger: logger, writing: make(chan struct{}, 1)}
 
 	pub, err := s.newPublisher()
 	if err != nil {
@@ -87,7 +90,9 @@ func newSender(provider amqpclient.Provider, cfg amqpclient.Config, logger *slog
 
 // Send publishes m, persistent and not mandatory, to the default exchange with the queue name as its routing key,
 // carrying its ID, content type, a timestamp and its metadata as headers, and returns once the broker confirms it. A
-// queue that doesn't exist can't be told apart: the broker confirms the message and drops it.
+// queue that doesn't exist can't be told apart: the broker confirms the message and drops it. Once ctx ends it returns
+// an error, even while the broker doesn't read the connection; the message may still be sent then, and m.Body read, so
+// the caller mustn't reuse it.
 func (s *sender) Send(ctx context.Context, name string, m queue.Message) error {
 	headers := rabbitmq.Table{}
 
@@ -104,19 +109,33 @@ func (s *sender) Send(ctx context.Context, name string, m queue.Message) error {
 	})
 }
 
-// Close closes the publisher and the connection, once; later calls do nothing.
-func (s *sender) Close(context.Context) error {
+// Close closes the publisher and the connection, once; later calls do nothing. Both wait for a publish still being
+// written, for as long as the broker doesn't read the connection, so Close gives up when ctx ends first, leaving them
+// to finish in the background.
+func (s *sender) Close(ctx context.Context) error {
 	var err error
 
 	s.closeOnce.Do(func() {
 		s.shut.Store(true)
-		s.pub.Load().Close()
+		s.closed()
 
-		if closeErr := s.conn.Close(); closeErr != nil {
-			err = fmt.Errorf("closing connection: %w", closeErr)
+		done := make(chan error, 1)
+
+		go func() {
+			s.pub.Load().Close()
+
+			done <- s.conn.Close()
+		}()
+
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			err = ctx.Err()
 		}
 
-		s.closed()
+		if err != nil {
+			err = fmt.Errorf("closing connection: %w", err)
+		}
 	})
 
 	return err
@@ -213,9 +232,53 @@ func (s *sender) causeSince(since int64) error {
 	return amqpfaults.From(s.cause.Load())
 }
 
-// publishOnce publishes p once and waits for its confirm. When the publisher refuses it as blocked and its channel has
-// closed since it last didn't, it has the publisher renewed for the next try.
+// written is how writing a publish went: the confirms to wait for, or the failure.
+type written struct {
+	confirms []*amqp.DeferredConfirmation
+	err      error
+}
+
+// publishOnce publishes p once and waits for its confirm, until ctx ends. A write to a connection the broker doesn't
+// read, as under a memory alarm, blocks until it does or the connection ends, and amqp091 can't interrupt it. So the
+// write runs on its own goroutine, and when ctx ends it's left to finish there, still sending the message if it can.
+// Publishes take turns to write, as amqp091 has them do on one channel anyway, so a blocked one keeps a single
+// goroutine and body, and those behind it return when their own ctx ends.
 func (s *sender) publishOnce(ctx context.Context, routingKey string, p publishing) error {
+	select {
+	case s.writing <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for an earlier publish to be written: %w", ctx.Err())
+	}
+
+	done := make(chan written, 1)
+
+	go func() {
+		defer func() { <-s.writing }()
+
+		confirms, err := s.write(ctx, routingKey, p)
+
+		done <- written{confirms: confirms, err: err}
+	}()
+
+	select {
+	case w := <-done:
+		if w.err != nil {
+			return fmt.Errorf("publishing: %w", amqpfaults.From(w.err))
+		}
+
+		return confirmed(ctx, w.confirms)
+	case <-ctx.Done():
+		return fmt.Errorf("publishing: %w", ctx.Err())
+	}
+}
+
+// write writes p to the publisher's connection. When the publisher refuses it as blocked and its channel has closed
+// since it last didn't, it has the publisher renewed for the next try.
+func (s *sender) write(
+	ctx context.Context,
+	routingKey string,
+	p publishing,
+) ([]*amqp.DeferredConfirmation, error) {
 	causes := s.causes.Load()
 
 	confirms, err := s.pub.Load().PublishWithDeferredConfirmWithContext(ctx, p.body, []string{routingKey},
@@ -238,11 +301,7 @@ func (s *sender) publishOnce(ctx context.Context, routingKey string, p publishin
 		go s.renew()
 	}
 
-	if err != nil {
-		return fmt.Errorf("publishing: %w", amqpfaults.From(err))
-	}
-
-	return confirmed(ctx, confirms)
+	return confirms, err
 }
 
 // confirmed waits for every confirm, failing with ErrNacked for a negative one and with ErrUnconfirmed for a missing

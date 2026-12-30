@@ -83,6 +83,38 @@ func TestRenderWithStringHelpers(t *testing.T) {
 	assert.Equal(t, "a, b ACM none", got)
 }
 
+func TestTruncCountsCharacters(t *testing.T) {
+	cases := map[string]struct {
+		count int
+		body  string
+		want  string
+	}{
+		"the start":                     {4, "caféébar", "café"},
+		"the end":                       {-4, "caféébar", "ébar"},
+		"three-byte characters":         {2, "東京都庁", "東京"},
+		"the end of them":               {-1, "東京都庁", "庁"},
+		"four-byte characters":          {3, "ab👍👍cd", "ab👍"},
+		"nothing":                       {0, "東京", ""},
+		"as many as there are":          {2, "東京", "東京"},
+		"the last as many as there are": {-2, "東京", "東京"},
+		"more than there are":           {3, "東京", "東京"},
+		"the last more than there are":  {-3, "東京", "東京"},
+		"of an empty string":            {2, "", ""},
+		"the last of an empty string":   {-2, "", ""},
+	}
+
+	set, err := llmprompt.Parse(fstest.MapFS{"answer.md": file(`{{trunc .Count .Body}}`)})
+	require.NoError(t, err)
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, renderErr := set.Render("answer.md", map[string]any{"Count": tc.count, "Body": tc.body})
+			require.NoError(t, renderErr)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestRenderLeavesTheDataAsItWas(t *testing.T) {
 	set, err := llmprompt.Parse(
 		fstest.MapFS{"topics.md": file(`{{join ", " .Topics}} / {{sortAlpha .Topics | join ", "}}`)},

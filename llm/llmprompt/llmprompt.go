@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+	"unicode/utf8"
 
 	"github.com/Masterminds/sprig/v3"
 )
@@ -161,8 +162,9 @@ func functions() []string {
 	}
 }
 
-// allowed returns the functions prompts may call, sprig's own but for sortAlpha: sprig's sorts a
-// []string in place, and that's the caller's own list when a prompt passes it one.
+// allowed returns the functions prompts may call, sprig's own but for two. sprig's sortAlpha sorts a
+// []string in place, and that's the caller's own list when a prompt passes it one. sprig's trunc
+// counts bytes, so it can cut a character in two.
 func allowed() template.FuncMap {
 	all := sprig.TxtFuncMap()
 	out := template.FuncMap{}
@@ -170,6 +172,8 @@ func allowed() template.FuncMap {
 	for _, name := range functions() {
 		out[name] = all[name]
 	}
+
+	out["trunc"] = trunc
 
 	if sortAlpha, ok := all["sortAlpha"].(func(any) []string); ok {
 		out["sortAlpha"] = func(list any) []string {
@@ -182,4 +186,28 @@ func allowed() template.FuncMap {
 	}
 
 	return out
+}
+
+// trunc returns the first count characters of s, or its last -count when count is negative. A
+// character is a code point, and a string with no more of them is returned whole.
+func trunc(count int, s string) string {
+	if count < 0 {
+		return s[offset(s, utf8.RuneCountInString(s)+count):]
+	}
+
+	return s[:offset(s, count)]
+}
+
+// offset returns where character n of s starts, counting from 0: the start of s for a negative n,
+// and its end when s has no such character.
+func offset(s string, n int) int {
+	for i := range s {
+		if n <= 0 {
+			return i
+		}
+
+		n--
+	}
+
+	return len(s)
 }

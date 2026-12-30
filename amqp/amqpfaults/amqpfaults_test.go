@@ -136,6 +136,7 @@ func TestFromPassesThrough(t *testing.T) {
 		{name: "no consumers", err: &amqp.Error{Code: amqp.NoConsumers, Server: true}},
 		{name: "a context error", err: fmt.Errorf("publishing: %w", context.Canceled)},
 		{name: "an ordinary error", err: errors.New("dialing")},
+		{name: "an error wrapping a graceful close", err: fmt.Errorf("consuming: %w", errGracefulClose)},
 	}
 
 	for _, tt := range tests {
@@ -150,7 +151,8 @@ func TestFromPassesThrough(t *testing.T) {
 func TestFromNil(t *testing.T) {
 	t.Parallel()
 
-	assert.NoError(t, amqpfaults.From(nil))
+	require.NoError(t, amqpfaults.From(nil))
+	require.NoError(t, amqpfaults.From(errGracefulClose), "NotifyClose after a normal close")
 }
 
 func TestFromTwice(t *testing.T) {
@@ -217,6 +219,7 @@ func TestCode(t *testing.T) {
 		{name: "a fault", err: amqpfaults.From(&amqp.Error{Code: amqp.ResourceLocked}), want: "405"},
 		{name: "no AMQP error", err: errors.New("dialing"), want: ""},
 		{name: "nil", err: nil, want: ""},
+		{name: "a graceful close", err: errGracefulClose, want: ""},
 	}
 
 	for _, tt := range tests {

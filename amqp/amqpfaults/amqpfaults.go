@@ -20,10 +20,15 @@ import (
 // Anything else is returned as it is: nil, an error with an unmapped reply code, a server's 504 among them, an error
 // whose chain already holds an *Error, and an error with no AMQP code, such as a dial failure or a context error.
 //
+// From takes what a connection's or channel's NotifyClose yields too. After a normal close that's a nil *amqp.Error,
+// for which From returns nil.
+//
 // Call From where the call is made: context wrapped around the library's error before From stays in the chain but
 // not in the message.
 func From(err error) error {
-	if err == nil {
+	// NotifyClose yields a nil *amqp.Error after a normal close, which isn't nil once it's an error. An error wrapping one
+	// is still an error, and passes through below.
+	if amqpErr, ok := err.(*amqp.Error); err == nil || (ok && amqpErr == nil) { //nolint:errorlint // Only err itself.
 		return nil
 	}
 
@@ -39,7 +44,7 @@ func From(err error) error {
 
 	amqpErr, isAMQPErr := errors.AsType[*amqp.Error](err)
 
-	if !isAMQPErr {
+	if !isAMQPErr || amqpErr == nil {
 		return err
 	}
 
@@ -66,10 +71,11 @@ func FromReturn(r amqp.Return) error {
 	return &Error{code: strconv.Itoa(code), category: faults.Unknown}
 }
 
-// Code returns the reply code of the *amqp.Error in err's chain, mapped or not, or "" when the chain holds none.
-// amqp.ErrClosed carries 504, which is returned here, though its fault's code is CLOSED.
+// Code returns the reply code of the *amqp.Error in err's chain, mapped or not, or "" when the chain holds none or a nil
+// one, as NotifyClose yields after a normal close. amqp.ErrClosed carries 504, which is returned here, though its
+// fault's code is CLOSED.
 func Code(err error) string {
-	if amqpErr, isAMQPErr := errors.AsType[*amqp.Error](err); isAMQPErr {
+	if amqpErr, isAMQPErr := errors.AsType[*amqp.Error](err); isAMQPErr && amqpErr != nil {
 		return strconv.Itoa(amqpErr.Code)
 	}
 

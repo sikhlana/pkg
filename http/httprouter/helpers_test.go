@@ -16,17 +16,19 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
 	"go.saifmahmud.name/pkg/http/httpserver"
 )
 
 // record is one log record a recorder kept, with its attributes, those of the logger it came through included, as
-// strings.
+// strings, and the trace its context carried, "" for none.
 type record struct {
 	Level   slog.Level
 	Message string
 	Attrs   map[string]string
+	TraceID string
 }
 
 // recorder is a slog.Handler that keeps every record, for asserting what was logged.
@@ -45,7 +47,7 @@ func (*recorder) Enabled(context.Context, slog.Level) bool {
 	return true
 }
 
-func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
+func (r *recorder) Handle(ctx context.Context, rec slog.Record) error {
 	attrs := make(map[string]string)
 
 	for _, a := range r.attrs {
@@ -58,10 +60,16 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 		return true
 	})
 
+	var traceID string
+
+	if sc := trace.SpanContextFromContext(ctx); sc.HasTraceID() {
+		traceID = sc.TraceID().String()
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	*r.records = append(*r.records, record{Level: rec.Level, Message: rec.Message, Attrs: attrs})
+	*r.records = append(*r.records, record{Level: rec.Level, Message: rec.Message, Attrs: attrs, TraceID: traceID})
 
 	return nil
 }
@@ -72,6 +80,22 @@ func (r *recorder) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 func (r *recorder) WithGroup(string) slog.Handler {
 	return r
+}
+
+// failures returns the records logged at Error, oldest first.
+func (r *recorder) failures() []record {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var failures []record
+
+	for _, rec := range *r.records {
+		if rec.Level == slog.LevelError {
+			failures = append(failures, rec)
+		}
+	}
+
+	return failures
 }
 
 // panicked returns the first record of a recovered panic, and whether there is one.

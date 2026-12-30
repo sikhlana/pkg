@@ -40,6 +40,8 @@ Config problems are reported as httpserver reports them: every validate tag's to
 
 **Keep ContextTimeout below WriteTimeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising ContextTimeout past WriteTimeout lets net/http cut a response the handler is still writing; the check doesn't couple the two, since streaming handlers extend their own deadlines.
 
+Upgrading to 0.17.0: the router logs a new Error record, `http request failed`, for each error that renders as a 5xx, a 503 a handler answers on purpose included, so an app that alerts on Error records can see new alerts. The `http handler panicked` record gains `method` and `route`. There's nothing to change in code or config; see [Logging](#logging).
+
 Upgrading to 0.16.0: the router requires http/httpvalidation 0.5.0 and http/httppagination 0.5.0, so every 422 validation problem's entries, the page-size cap's included, name their field by `path`, an array of segments (`["items", 1, "qty"]`), in place of `field`, carry no `message`, and merge in path order. A frontend reading `field` or `message`, and a handler test asserting on `FieldError.Field`, change as [httpvalidation's 0.5.0 note](../httpvalidation/README.md#configuration) says. The new precognition package changes nothing for a route that doesn't use For.
 
 Upgrading to 0.15.0: `body_limit`, `context_timeout`, `cors.allow_methods`, `cors.allow_headers`, `cors.allow_credentials`, `cors.expose_headers`, `cors.max_age`, `csrf.enabled`, `csrf.token_length`, `csrf.token_lookup`, `csrf.context_key`, `csrf.cookie_name`, `csrf.cookie_path`, `csrf.cookie_max_age`, `csrf.cookie_http_only` and `csrf.cookie_same_site` are no longer operator config: each is the Settings field of the same name in Go (`Settings.BodyLimit`, `Settings.ContextTimeout`, `Settings.CORS.AllowMethods` and so on, `Settings.CSRF.Enabled` and so on), set in code in the server's Spec, and httpserver 0.11.0's moved keys, `read_timeout`, `read_header_timeout`, `write_timeout` and `idle_timeout`, are fields of its embedded Settings. Remove them from config files, where they now fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_API_BODY_LIMIT`: a stale variable is ignored without a word, and the router falls back to its Settings or the defaults, so CSRF set on through the environment is off. `CORSConfig` keeps only `Enabled` and `AllowOrigins`, beside a new `CORSSettings`, and `CSRFConfig` keeps only `CookieDomain`, `CookieSecure` and `TrustedOrigins`, beside a new `CSRFSettings`; trusted origins are now checked whether or not CSRF is on, and the cross-field and CSRF checks fail the router's build rather than the config's load. A `ProvideServer` constructor returns an `httprouter.Spec` instead of an `httprouter.Config`, and one still returning a Config fails startup with ErrInvalidBuild; the Provider takes the Spec. Server names are now lowercase letters, digits, `-` and `_` only: a capital or a dot fails startup with ErrInvalidName.
@@ -123,7 +125,7 @@ Every helper returns the errors it meets unchanged: resolving the page (a per_pa
 Every router handles requests the same way, whatever its handlers:
 
 1. A trailing slash is removed before routing, so GET /users/ reaches GET /users.
-2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it.
+2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it, and logged when it renders as a 5xx (see [Logging](#logging)).
 3. A panic is recovered, logged with its stack and rendered as a 500; http.ErrAbortHandler still aborts the response.
 4. CORS, when enabled, before CSRF, so a preflight is answered without a token.
 5. The body limit, then CSRF, when enabled, which reads the whole body to find a token in a form.
@@ -559,7 +561,20 @@ Middleware a decoration adds runs innermost: after CORS, the body limit, CSRF an
 
 #### Logging
 
-A recovered panic is logged as `http handler panicked` at Error, through the app's `*slog.Logger` with the request's context, carrying the panic as `error`, the goroutine's stack as `stack`, and the server's name as `server`. The router logs nothing else per request; the server's spans cover that.
+A request that fails on the server's side gets one record at Error, whether or not it's traced. It goes through the app's `*slog.Logger` with the request's context, and carries the server's name as `server`, the `method`, and the matched route's template as `route`, left out when no route matched. It's one of:
+
+- `http request failed`, for an error the rest of the chain returns that renders as a 5xx, one a handler answers on purpose, such as a 503, included. It adds the `status` the client received and the error's text as `error`. An error returned after the response was sent is logged when it would have rendered as a 5xx, so a `status` of 200 means the client got a response that was cut short or wrong.
+- `http handler panicked`, for a recovered panic, whatever status it renders with. It adds the panic as `error` and the goroutine's stack as `stack`.
+
+An error that renders as a 4xx isn't logged, and neither is one the client's disconnect causes: once the request's context is cancelled, an error matching `context.Canceled`, or any error returned after the response was sent, such as a stream's failed write. Any other failure is logged even when the client has gone, and so is an error matching `os.ErrDeadlineExceeded`, which is the server's own read or write timeout. Requests the server cuts when `shutdown_timeout` passes look like disconnects, so they aren't logged one by one; httpserver's ErrShutdownTimeout reports the cut. A span that records has every error, logged or not.
+
+A handler that streams should return its failed write's error rather than its context's, and one that reads a body its failed read's. Over HTTP/1.1, a write past the server's write timeout, or a read past its read timeout, cancels the request's context just as a disconnect does, and only the write's or the read's error says which it was: return the context's, and a request the server cut goes unlogged. An upstream call made with the request's context, such as one forwarding the body, can return the context's error in place of the read's.
+
+A handler that hijacks its connection, as a WebSocket's does, should return nil once it has. The router can't see a hijack, so an error returned after one looks like a failure with nothing sent yet: the read that fails when the client leaves would be logged, with a `status` of 500 the client never received.
+
+The error's text is logged as it is, so an error wrapping an upstream URL, such as a `*url.Error` with a token in its query, should mask it.
+
+The router logs nothing else per request; the server's spans cover that.
 
 ## Test Helpers
 

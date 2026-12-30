@@ -105,12 +105,21 @@ Nothing is added to a request that succeeds. A failed one resolves its rendered 
   write. The span still records it.
 - [On HTTP/2, a stream cut by the write timeout is skipped: the write fails with an unexported "stream closed" error,
   as it does when the client leaves] → The same span, and a streaming handler extends its own deadline.
-- [On HTTP/1.1, a stream cut by the write timeout is skipped when its handler returns its context's error rather than the
-  failed write's] → The failed write cancelled the context, so nothing tells it from a disconnect. The span still
-  records it, and the README's Logging section says to return the write's error.
+- [On HTTP/1.1, a stream cut by the write timeout, or an upload cut by the read timeout, is skipped when its handler
+  returns its context's error rather than the failed write's or read's] → The failed write or read cancelled the
+  context, so nothing tells it from a disconnect. An upstream call made with the request's context can return the
+  context's error in the read's place. The span still records it, and the README's Logging section says to return the
+  write's or the read's error.
+- [Requests the server cuts when `shutdown_timeout` passes are skipped] → Closing their connections cancels their
+  contexts, as a disconnect does. httpserver's `ErrShutdownTimeout` reports the cut, once for all of them, and the
+  README says so.
 - [net/http notices a disconnect on HTTP/1.1 only once the request's body has been read, and a client that aborts an
   upload can surface as a plain read error] → Either can log a record for a client that has gone. That's a stray record,
   not a lost one.
+- [A handler that hijacks its connection, as a WebSocket's does, and then returns an error is logged with `status=500`,
+  whatever the client received] → Echo doesn't mark a hijacked response as committed and net/http stops watching the
+  connection, so the router can't see the hijack or the disconnect that follows. The README says such a handler should
+  return nil once it has hijacked.
 - [Upgrading adds Error records where there were none] → A minor bump, with a note in the README's upgrade paragraphs.
 
 ## Migration Plan
@@ -120,3 +129,31 @@ version. Nothing for an app to change. Reverting the pull request restores today
 
 At archive, `docs/http.md`'s "Tracing is split between the two" gains why the error is logged as well as recorded on the
 span, and the rules in Decisions 2 and 3.
+
+## Review record
+
+### Round 1
+
+1. **A nil pointer returned as an error panicked out of the router** (Decision 4). A handler returning a `*checkError`
+   that is nil returns an error that isn't, and the record's `err.Error()` ran on it in `report`, outside Recover, so an
+   untraced client that used to get a 500 got a closed connection, and the log nothing above Debug. The text now goes
+   through `fmt.Sprint`, which prints a nil pointer whose `Error` panics as `<nil>`. `slog.Any` survives it too, but the
+   JSON handler writes an error that implements `json.Marshaler` as JSON rather than as its text. `recordError` keeps its
+   own call: a traced request already behaved this way before this change.
+2. **Nothing said what a hijacked connection logs** (Decision 2). A WebSocket handler that returns its failed read's error
+   when the client leaves logs `status=500`. The router can't see a hijack, so no code changed: the README's Logging
+   section says to return nil once the connection is hijacked, and Risks lists the limit.
+
+### Round 2
+
+Text only: the README's Logging section and Risks.
+
+1. **The advice to return the failed write's error left out uploads** (Decision 3). A read past the server's read timeout
+   cancels the context too, so a handler that then returns its context's error answers a 500 with nothing logged. Both
+   now cover the read, and an upstream call that returns the context's error in its place.
+2. **Nothing said what a shutdown that runs out of time logs** (Decision 3). Requests cut at `shutdown_timeout` look like
+   disconnects, so none is logged. Both now say so, and that httpserver's `ErrShutdownTimeout` reports the cut.
+
+Left as it is: resolving the rendered status in `report` calls the error's `StatusCode`, so a nil pointer whose
+`StatusCode` panics on it, returned after the response was sent, now drops an untraced connection that used to survive.
+The same error returned before anything was sent already dropped it before this change, in the error handler.

@@ -68,7 +68,7 @@ renders, for POST /orders, as:
 {"type":"about:blank","code":"validation_failed","title":"Bad Request","status":400,"instance":"/orders","errors":{"name":"is required"}}
 ```
 
-Each interface is found along the error's chain, so wrapping with fmt.Errorf keeps the problem, and an outer status beats a wrapped one. An error implementing none renders as a 500 with no detail: its message stays in your logs and spans.
+Each interface is found along the error's chain, so wrapping with fmt.Errorf keeps the problem, and an outer status beats a wrapped one. An error implementing none renders as a 500 with no detail: its message never reaches the client. httprouter logs it, from 0.17.0, and records it on the request's span; a caller using the Writer outside httprouter logs it itself.
 
 ### Response headers
 

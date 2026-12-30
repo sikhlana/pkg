@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -270,6 +271,49 @@ func TestProvideServerServesWithTheServersSettings(t *testing.T) {
 	require.NoError(t, <-served)
 }
 
+func TestStreamItsClientLeftIsntLogged(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder()
+	stream, failure := streaming()
+	s, stop := serving(t, rec, plain(), stream)
+
+	resp := open(t, s, "/stream")
+	_, err := io.ReadFull(resp.Body, make([]byte, len(chunk)))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	stop()
+
+	err = <-failure
+	require.NotErrorIs(t, err, context.Canceled, "the handler returned the failed write's error")
+	require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the client cut the response")
+	assert.Empty(t, rec.failures())
+}
+
+func TestStreamTheWriteTimeoutCutIsLogged(t *testing.T) {
+	t.Parallel()
+
+	spec := plain()
+	spec.WriteTimeout = 200 * time.Millisecond
+
+	rec := newRecorder()
+	stream, failure := streaming()
+	s, stop := serving(t, rec, spec, stream)
+
+	resp := open(t, s, "/stream")
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	_, err := io.Copy(io.Discard, resp.Body)
+	require.Error(t, err, "the write timeout cut the response")
+
+	stop()
+
+	err = <-failure
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	assert.Equal(t, []record{failed("/stream", "200", err.Error())}, rec.failures())
+}
+
 func TestProvideServerBuildsAHandlerForEachServer(t *testing.T) {
 	t.Parallel()
 
@@ -416,6 +460,74 @@ func decorate(m echo.MiddlewareFunc) fx.Option {
 			return e, nil
 		}
 	})
+}
+
+// chunk is what streaming's handler writes each time.
+const chunk = "chunk\n"
+
+// streaming returns a Handler serving GET /stream with a handler that writes and flushes chunk until a write fails,
+// then returns that write's error, and the channel it sends the error on first.
+func streaming() (route, <-chan error) {
+	failure := make(chan error, 1)
+
+	return route{method: http.MethodGet, path: "/stream", h: func(c *echo.Context) error {
+		for {
+			if _, err := io.WriteString(c.Response(), chunk); err != nil {
+				failure <- err
+
+				return err
+			}
+
+			http.NewResponseController(c.Response()).Flush()
+			time.Sleep(10 * time.Millisecond)
+		}
+	}}, failure
+}
+
+// serving starts an app logging to rec that serves handler on the server api, built from spec, over a real
+// connection. The func it returns ends the serving and waits for it to drain, so every request's records are in.
+func serving(t *testing.T, rec *recorder, spec httprouter.Spec, handler route) (*httpserver.Server, func()) {
+	t.Helper()
+
+	var got servers
+
+	app := fxtest.New(t,
+		modules(),
+		fx.Replace(slog.New(rec)),
+		httprouter.ProvideServer("api",
+			func() httprouter.Spec { return spec },
+			func() route { return handler },
+		),
+		fx.Invoke(func(s servers) { got = s }),
+	)
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+
+	require.NoError(t, got.API.Listen(t.Context()))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+
+	go func() { served <- got.API.Serve(ctx) }()
+
+	return got.API, func() {
+		cancel()
+		require.NoError(t, <-served)
+	}
+}
+
+// open sends a GET of target to s, which is listening, and returns the response with its body unread.
+func open(t *testing.T, s *httpserver.Server, target string) *http.Response {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+s.Addr().String()+target, nil)
+	require.NoError(t, err)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	return resp
 }
 
 // call runs an app of opts under kernelrun, serving the server api, sends it a request for method and target with

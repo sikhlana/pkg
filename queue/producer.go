@@ -254,8 +254,8 @@ func (p *Producer) open(ctx context.Context) error {
 // close closes the backend's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
 // the sends in flight until stopReserve before ctx's deadline, or halfway to it when less than twice that is left, as a
 // Worker stopping first can leave, then cancels their contexts, gives them half the reserve to return and closes the
-// send half by a quarter of it before the deadline. Every step ends short of ctx because fx skips the stop hooks still
-// to run once it has ended. Without a deadline, the sends are cancelled when ctx ends.
+// send half on closeContext's context. Every step ends short of ctx because fx skips the stop hooks still to run once
+// it has ended. Without a deadline, the sends are cancelled when ctx ends.
 func (p *Producer) close(ctx context.Context) error {
 	p.mu.Lock()
 	s, cancelSends := p.sender, p.cancelSends
@@ -286,7 +286,7 @@ func (p *Producer) close(ctx context.Context) error {
 		waitUntilBefore(ctx, reserve/2, done)
 	}
 
-	closeCtx, cancel := endingBefore(ctx, reserve/4)
+	closeCtx, cancel := closeContext(ctx)
 	defer cancel()
 
 	if err := s.Close(closeCtx); err != nil {
@@ -294,6 +294,25 @@ func (p *Producer) close(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// closeTimeout bounds closing a backend's half. A broker that answers does so within milliseconds, and one that hasn't
+// by then is down, so waiting longer would only take the time from the app's later stop steps.
+const closeTimeout = 5 * time.Second
+
+// closeContext returns the context a stop given ctx closes a backend's half on: closeTimeout long, or shorter so it ends
+// stopReserve before ctx's deadline, or halfway to it when less than twice that is left, and the later stop steps still
+// run. When ctx has no deadline, it's closeTimeout long whether or not ctx has ended.
+func closeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+
+	if !ok {
+		return context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	}
+
+	left := time.Until(deadline)
+
+	return context.WithTimeout(ctx, min(closeTimeout, left-min(stopReserve, left/2)))
 }
 
 // waitUntilBefore waits for done until d before ctx's deadline, or until ctx ends, reporting whether done came first.

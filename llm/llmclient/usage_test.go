@@ -3,7 +3,10 @@ package llmclient_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,9 +60,11 @@ func (r telemetryRecorder) histograms(t *testing.T) map[string][]metricdata.Hist
 			case metricdata.Histogram[int64]:
 				for _, dp := range data.DataPoints {
 					out[m.Name] = append(out[m.Name], metricdata.HistogramDataPoint[float64]{
-						Attributes: dp.Attributes,
-						Count:      dp.Count,
-						Sum:        float64(dp.Sum),
+						Attributes:   dp.Attributes,
+						Count:        dp.Count,
+						Bounds:       dp.Bounds,
+						BucketCounts: dp.BucketCounts,
+						Sum:          float64(dp.Sum),
 					})
 				}
 			}
@@ -78,6 +83,63 @@ func attrs(kvs []attribute.KeyValue) map[string]any {
 	}
 
 	return out
+}
+
+// TestHistogramsTellCallsApart checks calls well apart in length, up to the default timeout, and in prompt size, up to
+// the largest context windows, each land in a bucket of their own.
+func TestHistogramsTellCallsApart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		calls := []struct {
+			took   time.Duration
+			prompt int64
+		}{
+			{50 * time.Millisecond, 20},
+			{200 * time.Millisecond, 700},
+			{time.Second, 12_000},
+			{4 * time.Second, 50_000},
+			{time.Minute, 200_000},
+			{10 * time.Minute, 2_000_000},
+		}
+
+		tel := newTelemetryRecorder()
+		n := 0
+
+		m := &fakeModel{complete: func(context.Context, llmclient.Request) (llmclient.Response, error) {
+			defer func() { n++ }()
+
+			time.Sleep(calls[n].took - time.Nanosecond) // Within the default 10-minute timeout.
+
+			return llmclient.Response{
+				Text:  "ok",
+				Stop:  llmclient.StopEnd,
+				Usage: llmclient.Usage{InputTokens: calls[n].prompt},
+			}, nil
+		}}
+
+		c, err := llmclient.New(llmclient.Params{
+			Name: "chat", Spec: config("local"), Provider: m.provider(), MeterProvider: tel.mp,
+		})
+		require.NoError(t, err)
+
+		for range calls {
+			_, err = c.Complete(t.Context(), ask("hi"))
+			require.NoError(t, err)
+		}
+
+		hist := tel.histograms(t)
+
+		for _, name := range []string{"gen_ai.client.operation.duration", "gen_ai.client.token.usage"} {
+			require.Len(t, hist[name], 1, name)
+
+			counts := hist[name][0].BucketCounts
+			used := slices.DeleteFunc(slices.Clone(counts), func(count uint64) bool { return count == 0 })
+
+			assert.Len(t, used, len(calls), "%s: buckets in use of %v", name, hist[name][0].Bounds)
+			assert.Zero(t, counts[len(counts)-1], "%s: samples past the last boundary", name)
+		}
+	})
 }
 
 type tenantKey struct{}

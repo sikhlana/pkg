@@ -119,12 +119,19 @@ func newTelemetry(tp trace.TracerProvider, mp metric.MeterProvider) (telemetry, 
 
 	meter := mp.Meter(instrumentationName)
 
-	tokens, err := genaiconv.NewClientTokenUsage(meter)
+	// The boundaries are the ones the gen_ai convention advises, which genaiconv leaves out: the SDK's own are meant for
+	// milliseconds and end at 10000. The duration's go on doubling past the convention's last, 81.92, to cover the
+	// default 10-minute timeout.
+	tokens, err := genaiconv.NewClientTokenUsage(meter, metric.WithExplicitBucketBoundaries(
+		1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864,
+	))
 	if err != nil {
 		return telemetry{}, fmt.Errorf("creating %s: %w", tokens.Name(), err)
 	}
 
-	duration, err := genaiconv.NewClientOperationDuration(meter)
+	duration, err := genaiconv.NewClientOperationDuration(meter, metric.WithExplicitBucketBoundaries(
+		0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92, 163.84, 327.68, 655.36,
+	))
 	if err != nil {
 		return telemetry{}, fmt.Errorf("creating %s: %w", duration.Name(), err)
 	}

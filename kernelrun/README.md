@@ -102,10 +102,7 @@ type RunnerParams struct {
 
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p RunnerParams) kernelrun.Func {
-		p.Lifecycle.Append(fx.Hook{
-			OnStart: p.Server.Listen,
-			OnStop:  func(context.Context) error { return p.Server.Close() },
-		})
+		p.Lifecycle.Append(fx.StartStopHook(p.Server.Listen, p.Server.Close))
 
 		return p.Server.Serve
 	})
@@ -117,10 +114,7 @@ A module whose loops are named instances takes the name instead, `ProvideRunner(
 ```go
 func ProvideRunner(name string) fx.Option {
 	return kernelrun.ProvideRunner("apiserver:"+name, func(lc fx.Lifecycle, s *Server) kernelrun.Func {
-		lc.Append(fx.Hook{
-			OnStart: s.Listen,
-			OnStop:  func(context.Context) error { return s.Close() },
-		})
+		lc.Append(fx.StartStopHook(s.Listen, s.Close))
 
 		return s.Serve
 	}, fx.ParamTags("", NameTag(name)))
@@ -164,17 +158,15 @@ kernelrun.ProvideOneShot("import", func(p ImportParams) kernelrun.Func {
 An OnStop hook reads the run's outcome with `runerr.From`, to flush differently after a crash, say. When fx rolls back a failed start, the hooks it stops read `runerr.ErrNotStarted`, so a hook taking the clean path only on nil never mistakes a failed start for a clean run. Tests hand a hook an outcome with `runerr.With`:
 
 ```go
-lc.Append(fx.Hook{
-	OnStop: func(ctx context.Context) error {
-		if err := runerr.From(ctx); err != nil {
-			return q.Nack(ctx)
-		}
+lc.Append(fx.StopHook(func(ctx context.Context) error {
+	if err := runerr.From(ctx); err != nil {
+		return q.Nack(ctx)
+	}
 
-		return q.Ack(ctx)
-	},
-})
+	return q.Ack(ctx)
+}))
 ```
 
-`Run` wraps every hook to give it its context, so fx's log lines name `kernelrun` as a hook's caller, and as its callee too for one given as an `fx.Hook` struct. `fx.StartHook`, `fx.StopHook` and `fx.StartStopHook` record the function's own name, so a hook built with them is still named when it fails. For the same reason an app can't decorate `fx.Lifecycle` at its root: `Run` already does.
+`Run` wraps every hook to give it its context, so fx's log lines name `kernelrun` as a hook's caller, and as its callee too for one given as an `fx.Hook` struct. `fx.StartHook`, `fx.StopHook` and `fx.StartStopHook` record the function's own name, so a hook built with them is still named when it fails, and this repo's lint config bans the struct outside tests. For the same reason an app can't decorate `fx.Lifecycle` at its root: `Run` already does.
 
 `fx.Shutdowner` is never heard: fx only delivers its requests to `app.Done` and `app.Wait`, which `Run` doesn't call. Return from a runner instead. This repo's lint config bans `fx.Shutdowner`.

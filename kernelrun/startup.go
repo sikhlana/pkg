@@ -148,7 +148,7 @@ type startupLifecycle struct {
 }
 
 // Append adds h.
-func (l *startupLifecycle) Append(h fx.Hook) {
+func (l *startupLifecycle) Append(h fx.Hook) { //nolint:forbidigo // fx.Lifecycle's method takes the struct.
 	if onStart := h.OnStart; onStart != nil {
 		h.OnStart = func(context.Context) error { return l.startup.start(onStart) }
 	}

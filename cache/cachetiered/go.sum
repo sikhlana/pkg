@@ -58,8 +58,8 @@ go.opentelemetry.io/otel/sdk/metric v1.48.0 h1:zu7cDV8E+M/ZMSHuG4xXp+mJerzJZ9Gvd
 go.opentelemetry.io/otel/sdk/metric v1.48.0/go.mod h1:QuH0bjjuGpdityXBrF3+JmVRvyvKRJeCk3NxBgiQzCo=
 go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
-go.saifmahmud.name/pkg/broadcast v0.5.0 h1:6PYMNR91l26knQ2r7nh9PXrGkoA9LW1y/o6ds9Htd8s=
-go.saifmahmud.name/pkg/broadcast v0.5.0/go.mod h1:O2zliSNjHsK3ikygAIZf71Z0E76z6j4sWSaBgaO4c4o=
+go.saifmahmud.name/pkg/broadcast v0.5.5 h1:A4QG0UQF4wVEEwTtRm8GKaJPFRW9dDCS11iUScls0MY=
+go.saifmahmud.name/pkg/broadcast v0.5.5/go.mod h1:QSRF33vhleEYmLK5GqBUReN38HGU6KwyK9iD5aMc6Dg=
 go.saifmahmud.name/pkg/cache v0.6.0 h1:wBytCbDuLg3esYkVYuCxQafPyqNh+j/igVscf7ZbzT4=
 go.saifmahmud.name/pkg/cache v0.6.0/go.mod h1:WWQVgnnFduSqM/4TKNWZrBRPCxMbECPEAe4+iwOQ0mM=
 go.saifmahmud.name/pkg/codec v0.2.0 h1:jMFiSjGv3wZ8iFwoVHjbg6WSkwUdUjDf9Z7cIuRh2S4=
@@ -70,8 +70,8 @@ go.saifmahmud.name/pkg/config/configsize v0.1.0 h1:kL9HVkbR+RBdYWs7n2HQze8pj36vV
 go.saifmahmud.name/pkg/config/configsize v0.1.0/go.mod h1:HpTl595bsPhXBLGOWwauPbjzOjxzboQDWZlsoCP0yKM=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0/go.mod h1:Eitso2TnYPfmpr/zmyhm7IYugXDjtCNM5OpVwUK5/0I=
-go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
-go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.1 h1:RVSixvOGfTlsG7xdsqa6F8B2tPJszH+Dp4rJdqRSbXo=
+go.saifmahmud.name/pkg/fx/fxwiring v0.1.1/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/testing/broadcasttest v0.3.0 h1:jKNG0Tt2ulllzUDD9enpLgIuPn9/Z39yMAFxobwZRiI=

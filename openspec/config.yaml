@@ -208,9 +208,10 @@ context: |
   2. Provider: a function type that takes a Config, or the Spec
      holding one, and returns a client, for the same kind of client
      built per config (several accounts, hosts, queues). Suffix
-     Provider, never Factory. Not for middleware or decorator shapes
-     (func(http.Handler) http.Handler); those are named for what they
-     wrap.
+     Provider, never Factory. Not for functions that wrap a handler or
+     a round tripper (func(http.Handler) http.Handler); those are
+     named for what they wrap. One that builds a middleware value from
+     a Spec is a Provider like any other.
   3. Mode-dispatching constructor: Config.Mode picks one of the
      implementations the developer declared (see the mode rule
      below). The implementations stay exported and directly

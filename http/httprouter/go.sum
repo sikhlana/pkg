@@ -121,8 +121,8 @@ go.saifmahmud.name/pkg/http/httppagination v0.5.0 h1:nmbREFyvf3MFsHA/s1HYvhYONXh
 go.saifmahmud.name/pkg/http/httppagination v0.5.0/go.mod h1:akZJ7XK9AGo4JZrvuk8Wyum1HQLQ62Fuv/Z+2nIWhFI=
 go.saifmahmud.name/pkg/http/httpproblem v0.4.0 h1:3LJ/0xKpsHcFnH4CxbQkSZxSaRPTMQabmZ0pDVnBga0=
 go.saifmahmud.name/pkg/http/httpproblem v0.4.0/go.mod h1:fO4zmDSYv00B1arUodRmuGVgqMYT0ucDG4iZFe6E2nA=
-go.saifmahmud.name/pkg/http/httpserver v0.11.0 h1:eSSqxtXdpHAHpsyX0xBgVEJzu/MLYuJqQnwr2LHtDjw=
-go.saifmahmud.name/pkg/http/httpserver v0.11.0/go.mod h1:VJNOPeb5iJHcec0/20QGhnp5RfuSaeGLDrxrPH2aikI=
+go.saifmahmud.name/pkg/http/httpserver v0.12.0 h1:zH8DZB8DJAlfvJ2t9S5lNNHWffsjsa4EyEfKsIVFDEo=
+go.saifmahmud.name/pkg/http/httpserver v0.12.0/go.mod h1:VJNOPeb5iJHcec0/20QGhnp5RfuSaeGLDrxrPH2aikI=
 go.saifmahmud.name/pkg/http/httpvalidation v0.5.0 h1:g+eG8OEHPg5Yi/p1EXeDYMdofCDc/B7j2MjFCPXGFwA=
 go.saifmahmud.name/pkg/http/httpvalidation v0.5.0/go.mod h1:mJVmArdfaH+JGQ5xGsPjBZT+oqU8JoOy5GEt9zDxpSs=
 go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032YQvYufg=

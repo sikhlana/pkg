@@ -36,6 +36,10 @@ agent when one was sent.
 - **WHEN** a recovery middleware on the same server, of order -1000, turns a handler's panic into a 500
 - **THEN** one record carries `status=500`
 
+#### Scenario: An error after a hijack
+- **WHEN** a handler hijacks its connection, writes a WebSocket handshake to it, and answers 500 once its client has left
+- **THEN** one record is logged, and its status isn't 500
+
 #### Scenario: A streamed response
 - **WHEN** a handler streams events for a minute and returns
 - **THEN** one record is logged when it returns, with a duration of about a minute, and none before
@@ -112,7 +116,7 @@ was.
 ### Requirement: Values are masked unless their name is listed
 
 Every path value and query value SHALL be logged as `***` unless the developer listed its name as safe to show, for
-that server. Names SHALL match exactly. Query names SHALL be logged as sent.
+that server or for the route that served the request. Names SHALL match exactly. Query names SHALL be logged as sent.
 
 #### Scenario: Nothing listed
 - **WHEN** a server lists no names and receives `GET /users/42?page=2`, routed as `/users/:id`
@@ -125,6 +129,53 @@ that server. Names SHALL match exactly. Query names SHALL be logged as sent.
 #### Scenario: A mounted handler's path
 - **WHEN** a request for `/files/reports/8F3A1C` reaches a handler mounted under `/files`, on a server listing no names
 - **THEN** the record carries the route `/files/*`, with the rest of the path as `***`
+
+### Requirement: A handler lists safe names for its own routes
+
+A handler SHALL be able to list names as safe to show for all its Echo routes or for one of them, and any handler SHALL be
+able to list them for the request it's serving. They SHALL apply beside the server's own, only to requests that reached
+the point where they're listed, and only to the values of the route that was matched there. An empty name SHALL be
+ignored.
+
+#### Scenario: Two handlers sharing a name
+- **WHEN** one handler lists `id` for its routes and another lists nothing, and a server receives `GET /users/42`, routed
+  to the first as `/users/:id`, and `GET /invites/8F3A1C`, routed to the second as `/invites/:id`
+- **THEN** the first record's params hold `id` as `42`, and the second's as `***`
+
+#### Scenario: One route
+- **WHEN** a handler lists `page` for its route `/users/:id/posts` alone, and requests to that route and to `/users/:id`
+  both carry `?page=2`
+- **THEN** the first record's query is `page=2`, and the second's is `page=***`
+
+#### Scenario: Beside the server's names
+- **WHEN** a server lists `page`, a handler lists `id`, and a request to it carries both and a `token`
+- **THEN** the record shows `page` and `id`, and `token` as `***`
+
+#### Scenario: A router inside another
+- **WHEN** a handler lists `id` for its route `/tenants/:id/*`, which hands the request to a second router whose route
+  `/invites/:id` lists nothing, and the request's invitation is `8F3A1C`
+- **THEN** the record carries the route `/invites/:id`, its params hold `id` as `***`, and `8F3A1C` appears nowhere in it
+
+#### Scenario: Refused on the way
+- **WHEN** a guard on a route refuses a request before the names listed after it on that route
+- **THEN** the record's values of those names are `***`
+
+#### Scenario: A handler outside Echo
+- **WHEN** an `http.ServeMux` handler lists `page` for the request it's serving, which carries `?page=2&token=abc`
+- **THEN** the record's query is `page=2&token=***`
+
+### Requirement: Listing names never affects a request
+
+Listing names SHALL do nothing on a server with no access log, or one whose level the app's logger doesn't handle, and
+SHALL be safe in a handler still running after its request was logged.
+
+#### Scenario: No access log
+- **WHEN** a handler that lists `id` serves a request on a server without the middleware
+- **THEN** the request is handled as if it listed nothing
+
+#### Scenario: A handler that outlives its timeout
+- **WHEN** a timeout middleware answers for a handler, the request is logged, and the handler then lists `id`
+- **THEN** neither fails, no data race occurs, and the record written keeps `id` as `***`
 
 ### Requirement: An RPC is logged by its procedure and code
 
@@ -194,7 +245,8 @@ the server span's name or attributes.
 ### Requirement: Names are checked at startup
 
 Adding the middleware for a server no one provides SHALL fail startup, naming it, in every command, without building the
-server. Adding it twice to one server SHALL fail startup, as SHALL an empty name among those listed as safe to show.
+server. Adding it twice to one server SHALL fail startup, as SHALL an empty name among those the server's settings list
+as safe to show.
 
 #### Scenario: A misspelled server
 - **WHEN** the middleware is added for `pubilc` and only `public` is provided

@@ -1,12 +1,15 @@
 package grpcserver_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +29,7 @@ import (
 
 	"go.saifmahmud.name/pkg/grpc/grpcserver"
 	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/requestinfo"
 )
 
 // drainedMessage is the message a stream ended by its server's shutdown carries.
@@ -774,4 +778,213 @@ func TestAMadeUpMethodIsRecordedAsOther(t *testing.T) {
 	assert.Equal(t, "acme.v1.SitesService/Whatever123", got["rpc.method_original"])
 	assert.Equal(t, "UNIMPLEMENTED", got["rpc.response.status_code"])
 	assert.Equal(t, []string{"_OTHER"}, tm.methods(t), "the metrics carry _OTHER, not the name sent")
+}
+
+// informed serves services on spec, with p's params, behind middleware that puts an Info on each request, and returns
+// the server and a channel that receives each Info once its request has been handled.
+func informed(
+	t *testing.T,
+	p params,
+	spec grpcserver.Spec,
+	services []grpcserver.Service,
+	opts ...grpcserver.Option,
+) (*running, <-chan *requestinfo.Info) {
+	t.Helper()
+
+	infos := make(chan *requestinfo.Info, 1)
+
+	p.middleware = append(p.middleware, httpserver.MiddlewareFunc(
+		func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+			info := new(requestinfo.Info)
+
+			defer func() { infos <- info }()
+
+			next.ServeHTTP(w, r.WithContext(requestinfo.NewContext(r.Context(), info)))
+		},
+	))
+
+	return serveWith(t, p, spec, services, opts...), infos
+}
+
+func TestACallsOutcomeReachesTheRequestsInfo(t *testing.T) {
+	t.Parallel()
+
+	refuse := grpcserver.InterceptorFunc(func(connect.ServerFunc) connect.ServerFunc {
+		return func(context.Context, connect.Spec, connect.ServerStream) error {
+			return connect.NewError(connect.CodeUnauthenticated, "no token")
+		}
+	})
+
+	tests := []struct {
+		name      string
+		service   *sites
+		opts      []grpcserver.Option
+		procedure string
+		want      requestinfo.RPC
+	}{
+		{
+			name:      "a success",
+			service:   &sites{},
+			procedure: SitesServiceGetProcedure,
+			want:      requestinfo.RPC{Procedure: "acme.v1.SitesService/Get", Code: "OK", Status: http.StatusOK},
+		},
+		{
+			name:      "a failure",
+			service:   failWith(connect.NewError(connect.CodeNotFound, "site not found")),
+			procedure: SitesServiceGetProcedure,
+			want: requestinfo.RPC{
+				Procedure: "acme.v1.SitesService/Get",
+				Code:      "NOT_FOUND",
+				Status:    http.StatusNotFound,
+			},
+		},
+		{
+			name:      "a panic",
+			service:   failWith(nil),
+			procedure: SitesServiceGetProcedure,
+			want: requestinfo.RPC{
+				Procedure: "acme.v1.SitesService/Get", Code: "INTERNAL", Status: http.StatusInternalServerError,
+			},
+		},
+		{
+			name:      "a refusal by an app's interceptor",
+			service:   &sites{},
+			opts:      []grpcserver.Option{grpcserver.WithInterceptors(refuse)},
+			procedure: SitesServiceGetProcedure,
+			want: requestinfo.RPC{
+				Procedure: "acme.v1.SitesService/Get", Code: "UNAUTHENTICATED", Status: http.StatusUnauthorized,
+			},
+		},
+		{
+			name:      "a made-up method",
+			service:   &sites{},
+			procedure: "/acme.v1.SitesService/Whatever123",
+			want:      requestinfo.RPC{Procedure: "_OTHER", Code: "UNIMPLEMENTED", Status: http.StatusNotImplemented},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			for name, p := range map[string]params{"no telemetry": {}, "traced": {server: newTelemetry(t).params}} {
+				r, infos := informed(t, p, plain(), []grpcserver.Service{tt.service}, tt.opts...)
+
+				var res GetResponse
+
+				// The Info says how it ended.
+				_ = h2c(t, r).Invoke(t.Context(), tt.procedure, &GetRequest{Name: "acme"}, &res)
+
+				rpc, called := waitFor(t, infos).RPC()
+				assert.True(t, called, name)
+				assert.Equal(t, tt.want, rpc, name)
+			}
+		})
+	}
+}
+
+func TestADrainedStreamReachesTheRequestsInfo(t *testing.T) {
+	t.Parallel()
+
+	entered := make(chan struct{}, 1)
+	spec := plain()
+	spec.Config.ShutdownTimeout = 5 * time.Second
+
+	r, infos := informed(t, params{}, spec, []grpcserver.Service{&sites{watch: sendForever(entered)}})
+
+	stream, err := watch(t.Context(), h2c(t, r))
+	require.NoError(t, err)
+
+	waitFor(t, entered)
+
+	go func() { _, _ = receiveAll(stream) }()
+
+	require.NoError(t, r.shutdown(t))
+
+	rpc, _ := waitFor(t, infos).RPC()
+	assert.Equal(t, requestinfo.RPC{
+		Procedure: "acme.v1.SitesService/Watch", Code: "UNAVAILABLE", Status: http.StatusServiceUnavailable,
+	}, rpc)
+}
+
+// connect-go doesn't export the HTTP status it answers each code with, so this is what fails when it changes one.
+func TestTheReportedStatusIsTheOneConnectAnswersWith(t *testing.T) {
+	t.Parallel()
+
+	for code := connect.CodeCanceled; code <= connect.CodeUnauthenticated; code++ {
+		t.Run(code.String(), func(t *testing.T) {
+			t.Parallel()
+
+			r, infos := informed(t, params{}, plain(), []grpcserver.Service{failWith(connect.NewError(code, "failed"))})
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				http.MethodPost,
+				"http://"+r.addr()+SitesServiceGetProcedure,
+				strings.NewReader("{}"),
+			)
+			require.NoError(t, err)
+
+			req.Header.Set("Content-Type", "application/json")
+
+			res, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, res.Body.Close())
+
+			rpc, _ := waitFor(t, infos).RPC()
+			assert.Equal(t, res.StatusCode, rpc.Status)
+		})
+	}
+}
+
+func TestACallConnectRefusesReachesTheRequestsInfoAsNone(t *testing.T) {
+	t.Parallel()
+
+	r, infos := informed(t, params{}, plain(), []grpcserver.Service{&sites{}})
+
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+
+	client := &http.Client{Transport: &http.Transport{Protocols: protocols}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://"+r.addr()+SitesServiceGetProcedure,
+		nil,
+	)
+	require.NoError(t, err)
+
+	req.Header.Set("Content-Type", "application/grpc+proto")
+	req.Header.Set("TE", "trailers")
+	req.Header.Set("Grpc-Timeout", "0n")
+
+	res, err := client.Do(req)
+	require.NoError(t, err)
+
+	_, err = io.Copy(io.Discard, res.Body)
+	require.NoError(t, err)
+	require.NoError(t, res.Body.Close())
+
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "4", cmp.Or(res.Trailer.Get("Grpc-Status"), res.Header.Get("Grpc-Status")), "DEADLINE_EXCEEDED")
+
+	_, called := waitFor(t, infos).RPC()
+	assert.False(t, called)
+}
+
+// A call that aborts never returns a code, so its procedure is reported on the way in.
+func TestAnAbortedCallReachesTheRequestsInfoWithNoCode(t *testing.T) {
+	t.Parallel()
+
+	r, infos := informed(t, params{}, plain(), []grpcserver.Service{
+		&sites{get: func(context.Context, *GetRequest) (*GetResponse, error) { panic(http.ErrAbortHandler) }},
+	})
+
+	_, err := get(t.Context(), h2c(t, r), "acme")
+	require.Error(t, err)
+
+	rpc, _ := waitFor(t, infos).RPC()
+	assert.Equal(t, requestinfo.RPC{Procedure: "acme.v1.SitesService/Get"}, rpc)
 }

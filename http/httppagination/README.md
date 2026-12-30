@@ -123,7 +123,7 @@ Embed OffsetQuery or CursorQuery in the handler's request struct beside its filt
 
 ### Cursors
 
-A cursor key is the endpoint's own struct of its sort columns, and it must end in a unique column, as (created_at, id) does: without a total order, keyset pages skip or repeat rows. Its fields need json tags, since the key travels as JSON, and a cursor whose payload doesn't decode into the struct exactly, as after a field is renamed, fails as invalid_cursor.
+A cursor key is the endpoint's own struct of its sort columns, and it must end in a unique column, as (created_at, id) does: without a total order, keyset pages skip or repeat rows. Its fields need json tags, since the key travels as JSON, and a cursor whose payload doesn't decode into the struct exactly, as after a field is added, renamed or removed, fails as invalid_cursor. Leave omitempty and omitzero off them: a cursor can't show whether a field was left out for being empty or wasn't there yet.
 
 A cursor is a crypt token, signed, not encrypted: its values come from a row the client already has. The signature covers the listing, the request path and its query parameters other than cursor and per_page, in any order, as a hash rather than the listing itself, so a client can change the page size mid-scroll but can't move a cursor to another filter or path. The query's own WHERE still enforces tenancy and permissions.
 

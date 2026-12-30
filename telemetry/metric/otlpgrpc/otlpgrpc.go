@@ -34,7 +34,7 @@ func New(ctx context.Context, cfg telemetry.Config, logger *slog.Logger) (sdkmet
 
 	switch {
 	case cfg.UseTLS():
-		tlsCfg, err := cfg.TLS.TLSConfig(logger)
+		tlsCfg, err := cfg.TLSConfig(logger)
 		if err != nil {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}

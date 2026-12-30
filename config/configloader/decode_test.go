@@ -1,6 +1,8 @@
 package configloader_test
 
 import (
+	"encoding/base64"
+	"errors"
 	"log/slog"
 	"math"
 	"net"
@@ -266,4 +268,91 @@ func TestNumberForANumericTextDecodedType(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, slog.LevelWarn, cfg.Log.Level)
+}
+
+// mode is a string enum that refuses any other text, an empty one included.
+type mode string
+
+func (m *mode) UnmarshalText(text []byte) error {
+	switch v := mode(text); v {
+	case "fast", "safe":
+		*m = v
+
+		return nil
+	default:
+		return errors.New("unknown mode")
+	}
+}
+
+func TestStringThatChecksItsText(t *testing.T) {
+	type config struct {
+		Mode mode `mapstructure:"mode"`
+	}
+
+	for _, tt := range []struct {
+		name, env   string
+		def, want   mode
+		undecodable bool
+	}{
+		{name: "unset"},
+		{name: "a default", def: "safe", want: "safe"},
+		{name: "a value", env: "fast", def: "safe", want: "fast"},
+		{name: "a value it refuses", env: "slow", def: "safe", undecodable: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolate(t)
+
+			if tt.env != "" {
+				t.Setenv("MY_SVC_MODE", tt.env)
+			}
+
+			cfg, err := configloader.Load(configloader.Options[config]{Name: name, Defaults: config{Mode: tt.def}})
+
+			if tt.undecodable {
+				require.ErrorIs(t, err, configloader.ErrUndecodableValue)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.Mode)
+		})
+	}
+}
+
+// encoded is a string set from its base64 text, so decoding a value twice changes it.
+type encoded string
+
+func (e *encoded) UnmarshalText(text []byte) error {
+	b, err := base64.StdEncoding.DecodeString(string(text))
+	*e = encoded(b)
+
+	return err
+}
+
+func TestDefaultIsntDecodedFromTextAgain(t *testing.T) {
+	isolate(t)
+	t.Setenv("MY_SVC_FROM_ENV", base64.StdEncoding.EncodeToString([]byte("password")))
+
+	type config struct {
+		Key     encoded            `mapstructure:"key"`
+		Pointer *encoded           `mapstructure:"pointer"`
+		List    []encoded          `mapstructure:"list"`
+		Named   map[string]encoded `mapstructure:"named"`
+		FromEnv encoded            `mapstructure:"from_env"`
+	}
+
+	// Each default is valid base64 too, so decoding it again succeeds and gives other bytes.
+	want := config{
+		Key:     "password",
+		Pointer: new(encoded("password")),
+		List:    []encoded{"password"},
+		Named:   map[string]encoded{"a": "password"},
+	}
+
+	cfg, err := configloader.Load(configloader.Options[config]{Name: name, Defaults: want})
+	require.NoError(t, err)
+
+	want.FromEnv = "password"
+	assert.Equal(t, want, cfg)
 }

@@ -14,8 +14,8 @@ import (
 
 // ExporterProvider builds the metric exporter from the operator's shared Config. A field that's set is passed to the
 // exporter as an option; an empty one is left for the exporter to read from the environment. TLS settings are used
-// only when cfg.UseTLS reports so, and log through logger. The exporter must not connect until it first exports, since
-// New builds it before the app starts.
+// only when cfg.UseTLS reports so, through cfg.TLSConfig, and log through logger. The exporter must not connect until
+// it first exports, since New builds it before the app starts.
 type ExporterProvider func(ctx context.Context, cfg telemetry.Config, logger *slog.Logger) (sdkmetric.Exporter, error)
 
 // Exporter pairs an ExporterProvider with the OTLP protocols its exporters speak, which the environment's protocol
@@ -50,7 +50,7 @@ func NewHTTPExporter(ctx context.Context, cfg telemetry.Config, logger *slog.Log
 
 	switch {
 	case cfg.UseTLS():
-		tlsCfg, err := cfg.TLS.TLSConfig(logger)
+		tlsCfg, err := cfg.TLSConfig(logger)
 		if err != nil {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}

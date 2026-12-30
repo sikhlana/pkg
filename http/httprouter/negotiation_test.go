@@ -169,6 +169,60 @@ func TestBindQueryValuesOnClaimedBody(t *testing.T) {
 	}
 }
 
+// flags is a map of a type of its own, whose elements can't hold a path or query value.
+type flags map[string]bool
+
+func TestBindClaimedBodyIntoAMap(t *testing.T) {
+	const path = "/tenants/:id/flags"
+
+	for name, tt := range map[string]struct {
+		handler route
+		target  string
+		body    string
+		want    string
+	}{
+		"bools, beside a path value": {
+			binding[map[string]bool](http.MethodPut, path), "/tenants/7/flags", `{"beta":true}`, `{"beta":true}`,
+		},
+		"ints, beside a path value": {
+			binding[map[string]int](http.MethodPut, path), "/tenants/7/flags", `{"seats":3}`, `{"seats":3}`,
+		},
+		"a map type, beside a path value": {
+			binding[flags](http.MethodPut, path), "/tenants/7/flags", `{"beta":true}`, `{"beta":true}`,
+		},
+		"bools, beside a query value on a DELETE": {
+			binding[map[string]bool](http.MethodDelete, "/flags"), "/flags?dry=1", `{"beta":true}`, `{"beta":true}`,
+		},
+		"bools, beside a query value on a QUERY": {
+			binding[map[string]bool](echo.QUERY, "/flags"), "/flags?dry=1", `{"beta":true}`, `{"beta":true}`,
+		},
+		"strings, which take the path value": {
+			binding[map[string]string](http.MethodPut, path), "/tenants/7/flags", `{"a":"b"}`, `{"a":"b","id":"7"}`,
+		},
+		"lists of strings, which take the path value": {
+			binding[map[string][]string](http.MethodPut, path), "/tenants/7/flags", `{"a":["b"]}`, `{"a":["b"],"id":["7"]}`,
+		},
+		"anything, which takes the path and query values": {
+			binding[map[string]any](http.MethodDelete, path), "/tenants/7/flags?dry=1", `{"a":1}`, `{"a":1,"dry":"1","id":"7"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := send(
+				t,
+				negotiating(t, core(), tt.handler),
+				tt.handler.method,
+				tt.target,
+				"application/json",
+				"",
+				tt.body,
+			)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body)
+			assert.JSONEq(t, tt.want, w.Body.String())
+		})
+	}
+}
+
 func TestBindTextBodyField(t *testing.T) {
 	e := negotiating(t, core(), binding[upload](http.MethodPost, "/uploads/:id"))
 

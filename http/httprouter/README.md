@@ -135,7 +135,7 @@ Errors render as RFC 9457 problem details, application/problem+json, through [ht
 
 ### Binding
 
-c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body a codec claims is decoded through its media type's chain after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, application/xml and any body no codec claims bind exactly as Echo binds them. With httpnegotiation.Module listed, a JSON body decodes through the app's codecs, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding; without it, JSON is unclaimed and Echo binds it.
+c.Bind binds through [http/httpnegotiation](../httpnegotiation/README.md). A body a codec claims is decoded through its media type's chain after the path values, and after the query values only for GET, DELETE, HEAD and QUERY, as Echo orders them. Into a map, those values go in only when its elements can hold a string or a list of strings: a `map[string]bool` gets the body alone, as from Echo. Every other request goes to Echo's DefaultBinder whole, so urlencoded and multipart forms, application/xml and any body no codec claims bind exactly as Echo binds them. With httpnegotiation.Module listed, a JSON body decodes through the app's codecs, not e.JSONSerializer, so a decoration that swaps the serializer changes c.JSON responses but not binding; without it, JSON is unclaimed and Echo binds it.
 
 | Body, with httpnegotiation.Module listed | Result |
 |------------------------------------------|--------|

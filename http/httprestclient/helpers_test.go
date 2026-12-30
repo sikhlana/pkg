@@ -16,11 +16,12 @@ import (
 	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
-// reply is one scripted answer of a backend.
+// reply is one scripted answer of a backend. json is its body, or the status as text when empty.
 type reply struct {
 	status     int
 	retryAfter string
 	delay      time.Duration
+	json       string
 }
 
 // backend is a server answering its script in order, repeating the last reply once it runs out, and recording when
@@ -81,8 +82,16 @@ func (b *backend) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", rep.retryAfter)
 	}
 
+	body := strconv.Itoa(rep.status)
+
+	if rep.json != "" {
+		w.Header().Set("Content-Type", "application/json")
+
+		body = rep.json
+	}
+
 	w.WriteHeader(rep.status)
-	_, _ = w.Write([]byte(strconv.Itoa(rep.status)))
+	_, _ = w.Write([]byte(body))
 }
 
 // requests returns how many requests the backend received.

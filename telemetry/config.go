@@ -1,9 +1,12 @@
 package telemetry
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -26,7 +29,7 @@ type Config struct {
 	Headers map[string]string `mapstructure:"headers"`
 
 	// TLS verifies the collector and presents a client key pair, re-reading both as they rotate. Enabling it needs an
-	// https Endpoint.
+	// https Endpoint. TLSConfig builds what an exporter dials with from it.
 	TLS tlsconfig.ClientConfig `mapstructure:"tls"`
 }
 
@@ -129,6 +132,19 @@ func (c Config) EndpointURL(path string) (string, error) {
 // plaintext endpoint.
 func (c Config) UseTLS() bool {
 	return c.TLS.Enabled && c.https()
+}
+
+// TLSConfig returns the TLS configuration an exporter dials Endpoint with, once UseTLS reports that it should, or nil
+// when the TLS settings are disabled. It's the one tlsconfig builds from TLS, logging through logger, except that a
+// collector given as an IP address is verified against that address when TLS has a CA and no ServerName: crypto/tls
+// hands tlsconfig no name for one, so every handshake would fail with tlsconfig.ErrNoServerName.
+func (c Config) TLSConfig(logger *slog.Logger) (*tls.Config, error) {
+	if u, err := url.Parse(c.Endpoint); err == nil && c.TLS.CA.IsSet() && c.TLS.ServerName == "" &&
+		net.ParseIP(u.Hostname()) != nil {
+		c.TLS.ServerName = u.Hostname()
+	}
+
+	return c.TLS.TLSConfig(logger)
 }
 
 // Plaintext reports whether Endpoint is set to an http URL. An exporter then turns off TLS explicitly, so TLS settings

@@ -22,7 +22,7 @@ Shared by every signal.
 |-------|------|-----------|-------------|
 | endpoint | string | OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT | The collector's base URL, an http or https URL with a host (the http_url validate tag), such as http://collector:4318. The HTTP exporters append /v1/traces or /v1/metrics; the gRPC exporters use only its host and port. The scheme picks plaintext (http) or TLS (https). |
 | headers | map of string to string | OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_TRACES_HEADERS, OTEL_EXPORTER_OTLP_METRICS_HEADERS | Sent with every export request. Names and values must be valid HTTP field names and values. |
-| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY and their TRACES_ and METRICS_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
+| tls | tlsconfig.ClientConfig | OTEL_EXPORTER_OTLP_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, OTEL_EXPORTER_OTLP_CLIENT_KEY and their TRACES_ and METRICS_ forms | How an https endpoint is verified, and the key pair presented to it, as inline PEM or files re-read as they rotate. Enabling it needs an https endpoint in the same Config. With a ca, an endpoint given as an IP address is verified against that address unless server_name is set. Its reload_interval key is gone. See [tls/tlsconfig](../tls/tlsconfig/README.md) for its fields. |
 
 Timeouts, compression, batching, the protocol and the sampler have no Config fields; set them with their `OTEL_*` variables.
 
@@ -87,6 +87,7 @@ The two histograms differ from the rest:
 | CheckProtocol | Fails with ErrUnsupportedProtocol when OTEL_EXPORTER_OTLP_<signal>_PROTOCOL, or failing that OTEL_EXPORTER_OTLP_PROTOCOL, names a protocol outside the ones given, compared trimmed and case-insensitively. |
 | ErrUnsupportedProtocol | The environment's protocol isn't one the exporter speaks. Names the variable, its value and the protocols. |
 | Config.UseTLS | Whether an exporter should use the tls settings: enabled, with an https endpoint. |
+| Config.TLSConfig | The *tls.Config an exporter dials the endpoint with, built from the tls settings, or nil when they're disabled. An exporter of your own should use it rather than build one from the tls settings, so an endpoint given as an IP address is verified. |
 | Config.Plaintext | Whether the endpoint is an http URL, so an exporter turns off TLS settings the environment would load. |
 | ErrInvalidHeaderName | A header name that isn't a valid HTTP field name. Carries the name. |
 | ErrInvalidHeaderValue | A header value that isn't a valid HTTP field value. Carries the header's name, never the value. |

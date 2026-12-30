@@ -407,6 +407,25 @@ call refused before them SHALL report nothing.
 - **WHEN** a Connect client's unary call fails with each of the codes in turn
 - **THEN** the HTTP equivalent reported is the HTTP status that call was answered with
 
+### Requirement: A not-modified answer isn't a failure
+
+A Connect GET answered with connect's not-modified error, which the client gets as a 304, SHALL count as a success
+although the error's code is `Unknown`: its span SHALL carry `OK` and no error, the request's record SHALL hold `OK` and
+304, and nothing SHALL be logged at error. The same error answering a POST SHALL count as the `Unknown` the client gets.
+
+#### Scenario: A GET answered as not modified
+- **WHEN** a handler answers a Connect GET with connect's not-modified error
+- **THEN** the client gets a 304, the span carries `OK` and isn't an error, and the record holds the procedure, `OK` and
+  304
+
+#### Scenario: A downstream call's not-modified answer
+- **WHEN** a handler answers a Connect GET with the not-modified error a downstream Connect call gave it
+- **THEN** the client gets a 304, and nothing is logged at error
+
+#### Scenario: The same error over POST
+- **WHEN** a handler answers a Connect POST with connect's not-modified error
+- **THEN** the client gets a 500, the span carries `UNKNOWN` and is an error, and the record holds `UNKNOWN` and 500
+
 ### Requirement: An unknown method is reported without its name
 
 A call to a method a served service doesn't have SHALL report `_OTHER` as its procedure, and SHALL NOT report the name

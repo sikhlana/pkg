@@ -191,7 +191,7 @@ func (h *Search) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-The lists add up, and none takes a name out of another. Path values and query values share them, and names match exactly, case included, as [url/urlmask](../../url/urlmask/README.md) compares them. A handler's names belong to the route that was matched when it listed them: a router inside that route reports its own, whose `:id` is another value, so the outer handler's names don't count for it, and neither do names listed before routing.
+The lists add up, and none takes a name out of another. Path values and query values share them, and names match exactly, case included, as [url/urlmask](../../url/urlmask/README.md) compares them. A handler's names belong to the route that was matched when it listed them: a router inside that route reports its own, whose `:id` is another value, so the outer handler's names don't count for it, and neither do names listed before routing. A router that reports no route, such as a plain Echo router or an `http.ServeMux`, is the exception: inside a reported route, its handlers' names count for that route, so one that lists `id` inside `/invites/:id/*` shows the invite's.
 
 `route.Show` lists nothing for a request that matched no route. That matters on a plain Echo router, which runs a group's middleware for those too; httprouter turns that off. A not-found handler that wants names shown calls `httpaccesslog.Show` itself.
 
@@ -203,7 +203,7 @@ A failed gRPC call is an HTTP 200 with its code in the trailers. The line's `sta
 
 connect refuses some calls before any interceptor runs: an unsupported compression, a malformed timeout or a deadline that has already passed. grpcserver never sees them, so they're logged as the HTTP response they got, a 200 over gRPC, with no `procedure` or `code`.
 
-A Connect GET that a handler answers with connect's not-modified error is a 304, but it's logged as `code=UNKNOWN` and `status=500`, as its span records it, so with `min_status: 500` a service that uses ETags logs each successful revalidation.
+A Connect GET that a handler answers with connect's not-modified error is logged as `code=OK` and `status=304`, so `min_status: 500` leaves a service's ETag revalidations out.
 
 #### Requests without a route
 

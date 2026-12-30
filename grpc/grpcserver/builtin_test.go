@@ -937,6 +937,100 @@ func TestTheReportedStatusIsTheOneConnectAnswersWith(t *testing.T) {
 	}
 }
 
+// failingRead registers /acme.v1.HandService/Read, a unary method without side effects, so one a Connect client may call
+// with a GET, which fails with err.
+func failingRead(err error) grpcserver.Service {
+	return grpcserver.RegisterFunc(func(s *connect.Server) {
+		s.Register(connect.Method{
+			Spec: connect.Spec{
+				StreamType:       connect.StreamTypeUnary,
+				Procedure:        "/acme.v1.HandService/Read",
+				IdempotencyLevel: connect.IdempotencyNoSideEffects,
+			},
+			Handler: func(context.Context, connect.Spec, connect.ServerStream) error { return err },
+		})
+	})
+}
+
+func TestANotModifiedAnswerIsntAFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		method string
+		query  string
+		body   string
+		err    error
+		code   string
+		status int
+		fault  bool
+	}{
+		{
+			name:   "a GET",
+			method: http.MethodGet,
+			query:  "?connect=v1&encoding=json&message=%7B%7D",
+			err:    connecthttp.NewNotModifiedError(),
+			code:   "OK",
+			status: http.StatusNotModified,
+		},
+		{
+			name:   "a GET passing on a downstream call's",
+			method: http.MethodGet,
+			query:  "?connect=v1&encoding=json&message=%7B%7D",
+			err:    connecthttp.NewNotModifiedError().WithRemote(),
+			code:   "OK",
+			status: http.StatusNotModified,
+		},
+		{
+			name:   "a POST, which connect answers with an error",
+			method: http.MethodPost,
+			body:   "{}",
+			err:    connecthttp.NewNotModifiedError(),
+			code:   "UNKNOWN",
+			status: http.StatusInternalServerError,
+			fault:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tm := newTelemetry(t)
+			rec := newRecorder()
+			p := params{server: tm.params}
+			p.server.Logger = slog.New(rec)
+
+			r, infos := informed(t, p, plain(), []grpcserver.Service{failingRead(tt.err)})
+
+			req, err := http.NewRequestWithContext(
+				t.Context(),
+				tt.method,
+				"http://"+r.addr()+"/acme.v1.HandService/Read"+tt.query,
+				strings.NewReader(tt.body),
+			)
+			require.NoError(t, err)
+
+			req.Header.Set("Content-Type", "application/json")
+
+			res, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, res.Body.Close())
+
+			rpc, _ := waitFor(t, infos).RPC()
+			span := tm.span(t)
+
+			assert.Equal(t, tt.status, res.StatusCode)
+			assert.Equal(t, requestinfo.RPC{
+				Procedure: "acme.v1.HandService/Read", Code: tt.code, Status: tt.status,
+			}, rpc)
+			assert.Equal(t, tt.code, attrs(span)["rpc.response.status_code"])
+			assert.Equal(t, tt.fault, span.Status().Code == otelcodes.Error)
+			assert.Empty(t, rec.atError())
+		})
+	}
+}
+
 func TestACallConnectRefusesReachesTheRequestsInfoAsNone(t *testing.T) {
 	t.Parallel()
 

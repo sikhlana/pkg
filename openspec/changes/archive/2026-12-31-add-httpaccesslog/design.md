@@ -334,11 +334,9 @@ the line written as JSON to nowhere. The middle of five runs:
 - [connect refuses some calls before any interceptor runs: an unsupported compression, a malformed timeout, a deadline
   that has already passed] → Over gRPC they go out as an HTTP 200, so they're logged as one, with no procedure or code,
   and `min_status: 500` drops them. Only connect sees them, their spans have the same gap, and the README says so.
-- [A Connect GET answered with connect's not-modified error, a 304, is logged as `code=UNKNOWN status=500`] → The call's
-  span already says the same. A follow-up would fix both in grpcserver, and it only affects services that use ETags.
 - [grpcserver reports the code the returned error gives, which can differ from what the client got when an app's
   interceptor returns nil without calling next, or fails a Connect unary call after its response went out] → The span
-  has the same gap, so it's a follow-up for both, beside the 304.
+  has the same gap. The first is a bug in the app, and the second a failure worth seeing as one, so both stay.
 - [A copy to the response whose source panics part-way is logged without the 200 and the bytes already sent] → Counting
   them would mean wrapping the source, which costs net/http its sendfile path, and no real handler does it.
 - [httpaccesslog's own tests can't use httprouter or grpcserver, which release in the same tier] → Its tests report
@@ -441,16 +439,20 @@ aren't validly escaped, fixed with tier 1.
 The rationale is in `docs/http.md`, under "httpaccesslog: one line per request, and no tokens in it", and in
 `docs/grpc.md`, under "A call's status is its code's, not the wire's".
 
-Open follow-ups:
+Fixed after the change was archived, in the same pull request and in grpcserver's main spec: a Connect GET answered with a
+304 was recorded as `UNKNOWN` and 500, on its span as well, and logged as a failure when a downstream call's 304 was
+passed on. It's now `OK` with a 304, as connect-go's own OpenTelemetry package records it.
 
-- grpcserver reports a Connect GET answered with a 304 as `UNKNOWN` and 500, and the code an interceptor's error gives
-  even when the client got another. The span has both gaps too (Risks).
+Known limits, left as they are until someone meets one:
+
 - A plain Echo router mounted inside a reported route, which lists a name the outer route also uses, shows the outer
-  route's value: the plain router reports no route of its own. An httprouter router does, so it isn't affected.
+  route's value: the plain router reports no route of its own. An httprouter router does, so it isn't affected. The
+  README says so. `route.Show` could list nothing there, but that would mask the plain router's safe query names too.
 - A request trailer the client didn't announce doesn't reach a handler behind the access log, as behind any middleware
-  that copies the request: net/http adds it to the original alone.
+  that copies the request, otelhttp included: net/http adds it to the original alone.
 - Middleware outside the access log whose response writer has only `Unwrap` hides a flush or a hijack made through
   `http.ResponseController`, so a status written after one is logged as sent.
 - `level: false` loads as Info, as an unset level does.
-- The httpserver test `TestDrainDelayKeepsAccepting` fails on a busy machine, since its helper takes its own timeout for
-  a refusal. It's older than this change.
+
+The httpserver test `TestDrainDelayKeepsAccepting`, which fails on a busy machine and is older than this change, is fixed
+in a pull request of its own.

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -97,6 +98,8 @@ func builtins(logger *slog.Logger, known procedures) []connect.ServerInterceptor
 //
 // It also reports the call to the requestinfo.Info the request carries, if any, whether or not the span records: the
 // method before the call runs, so one that aborts still has it, and the code and its HTTP equivalent once it returns.
+//
+// A call answered as not modified is recorded and reported as OK, with a 304.
 func instrument(known procedures) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
@@ -124,10 +127,10 @@ func instrument(known procedures) connect.ServerInterceptor {
 			}
 
 			err := next(ctx, spec, stream)
-			code := clientCode(ctx, err)
+			code, status := outcome(ctx, err)
 
 			if informed {
-				info.SetRPC(requestinfo.RPC{Procedure: method, Code: grpcName(code), Status: httpStatus(code)})
+				info.SetRPC(requestinfo.RPC{Procedure: method, Code: grpcName(code), Status: status})
 			}
 
 			if span.IsRecording() {
@@ -238,13 +241,14 @@ func drain(next connect.ServerFunc) connect.ServerFunc {
 // logErrors returns the interceptor that logs at Error every failure the client receives without a message of the
 // handler's: an error that isn't a *connect.Error, and a remote one, a downstream call's. It doesn't log a
 // *connect.Error the handler built, its deliberate answer, nor a context error once the call's own context has ended,
-// which is the caller's choice or the server's limit.
+// which is the caller's choice or the server's limit, nor one answered as not modified, wherever it came from.
 func logErrors(logger *slog.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			err := next(ctx, spec, stream)
-			if err == nil {
-				return nil
+
+			if err == nil || notModified(ctx, err) {
+				return err
 			}
 
 			if cerr, ok := errors.AsType[*connect.Error](err); ok && cerr != nil && !cerr.IsRemote() {
@@ -293,6 +297,26 @@ func recoverPanics(logger *slog.Logger) connect.ServerInterceptor {
 			return next(ctx, spec, stream)
 		}
 	}
+}
+
+// outcome returns what a call that returned err is recorded as: the code the client receives and its HTTP equivalent,
+// or OK and 304 for one answered as not modified. That one's code is Unknown, but nothing failed.
+func outcome(ctx context.Context, err error) (connect.Code, int) {
+	if notModified(ctx, err) {
+		return 0, http.StatusNotModified
+	}
+
+	code := clientCode(ctx, err)
+
+	return code, httpStatus(code)
+}
+
+// notModified reports whether connecthttp answers err with a 304, as it does its not-modified error on a GET alone. A
+// POST gets an Unknown.
+func notModified(ctx context.Context, err error) bool {
+	info, ok := connecthttp.ServerInfoForContext(ctx)
+
+	return ok && info.HTTPMethod() == http.MethodGet && connecthttp.IsNotModifiedError(err)
 }
 
 // clientCode returns the code the client receives for a call that returned err, as connecthttp derives it once the

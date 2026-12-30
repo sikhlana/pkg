@@ -175,12 +175,24 @@ func (a *Accounts) SignIn(ctx context.Context, email, plaintext string) (int64, 
 
 	if res.NeedsRehash {
 		if hash, err := a.hasher.Hash(ctx, plaintext); err == nil {
-			_ = a.queries.SetPasswordHash(ctx, db.SetPasswordHashParams{ID: user.ID, PasswordHash: hash})
+			_ = a.queries.ReplacePasswordHash(ctx, db.ReplacePasswordHashParams{
+				ID: user.ID, OldHash: user.PasswordHash, NewHash: hash,
+			})
 		}
 	}
 
 	return user.ID, nil
 }
 ```
+
+The rehash replaces only the hash it verified:
+
+```sql
+-- name: ReplacePasswordHash :exec
+UPDATE users SET password_hash = sqlc.arg(new_hash)
+WHERE id = sqlc.arg(id) AND password_hash = sqlc.arg(old_hash);
+```
+
+The user can change their password while the sign-in derives the new hash. An update by ID alone would then put the old password back, so it would work again and the new one wouldn't. No row updated means just that, and needs no handling.
 
 An unknown user is refused even when the password matches the dummy hash. A failed rehash leaves the old hash in place, which still verifies; the next sign-in tries again.

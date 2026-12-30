@@ -339,6 +339,37 @@ func TestIncrementRefusesNonCanonicalIntegers(t *testing.T) {
 	require.ErrorIs(t, err, cache.ErrOverflow)
 }
 
+func TestIncrementReturnsWhatTheStoreHolds(t *testing.T) {
+	t.Parallel()
+
+	s := open(t, startServer(t).config("exact"), newRecorder())
+
+	// A Lua number is a double, which holds every integer only up to here.
+	const exact = 1 << 53
+
+	for name, tt := range map[string]struct{ from, by int64 }{
+		"the last exact double":      {exact - 1, 1},
+		"past it":                    {exact, 1},
+		"past it, below zero":        {-exact, -1},
+		"back towards it":            {exact + 4, -1},
+		"past it in one step":        {1, exact},
+		"a timestamp in nanoseconds": {1_798_567_200_123_456_789, 1},
+		"up to the largest integer":  {math.MaxInt64 - 1, 1},
+		"down to the smallest":       {math.MinInt64 + 1, -1},
+	} {
+		require.NoError(t, s.Put(t.Context(), "count", strconv.AppendInt(nil, tt.from, 10), time.Minute), name)
+
+		n, found, err := s.Increment(t.Context(), "count", tt.by)
+		require.NoError(t, err, name)
+		require.True(t, found, name)
+		assert.Equal(t, tt.from+tt.by, n, name)
+
+		stored, _, err := s.Get(t.Context(), "count")
+		require.NoError(t, err, name)
+		assert.Equal(t, strconv.FormatInt(n, 10), string(stored), name)
+	}
+}
+
 func TestIncrementKeepsTheExpiry(t *testing.T) {
 	t.Parallel()
 

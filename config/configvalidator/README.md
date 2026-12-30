@@ -173,6 +173,8 @@ Here `SSLConfig.Validate` is called for the whole `ServerConfig`, and `LimitsCon
 
 Embedded by pointer, as `*SSLConfig`, the section is missing when the pointer is nil, and its method has nothing to run on. `ServerConfig` then isn't treated as a Validator: the walk carries on into its fields, so `LimitsConfig.Validate` is called. Reflection can't tell that promoted method from one `ServerConfig` declares itself, so don't declare `Validate` on a type that embeds a pointer to another Validator: it's skipped whenever that pointer is nil.
 
+Embedding two types that each have a `Validate` method gains neither, since Go promotes no method that's ambiguous. The struct isn't a Validator then, and the walk calls each embedded type's own method.
+
 An unexported embedded struct is walked like an exported one, since its exported fields are promoted into the parent, and squashing it adds no segment to their keys.
 
 #### Text values

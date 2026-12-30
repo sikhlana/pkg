@@ -180,6 +180,71 @@ func TestUnknownRunnerFailsStartup(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
+// store is a dependency an app forgets to provide.
+type store struct{}
+
+func TestRunnerReportsWhatItsServerIsMissing(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	needsStore := httpserver.ProvideServer("api", func(*store) httpserver.Spec { return httpserver.Spec{} })
+
+	cases := map[string]struct {
+		missing string
+		opts    fx.Option
+	}{
+		"the server's input": {
+			missing: "*httpserver_test.store",
+			opts:    fx.Options(httpserver.Module, needsStore),
+		},
+		"a middleware's input": {
+			missing: "*httpserver_test.store",
+			opts: fx.Options(httpserver.Module, provide("api", &calls),
+				httpserver.ProvideMiddleware("api", func(*store) httpserver.Middleware { return nil })),
+		},
+		"the Module": {
+			missing: "httpserver.Provider",
+			opts:    provide("api", &calls),
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := run(t, tc.opts, fx.Supply(configs{"api": plain()}), httpserver.ProvideRunner("api"), idle)
+
+			require.ErrorContains(t, err, "missing type: "+tc.missing)
+			assert.NotErrorIs(t, err, httpserver.ErrUnknownServer, "the server is provided")
+		})
+	}
+}
+
+func TestRunnerServesAServerProvidedWithoutProvideServer(t *testing.T) {
+	t.Parallel()
+
+	var answer string
+
+	err := run(t,
+		httpserver.Module,
+		fx.Provide(fx.Annotate(func(p httpserver.Provider) (*httpserver.Server, error) {
+			return p(httpserver.Spec{Config: plain(), Handler: ok})
+		}, fx.ResultTags(httpserver.NameTag("api")))),
+		httpserver.ProvideRunner("api"),
+		probe(func(ctx context.Context, s servers) error {
+			var err error
+
+			_, answer, err = fetch(ctx, s.API.Addr())
+
+			return err
+		}),
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "ok", answer)
+}
+
 // running injects the group the servers a command runs join, by its literal tag, as a watching module would.
 type running struct {
 	fx.In
@@ -267,14 +332,24 @@ func TestRunningListsAServerProvidedInsideAnotherModule(t *testing.T) {
 func TestRunningAnUnknownServerFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	var calls atomic.Int32
+	watcher := fx.Module("watcher", fx.Invoke(func(running) {}))
 
-	err := run(t,
-		shared(slog.New(slog.DiscardHandler), configs{"api": plain()}, provide("api", &calls)),
-		httpserver.ProvideRunner("apii"),
-		fx.Invoke(func(running) {}),
-	)
+	// fx builds what a module's fx.Invoke takes in the order the modules are listed, so a watching module can read the
+	// group before Module checks anything.
+	for name, order := range map[string]func(module, watcher fx.Option) fx.Option{
+		"watched after Module":  func(module, watcher fx.Option) fx.Option { return fx.Options(module, watcher) },
+		"watched before Module": func(module, watcher fx.Option) fx.Option { return fx.Options(watcher, module) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	require.ErrorIs(t, err, httpserver.ErrUnknownServer)
-	assert.Contains(t, err.Error(), `"apii"`)
+			var calls atomic.Int32
+
+			module := shared(slog.New(slog.DiscardHandler), configs{"api": plain()}, provide("api", &calls))
+			err := run(t, order(module, watcher), httpserver.ProvideRunner("apii"))
+
+			require.ErrorIs(t, err, httpserver.ErrUnknownServer)
+			assert.Contains(t, err.Error(), `"apii"`)
+		})
+	}
 }

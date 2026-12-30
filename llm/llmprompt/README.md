@@ -29,6 +29,8 @@ Templates are Go's text/template, with these functions from [sprig](https://mast
 
 Nothing that reads the clock, randomness, the environment, the network or the local time zone is offered, and neither is anything that iterates a map in random order, such as keys. sprig's own HermeticTxtFuncMap still has several of those, so the set is an explicit allowlist.
 
+trunc counts characters, where sprig's counts bytes, so it never cuts one in two: `{{trunc 200 .Body}}` keeps the first 200 and `{{trunc -200 .Body}}` the last 200. A character is a Unicode code point, so an emoji made of several can still lose some of them.
+
 ## Usage
 
 ### Standalone

@@ -63,9 +63,11 @@ type FieldError struct {
 	// In is where the field came from: body, path, query, form or header.
 	In string `json:"in"`
 
-	// Rule is the failing rule's name, such as required or string.min_len.
+	// Rule is the failing rule's name, such as required or string.min_len, or every alternative of an or-group with its
+	// parameter, such as eq=0|min=8.
 	Rule string `json:"rule"`
 
-	// Param is the rule's parameter, such as 1 for gte=1. Left out of the encoding when the rule has none.
+	// Param is the rule's parameter, such as 1 for gte=1. Left out of the encoding when the rule has none or is an
+	// or-group.
 	Param string `json:"param,omitempty"`
 }

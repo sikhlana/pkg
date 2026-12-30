@@ -42,8 +42,8 @@ Upgrading to 0.5.0: a validation entry names its field by `path`, an array of se
 | FieldError | One failing rule: path, in, rule and param, codes a client translates in the user's language. |
 | FieldError.Path | The field's full path from the validated value, such as items, 1 and qty, each name as the client's encoding names it. Left out for a rule on the value as a whole. |
 | FieldError.In | Where the field came from: body, path, query, form or header. |
-| FieldError.Rule | The failing rule's name, such as required or string.min_len. |
-| FieldError.Param | The rule's parameter, such as 1 for gte=1. Left out when it has none. |
+| FieldError.Rule | The failing rule's name, such as required or string.min_len. When every alternative of a rule such as eq=0 or min=8 failed, all of them with their parameters, separated by a pipe. |
+| FieldError.Param | The rule's parameter, such as 1 for gte=1. Left out when it has none, or when Rule holds several alternatives. |
 | Path | A field's full path, one Segment per step: a field's name, a list index or a map key. Encodes as a JSON array of strings and non-negative integers, the shape of a Standard Schema issue path, so each client builds its own key from it. |
 | Path.String | Renders the path with dots, such as items.1.qty, for logs and test messages. Not a wire format: a name holding a dot reads as two segments. |
 | ParsePath | Reads path text in dot syntax (items.0.qty), bracket syntax (items[0].qty) or a mix, a bracket keeping its dots as one segment. A segment that is a canonical decimal fitting an int is an index, and any other, 007 included, a name. Text with an empty segment, or an unclosed or stray bracket, fails with ErrInvalidPath. |

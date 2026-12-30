@@ -112,13 +112,15 @@ Migrating from the `_FILE` twin: `Load` no longer reads `<ENV>_FILE` for every k
 
 A map field's entries come from the file and the defaults. Each entry's leaves get env names under the map's key and the entry's, so `MY_SVC_DATABASES_REPORTING_PASSWORD` sets the password of a `reporting` entry the file defines, even when the file's entry sets only `host`. An entry neither the file nor the defaults define can't be created from the environment.
 
+An entry the file names but leaves empty is defined too, written as `reporting: {}` or as `reporting:` with nothing beneath it, so an operator can keep everything about it in the environment. With nothing set there it loads as zero values, which validation checks where the map field has a `dive` tag. An empty section that isn't a map entry sets nothing, so one behind a nil pointer stays nil.
+
 Viper lowercases keys, so map entries come back lowercased, the default ones too: a file's `databases.Reporting` loads as `databases["reporting"]`, and so does a default entry named `Reporting`. Entries whose names normalise to the same env name, such as `acme-corp` and `acme_corp`, fail with `ErrEnvNameCollision`, and so do default entries that differ only in case. A default entry is named by its key's text form when its type has one, and otherwise by its underlying value, never by a `String` method written for display, as `configvalidator` names entries. An entry name can't hold a dot, which viper reads as nesting, or be empty, so `Load` rejects such a default entry with `ErrInvalidEntryName`.
 
 A config type that contains itself, such as a linked node with a `*Node` field, loads from the file, but only its first level gets env names.
 
 #### Unknown keys
 
-A key in the file that matches no field fails the load with `ErrUnknownKeys`, listing every such key in full, so a typo such as `htpp.port` can't silently leave `http.port` at its default. Map entries never count as unknown, nor does anything beneath a field of interface type or at the level of a `,remain` field. `AllowUnknownKeys` ignores them instead, logging each at Warn.
+A key in the file that matches no field fails the load with `ErrUnknownKeys`, listing every such key in full, so a typo such as `htpp.port` can't silently leave `http.port` at its default. A key the file leaves empty counts, such as `htpp:` with everything beneath it commented out. Map entries never count as unknown, nor does anything beneath a field of interface type or at the level of a `,remain` field. `AllowUnknownKeys` ignores them instead, logging each at Warn.
 
 #### Validation
 

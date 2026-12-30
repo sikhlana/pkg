@@ -98,6 +98,32 @@ func TestUnknownKeyBeneathALeafFailsTheLoad(t *testing.T) {
 	assert.ErrorContains(t, err, "http.port.number")
 }
 
+func TestEmptyUnknownKeyFailsTheLoad(t *testing.T) {
+	for contents, key := range map[string]string{
+		"htpp: {}\n":        "htpp",
+		"htpp:\n":           "htpp",
+		"htpp:\n  port:\n":  "htpp.port",
+		"http:\n  prot:\n":  "http.prot",
+		"Http:\n  Prot: {}": "http.prot",
+	} {
+		t.Run(contents, func(t *testing.T) {
+			isolate(t)
+
+			o := configloader.Options[testConfig]{Name: name, Filename: configFile(t, contents)}
+
+			_, err := configloader.Load(o)
+			require.ErrorIs(t, err, configloader.ErrUnknownKeys)
+			require.ErrorContains(t, err, "unknown config keys: "+key)
+
+			o.AllowUnknownKeys = true
+
+			cfg, err := configloader.Load(o)
+			require.NoError(t, err)
+			assert.Zero(t, cfg)
+		})
+	}
+}
+
 func TestUnknownKeysAllowed(t *testing.T) {
 	isolate(t)
 

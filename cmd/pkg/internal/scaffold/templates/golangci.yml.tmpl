@@ -137,6 +137,9 @@ linters:
         - pattern: ^fx\.Shutdowner$
           pkg: ^go\.uber\.org/fx$
           msg: Return from a kernelrun runner instead; kernelrun.Run never listens for a shutdown request.
+        - pattern: ^fx\.Hook$
+          pkg: ^go\.uber\.org/fx$
+          msg: Build hooks with fx.StartHook, fx.StopHook or fx.StartStopHook instead; they record the function's name, so fx's log lines name a hook that fails or runs late.
         - pattern: ^os\.Exit$
           pkg: ^os$
           msg: Return cli.Exit(code, err) from the command; os.Exit skips deferred cleanup and fx's stop hooks.
@@ -239,3 +242,7 @@ linters:
           - goconst
           - gosec
           - noctx
+      # A test's hooks set up fixtures, and nobody reads fx's log lines about them.
+      - path: '_test\.go'
+        text: 'use of `fx\.Hook` forbidden'
+        linters: [forbidigo]

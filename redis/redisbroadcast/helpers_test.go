@@ -177,6 +177,83 @@ func (s server) raw(t *testing.T) *goredis.Client {
 	return c
 }
 
+// losingReply forwards connections on the port it returns to s until the test ends, and loses the reply to the first
+// command holding text: Redis runs the command, and the client's connection closes in place of the reply, as when a
+// network or a failing-over Redis drops it.
+func (s server) losingReply(t *testing.T, text string) string {
+	t.Helper()
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = l.Close() })
+
+	var lost atomic.Bool
+
+	go func() {
+		for {
+			conn, acceptErr := l.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			client := &lossyConn{Conn: conn, text: text, lost: &lost}
+
+			redis, dialErr := net.Dial("tcp", s.addr)
+			if dialErr != nil {
+				_ = client.Close()
+
+				continue
+			}
+
+			go func() {
+				_, _ = io.Copy(redis, client)
+				_ = redis.Close()
+			}()
+
+			go func() {
+				_, _ = io.Copy(client, redis)
+				_ = client.Close()
+			}()
+		}
+	}()
+
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+
+	return port
+}
+
+// lossyConn is a client's connection to losingReply's port. Once it has read the first command holding text on any of
+// them, as lost records, it fails the write of the reply.
+type lossyConn struct {
+	net.Conn
+
+	text   string
+	lost   *atomic.Bool
+	losing atomic.Bool
+}
+
+// Read reads what the client sent, noting the command whose reply is to be lost.
+func (c *lossyConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+
+	if strings.Contains(string(b[:n]), c.text) && c.lost.CompareAndSwap(false, true) {
+		c.losing.Store(true)
+	}
+
+	return n, err
+}
+
+// Write passes a reply on to the client, unless it's the one to lose.
+func (c *lossyConn) Write(b []byte) (int, error) {
+	if c.losing.Load() {
+		return 0, net.ErrClosed
+	}
+
+	return c.Conn.Write(b)
+}
+
 // counting returns a redisclient.Provider that counts the clients it builds.
 func counting(builds *atomic.Int32) redisclient.Provider {
 	next := redisclient.NewProvider(redisclient.ProviderParams{})

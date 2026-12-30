@@ -126,6 +126,28 @@ func TestABidiHandlerWaitingToReceiveStopsAtShutdown(t *testing.T) {
 	assert.Equal(t, drainedMessage, message)
 }
 
+func TestAStreamBlockedPastItsDeadlineDoesntHoldTheShutdown(t *testing.T) {
+	t.Parallel()
+
+	for name, block := range blockers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			entered, returned := make(chan context.Context, 1), make(chan error, 1)
+			spec := plain()
+			spec.Config.ShutdownTimeout = 3 * time.Second
+
+			r := serve(t, spec, []grpcserver.Service{syncing(block, entered, returned)})
+
+			vanish(t, r, "300m")
+			waitFor(t, waitFor(t, entered).Done())
+
+			require.NoError(t, r.shutdown(t), "the server finishes shutting down without a shutdown timeout")
+			require.Error(t, waitFor(t, returned), "the handler stopped waiting")
+		})
+	}
+}
+
 func TestAUnaryCallInFlightFinishesAtShutdown(t *testing.T) {
 	t.Parallel()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -101,6 +102,62 @@ func TestTheClientsDeadlineComesFirst(t *testing.T) {
 	assert.Less(t, elapsed, time.Second)
 	// grpc-go also resets the stream at its deadline, so the handler's context may end cancelled instead.
 	assert.Error(t, waitFor(t, ended), "the handler's context ended")
+}
+
+func TestTheCapEndsAStreamWaitingToReceive(t *testing.T) {
+	t.Parallel()
+
+	const limit = 300 * time.Millisecond
+
+	rec := newRecorder()
+	entered, returned := make(chan context.Context, 1), make(chan error, 1)
+	spec := plain()
+	spec.MaxCallDuration = limit
+
+	r := serveWith(t, params{server: httpserver.ProviderParams{Logger: slog.New(rec)}}, spec,
+		[]grpcserver.Service{syncing(blockers["receiving"], entered, returned)})
+
+	started := time.Now()
+	stream, err := h2c(t, r).NewStream(t.Context(), bidi, SitesServiceSyncProcedure)
+	require.NoError(t, err)
+
+	var res SyncResponse
+
+	code, _ := codeOf(t, stream.RecvMsg(&res))
+	elapsed := time.Since(started)
+
+	assert.Equal(t, codes.DeadlineExceeded, code)
+	assert.GreaterOrEqual(t, elapsed, limit)
+	assert.Less(t, elapsed, limit+time.Second, "the cap, not the HTTP deadline a second later, ended it")
+	require.ErrorIs(t, waitFor(t, returned), os.ErrDeadlineExceeded, "the handler stopped waiting")
+
+	require.NoError(t, r.shutdown(t), "every record the call logs is written once Serve returns")
+	assert.Empty(t, rec.atError())
+}
+
+func TestTheClientsDeadlineFreesABlockedHandler(t *testing.T) {
+	t.Parallel()
+
+	const deadline = 300 * time.Millisecond
+
+	for name, block := range blockers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			entered, returned := make(chan context.Context, 1), make(chan error, 1)
+			r := serve(t, plain(), []grpcserver.Service{syncing(block, entered, returned)})
+
+			started := time.Now()
+
+			vanish(t, r, "300m")
+			require.Error(t, waitFor(t, returned), "the handler stopped waiting")
+
+			elapsed := time.Since(started)
+
+			assert.GreaterOrEqual(t, elapsed, deadline-10*time.Millisecond)
+			assert.Less(t, elapsed, deadline+2*time.Second, "freed within a second, not at the 5m cap")
+		})
+	}
 }
 
 func TestTheDefaultCapBoundsEveryCall(t *testing.T) {

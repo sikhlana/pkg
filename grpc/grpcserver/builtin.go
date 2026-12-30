@@ -122,17 +122,20 @@ func rpcSystem(ctx context.Context) attribute.KeyValue {
 
 // drain ends a streaming call with Unavailable once its server shuts down, as httpserver.ShuttingDown signals, so the
 // client reconnects elsewhere and the drain finishes within the shutdown timeout. It cancels the handler's context and
-// stops the request, unblocking a handler waiting to receive or blocked sending to a client that stopped reading.
-// Unary calls are left to finish. The watcher it starts for a call ends before it returns. A stream whose handler
-// returns at the moment the server shuts down may still be answered Unavailable rather than with the handler's own
-// result, so the client retries it: streaming handlers stay idempotent.
+// stops the request, unblocking a handler waiting to receive or blocked sending to a client that stopped reading. It
+// stops the request when the call's own context ends too, at the client's deadline or the cap, since neither wait
+// watches the context, and leaves the handler's result as the call's. Unary calls are left to finish. The watcher it
+// starts for a call ends before it returns. A stream whose handler returns at the moment the server shuts down may
+// still be answered Unavailable rather than with the handler's own result, so the client retries it: streaming handlers
+// stay idempotent.
 func drain(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-		shuttingDown := httpserver.ShuttingDown(ctx)
-
-		if spec.StreamType == connect.StreamTypeUnary || shuttingDown == nil {
+		if spec.StreamType == connect.StreamTypeUnary {
 			return next(ctx, spec, stream)
 		}
+
+		// Nil, so never ready, for a call no httpserver server serves.
+		shuttingDown := httpserver.ShuttingDown(ctx)
 
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -158,9 +161,14 @@ func drain(next connect.ServerFunc) connect.ServerFunc {
 				}
 
 				cancel()
-				stopperFrom(ctx).stop()
 			case <-ctx.Done():
+				// A handler that has returned still has its status to write, so its deadlines stay.
+				if state.Load() != running {
+					return
+				}
 			}
+
+			stopperFrom(ctx).stop()
 		}()
 
 		err := next(ctx, spec, stream)

@@ -12,7 +12,14 @@ import (
 // zoneLoader loads an IANA timezone by name, as [time.LoadLocation] does.
 type zoneLoader func(name string) (*time.Location, error)
 
-// timing is a checked schedule: a cron expression's schedule, with its Location set to the zone it runs in.
+// searchYears is how many years ahead a schedule's next tick is looked for, as robfig's Next does.
+const searchYears = 5
+
+// fallWindow is how far before a clock time firstOccurrence looks for a fall in its zone's UTC offset, which brings a
+// clock time round again. It's the largest fall in current zone data, Antarctica/Troll's two hours from +02 to +00.
+const fallWindow = 2 * time.Hour
+
+// timing is a checked schedule: a cron expression's schedule, with its Location set to UTC, and the zone it runs in.
 type timing struct {
 	spec *cron.SpecSchedule
 	loc  *time.Location
@@ -20,8 +27,8 @@ type timing struct {
 
 // checkSchedule checks the cron expression expr, as parseSchedule does, in the timezone tz, def when tz is empty, or
 // UTC when both are, loading named zones through load, and returns its schedule in that zone. Every failure matches
-// [ErrInvalidSchedule]: parseSchedule's, a refused or unknown timezone, and an expression whose next tick after now is
-// the zero time, which robfig returns when nothing matches within five years.
+// [ErrInvalidSchedule]: parseSchedule's, a refused or unknown timezone, and an expression with no tick within
+// searchYears after now.
 func checkSchedule(expr, tz, def string, now time.Time, load zoneLoader) (timing, error) {
 	spec, err := parseSchedule(expr)
 	if err != nil {
@@ -33,11 +40,11 @@ func checkSchedule(expr, tz, def string, now time.Time, load zoneLoader) (timing
 		return timing{}, err
 	}
 
-	// The Location field wins over time.Local, which the parser stored and which an app may reassign later.
-	spec.Location = t.loc
+	// next hands the schedule clock times read as UTC. The parser stored time.Local, which would read them in the host's.
+	spec.Location = time.UTC
 	t.spec = spec
 
-	if spec.Next(now.In(t.loc)).IsZero() {
+	if t.next(now).IsZero() {
 		return timing{}, fmt.Errorf("%w: %q never fires", ErrInvalidSchedule, expr)
 	}
 
@@ -95,7 +102,44 @@ func resolveZone(name string, load zoneLoader) (timing, error) {
 	return timing{loc: loc}, nil
 }
 
-// next returns the schedule's first tick after now, in its zone.
+// next returns the schedule's first tick after now, in its zone, or the zero time when none comes within searchYears.
+// It searches the zone's clock times read as UTC, which never jump: in the zone itself, robfig loses track of the day
+// where midnight is skipped. A clock time daylight saving skips has no tick, and one it repeats has its first
+// occurrence's alone.
 func (t timing) next(now time.Time) time.Time {
-	return t.spec.Next(now.In(t.loc))
+	now = now.In(t.loc)
+	last := now.Year() + searchYears
+
+	for clock := t.spec.Next(clockIn(now, time.UTC)); !clock.IsZero() && clock.Year() <= last; clock = t.spec.Next(clock) {
+		tick := firstOccurrence(clockIn(clock, t.loc))
+
+		if tick.After(now) && clockIn(tick, time.UTC).Equal(clock) {
+			return tick
+		}
+	}
+
+	return time.Time{}
+}
+
+// clockIn returns when a clock in loc shows the date and time t shows in its own zone, either occurrence of a clock time
+// loc repeats. For a clock time loc skips, it's an instant showing another.
+func clockIn(t time.Time, loc *time.Location) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
+}
+
+// firstOccurrence returns the first instant tick's clock time occurred in its zone: an earlier instant when the zone's
+// UTC offset fell within fallWindow before tick and the clock time read the same before the fall, and tick otherwise.
+func firstOccurrence(tick time.Time) time.Time {
+	_, at := tick.Zone()
+	_, before := tick.Add(-fallWindow).Zone()
+
+	if fall := before - at; fall > 0 {
+		earlier := tick.Add(-time.Duration(fall) * time.Second)
+
+		if earlier.Format(time.DateTime) == tick.Format(time.DateTime) {
+			return earlier
+		}
+	}
+
+	return tick
 }

@@ -22,7 +22,7 @@ type item struct {
 
 	timing timing
 
-	// next is the item's next tick, in its zone, or zero when it has none within robfig's five-year search.
+	// next is the item's next tick, in its zone, or zero when it has none within searchYears.
 	next time.Time
 }
 
@@ -105,7 +105,7 @@ func (s *Scheduler) fire(ctx context.Context, pool pond.Pool, items iter.Seq[*it
 		}
 
 		tick := it.timing.latest(it.next, now)
-		r := run{task: it.task, key: it.key, tick: tick, following: it.timing.spec.Next(tick)}
+		r := run{task: it.task, key: it.key, tick: tick, following: it.timing.next(tick)}
 
 		s.running.Add(1)
 		s.pending.Add(1)
@@ -179,7 +179,7 @@ func (tbl *table) earliest() time.Time {
 func (t timing) latest(from, now time.Time) time.Time {
 	tick := from
 
-	for next := t.spec.Next(tick); !next.IsZero() && !next.After(now); next = t.spec.Next(tick) {
+	for next := t.next(tick); !next.IsZero() && !next.After(now); next = t.next(tick) {
 		tick = next
 	}
 

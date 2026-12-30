@@ -73,3 +73,5 @@ The subscribe half subscribes with plain SUBSCRIBE to exactly one channel per su
 #### At most once, also across reconnects
 
 When the subscription's connection drops, go-redis reconnects and resubscribes on its own. Messages published while it was down are lost, not replayed: Redis pub/sub keeps nothing for an absent subscriber, as broadcast's at-most-once contract allows. A replica's heartbeat check shows the outage when it lasts longer than the heartbeat timeout. go-redis also drops a message when the subscription's channel stays full for a minute, which broadcast's per-topic queues, dropping themselves when full, keep from happening.
+
+A PUBLISH is sent once. When its connection fails before Redis answers, in a failover say, go-redis would send it again and every other replica could handle the message twice, so the broadcast fails instead. It may have reached the other replicas all the same, so broadcasting it again after an error can deliver it twice.

@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -285,6 +286,84 @@ func watch(ctx context.Context, conn *grpc.ClientConn) (grpc.ClientStream, error
 	}
 
 	return stream, stream.CloseSend()
+}
+
+// vanish opens acme.v1.SitesService/Sync on r with timeout as its Grpc-Timeout, then does nothing more: it never sends,
+// reads or resets the stream, as a client the network has cut off, whose connection stays open.
+func vanish(t *testing.T, r *running, timeout string) {
+	t.Helper()
+
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+
+	transport := &http.Transport{Protocols: protocols}
+	body, w := io.Pipe()
+
+	req, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodPost,
+		"http://"+r.addr()+SitesServiceSyncProcedure,
+		body,
+	)
+	require.NoError(t, err)
+
+	req.Header.Set("Content-Type", "application/grpc+proto")
+	req.Header.Set("TE", "trailers")
+	req.Header.Set("Grpc-Timeout", timeout)
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		if res, tripErr := transport.RoundTrip(req); tripErr == nil {
+			<-t.Context().Done()
+
+			_ = res.Body.Close()
+		}
+	}()
+
+	t.Cleanup(func() {
+		_ = w.Close()
+
+		<-done
+
+		transport.CloseIdleConnections()
+	})
+}
+
+// blockers are the ways a streaming handler blocks on a client that has gone, without watching its context.
+var blockers = map[string]func(stream SitesServiceSyncServerStream) error{
+	"receiving": func(stream SitesServiceSyncServerStream) error {
+		_, err := stream.Receive()
+
+		return err
+	},
+	"sending": func(stream SitesServiceSyncServerStream) error {
+		for {
+			if err := stream.Send(&SyncResponse{Text: strings.Repeat("a", 1<<20)}); err != nil {
+				return err
+			}
+		}
+	},
+}
+
+// syncing is a Sync handler that runs block, sending its context to entered as it starts and its error to returned as
+// it ends.
+func syncing(
+	block func(SitesServiceSyncServerStream) error,
+	entered chan<- context.Context,
+	returned chan<- error,
+) *sites {
+	return &sites{sync: func(ctx context.Context, stream SitesServiceSyncServerStream) error {
+		entered <- ctx
+
+		err := block(stream)
+
+		returned <- err
+
+		return err
+	}}
 }
 
 // receiveAll reads stream's messages until it ends, returning their sequences and the error it ended with, nil for

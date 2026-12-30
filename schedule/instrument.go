@@ -32,8 +32,7 @@ const (
 // outcome is how a tick of a job or entry ended on one replica.
 type outcome string
 
-// The outcomes of a tick. claimed_elsewhere means the tick's claim was already held: another replica ran it, or its
-// clock time already ran in an hour daylight saving repeats.
+// The outcomes of a tick. claimed_elsewhere means the tick's claim was already held: another replica ran it.
 const (
 	outcomeSucceeded        outcome = "succeeded"
 	outcomeFailed           outcome = "failed"
@@ -104,8 +103,8 @@ func newInstruments(tp trace.TracerProvider, mp metric.MeterProvider) (*instrume
 
 // run runs fn inside the span of a run of the job name, the entry key when it isn't empty, for tick, then records the
 // result fn returns: its outcome on the span, which is marked failed for failed, panicked and lock_failed, and, unless
-// the tick's claim was already held (another replica ran it, or its clock time already ran in a repeated hour), a
-// count by job and outcome, with the duration of a run whose function started.
+// another replica already held the tick's claim, a count by job and outcome, with the duration of a run whose function
+// started.
 func (i *instruments) run(
 	ctx context.Context,
 	name, key string,

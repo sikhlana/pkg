@@ -221,6 +221,47 @@ func TestPublishReturnsWhenItsContextEnds(t *testing.T) {
 	})
 }
 
+func TestABroadcastWhoseReplyIsLostIsPublishedOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, cluster := range map[string]bool{"a single node": false, "a cluster": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var srv server
+
+			if cluster {
+				srv = startOneNodeCluster(t)
+			} else {
+				srv = startServer(t)
+			}
+
+			port := srv.losingReply(t, `"lost"`)
+
+			if cluster {
+				// A cluster-mode client dials the addresses the cluster announces.
+				srv.cli(t, "CONFIG", "SET", "cluster-announce-port", port)
+			}
+
+			cfg := srv.config("orders")
+			cfg.Client.Topology.Cluster = cluster
+			cfg.Client.Topology.Addrs = []string{"127.0.0.1:" + port}
+
+			var a, b collector
+
+			var builds atomic.Int32
+
+			sender := start(t, "redis", cfg, &builds, a.subscribe()).Sender
+
+			start(t, "redis", srv.config("orders"), &builds, b.subscribe())
+
+			require.Error(t, sender.Broadcast(t.Context(), "cache.evict", "lost"), "nothing says Redis took it")
+			require.NoError(t, sender.Broadcast(t.Context(), "cache.evict", "next"))
+			assert.Equal(t, []string{"lost", "next"}, b.waitFor(t, 2), "the other replica gets each message once")
+		})
+	}
+}
+
 func TestClosingTheSubscriptionUnsubscribes(t *testing.T) {
 	t.Parallel()
 

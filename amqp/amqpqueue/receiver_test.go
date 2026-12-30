@@ -278,6 +278,93 @@ func TestRedeliveryThenRetryDoesntDoubleCount(t *testing.T) {
 	assert.Equal(t, 3, h.receive(t).Attempt())
 }
 
+func TestADeliveryWhoseChannelDroppedIsntReceived(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	l := b.link(t)
+	h := openHalves(t, l.config(), queue.ReceiveOptions{})
+
+	h.send(t, "orders", "m1")
+
+	held := h.receive(t)
+
+	// The second drop takes back the copy fetched while the worker was still busy with the first.
+	l.flap(t)
+	l.flap(t)
+
+	require.ErrorIs(t, held.Ack(t.Context()), queue.ErrLeaseLost)
+
+	d := h.receive(t)
+
+	assert.Equal(t, 3, d.Attempt(), "the copy fetched last, not the one the broker took back")
+	require.NoError(t, d.Ack(t.Context()))
+}
+
+func TestDeliveriesWhoseChannelDroppedStopWaiting(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	var rec recorder
+
+	l := b.link(t)
+	h := openHalvesWith(t, l.config(), amqpqueue.Settings{}, queue.ReceiveOptions{}, slog.New(&rec))
+
+	h.send(t, "orders", "m1")
+	h.receive(t)
+	l.flap(t)
+	l.flap(t)
+	require.NoError(t, h.recv.Close(t.Context()))
+
+	assert.Zero(t, rec.count("handing back a queue message on close"),
+		"only the live copy was still waiting for the worker, and the broker took it back")
+}
+
+func TestAMessageFetchedBeforeItsWorkerIsFreeKeepsItsTimeout(t *testing.T) {
+	t.Parallel()
+
+	b := startBroker(t)
+	b.provision(t, "orders")
+
+	l := b.link(t)
+	backend := newBackend(t, l.config(), amqpqueue.Settings{}, nil)
+
+	amqpqueue.SetConsumerTimeoutMargin(backend, 0)
+
+	sender, err := backend.OpenSender(t.Context())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
+
+	recv, err := backend.OpenReceiver(
+		t.Context(),
+		"orders",
+		queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: 3 * time.Second},
+	)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = recv.Close(context.WithoutCancel(t.Context())) })
+
+	h := halves{backend: backend, sender: sender, recv: recv}
+
+	h.send(t, "orders", "m1")
+	h.receive(t)
+	l.flap(t)
+
+	// The worker finishes with the copy the drop took back, then handles the next for most of its 3s: together longer.
+	time.Sleep(2 * time.Second)
+
+	d := h.receive(t)
+
+	time.Sleep(2 * time.Second)
+
+	require.NoError(t, d.Ack(t.Context()), "the wait for the worker didn't use up the handler's time")
+}
+
 func TestHandlerOutlastsALoweredConsumerTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -322,7 +409,8 @@ func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
 	b.provision(t, "orders")
 	b.provision(t, "control")
 
-	// The README's policy for a broker before 4.3: at least the longest handler timeout plus a minute, on orders only.
+	// The README's policy for a broker before 4.3: at least twice the longest handler timeout plus a minute, on orders
+	// only.
 	const handlerTimeout = 10 * time.Second
 
 	b.rabbitmqctlIdempotent(
@@ -331,7 +419,7 @@ func TestPolicyKeepsAHeldMessageOnABrokerBefore43(t *testing.T) {
 		"consumer-timeout",
 		"^orders$",
 		`{"consumer-timeout":`+strconv.Itoa(
-			int((handlerTimeout+time.Minute).Milliseconds()),
+			int((2*handlerTimeout+time.Minute).Milliseconds()),
 		)+`}`,
 		"--apply-to",
 		"queues",
@@ -531,7 +619,7 @@ func TestStopWithPrefetchedMessagesKeepsTheirAttempt(t *testing.T) {
 	first.send(t, "orders", "m2")
 
 	// Both reach the consumer's goroutines, which hold them waiting for a Receive that never comes.
-	waitDepth(t, b.raw(t), "orders", 0)
+	waitDepth(t, b.raw(t), 0)
 	require.NoError(t, first.recv.Close(t.Context()))
 
 	second := openHalves(t, b.config(), queue.ReceiveOptions{Concurrency: 2})
@@ -593,7 +681,7 @@ func TestBrokerCancelledConsumerResumes(t *testing.T) {
 
 	held := h.receive(t)
 
-	// Holding m1 past its 1s consumer timeout makes the broker cancel the consumer and take m1 back; go-rabbitmq
+	// Holding m1 past its 2s consumer timeout makes the broker cancel the consumer and take m1 back; go-rabbitmq
 	// resumes the consumer on a new channel.
 	time.Sleep(10 * time.Second)
 
@@ -612,8 +700,8 @@ func TestBrokerCancelledConsumerResumes(t *testing.T) {
 
 		ackErr := d.Ack(t.Context())
 
-		// While nothing received, m1's redeliveries outlasted the 1s timeout in go-rabbitmq's handler too, and came
-		// from channels closed since; m2, received at once, settles.
+		// While nothing received, m1's redeliveries outlasted the 2s timeout in go-rabbitmq's handler too, and the one
+		// waiting now can do so just as it's received; m2, received at once, settles.
 		if d.Message().ID == "m2" {
 			require.NoError(t, ackErr)
 
@@ -754,7 +842,7 @@ func TestReceiverFetchesNoMoreAheadThanItsConcurrency(t *testing.T) {
 	ch := b.raw(t)
 
 	// Nothing is received, so the receiver holds what it fetched: two, its concurrency, leaving one ready.
-	waitDepth(t, ch, "orders", 1)
+	waitDepth(t, ch, 1)
 	time.Sleep(time.Second)
 	assert.Equal(t, 1, depth(t, ch, "orders"), "still one ready")
 }

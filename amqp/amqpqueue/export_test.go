@@ -21,8 +21,8 @@ func Retryable(err error) bool {
 	return retryable(err)
 }
 
-// SetConsumerTimeoutMargin sets what b adds to the worker's hold on a message for each consumer's timeout. Call it
-// before opening a receiving half.
+// SetConsumerTimeoutMargin sets what b adds to twice the worker's hold on a message for each consumer's timeout. Call
+// it before opening a receiving half.
 func SetConsumerTimeoutMargin(b *Backend, d time.Duration) {
 	b.margin = d
 }

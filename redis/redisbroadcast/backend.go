@@ -111,8 +111,9 @@ func (b *Backend) client(name string) (redis.UniversalClient, error) {
 	return client, nil
 }
 
-// Publish publishes frame on topic's channel. Once ctx ends, by deadline or cancellation, it returns an error matching
-// ctx's, even while Redis doesn't answer. go-redis bounds a command by its context's deadline alone, so the command runs
+// Publish publishes frame on topic's channel, once: when the connection fails before Redis answers it returns the
+// error, though Redis may have published the frame. Once ctx ends, by deadline or cancellation, it returns an error
+// matching ctx's, even while Redis doesn't answer. go-redis bounds a command by its context's deadline alone, so it runs
 // on its own goroutine while Publish waits for it or for ctx; a command that completed as ctx ended reports its own
 // result. A command abandoned this way ends when Redis answers or Close closes the client, and may still publish the
 // frame; meanwhile it holds one of the client's pooled connections and may still read frame, so the caller mustn't
@@ -120,12 +121,12 @@ func (b *Backend) client(name string) (redis.UniversalClient, error) {
 // can't end publishes on the caller's goroutine.
 func (p *publisher) Publish(ctx context.Context, topic string, frame []byte) error {
 	if ctx.Done() == nil {
-		return publishResult(ctx, p.client.Publish(ctx, p.cfg.channel(topic), frame).Err())
+		return publishResult(ctx, p.send(ctx, topic, frame))
 	}
 
 	done := make(chan error, 1)
 
-	go func() { done <- p.client.Publish(ctx, p.cfg.channel(topic), frame).Err() }()
+	go func() { done <- p.send(ctx, topic, frame) }()
 
 	select {
 	case err := <-done:
@@ -138,6 +139,22 @@ func (p *publisher) Publish(ctx context.Context, topic string, frame []byte) err
 			return fmt.Errorf("publishing: %w", ctx.Err())
 		}
 	}
+}
+
+// send sends frame's PUBLISH to Redis at most once.
+func (p *publisher) send(ctx context.Context, topic string, frame []byte) error {
+	return p.client.Process(ctx, sentOnce{redis.NewIntCmd(ctx, "publish", p.cfg.channel(topic), frame)})
+}
+
+// sentOnce is a command go-redis doesn't send again when its reply is lost. go-redis retries any other command then,
+// and a PUBLISH Redis had already run would reach every subscriber twice.
+type sentOnce struct {
+	*redis.IntCmd
+}
+
+// NoRetry returns true.
+func (sentOnce) NoRetry() bool {
+	return true
 }
 
 // publishResult wraps a completed PUBLISH's error, nil when Redis accepted the frame. When ctx has ended too, the error

@@ -1,9 +1,11 @@
 package amqpqueue_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,6 +173,94 @@ func TestSendResumesWhenTheBrokerRestartsWhileBlocking(t *testing.T) {
 	b.rabbitmqctl(t, "start_app")
 
 	require.NoError(t, send("after", eventually))
+}
+
+func TestCallsReturnAtTheirContextsWhileTheBrokerDoesntRead(t *testing.T) {
+	t.Parallel()
+
+	const (
+		allowed = time.Second
+		large   = 15 << 20 // Under RabbitMQ's 16 MiB limit, and more than the sockets between hold.
+	)
+
+	b := startBroker(t)
+
+	// Under a memory alarm the broker stops reading a connection at its first publish, so each case has its own.
+	open := func(name string) (*amqpqueue.Backend, queue.SendCloser) {
+		b.provision(t, name, time.Second)
+
+		backend := newBackend(t, b.config(), amqpqueue.Settings{RetryTiers: []time.Duration{time.Second}}, nil)
+
+		sender, err := backend.OpenSender(t.Context())
+		require.NoError(t, err)
+
+		t.Cleanup(func() { _ = sender.Close(context.WithoutCancel(t.Context())) })
+
+		return backend, sender
+	}
+
+	// returns checks that call, given a context ending after allowed, returns its error within a second of that.
+	returns := func(name string, call func(ctx context.Context) error) {
+		ctx, cancel := context.WithTimeout(t.Context(), allowed)
+		defer cancel()
+
+		done := make(chan error, 1)
+
+		go func() { done <- call(ctx) }()
+
+		select {
+		case err := <-done:
+			assert.ErrorIs(t, err, context.DeadlineExceeded, name) //nolint:testifylint // Off the test's goroutine.
+		case <-time.After(allowed + time.Second):
+			assert.Fail(t, "the call outlasted its context", name)
+		}
+	}
+
+	_, sending := open("sending")
+	_, closing := open("closing")
+	backend, settling := open("settling")
+
+	recv, err := backend.OpenReceiver(t.Context(), "settling",
+		queue.ReceiveOptions{Concurrency: 1, HandlerTimeout: time.Minute})
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = recv.Close(context.WithoutCancel(t.Context())) })
+
+	body := bytes.Repeat([]byte("x"), large)
+
+	require.NoError(t, settling.Send(t.Context(), "settling", queue.Message{ID: "m1", Body: body}))
+
+	held := receiveFrom(t, recv)
+
+	b.rabbitmqctlIdempotent(t, "set_vm_memory_high_watermark", "0")
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		returns("a send", func(ctx context.Context) error {
+			return sending.Send(ctx, "sending", queue.Message{ID: "m1", Body: body})
+		})
+		returns("a send behind one still being written", func(ctx context.Context) error {
+			return sending.Send(ctx, "sending", queue.Message{ID: "m2"})
+		})
+	})
+	wg.Go(func() {
+		returns("a settlement", func(ctx context.Context) error { return held.Retry(ctx, time.Second) })
+	})
+	wg.Go(func() {
+		returns("a send before the close", func(ctx context.Context) error {
+			return closing.Send(ctx, "closing", queue.Message{ID: "m1", Body: body})
+		})
+		returns("a close behind a send still being written", closing.Close)
+	})
+	wg.Wait()
+
+	b.rabbitmqctlIdempotent(t, "set_vm_memory_high_watermark", "0.6")
+
+	ctx, cancel := context.WithTimeout(t.Context(), eventually)
+	defer cancel()
+
+	require.NoError(t, sending.Send(ctx, "sending", queue.Message{ID: "m3"}), "sends resume once the alarm clears")
 }
 
 // errNoBroker is the failure a test's Provider returns in place of a connection.

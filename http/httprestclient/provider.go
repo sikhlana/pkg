@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"syscall"
 
 	"go.uber.org/fx"
@@ -23,8 +24,8 @@ import (
 // when non-idempotent retry is allowed, retries on a temporary network error such as a timeout before the response
 // headers arrive, a refused or reset connection, a 429 and a 5xx other than 501. It waits by jittered backoff between
 // the retry wait and the maximum wait, or on a 429 or 503 for as long as its Retry-After header asks, uncapped. hc's
-// timeout bounds each attempt; the request's context bounds the whole request, retries and waits included. resty's
-// own logging is discarded.
+// timeout bounds each attempt; the request's context bounds the whole request, retries and waits included. Each retry
+// starts with an empty error result, so it holds the last answer's fields only. resty's own logging is discarded.
 //
 // Request bodies and responses carrying a media type the codecs claim encode and decode through that type's chain,
 // application/json included, and each request's Accept and Content-Type follow its result and body, as NewProvider
@@ -75,7 +76,8 @@ func NewProvider(p ProviderParams) Provider {
 		codecs := negotiator.Codecs()
 
 		register(c, codecs)
-		c.AddRequestMiddleware(negotiate(codecs))
+		c.AddRequestMiddleware(negotiate(codecs)).
+			AddRequestMiddleware(clearResultError)
 
 		if s := spec.Settings; s.RetryCount > 0 {
 			c.SetRetryCount(s.RetryCount).
@@ -91,6 +93,18 @@ func NewProvider(p ProviderParams) Provider {
 
 		return c, nil
 	}
+}
+
+// clearResultError is a request middleware that empties r's error result before each retry. resty decodes every failed
+// attempt into the same value, so a field a later answer leaves out would keep the earlier one's, and after a success
+// the caller's value would still hold the failure. A retry hook could do it too, but a request that sets its own hooks
+// skips the client's, and a request whose context ends during the wait would lose the answer it did get.
+func clearResultError(_ *resty.Client, r *resty.Request) error {
+	if v := reflect.Indirect(reflect.ValueOf(r.ResultError)); r.Attempt > 1 && v.CanSet() {
+		v.SetZero()
+	}
+
+	return nil
 }
 
 // retryConditionConnection retries a refused or reset connection, which resty's default condition doesn't: it retries

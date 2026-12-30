@@ -29,6 +29,8 @@ Upgrading to 0.6.0: `retry_count`, `retry_wait_time`, `retry_max_wait_time` and 
 
 **Timeout bounds each attempt.** The embedded httpclient Timeout applies to every attempt on its own, so a request can take up to (RetryCount + 1) × Timeout plus the waits. The request's context bounds the whole request, retries and waits included.
 
+**A retry starts with an empty error result.** The value given to SetResultError, or the one resty makes of a client's own type, holds the last answer's fields only, and none once a retry succeeds. It's emptied as the next attempt starts, so a request whose context ends during the wait keeps the answer it got. A value filled in before the request goes out loses what it held when the request retries.
+
 **TLS and pools come from httpclient's.** Set them in the embedded Config's tls keys and the embedded Settings' pool limits, not through resty: with telemetry in the app the client's transport is instrumented and isn't an `*http.Transport`, so resty's transport-typed helpers, such as HTTPTransport, SetTLSClientConfig and SetRootCertificates, return ErrNotHttpTransportType or only log.
 
 **Read bodies in a way that reports errors.** Decode responses through SetResult or SetResultError, or read res.Body yourself and check the error. res.String() and res.Bytes() read the body lazily and discard a read error, so a body cut off by the timeout or a reset connection comes back empty or truncated with no error.

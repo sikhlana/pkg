@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"resty.dev/v3"
 
+	"go.saifmahmud.name/pkg/http/httpnegotiation"
 	"go.saifmahmud.name/pkg/http/httprestclient"
 )
 
@@ -138,6 +140,100 @@ func TestProviderLongRetryAfterEndsAtTheDeadline(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Equal(t, 1, b.requests())
+}
+
+// apiError is an API's error body.
+type apiError struct {
+	Code    string `json:"code"`
+	RetryIn int    `json:"retry_in"`
+}
+
+// The answers a retried request gets in the error result tests.
+var (
+	overloaded = reply{status: http.StatusServiceUnavailable, json: `{"code":"overloaded","retry_in":5}`}
+	notFound   = reply{status: http.StatusNotFound, json: `{"code":"not_found"}`}
+	fine       = reply{status: http.StatusOK, json: `{}`}
+)
+
+func TestProviderErrorResultHoldsOnlyTheLastAnswer(t *testing.T) {
+	t.Parallel()
+
+	jsonCodec := []httpnegotiation.Codec{httpnegotiation.JSON{}}
+
+	for _, tt := range []struct {
+		name   string
+		codecs []httpnegotiation.Codec
+		script []reply
+		opt    func(r *resty.Request)
+		want   apiError
+	}{
+		{name: "another failure", codecs: jsonCodec, script: []reply{overloaded, notFound}, want: apiError{Code: "not_found"}},
+		{name: "resty's own JSON", script: []reply{overloaded, notFound}, want: apiError{Code: "not_found"}},
+		{name: "a success", codecs: jsonCodec, script: []reply{overloaded, fine}},
+		{
+			name:   "a success, with a result",
+			codecs: jsonCodec,
+			script: []reply{overloaded, fine},
+			opt:    func(r *resty.Request) { r.SetResult(&map[string]any{}) },
+		},
+		{
+			name:   "a request with retry hooks of its own",
+			codecs: jsonCodec,
+			script: []reply{overloaded, notFound},
+			opt:    func(r *resty.Request) { r.SetRetryHooks(func(*resty.Response, error) {}) },
+			want:   apiError{Code: "not_found"},
+		},
+		{name: "the same failure again", codecs: jsonCodec, script: []reply{overloaded}, want: apiError{"overloaded", 5}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got apiError
+
+			spec := fast(newScripted(t, tt.script...).srv.URL, 1)
+			provider := httprestclient.NewProvider(httprestclient.ProviderParams{Codecs: tt.codecs})
+
+			c, err := provider(spec, wrapped(t, spec))
+			require.NoError(t, err)
+
+			r := c.R().SetContext(t.Context()).SetResultError(&got)
+
+			if tt.opt != nil {
+				tt.opt(r)
+			}
+
+			_, err = r.Get("/")
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestProviderErrorResultOfTheClientsTypeHoldsOnlyTheLastAnswer(t *testing.T) {
+	t.Parallel()
+
+	c := build(t, fast(newScripted(t, overloaded, notFound).srv.URL, 1)).SetResultError(apiError{})
+
+	res, err := c.R().SetContext(t.Context()).Get("/")
+	require.NoError(t, err)
+	assert.Equal(t, &apiError{Code: "not_found"}, res.ResultError())
+}
+
+func TestProviderErrorResultStaysWhenARetryNeverGoesOut(t *testing.T) {
+	t.Parallel()
+
+	answer := overloaded
+	answer.retryAfter = "3600"
+
+	// Long enough that the only attempt, a real local call, fits in it on a busy machine.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	var got apiError
+
+	_, err := build(t, fast(newScripted(t, answer).srv.URL, 1)).R().SetContext(ctx).SetResultError(&got).Get("/")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, apiError{Code: "overloaded", RetryIn: 5}, got, "the last answer is still the 503")
 }
 
 func TestProviderRetriesNonIdempotentMethodsOnlyWhenAllowed(t *testing.T) {

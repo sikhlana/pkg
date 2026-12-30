@@ -124,6 +124,71 @@ func TestResolveProjectTheGoCommandRejects(t *testing.T) {
 	assert.ErrorContains(t, err, "go.mod requires go >= 1.99")
 }
 
+// TestResolveSaysWhyADownloadFailed checks the reason go mod download gives reaches the caller. With -json it's in the
+// output, as a string, and standard error is empty.
+func TestResolveSaysWhyADownloadFailed(t *testing.T) {
+	goEnv(t)
+	t.Setenv("GOPROXY", "off")
+
+	_, err := docs.Resolve(t.Context(), t.TempDir(), healthPath)
+	require.ErrorIs(t, err, docs.ErrResolve)
+	assert.ErrorContains(t, err, "module lookup disabled by GOPROXY=off")
+}
+
+func TestResolveInsideVendoredProject(t *testing.T) {
+	for name, c := range map[string]struct {
+		imports string
+		version string
+		usage   string
+	}{
+		"module not used":                {imports: "example.com/other", version: "v0.5.0", usage: "Usage of v0.5.0."},
+		"module replaced by a directory": {imports: healthPath, usage: "Usage of the local directory."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			goEnv(t)
+
+			got := resolve(t, vendored(t, c.imports))
+
+			if c.version != "" {
+				assert.Equal(t, c.version, got.Version)
+			}
+
+			assert.Contains(t, readUsage(t, got), c.usage)
+		})
+	}
+}
+
+// TestResolveNeverWritesGoSum checks a GOFLAGS that lets the go command update go.mod and go.sum doesn't let Resolve
+// change the project.
+func TestResolveNeverWritesGoSum(t *testing.T) {
+	goEnv(t)
+	t.Setenv("GOFLAGS", "-modcacherw -mod=mod")
+
+	dir := project(t, "v0.4.0", false)
+
+	assert.Equal(t, "v0.4.0", resolve(t, dir).Version)
+	assert.NoFileExists(t, filepath.Join(dir, "go.sum"))
+}
+
+// vendored writes a project importing path, which it replaces with a local directory, and vendors it.
+func vendored(t *testing.T, path string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	app, local := filepath.Join(root, "app"), filepath.Join(root, "local")
+
+	writeFile(t, local, "go.mod", "module "+path+"\n\ngo 1.27\n")
+	writeFile(t, local, "local.go", "// Package local is testdata.\npackage local\n")
+	writeFile(t, local, "README.md", usageOf("the local directory"))
+	writeFile(t, app, "go.mod",
+		"module example.com/app\n\ngo 1.27\n\nrequire "+path+" v0.4.0\n\nreplace "+path+" => ../local\n")
+	writeFile(t, app, "main.go", "package main\n\nimport _ \""+path+"\"\n\nfunc main() {}\n")
+
+	goCmd(t, app, "mod", "vendor")
+
+	return app
+}
+
 func resolve(t *testing.T, dir string) docs.Source {
 	t.Helper()
 

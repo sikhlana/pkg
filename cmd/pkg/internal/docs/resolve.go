@@ -81,7 +81,7 @@ func ReadReadme(s Source) ([]byte, error) {
 	return data, nil
 }
 
-// goModule is the part of the go command's JSON for a module that Resolve reads.
+// goModule is the part of go list's JSON for a module that Resolve reads.
 type goModule struct {
 	Path    string `json:"Path"`
 	Version string `json:"Version"`
@@ -89,6 +89,14 @@ type goModule struct {
 	Error   *struct {
 		Err string `json:"Err"`
 	} `json:"Error"`
+}
+
+// downloadedModule is the part of go mod download's JSON for a module that Resolve reads. Its Error is the text itself,
+// not an object as go list's is.
+type downloadedModule struct {
+	Version string `json:"Version"`
+	Dir     string `json:"Dir"`
+	Error   string `json:"Error"`
 }
 
 // insideProject reports whether dir is inside a module or a workspace, as the go command sees it.
@@ -114,9 +122,10 @@ func insideProject(ctx context.Context, dir string) (bool, error) {
 }
 
 // listModule asks the go command in dir how the project resolves modulePath. A module the build doesn't use comes back
-// with its error, not as a failure.
+// with its error, not as a failure. It reads go.mod whatever the project or GOFLAGS says: a vendor directory knows
+// neither an unused module nor a replacement's directory, and -mod=mod would let the go command write go.sum.
 func listModule(ctx context.Context, dir, modulePath string) (goModule, error) {
-	out, err := runGo(ctx, dir, nil, "list", "-m", "-e", "-json", modulePath)
+	out, err := runGo(ctx, dir, nil, "list", "-mod=readonly", "-m", "-e", "-json", modulePath)
 	if err != nil {
 		return goModule{}, err
 	}
@@ -142,10 +151,11 @@ func download(ctx context.Context, modulePath, version string) (Source, error) {
 
 	out, err := runGo(ctx, tmp, []string{"GOWORK=off"}, "mod", "download", "-json", modulePath+"@"+version)
 
-	var m goModule
+	var m downloadedModule
 
-	if jsonErr := json.Unmarshal(out, &m); jsonErr == nil && m.Error != nil {
-		return Source{}, fmt.Errorf("%w: %s", ErrResolve, m.Error.Err)
+	// The reason a download failed is only in the output: with -json, standard error stays empty.
+	if jsonErr := json.Unmarshal(out, &m); jsonErr == nil && m.Error != "" {
+		return Source{}, fmt.Errorf("%w: %s", ErrResolve, m.Error)
 	}
 
 	if err != nil {

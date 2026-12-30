@@ -2,9 +2,14 @@ package httprouter_test
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -347,4 +352,353 @@ func TestSpanKeepsACommittedStatus(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, codes.Unset, span.Status().Code)
 	assert.Len(t, span.Events(), 1)
+}
+
+func TestErrorRenderingAsA5xxIsLogged(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		handler route
+		target  string
+		status  int
+		want    record
+	}{
+		{
+			name:    "a plain error",
+			handler: failing("/users/:id", errors.New("db password rejected")),
+			target:  "/users/42",
+			status:  http.StatusInternalServerError,
+			want:    failed("/users/:id", "500", "db password rejected"),
+		},
+		{
+			name: "a chosen status with a hidden cause",
+			handler: failing(
+				"/search",
+				echo.NewHTTPError(http.StatusServiceUnavailable, "search is down").
+					Wrap(errors.New("connection refused")),
+			),
+			target: "/search",
+			status: http.StatusServiceUnavailable,
+			want:   failed("/search", "503", "code=503, message=search is down, err=connection refused"),
+		},
+		{
+			name: "the router's own timeout",
+			handler: route{method: http.MethodGet, path: "/slow", h: func(c *echo.Context) error {
+				<-c.Request().Context().Done()
+
+				return c.Request().Context().Err()
+			}},
+			target: "/slow",
+			status: http.StatusServiceUnavailable,
+			want:   failed("/slow", "503", "code=503, message=Service Unavailable, err=context deadline exceeded"),
+		},
+		{
+			name: "a failing not-found handler",
+			handler: route{method: echo.RouteNotFound, path: "/*", h: func(*echo.Context) error {
+				return errors.New("reading the not-found page")
+			}},
+			target: "/nowhere",
+			status: http.StatusInternalServerError,
+			want:   failed("", "500", "reading the not-found page"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			spec := plain()
+			spec.ContextTimeout = 20 * time.Millisecond
+
+			rec := newRecorder()
+			w := do(logging(t, rec, spec, tt.handler), request(t, http.MethodGet, tt.target, ""))
+
+			assert.Equal(t, tt.status, w.Code)
+			assert.Equal(t, []record{tt.want}, rec.failures())
+		})
+	}
+}
+
+func TestErrorIsLoggedWithItsRequestsContext(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder()
+	e := logging(t, rec, plain(), failing("/fail", errors.New("db password rejected")))
+	span := traced(t, e, request(t, http.MethodGet, "/fail", ""))
+
+	failures := rec.failures()
+	require.Len(t, failures, 1)
+	assert.Equal(t, "http request failed", failures[0].Message)
+	assert.Equal(t, span.SpanContext().TraceID().String(), failures[0].TraceID)
+}
+
+func TestNilPointerErrorIsLogged(t *testing.T) {
+	t.Parallel()
+
+	var check *rowError
+
+	rec := newRecorder()
+	e := logging(t, rec, plain(), failing("/orders", check))
+
+	var w *httptest.ResponseRecorder
+
+	require.NotPanics(t, func() { w = do(e, request(t, http.MethodGet, "/orders", "")) })
+	requireProblem(t, w, http.StatusInternalServerError)
+	assert.Equal(t, []record{failed("/orders", "500", "<nil>")}, rec.failures())
+}
+
+func TestClientErrorIsntLogged(t *testing.T) {
+	t.Parallel()
+
+	missing := failing("/missing", echo.NewHTTPError(http.StatusNotFound, "no such user"))
+
+	for _, target := range []string{"/missing", "/nowhere"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			rec := newRecorder()
+			w := do(logging(t, rec, plain(), missing), request(t, http.MethodGet, target, ""))
+
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.Empty(t, rec.failures())
+		})
+	}
+}
+
+func TestPanicIsLoggedOnceNamingItsRequest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		handler      route
+		target       string
+		disconnected bool
+		status       int
+		want         map[string]string
+	}{
+		{
+			name:    "a panicking handler",
+			handler: panicking("/users/:id", "boom"),
+			target:  "/users/42",
+			status:  http.StatusInternalServerError,
+			want: map[string]string{
+				"server": "api",
+				"method": http.MethodGet,
+				"route":  "/users/:id",
+				"error":  "boom",
+			},
+		},
+		{
+			name:    "a panic with a client error",
+			handler: panicking("/users/:id", echo.NewHTTPError(http.StatusNotFound, "no such user")),
+			target:  "/users/42",
+			status:  http.StatusNotFound,
+			want: map[string]string{
+				"server": "api",
+				"method": http.MethodGet,
+				"route":  "/users/:id",
+				"error":  "code=404, message=no such user",
+			},
+		},
+		{
+			name:         "a panic after a disconnect",
+			handler:      panicking("/users/:id", "boom"),
+			target:       "/users/42",
+			disconnected: true,
+			status:       http.StatusInternalServerError,
+			want: map[string]string{
+				"server": "api",
+				"method": http.MethodGet,
+				"route":  "/users/:id",
+				"error":  "boom",
+			},
+		},
+		{
+			name:    "a panicking not-found handler",
+			handler: route{method: echo.RouteNotFound, path: "/*", h: func(*echo.Context) error { panic("boom") }},
+			target:  "/nowhere",
+			status:  http.StatusInternalServerError,
+			want:    map[string]string{"server": "api", "method": http.MethodGet, "error": "boom"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := request(t, http.MethodGet, tt.target, "")
+
+			if tt.disconnected {
+				req = disconnected(req)
+			}
+
+			rec := newRecorder()
+			w := do(logging(t, rec, plain(), tt.handler), req)
+
+			assert.Equal(t, tt.status, w.Code)
+
+			failures := rec.failures()
+			require.Len(t, failures, 1)
+			assert.Equal(t, "http handler panicked", failures[0].Message)
+			assert.Contains(t, failures[0].Attrs["stack"], "goroutine")
+
+			delete(failures[0].Attrs, "stack")
+			assert.Equal(t, tt.want, failures[0].Attrs)
+		})
+	}
+}
+
+func TestErrorAfterTheResponseWasSentIsLogged(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder()
+	w := do(
+		logging(t, rec, plain(), partial("/report", errors.New("reading rows"))),
+		request(t, http.MethodGet, "/report", ""),
+	)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []record{failed("/report", "200", "reading rows")}, rec.failures())
+}
+
+func TestClientErrorAMiddlewareRenderedIsntLogged(t *testing.T) {
+	t.Parallel()
+
+	missing := failing("/missing", echo.NewHTTPError(http.StatusNotFound, "no such user"))
+	missing.mws = []echo.MiddlewareFunc{func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			err := next(c)
+			c.Echo().HTTPErrorHandler(c, err)
+
+			return err
+		}
+	}}
+
+	rec := newRecorder()
+	w := do(logging(t, rec, plain(), missing), request(t, http.MethodGet, "/missing", ""))
+
+	requireProblem(t, w, http.StatusNotFound)
+	assert.Empty(t, rec.failures())
+}
+
+func TestErrorOnceTheRequestsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	query := route{method: http.MethodGet, path: "/users", h: func(c *echo.Context) error {
+		return fmt.Errorf("querying users: %w", c.Request().Context().Err())
+	}}
+
+	tests := []struct {
+		name    string
+		handler route
+		target  string
+		end     func(req *http.Request) *http.Request
+		want    []record
+	}{
+		{name: "a cancelled query", handler: query, target: "/users", end: disconnected},
+		{
+			name:    "a real failure after the client left",
+			handler: failing("/export", errors.New("disk full")),
+			target:  "/export",
+			end:     disconnected,
+			want:    []record{failed("/export", "500", "disk full")},
+		},
+		{
+			name:    "a deadline set ahead of the router",
+			handler: query,
+			target:  "/users",
+			end:     expired,
+			want: []record{failed("/users", "503",
+				"code=503, message=Service Unavailable, err=querying users: context deadline exceeded")},
+		},
+		{
+			name:    "a deadline set ahead of the router, part-way through a response",
+			handler: partial("/report", errors.New("reading rows")),
+			target:  "/report",
+			end:     expired,
+			want:    []record{failed("/report", "200", "reading rows")},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := newRecorder()
+			do(logging(t, rec, plain(), tt.handler), tt.end(request(t, http.MethodGet, tt.target, "")))
+
+			assert.Equal(t, tt.want, rec.failures())
+		})
+	}
+}
+
+func TestSpanRecordsAnErrorADisconnectCaused(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder()
+	e := logging(t, rec, plain(), failing("/users", context.Canceled))
+	span := traced(t, e, disconnected(request(t, http.MethodGet, "/users", "")))
+
+	assert.Empty(t, rec.failures())
+	assert.Equal(t, codes.Error, span.Status().Code)
+	require.Len(t, span.Events(), 1)
+	assert.Equal(t, "context canceled", attr(span.Events()[0].Attributes, semconv.ExceptionMessageKey))
+}
+
+// partial is a Handler serving GET path with a handler that sends a 200 and part of its body, then returns err.
+func partial(path string, err error) route {
+	return route{method: http.MethodGet, path: path, h: func(c *echo.Context) error {
+		if werr := c.String(http.StatusOK, "partial"); werr != nil {
+			return werr
+		}
+
+		return err
+	}}
+}
+
+// failed is the record of a GET that failed with text on the server api, matching route, or no route for "", its
+// client receiving status.
+func failed(route, status, text string) record {
+	attrs := map[string]string{"server": "api", "method": http.MethodGet, "status": status, "error": text}
+
+	if route != "" {
+		attrs["route"] = route
+	}
+
+	return record{Level: slog.LevelError, Message: "http request failed", Attrs: attrs}
+}
+
+// rowError is an error whose Error panics on a nil pointer, which a check returning *rowError leaves in a handler's
+// error when it passes. Its receiver is a value, so the panic is Go's own check rather than the memory fault that broken
+// avoids.
+type rowError struct {
+	row string
+}
+
+func (e rowError) Error() string {
+	return "invalid row " + e.row
+}
+
+// logging builds a router named api for spec and handler that logs to rec.
+func logging(t *testing.T, rec *recorder, spec httprouter.Spec, handler httprouter.Handler) *echo.Echo {
+	t.Helper()
+
+	return build(t, spec, slog.New(rec), []httprouter.Handler{handler}, httprouter.WithName("api"))
+}
+
+// disconnected returns req with its context cancelled, as net/http leaves it once the client has gone.
+func disconnected(req *http.Request) *http.Request {
+	ctx, cancel := context.WithCancel(req.Context())
+	cancel()
+
+	return req.WithContext(ctx)
+}
+
+// expired returns req with a deadline that has passed, as middleware ahead of the router sets one.
+func expired(req *http.Request) *http.Request {
+	ctx, cancel := context.WithDeadline(req.Context(), time.Now())
+	defer cancel()
+
+	return req.WithContext(ctx)
 }

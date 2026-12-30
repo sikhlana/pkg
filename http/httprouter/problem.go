@@ -49,16 +49,16 @@ type headeredError struct {
 func (e *headeredError) Header() http.Header { return e.header }
 func (e *headeredError) Unwrap() error       { return e.error }
 
-// responseStatus returns the status the client gets for err. Once the response is committed, that's the status
-// already sent, whatever err says. Otherwise it's the status errorHandler renders.
-func responseStatus(c *echo.Context, err error) int {
-	resp, status := echo.ResolveResponseStatus(c.Response(), err)
+// responseStatus returns the status the client gets for an error that renders with the status rendered, and whether
+// the response is committed. Once it is, the client gets the status already sent, whatever the error renders with.
+func responseStatus(c *echo.Context, rendered int) (int, bool) {
+	resp, sent := echo.ResolveResponseStatus(c.Response(), nil)
 
 	if resp != nil && resp.Committed {
-		return status
+		return sent, true
 	}
 
-	return httpproblem.From(c.Request(), renderable(err)).Status
+	return rendered, false
 }
 
 // renderable returns the error httpproblem renders for err, resolving in the order Echo's

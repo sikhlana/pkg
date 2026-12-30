@@ -21,7 +21,7 @@ func (l *loader) decode(cfg any, allowUnknown bool) error {
 		scrubbed(mapstructure.StringToTimeDurationHookFunc()),
 		wholeNumber,
 		scalarToText,
-		scrubbed(mapstructure.TextUnmarshallerHookFunc()),
+		unlessDecoded(scrubbed(mapstructure.TextUnmarshallerHookFunc())),
 		// After the text hook, so a type such as net.IP, a []byte that decodes itself from text, isn't split on commas.
 		splitList,
 	))
@@ -92,6 +92,19 @@ func scrubbed(hook mapstructure.DecodeHookFunc) mapstructure.DecodeHookFuncValue
 		}
 
 		return out, nil
+	}
+}
+
+// unlessDecoded wraps hook so that it leaves alone a value that already has the target's type, as a default does. The
+// text hook takes any value of a string kind for text, so it would decode the default a second time, or refuse the
+// empty one of a field nothing sets.
+func unlessDecoded(hook mapstructure.DecodeHookFuncValue) mapstructure.DecodeHookFuncValue {
+	return func(from, to reflect.Value) (any, error) {
+		if from.Type() == to.Type() {
+			return from.Interface(), nil
+		}
+
+		return hook(from, to)
 	}
 }
 

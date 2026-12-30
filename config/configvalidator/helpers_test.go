@@ -14,6 +14,7 @@ import (
 var (
 	errUnknownMode = errors.New("unknown mode")
 	errNoCert      = errors.New("missing cert")
+	errTooSmall    = errors.New("too small")
 	errHTTPPort    = errors.New("http")
 	errGRPCPort    = errors.New("grpc")
 )
@@ -155,6 +156,49 @@ type common struct {
 	TLS   AMQP  `mapstructure:"tls"   validate:"-"`
 	Audit Check `mapstructure:"audit"`
 }
+
+// sslSection is an unexported Validator with a value receiver.
+type sslSection struct {
+	CertPath string `mapstructure:"cert_path"`
+}
+
+func (s sslSection) Validate() error {
+	if s.CertPath == "" {
+		return &configvalidator.Error{Key: "cert_path", Err: errNoCert}
+	}
+
+	return nil
+}
+
+// poolSection is an unexported Validator with a pointer receiver.
+type poolSection struct {
+	Size int `mapstructure:"size"`
+}
+
+func (p *poolSection) Validate() error {
+	if p.Size < 1 {
+		return &configvalidator.Error{Key: "size", Err: errTooSmall}
+	}
+
+	return nil
+}
+
+// plugin is an unexported interface without a Validate method.
+type plugin interface {
+	name() string
+}
+
+// tracer is a plugin that holds a Validator without being one.
+type tracer struct {
+	Exporter Check `mapstructure:"exporter"`
+}
+
+func (tracer) name() string {
+	return "tracer"
+}
+
+// sites is an unexported map of Validators with tags of their own.
+type sites map[string]Site
 
 // UsesCommon delegates to a field promoted from common.
 type UsesCommon struct {

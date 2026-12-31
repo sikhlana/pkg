@@ -184,10 +184,11 @@ func (r *running) wait(t *testing.T) error {
 	return r.err
 }
 
-// params is how a test builds a server: the logger and telemetry httpserver's Provider takes, and the logger
-// grpcserver's Provider takes too.
+// params is how a test builds a server: the logger and telemetry httpserver's Provider takes, the logger grpcserver's
+// Provider takes too, and the httpserver middleware around the server.
 type params struct {
-	server httpserver.ProviderParams
+	server     httpserver.ProviderParams
+	middleware []httpserver.Middleware
 }
 
 // serve builds a gRPC server for spec and services through grpcserver's Provider with opts, wraps it in an httpserver
@@ -199,7 +200,7 @@ func serve(t *testing.T, spec grpcserver.Spec, services []grpcserver.Service, op
 	return serveWith(t, params{}, spec, services, opts...)
 }
 
-// serveWith is serve with the httpserver Provider's params in p.
+// serveWith is serve with the httpserver Provider's params and the middleware in p.
 func serveWith(
 	t *testing.T,
 	p params,
@@ -212,7 +213,7 @@ func serveWith(
 	h, err := grpcserver.NewProvider(grpcserver.ProviderParams{Logger: p.server.Logger})(spec, services, opts...)
 	require.NoError(t, err)
 
-	s, err := httpserver.NewProvider(p.server)(httpSpec(spec, h))
+	s, err := httpserver.NewProvider(p.server)(httpSpec(spec, httpserver.Chain(h, p.middleware...)))
 	require.NoError(t, err)
 
 	require.NoError(t, s.Listen(t.Context()))

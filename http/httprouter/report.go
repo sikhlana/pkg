@@ -16,12 +16,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.saifmahmud.name/pkg/http/httpproblem"
+	"go.saifmahmud.name/pkg/http/httpserver/requestinfo"
 )
 
 // report returns the router's first middleware after routing. It names the request's span after the matched route
 // and records on it the error the rest of the chain returns, setting its status to error for a 5xx, then returns the
 // error unchanged for the error handler to render. It adds the matched route to otelhttp's labeler, when the request
-// carries one, so the server metrics carry it whether or not the span records. It starts no span.
+// carries one, so the server metrics carry it whether or not the span records. It starts no span. It reports the route,
+// with its path values, to the requestinfo.Info the request carries, if any, for middleware outside the router.
 //
 // Whether or not the span records, it logs one record at Error, naming the method and the matched route, for a panic
 // Recover turned into an error, with its stack, and for any other error that renders as a 5xx, with the status the
@@ -39,6 +41,7 @@ func report(logger *slog.Logger) echo.MiddlewareFunc {
 
 			if matched {
 				nameRoute(req, span, route)
+				reportRoute(c, route)
 			}
 
 			err := next(c)
@@ -95,6 +98,25 @@ func nameRoute(req *http.Request, span trace.Span, route string) {
 		span.SetName(req.Method + " " + route)
 		span.SetAttributes(semconv.HTTPRoute(route))
 	}
+}
+
+// reportRoute reports the route c's request matched to the Info the request carries, if any.
+func reportRoute(c *echo.Context, route string) {
+	info, ok := requestinfo.FromContext(c.Request().Context())
+
+	if !ok {
+		return
+	}
+
+	// A copy, since Echo reuses its slice for the next request, which can come before the Info is read.
+	params := c.PathValues()
+	values := make([]requestinfo.Value, len(params))
+
+	for i, param := range params {
+		values[i] = requestinfo.Value(param)
+	}
+
+	info.SetRoute(requestinfo.Route{Template: route, Values: values})
 }
 
 // requestAttrs returns the attributes of a record about req: its method, the route it matched, if any, and more.

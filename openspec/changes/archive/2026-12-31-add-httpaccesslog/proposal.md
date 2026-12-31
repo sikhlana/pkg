@@ -16,7 +16,8 @@ only the router and the gRPC server know, and it must not leak the tokens that t
 - A line carries the server, method, matched route, path params, query, status, duration, response size, client IP and
   user agent, and for an RPC its procedure and code. It never carries the raw path, other headers, bodies or an error's
   text.
-- Path params and query values are logged as `***` unless the developer lists their names as safe to show.
+- Path params and query values are logged as `***` unless the developer lists their names as safe to show: for a whole
+  server in its settings, or for a handler's own routes where it registers them.
 - An RPC's status is its code's HTTP equivalent, so `min_status` and a search on status treat a failed gRPC call, an
   HTTP 200 on the wire, as the failure it is. The few calls connect refuses before the server's interceptors run are
   logged as the response they got.
@@ -53,4 +54,5 @@ only the router and the gRPC server know, and it must not leak the tokens that t
 - `openspec/config.yaml`: one line of the constitution, on what a `Provider` is for, reworded so a module that builds
   middleware from a `Spec` plainly may have one.
 - Dependencies: `github.com/felixge/httpsnoop` becomes a direct requirement of httpaccesslog; it's already in every
-  httpserver app through otelhttp.
+  httpserver app through otelhttp. `github.com/labstack/echo/v5`, httprouter's router, is one of the subpackage
+  `httpaccesslog/route` alone, so an app that doesn't import it doesn't build Echo.

@@ -26,6 +26,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.saifmahmud.name/pkg/http/httprouter"
+	"go.saifmahmud.name/pkg/http/httpserver/requestinfo"
 )
 
 func TestSpanIsNamedAfterTheMatchedRoute(t *testing.T) {
@@ -701,4 +702,163 @@ func expired(req *http.Request) *http.Request {
 	defer cancel()
 
 	return req.WithContext(ctx)
+}
+
+func TestTheMatchedRouteReachesTheRequestsInfo(t *testing.T) {
+	t.Parallel()
+
+	small := plain()
+	small.Settings.BodyLimit = 4
+
+	files := httprouter.Mount("/files", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	tests := []struct {
+		name    string
+		spec    httprouter.Spec
+		handler httprouter.Handler
+		req     *http.Request
+		status  int
+		route   requestinfo.Route
+	}{
+		{
+			name:    "path values in the route's order",
+			spec:    plain(),
+			handler: get("/users/:id/posts/:post", "post"),
+			req:     request(t, http.MethodGet, "/users/42/posts/7", ""),
+			status:  http.StatusOK,
+			route: requestinfo.Route{
+				Template: "/users/:id/posts/:post",
+				Values:   []requestinfo.Value{{Name: "id", Value: "42"}, {Name: "post", Value: "7"}},
+			},
+		},
+		{
+			name:    "no path values",
+			spec:    plain(),
+			handler: get("/users", "users"),
+			req:     request(t, http.MethodGet, "/users", ""),
+			status:  http.StatusOK,
+			route:   requestinfo.Route{Template: "/users", Values: []requestinfo.Value{}},
+		},
+		{
+			name:    "a request the router rejects",
+			spec:    small,
+			handler: route{method: http.MethodPost, path: "/users/:id", h: text("never")},
+			req:     request(t, http.MethodPost, "/users/42", "too long"),
+			status:  http.StatusRequestEntityTooLarge,
+			route: requestinfo.Route{
+				Template: "/users/:id",
+				Values:   []requestinfo.Value{{Name: "id", Value: "42"}},
+			},
+		},
+		{
+			name:    "a mounted handler",
+			spec:    plain(),
+			handler: files,
+			req:     request(t, http.MethodGet, "/files/a/b", ""),
+			status:  http.StatusOK,
+			route: requestinfo.Route{
+				Template: "/files/*",
+				Values:   []requestinfo.Value{{Name: "*", Value: "a/b"}},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			info, w := informed(router(t, tt.spec, tt.handler), tt.req)
+
+			route, routed := info.Route()
+
+			assert.Equal(t, tt.status, w.Code)
+			assert.True(t, routed)
+			assert.Equal(t, tt.route, route)
+		})
+	}
+}
+
+func TestNoRouteReachesTheRequestsInfoWhenNoneMatches(t *testing.T) {
+	t.Parallel()
+
+	catchAll := route{method: echo.RouteNotFound, path: "/missing/*", h: func(c *echo.Context) error {
+		return c.NoContent(http.StatusNotFound)
+	}}
+	e := router(t, plain(), get("/users", "users"), catchAll)
+
+	tests := []struct {
+		name   string
+		req    *http.Request
+		status int
+	}{
+		{"a method not allowed", request(t, http.MethodPost, "/users", ""), http.StatusMethodNotAllowed},
+		{"an unknown path", request(t, http.MethodGet, "/nowhere", ""), http.StatusNotFound},
+		{"a not-found route", request(t, http.MethodGet, "/missing/page", ""), http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			info, w := informed(e, tt.req)
+			_, routed := info.Route()
+
+			assert.Equal(t, tt.status, w.Code)
+			assert.False(t, routed)
+		})
+	}
+}
+
+// Echo reuses a context, and the slice holding its path values, for the next request.
+func TestTheRequestsInfoKeepsItsPathValues(t *testing.T) {
+	t.Parallel()
+
+	e := router(t, plain(), get("/users/:id", "user"))
+
+	first, _ := informed(e, request(t, http.MethodGet, "/users/42", ""))
+	second, _ := informed(e, request(t, http.MethodGet, "/users/43", ""))
+
+	later, _ := second.Route()
+	assert.Equal(t, []requestinfo.Value{{Name: "id", Value: "43"}}, later.Values)
+
+	earlier, _ := first.Route()
+	assert.Equal(t, []requestinfo.Value{{Name: "id", Value: "42"}}, earlier.Values)
+}
+
+func TestTheRouteIsReportedBeforeAnythingElseRuns(t *testing.T) {
+	t.Parallel()
+
+	var template string
+
+	e := router(t, plain(), route{
+		method: http.MethodGet,
+		path:   "/users/:id",
+		h:      text("user"),
+		mws: []echo.MiddlewareFunc{func(echo.HandlerFunc) echo.HandlerFunc {
+			return func(c *echo.Context) error {
+				info, ok := requestinfo.FromContext(c.Request().Context())
+
+				if ok {
+					route, _ := info.Route()
+					template = route.Template
+				}
+
+				panic(http.ErrAbortHandler)
+			}
+		}},
+	})
+
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		informed(e, request(t, http.MethodGet, "/users/42", ""))
+	})
+	assert.Equal(t, "/users/:id", template)
+}
+
+// informed serves req with h with an Info on its context, and returns the Info and the recorded response.
+func informed(h http.Handler, req *http.Request) (*requestinfo.Info, *httptest.ResponseRecorder) {
+	info := new(requestinfo.Info)
+
+	return info, do(h, req.WithContext(requestinfo.NewContext(req.Context(), info)))
 }

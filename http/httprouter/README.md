@@ -125,7 +125,7 @@ Every helper returns the errors it meets unchanged: resolving the page (a per_pa
 Every router handles requests the same way, whatever its handlers:
 
 1. A trailing slash is removed before routing, so GET /users/ reaches GET /users.
-2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it, and logged when it renders as a 5xx (see [Logging](#logging)).
+2. The request's span is named after the matched route, and the error the rest of the chain returns is recorded on it, and logged when it renders as a 5xx (see [Logging](#logging)). The route is reported, with its path values, to httpserver's [requestinfo](../httpserver/README.md#what-a-request-was) when middleware such as [http/httpaccesslog](../httpaccesslog/README.md) asks for it.
 3. A panic is recovered, logged with its stack and rendered as a 500; http.ErrAbortHandler still aborts the response.
 4. CORS, when enabled, before CSRF, so a preflight is answered without a token.
 5. The body limit, then CSRF, when enabled, which reads the whole body to find a token in a form.
@@ -574,7 +574,7 @@ A handler that hijacks its connection, as a WebSocket's does, should return nil 
 
 The error's text is logged as it is, so an error wrapping an upstream URL, such as a `*url.Error` with a token in its query, should mask it.
 
-The router logs nothing else per request; the server's spans cover that.
+The router logs nothing else per request. The server's spans cover the rest, and [http/httpaccesslog](../httpaccesslog/README.md) logs a line for each request on the servers you add it to, with the route the router reports to `requestinfo`: the matched route's template and its path values, before the rest of the chain runs. A request that matches no route, a method not allowed included, reports none.
 
 ## Test Helpers
 

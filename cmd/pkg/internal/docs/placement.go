@@ -14,6 +14,14 @@ const backends = "Declare its backends and named instances, such as lock.Provide
 // whose wiring has a set place there.
 func Placement(pkg string) (string, bool) {
 	switch pkg {
+	case "httpaccesslog":
+		return "httpaccesslog.Module goes in InfrastructureModules() in internal/app/app.go. Each logged server adds its " +
+			"own access log in its package: httpaccesslog.ProvideMiddleware(public.Name, constructor) in " +
+			"internal/public/module.go, or private.Name in internal/private. Its httpaccesslog.Config is a field of that " +
+			"server's Config, such as AccessLog under access_log, which the constructor puts in the Spec beside the names " +
+			"in Settings.Show, for values safe on every route. A handler lists the names safe on its own routes where it " +
+			"registers them, with httpaccesslog/route: g.Use(route.Show(\"id\")) at the top of its Register, or " +
+			"route.Show ahead of one route's guard.", true
 	case "httphealth":
 		return "Readiness checks go in DomainModules() in internal/app/app.go: httphealth.ProvideCheck(\"<name>\", " +
 			"constructor), the constructor taking the dependency and returning its ping as an httphealth.CheckFunc. " +

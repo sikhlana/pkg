@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -19,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.saifmahmud.name/pkg/http/httpserver"
+	"go.saifmahmud.name/pkg/http/httpserver/requestinfo"
 )
 
 // otherMethod stands for an unknown method in telemetry, so a client sending made-up names can't add metric series.
@@ -49,6 +51,31 @@ var grpcNames = map[connect.Code]string{
 	connect.CodeUnauthenticated:    "UNAUTHENTICATED",
 }
 
+// statusClientClosedRequest is the status Connect gives Canceled, one net/http has no name for.
+const statusClientClosedRequest = 499
+
+// httpStatuses are the codes' HTTP equivalents, as the Connect protocol defines them. connect-go answers a unary Connect
+// call with them but doesn't export its own table.
+var httpStatuses = map[connect.Code]int{
+	0:                              http.StatusOK,
+	connect.CodeCanceled:           statusClientClosedRequest,
+	connect.CodeUnknown:            http.StatusInternalServerError,
+	connect.CodeInvalidArgument:    http.StatusBadRequest,
+	connect.CodeDeadlineExceeded:   http.StatusGatewayTimeout,
+	connect.CodeNotFound:           http.StatusNotFound,
+	connect.CodeAlreadyExists:      http.StatusConflict,
+	connect.CodePermissionDenied:   http.StatusForbidden,
+	connect.CodeResourceExhausted:  http.StatusTooManyRequests,
+	connect.CodeFailedPrecondition: http.StatusBadRequest,
+	connect.CodeAborted:            http.StatusConflict,
+	connect.CodeOutOfRange:         http.StatusBadRequest,
+	connect.CodeUnimplemented:      http.StatusNotImplemented,
+	connect.CodeInternal:           http.StatusInternalServerError,
+	connect.CodeUnavailable:        http.StatusServiceUnavailable,
+	connect.CodeDataLoss:           http.StatusInternalServerError,
+	connect.CodeUnauthenticated:    http.StatusUnauthorized,
+}
+
 // procedures is the set of procedures a server's services registered.
 type procedures map[string]struct{}
 
@@ -68,6 +95,11 @@ func builtins(logger *slog.Logger, known procedures) []connect.ServerInterceptor
 // it an error for the codes OpenTelemetry counts as server faults. A procedure not in known is recorded as _OTHER,
 // keeping the name the client sent on the span alone. It adds the method to otelhttp's labeler, when the request
 // carries one, so the server metrics split by procedure whether or not the span records. It starts no span.
+//
+// It also reports the call to the requestinfo.Info the request carries, if any, whether or not the span records: the
+// method before the call runs, so one that aborts still has it, and the code and its HTTP equivalent once it returns.
+//
+// A call answered as not modified is recorded and reported as OK, with a 304.
 func instrument(known procedures) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
@@ -82,32 +114,53 @@ func instrument(known procedures) connect.ServerInterceptor {
 				labeler.Add(semconv.RPCMethod(method))
 			}
 
+			info, informed := requestinfo.FromContext(ctx)
+
+			if informed {
+				info.SetRPC(requestinfo.RPC{Procedure: method})
+			}
+
 			span := trace.SpanFromContext(ctx)
 
-			if !span.IsRecording() {
-				return next(ctx, spec, stream)
+			if span.IsRecording() {
+				nameCall(ctx, span, method, procedure)
 			}
-
-			attrs := []attribute.KeyValue{rpcSystem(ctx), semconv.RPCMethod(method)}
-
-			if method == otherMethod {
-				attrs = append(attrs, semconv.RPCMethodOriginal(procedure))
-			}
-
-			span.SetName(method)
-			span.SetAttributes(attrs...)
 
 			err := next(ctx, spec, stream)
-			code := clientCode(ctx, err)
+			code, status := outcome(ctx, err)
 
-			span.SetAttributes(semconv.RPCResponseStatusCode(grpcName(code)))
+			if informed {
+				info.SetRPC(requestinfo.RPC{Procedure: method, Code: grpcName(code), Status: status})
+			}
 
-			if serverFault(code) {
-				span.SetStatus(codes.Error, grpcName(code))
+			if span.IsRecording() {
+				recordCode(span, code)
 			}
 
 			return err
 		}
+	}
+}
+
+// nameCall names span after method and records the RPC system and the method on it, with procedure, the name the client
+// sent, when method is _OTHER.
+func nameCall(ctx context.Context, span trace.Span, method, procedure string) {
+	attrs := []attribute.KeyValue{rpcSystem(ctx), semconv.RPCMethod(method)}
+
+	if method == otherMethod {
+		attrs = append(attrs, semconv.RPCMethodOriginal(procedure))
+	}
+
+	span.SetName(method)
+	span.SetAttributes(attrs...)
+}
+
+// recordCode records on span the code the client receives, marking it an error for a server fault.
+func recordCode(span trace.Span, code connect.Code) {
+	span.SetAttributes(semconv.RPCResponseStatusCode(grpcName(code)))
+
+	if serverFault(code) {
+		span.SetStatus(codes.Error, grpcName(code))
 	}
 }
 
@@ -188,13 +241,14 @@ func drain(next connect.ServerFunc) connect.ServerFunc {
 // logErrors returns the interceptor that logs at Error every failure the client receives without a message of the
 // handler's: an error that isn't a *connect.Error, and a remote one, a downstream call's. It doesn't log a
 // *connect.Error the handler built, its deliberate answer, nor a context error once the call's own context has ended,
-// which is the caller's choice or the server's limit.
+// which is the caller's choice or the server's limit, nor one answered as not modified, wherever it came from.
 func logErrors(logger *slog.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			err := next(ctx, spec, stream)
-			if err == nil {
-				return nil
+
+			if err == nil || notModified(ctx, err) {
+				return err
 			}
 
 			if cerr, ok := errors.AsType[*connect.Error](err); ok && cerr != nil && !cerr.IsRemote() {
@@ -243,6 +297,26 @@ func recoverPanics(logger *slog.Logger) connect.ServerInterceptor {
 			return next(ctx, spec, stream)
 		}
 	}
+}
+
+// outcome returns what a call that returned err is recorded as: the code the client receives and its HTTP equivalent,
+// or OK and 304 for one answered as not modified. That one's code is Unknown, but nothing failed.
+func outcome(ctx context.Context, err error) (connect.Code, int) {
+	if notModified(ctx, err) {
+		return 0, http.StatusNotModified
+	}
+
+	code := clientCode(ctx, err)
+
+	return code, httpStatus(code)
+}
+
+// notModified reports whether connecthttp answers err with a 304, as it does its not-modified error on a GET alone. A
+// POST gets an Unknown.
+func notModified(ctx context.Context, err error) bool {
+	info, ok := connecthttp.ServerInfoForContext(ctx)
+
+	return ok && info.HTTPMethod() == http.MethodGet && connecthttp.IsNotModifiedError(err)
 }
 
 // clientCode returns the code the client receives for a call that returned err, as connecthttp derives it once the
@@ -294,6 +368,15 @@ func grpcName(code connect.Code) string {
 	}
 
 	return grpcNames[connect.CodeUnknown]
+}
+
+// httpStatus returns code's HTTP equivalent.
+func httpStatus(code connect.Code) int {
+	if status, ok := httpStatuses[code]; ok {
+		return status
+	}
+
+	return httpStatuses[connect.CodeUnknown]
 }
 
 // serverFault reports whether OpenTelemetry's gRPC conventions count code as the server's fault.

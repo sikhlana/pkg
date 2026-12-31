@@ -91,7 +91,7 @@ httpaccesslog.Module,
 httpaccesslog.ProvideMiddleware("public", func(c Config) httpaccesslog.Spec {
 	return httpaccesslog.Spec{
 		Config:   c.Public.AccessLog,
-		Settings: httpaccesslog.Settings{Show: []string{"id", "page"}},
+		Settings: httpaccesslog.Settings{Show: []string{"page"}},
 	}
 })
 ```
@@ -134,8 +134,9 @@ kind of request it was. It does differ from a load balancer's log, which records
 
 ### 5. Names are listed as safe, not as sensitive
 
-`Settings.Show` lists the names whose values are logged as they are, one list for path values and query values.
-Everything else is `***`, urlmask's placeholder. It's developer wiring, since code owns its parameters' names.
+`Settings.Show` lists the names whose values are logged as they are on every route of a server, one list for path values
+and query values, and a handler lists its own beside it (below). Everything else is `***`, urlmask's placeholder. It's
+developer wiring, since code owns its parameters' names.
 
 A list of sensitive names was considered. Rejected: it fails open. The first `reset_token` nobody lists is in the logs
 for as long as they're kept, while a name missing from this list shows up as a `***` the first time someone needs it.
@@ -166,6 +167,53 @@ Two names shouldn't be listed, and the README says so. A Connect GET request car
 parameter, so listing it would log a body. `*` isn't "everything": it's the name of a wildcard's value, the rest of a
 mounted path, which can hold a token.
 
+#### A handler lists its own names
+
+One list per server doesn't scale past a few handlers, and it can't say that `id` is a number on one route and an
+invitation's secret on another. So the code that owns a route lists its names there:
+
+```go
+func (h *Users) Register(g *echo.Group) {
+	g.Use(route.Show("id"))
+
+	g.GET("/users/:id", h.get)
+	g.GET("/users/:id/posts", h.posts, route.Show("page"))
+}
+```
+
+- **`httpaccesslog.Show(ctx, names...)`** adds names to the request the context belongs to. The middleware puts the list
+  they go in on the context, under a key of its own and behind a mutex, as `Info` is. Without an access log there's no
+  list, and the call does nothing, so a handler lists its names whether or not its server logs.
+- **`route.Show(names...)`**, in the subpackage `httpaccesslog/route`, is that call as Echo middleware. Each httprouter
+  handler has a group of its own, so on the group it covers that handler's routes alone. The subpackage keeps Echo, a
+  new dependency of the module, out of a service that only serves gRPC.
+- **The lists add up:** a value is shown when the server, the handler or the route listed its name. `Settings.Show` is
+  for what's safe everywhere, such as `page`. No list takes a name out of another.
+- **Names belong to the route they were listed on.** A router inside another reports its own route over the outer one's,
+  and its `:id` isn't the outer route's. So `Show` keeps the route the request's `Info` holds at that moment beside the
+  names, starts over when a later call finds another, and the line uses the names only when that route is the one it
+  logs. Two routes are the same when their templates and their path values are, since a router inside another can use
+  the same template. A handler that reports no route, such as `http.ServeMux`'s, has none at either time, so its names
+  count. Names listed before routing don't, once a route is reported.
+- **A request that matched no route has no names from `route.Show`.** A plain Echo router runs a group's middleware for
+  one too, through not-found routes `Group.Use` adds, and httprouter turns that off. So `route.Show` reads Echo's route
+  info, and lists nothing for its 404, its 405 or a not-found route.
+- **It fails closed.** A request refused before it reaches the middleware, by the body limit, CSRF or a guard ahead of
+  it, keeps its handler's values masked.
+
+The masker for a request with names of its own is built when its line is, from both lists, so a dropped request never
+pays for one. Both functions copy the names they're given, since a slice shared between requests could carry one's names
+to another's line. Both leave out an empty name, which matches no parameter worth naming.
+
+Alternatives considered:
+
+- **Only the function, called in the handler's body.** Rejected: it's easily forgotten, and a request the route's own
+  middleware refuses never reaches it.
+- **A method on httprouter's `Handler`, or a field on `requestinfo.Route`.** Rejected: what an access log may show is
+  this module's concern, and both would put it in modules most apps use without one.
+- **Echo in the root package,** as httpratelimit and httpauth have it. Rejected: those exist only for Echo routes, and
+  this one serves gRPC servers too.
+
 ### 6. The path is never logged
 
 The route's template and its masked values say everything the path does when a route matched. When none did, nothing
@@ -175,10 +223,12 @@ path on the span, which is where to look for one.
 ### 7. The level is the operator's, and what a line holds
 
 `Config.Level` (`level`) is an `slog.Level`, which configloader decodes from its text, and whose zero value is Info, so
-unset means Info with no constant or resolver. It's operator config because it differs between environments: staging
-logs every request at Info, while production, whose app logs at Info too, sets `debug` and shows none until a run is
-started with `--debug`. The app's own level stays a flag of the run, as `docs/log.md` has it. This sets the level of one
-kind of record, not what the app shows.
+unset means Info with no constant or resolver. It takes slog's four named levels, `debug`, `info`, `warn` and `error`,
+through a validate tag: a number or a boolean in a file decodes into a level too, so `level = 500`, meant for
+`min_status`, would otherwise log every request above Error. It's operator config because it differs between
+environments: staging logs every request at Info, while production, whose app logs at Info too, sets `debug` and shows
+none until a run is started with `--debug`. The app's own level stays a flag of the run, as `docs/log.md` has it. This
+sets the level of one kind of record, not what the app shows.
 
 Every line has the one level, whatever the status. Most failures have an Error record of their own, from httprouter or
 grpcserver, so raising the line for a 5xx would alert twice for one request.
@@ -234,6 +284,8 @@ net/http sends:
   bytes.
 - With none of these, the status is 200 when the handler returned, since net/http then sends one, and absent when it
   aborted.
+- Once a `Hijack` succeeds, none of them changes the status or the size: net/http ignores them. So the 500 a router
+  writes for a WebSocket whose client left isn't taken for one the client got.
 
 httpsnoop's ready-made `Metrics` was the first choice. Rejected: it takes the status from `WriteHeader` alone and assumes
 200 otherwise, so an aborted request that sent nothing looks like a 200, and starting it at zero instead leaves every
@@ -242,27 +294,51 @@ recorded though the client got a 200.
 
 ### 9. Cost per request
 
-On a server without the middleware: one context lookup in httprouter or grpcserver. On one with it, every request pays
-for an `Info`, a context value, a copy of the request, httpsnoop's wrapper and a copy of the path values. Attributes,
-masking and the client IP are worked out only for a request that passes `min_status`. When the logger doesn't handle
-the configured level, the request passes straight through. A benchmark covers a dropped and a logged request, and its
-numbers go in this document at archive.
+On a server without the middleware: one context lookup in httprouter or grpcserver, and one for each `Show` on the way,
+with a copy of Echo's route info for `route.Show`. On one with it, every request pays for an `Info`, a list for a
+handler's names, a context value for each, a copy of the request, httpsnoop's wrapper, a copy of the path values and
+resolving the client IP. Each `Show` adds two lookups, a lock and a copy of its names, whether or not the request is
+logged. The client IP, the query and the user agent are read before the rest of the chain runs, because the copy shares
+its URL and headers with the original: a layer inside can rewrite them, and one that outlived a timeout can still be
+doing so when the line is written. Attributes and masking are worked out only for a request that passes `min_status`.
+When the logger doesn't handle the configured level, the request passes straight through.
+
+`go test -run '^$' -bench Middleware -benchmem -count 5 .` in `http/httpaccesslog`, on an Apple M4 Pro with Go 1.27.5,
+serves `/users/42/posts/7?page=2&token=abc` in memory, with no trusted proxy, the route reported as httprouter does and
+the line written as JSON to nowhere. The middle of five runs:
+
+| Request | Time | Memory | Allocations |
+|---------|------|--------|-------------|
+| Bare handler | 9.2 ns | 4 B | 1 |
+| Below `min_status` | 437 ns | 1,280 B | 26 |
+| Below `min_status`, with a name of its own | 467 ns | 1,296 B | 27 |
+| Logged | 1,337 ns | 1,545 B | 29 |
+| Logged, with a name of its own | 1,488 ns | 1,873 B | 35 |
 
 ## Risks / Trade-offs
 
 - [A long query or user agent makes a long line, which a container runtime may split] → net/http's header limit bounds
   it. A cap is additive if it happens.
-- [A name listed as safe for one route is shown on every route of that server] → `Show` is per server, and the README
-  says to list only names that are safe wherever they appear.
+- [A name in `Settings.Show` is shown on every route of that server, whatever a handler lists] → The README says to list
+  there only names that are safe wherever they appear, and the rest on their routes.
+- [A handler that lists its names after its guard or limiter in the chain has them masked on the requests those refuse]
+  → A `***` too many, never a leak. The README says to list them first.
+- [`http.MaxBytesReader` can't tell net/http to close the connection through a wrapped writer, so after a body over its
+  limit the connection stays open] → otelhttp's wrapper hides the same method, so an instrumented server already behaves
+  this way, and net/http still bounds what it drains.
 - [A secret used as a query name is logged] → urlmask's documented limit. The README repeats it.
 - [A hijacked connection, such as a WebSocket, is logged when it closes, as a 101, or as a 200 when its library writes the
-  handshake to the connection itself] → otelhttp's span says the same. The README notes it.
+  handshake to the connection itself] → otelhttp's span says the same, unless something writes a status after the hijack:
+  the span records it, and the line doesn't (Decision 8). The README notes it.
 - [An RPC's status differs from the HTTP status on the wire] → Decision 4; the code beside it marks the line as an RPC.
 - [connect refuses some calls before any interceptor runs: an unsupported compression, a malformed timeout, a deadline
   that has already passed] → Over gRPC they go out as an HTTP 200, so they're logged as one, with no procedure or code,
   and `min_status: 500` drops them. Only connect sees them, their spans have the same gap, and the README says so.
-- [A Connect GET answered with connect's not-modified error, a 304, is logged as `code=UNKNOWN status=500`] → The call's
-  span already says the same. A follow-up would fix both in grpcserver, and it only affects services that use ETags.
+- [grpcserver reports the code the returned error gives, which can differ from what the client got when an app's
+  interceptor returns nil without calling next, or fails a Connect unary call after its response went out] → The span
+  has the same gap. The first is a bug in the app, and the second a failure worth seeing as one, so both stay.
+- [A copy to the response whose source panics part-way is logged without the 200 and the bytes already sent] → Counting
+  them would mean wrapping the source, which costs net/http its sendfile path, and no real handler does it.
 - [httpaccesslog's own tests can't use httprouter or grpcserver, which release in the same tier] → Its tests report
   through `requestinfo` directly, theirs check what they report, and a workspace run checks all three together.
 
@@ -316,3 +392,67 @@ built by hand. For a path that isn't validly escaped, nothing a parameter holds 
 masked is either, except the name of a parameter whose value starts with an escaped separator or is only escaped `=`s,
 such as `;name=%2F`: a validly escaped path already showed it. A listed value there comes out as net/url re-escapes it,
 its `%2F` as a `/`.
+
+### Tier 2, round 1
+
+1. **The logged client IP could be a handler's** (Decision 9). It was resolved after the chain had run, from headers the
+   inner request shares, so a layer that set `X-Forwarded-For` changed it, and behind `http.TimeoutHandler` the read
+   raced with a handler still running. It's now resolved first, as the query and the user agent already were, which adds
+   about 115 ns to a request that isn't logged.
+2. **A number or a boolean loaded as a level** (Decision 7). The level now takes only slog's four. The check sees the
+   decoded value, not the text, so a value that decodes to exactly one of the four still loads: `0` and `false` as Info,
+   `4` and `info+4` as Warn.
+3. **The README didn't say what a Connect 304 logs** (Risks). It does now.
+
+The benchmark had stopped measuring anything: the linter's fix had turned its `io.Discard` logger into
+`slog.DiscardHandler`, which handles no level, so every request passed straight through. It now writes to a writer of
+its own and checks that its logger handles Info. The numbers in Decision 9 were measured after that.
+
+### Tier 2, round 2
+
+1. **A status written after a hijack was taken for one the client got** (Decision 8). A WebSocket handler that returns
+   its failed read's error once the client leaves has httprouter write a 500 that net/http ignores, and the line said
+   500 for a connection that had answered 101. A `Hijack` hook now stops the others once one succeeds.
+
+Added in this round: a handler lists the names safe on its own routes, through `httpaccesslog.Show` and the subpackage
+`httpaccesslog/route` (Decision 5, "A handler lists its own names"). It costs every request about 25 ns for the list a
+handler could fill, and one that names something about 30 ns more, or 150 ns when it's logged.
+
+### Tier 2, round 3
+
+1. **An inner route with the outer one's template showed its value** (Decision 5). With `/:id/*` in both routers, and
+   `id` listed on the outer, the inner route's `id` was logged. Names now belong to a route's path values as well as its
+   template: two routes that agree on both hold the same value, so nothing new can show.
+2. **Names listed on an Echo group counted for a request that matched no route** (Decision 5). `Group.Use` adds
+   not-found routes that run the group's middleware, on a router that isn't told not to. `route.Show` now lists nothing
+   for a request that matched none, by the rule httprouter's `matchedRoute` uses, so its 405 and a `Show` on the whole
+   router are covered too.
+3. **Nothing said that a reported code can differ from the client's** (Risks). It does now.
+
+## Outcome
+
+Built in two pull requests: `url/urlmask` 0.3.0 and `http/httpserver` 0.12.0, then `http/httprouter` 0.18.0,
+`grpc/grpcserver` 0.4.0, `http/httpaccesslog` 0.1.0 and `cmd/pkg` 0.1.5. The review records above hold every deviation.
+The largest are the names a handler lists for its own routes, added during tier 2, and urlmask's older leak in paths that
+aren't validly escaped, fixed with tier 1.
+
+The rationale is in `docs/http.md`, under "httpaccesslog: one line per request, and no tokens in it", and in
+`docs/grpc.md`, under "A call's status is its code's, not the wire's".
+
+Fixed after the change was archived, in the same pull request and in grpcserver's main spec: a Connect GET answered with a
+304 was recorded as `UNKNOWN` and 500, on its span as well, and logged as a failure when a downstream call's 304 was
+passed on. It's now `OK` with a 304, as connect-go's own OpenTelemetry package records it.
+
+Known limits, left as they are until someone meets one:
+
+- A plain Echo router mounted inside a reported route, which lists a name the outer route also uses, shows the outer
+  route's value: the plain router reports no route of its own. An httprouter router does, so it isn't affected. The
+  README says so. `route.Show` could list nothing there, but that would mask the plain router's safe query names too.
+- A request trailer the client didn't announce doesn't reach a handler behind the access log, as behind any middleware
+  that copies the request, otelhttp included: net/http adds it to the original alone.
+- Middleware outside the access log whose response writer has only `Unwrap` hides a flush or a hijack made through
+  `http.ResponseController`, so a status written after one is logged as sent.
+- `level: false` loads as Info, as an unset level does.
+
+The httpserver test `TestDrainDelayKeepsAccepting`, which fails on a busy machine and is older than this change, is fixed
+in a pull request of its own.

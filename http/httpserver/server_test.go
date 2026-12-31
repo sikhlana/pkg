@@ -177,16 +177,8 @@ func TestDrainFinishesInTime(t *testing.T) {
 	<-entered
 	cancel()
 
-	assert.Eventually(t, func() bool {
-		conn, err := net.DialTimeout("tcp", addr.String(), 100*time.Millisecond)
-		if err != nil {
-			return true
-		}
-
-		_ = conn.Close()
-
-		return false
-	}, 5*time.Second, 10*time.Millisecond, "new connections are refused while draining")
+	assert.Eventually(t, func() bool { return refused(t.Context(), addr) },
+		5*time.Second, 10*time.Millisecond, "new connections are refused while draining")
 
 	close(release)
 
@@ -1195,13 +1187,15 @@ func TestDrainDelayKeepsAccepting(t *testing.T) {
 
 	cancel()
 
-	time.Sleep(delay / 2)
+	// At once, so the request has the whole delay to finish in, however busy the machine is.
+	require.Eventually(t, func() bool { return errors.Is(s.Ready(), httpserver.ErrDraining) },
+		5*time.Second, time.Millisecond)
 
 	status, body := get(t, addr)
 	assert.Equal(t, http.StatusOK, status, "a new connection within the delay is served")
 	assert.Equal(t, "ok", body)
 
-	require.Eventually(t, func() bool { return refused(addr) }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return refused(t.Context(), addr) }, 5*time.Second, 10*time.Millisecond)
 	assert.GreaterOrEqual(t, time.Since(stopped), delay, "connections are refused only once the delay has passed")
 	require.NoError(t, waitFor(t, done))
 }
@@ -1223,7 +1217,7 @@ func TestNoDrainDelayStopsAcceptingAtOnce(t *testing.T) {
 
 	require.NoError(t, waitFor(t, done))
 	assert.Less(t, time.Since(stopped), 500*time.Millisecond)
-	assert.True(t, refused(addr))
+	assert.True(t, refused(t.Context(), addr))
 }
 
 func TestListenerFailureEndsTheDrainDelay(t *testing.T) {
@@ -1395,7 +1389,7 @@ func TestReadyThroughTheDrain(t *testing.T) {
 
 	waitEntered(t, entered)
 
-	require.Eventually(t, func() bool { return refused(addr) }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return refused(t.Context(), addr) }, 5*time.Second, 10*time.Millisecond)
 	require.ErrorIs(t, s.Ready(), httpserver.ErrDraining, "while requests drain")
 
 	releaseOnce()

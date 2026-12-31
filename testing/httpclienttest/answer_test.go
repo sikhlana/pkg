@@ -72,6 +72,75 @@ func TestWithHeaderCopies(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("X-B"), "WithHeader leaves the response it's called on unchanged")
 }
 
+// TestContentLengthSetByTheAnswer checks a Content-Length the answer sets is sent, and is read as net/http's client
+// reads it off the wire: as the response's length for a HEAD, and from the header alone for a 304.
+func TestContentLengthSetByTheAnswer(t *testing.T) {
+	const size = "1048576"
+
+	sized := func(a httpclienttest.Response) httpclienttest.Response { return a.WithHeader("Content-Length", size) }
+
+	for name, c := range map[string]struct {
+		method string
+		answer httpclienttest.Response
+		header string
+		length int64
+	}{
+		"HEAD with a status": {
+			method: http.MethodHead, answer: sized(httpclienttest.Status(http.StatusOK)), header: size, length: 1 << 20,
+		},
+		"HEAD with a shorter body": {
+			method: http.MethodHead, answer: sized(httpclienttest.Body(http.StatusOK, "", []byte("a"))), header: size,
+			length: 1 << 20,
+		},
+		"GET not modified": {
+			method: http.MethodGet, answer: sized(httpclienttest.Status(http.StatusNotModified)), header: size,
+		},
+		"GET with the body's own length": {
+			method: http.MethodGet,
+			answer: httpclienttest.Body(http.StatusOK, "", []byte("pong")).WithHeader("Content-Length", "4"),
+			header: "4", length: 4,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := httpclienttest.New(t)
+			f.Handle("api.test/blob", c.answer)
+
+			resp, _, err := send(t, &http.Client{Transport: f.Transport(nil)}, c.method, "https://api.test/blob", nil)
+			require.NoError(t, err)
+			assert.Equal(t, c.header, resp.Header.Get("Content-Length"))
+			assert.Equal(t, c.length, resp.ContentLength)
+		})
+	}
+}
+
+func TestContentLengthContradictingTheBodyFails(t *testing.T) {
+	for name, answer := range map[string]httpclienttest.Response{
+		"status": httpclienttest.Status(http.StatusOK),
+		"body":   httpclienttest.Body(http.StatusOK, "", []byte("pong")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var err error
+
+			msg := expectFailure(t, func(tb testing.TB) {
+				f := httpclienttest.New(tb)
+				f.Handle("GET api.test/blob", answer.WithHeader("Content-Length", "1048576"))
+
+				_, _, err = send(
+					t,
+					&http.Client{Transport: f.Transport(nil)},
+					http.MethodGet,
+					"https://api.test/blob",
+					nil,
+				)
+			})
+
+			require.ErrorIs(t, err, httpclienttest.ErrNotFaked)
+			assert.Contains(t, msg, "GET https://api.test/blob")
+			assert.Contains(t, msg, `Content-Length "1048576"`)
+		})
+	}
+}
+
 func TestFailedConnectionLooksReal(t *testing.T) {
 	f := httpclienttest.New(t)
 	f.Handle("api.test/", httpclienttest.FailedConnection())

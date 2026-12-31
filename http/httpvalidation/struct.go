@@ -199,6 +199,11 @@ func Binding(f reflect.StructField) (string, string, bool) {
 func fieldError(root reflect.Type, fe validator.FieldError) FieldError {
 	entry := FieldError{In: InBody, Rule: fe.Tag(), Param: fe.Param()}
 
+	// go-playground names every alternative of a failed or-group with its parameter, then gives the last one's again.
+	if strings.Contains(entry.Rule, "|") {
+		entry.Param = ""
+	}
+
 	if fe.Field() == "" {
 		return entry
 	}

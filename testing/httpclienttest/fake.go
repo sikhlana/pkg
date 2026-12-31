@@ -269,10 +269,10 @@ func (f *Fake) stray(r *http.Request, why string, cause error) error {
 	return fmt.Errorf("%w: %s %s", ErrNotFaked, r.Method, r.URL)
 }
 
-// noAnswer fails the test for r, matched under the pattern matched carries, whose answer turned out nil, saying why,
-// and returns the error its caller gets.
+// noAnswer fails the test for r, matched under the pattern matched carries, whose answer turned out nil or can't be
+// sent, saying why, and returns the error its caller gets.
 func (f *Fake) noAnswer(matched, r *http.Request, why string) error {
-	assert.Failf(f.t, "nil answer", "httpclienttest: %s %s matched %q, but %s", r.Method, r.URL, matched.Pattern, why)
+	assert.Failf(f.t, "no answer", "httpclienttest: %s %s matched %q, but %s", r.Method, r.URL, matched.Pattern, why)
 
 	return fmt.Errorf("%w: %s %s", ErrNotFaked, r.Method, r.URL)
 }

@@ -10,9 +10,9 @@ None. `amqpfaults` is a set of plain functions and sentinels with nothing for an
 
 | Name | Description |
 |------|-------------|
-| From | Turns an error into an \*Error when its chain holds amqp.ErrClosed, matched by identity, or an \*amqp.Error with a mapped reply code. Returns nil for nil, and any other error as it is, including one whose chain already holds an \*Error. |
+| From | Turns an error into an \*Error when its chain holds amqp.ErrClosed, matched by identity, or an \*amqp.Error with a mapped reply code. Returns nil for nil and for the nil \*amqp.Error that NotifyClose yields after a normal close, and any other error as it is, including one whose chain already holds an \*Error. |
 | FromReturn | Turns a message the broker returned into an \*Error, always: ErrNoRoute for reply code 312, and for any other code a fault in the unknown category that matches no sentinel. Its Unwrap is nil. |
-| Code | Returns the reply code of the \*amqp.Error in an error's chain, mapped or not, or an empty string without one. Gives 504 for amqp.ErrClosed. |
+| Code | Returns the reply code of the \*amqp.Error in an error's chain, mapped or not, or an empty string without one or for a nil one. Gives 504 for amqp.ErrClosed. |
 | Error | An AMQP failure turned into a fault. It matches its code's sentinel, shared or this package's own, and unwraps to the error From was given. |
 | Error.Error | The fault's message: the sentinel's text, or the category's name for an unmapped return, and the reply code, such as not found (AMQP 404). Never the broker's reason text. |
 | Error.Is | Reports whether a target is the sentinel of the fault's code. An unmapped return matches no sentinel. |
@@ -87,6 +87,14 @@ amqp091-go's error is still in the chain for its reason, which names the broker'
 if amqpErr, ok := errors.AsType[*amqp.Error](err); ok && amqpErr.Server {
 	// the broker closed the channel
 }
+```
+
+What amqp091-go's NotifyClose yields can go straight to `From`. After a normal close that's a nil \*amqp.Error, for which `From` returns nil:
+
+```go
+closes := conn.NotifyClose(make(chan *amqp.Error, 1))
+
+return amqpfaults.From(<-closes)
 ```
 
 A return isn't an error, so `FromReturn` turns one into a fault. go-rabbitmq's Return embeds amqp.Return, so pass its `Return` field:

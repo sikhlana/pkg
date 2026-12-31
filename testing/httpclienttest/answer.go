@@ -58,6 +58,11 @@ func Value(code int, v any) Response {
 }
 
 // WithHeader returns a copy of the response with value added to the header name, for a Retry-After or the like.
+//
+// Without a Content-Length of its own, a response carries its body's length. One set here is sent as it is to a HEAD
+// request, whose response reports it as its length, and on a 304, so a test can give a size without the body. On any
+// other response a Content-Length that isn't the body's length fails the test, naming the method, URL and pattern, and
+// the client gets an error matching [ErrNotFaked].
 func (a Response) WithHeader(name, value string) Response {
 	a.header = a.header.Clone()
 
@@ -97,8 +102,22 @@ func (a Response) respond(f *Fake, matched, orig *http.Request) (*http.Response,
 
 	resp := rec.Result()
 	resp.Request = orig
-	resp.ContentLength = int64(rec.Body.Len())
-	resp.Header.Set("Content-Length", strconv.Itoa(rec.Body.Len()))
+
+	size := rec.Body.Len()
+
+	switch length := resp.Header.Get("Content-Length"); {
+	case length == "":
+		resp.ContentLength = int64(size)
+		resp.Header.Set("Content-Length", strconv.Itoa(size))
+	case orig.Method == http.MethodHead:
+		// The length of the body a GET would get, which Result has read from the header.
+	case a.code == http.StatusNotModified:
+		// The length of the body the client already has. net/http's client leaves it in the header alone.
+		resp.ContentLength = 0
+	case resp.ContentLength != int64(size):
+		return nil, f.noAnswer(matched, orig, fmt.Sprintf("the answer's Content-Length %q isn't its body's length, %d",
+			length, size))
+	}
 
 	if orig.Method == http.MethodHead {
 		resp.Body = http.NoBody

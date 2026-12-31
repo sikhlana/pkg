@@ -75,6 +75,20 @@ func TestStructRuleParam(t *testing.T) {
 	}, fields(t, request{}))
 }
 
+// TestStructOrGroup checks an entry for a value every alternative of a rule refuses names each with its parameter in the
+// rule, and gives none of them as the param.
+func TestStructOrGroup(t *testing.T) {
+	type request struct {
+		Qty  int    `json:"qty"  validate:"eq=0|min=8"`
+		Host string `json:"host" validate:"min=20|ip"`
+	}
+
+	assert.Equal(t, []httpvalidation.FieldError{
+		{Path: path("qty"), In: "body", Rule: "eq=0|min=8"},
+		{Path: path("host"), In: "body", Rule: "min=20|ip"},
+	}, fields(t, request{Qty: 3, Host: "db"}))
+}
+
 func TestStructBindingTags(t *testing.T) {
 	type request struct {
 		StoreID string `param:"store_id" validate:"required"`

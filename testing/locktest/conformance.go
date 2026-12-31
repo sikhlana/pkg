@@ -27,8 +27,8 @@ const (
 	promptReturn = time.Second
 )
 
-// storeWait bounds opening and closing the store, so a store that never answers fails the case, naming the step,
-// rather than hanging the test binary.
+// storeWait bounds every call to the store, opening and closing it included, so a store that never answers fails the
+// case, naming the call, rather than hanging the test binary.
 const storeWait = 5 * time.Second
 
 // heldTTL is the first lease the held-name case takes, and how long after refreshing it the case checks the name is
@@ -86,14 +86,15 @@ func cases() []conformanceCase {
 // Each subtest calls open with its own [testing.T], opens the store and closes it when the subtest ends; open must
 // return a store, not nil.
 // [lock.Store.Open] gets a context that ends as soon as Open returns, as an app's start context does, so a store must
-// not keep it for its calls. Open and [lock.Store.Close] must each return within 5s, without error or panic, or the
-// case fails naming the step. Close may run while a call the cancelled-context case left behind is still in flight,
-// so a Close that waits for calls in flight must not wait on one blocked by its ended context. Lock names and owners
-// are random and fresh in every subtest, so the suite can run against stores over a backend shared with other tests,
-// or in parallel with itself. Cases that wait for a lease to expire use TTLs of 300ms and poll for the expiry for up to 10s, so a
-// store adding latency passes; expiry must follow the store's own clock. The re-acquire and held-name cases check a
-// name is still held a second after a call extending it to a minute was sent, timed on the caller's clock. Subtests
-// run one after another and finish before Conformance returns.
+// not keep it for its calls. Every call whose context hasn't ended, Open and [lock.Store.Close] included, must return
+// within 5s, without error or panic, or the case fails naming the call. Close may run while a call the
+// cancelled-context case left behind is still in flight, so a Close that waits for calls in flight must not wait on one
+// blocked by its ended context. Lock names and owners are random and fresh in every subtest, so the suite can run
+// against stores over a backend shared with other tests, or in parallel with itself. Cases that wait for a lease to
+// expire use TTLs of 300ms and poll for the expiry for up to 10s, so a store adding latency passes; expiry must follow
+// the store's own clock. The re-acquire and held-name cases check a name is still held a second after a call extending
+// it to a minute was sent, timed on the caller's clock. Subtests run one after another and finish before Conformance
+// returns.
 func Conformance(t *testing.T, open func(t *testing.T) lock.Store) {
 	t.Helper()
 
@@ -343,7 +344,7 @@ func racingOwnersGiveOneWinner(t *testing.T, s lock.Store) {
 
 	for range racers {
 		wg.Go(func() {
-			ok, err := s.Acquire(t.Context(), name, newOwner(), longTTL)
+			ok, err := tryAcquire(t, s, name, newOwner(), longTTL)
 
 			mu.Lock()
 			defer mu.Unlock()
@@ -424,7 +425,7 @@ func awaitAcquire(t *testing.T, s lock.Store, name, owner string) {
 	t.Helper()
 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		ok, err := s.Acquire(t.Context(), name, owner, longTTL)
+		ok, err := tryAcquire(t, s, name, owner, longTTL)
 		require.NoError(c, err, "acquiring a name once its lease expires")
 		assert.True(c, ok, "acquiring a name once its lease expires")
 	}, expiryWait, expiryPoll, "the lease on %q never expired", name)
@@ -434,17 +435,39 @@ func awaitAcquire(t *testing.T, s lock.Store, name, owner string) {
 func acquire(t *testing.T, s lock.Store, name, owner string, ttl time.Duration) bool {
 	t.Helper()
 
-	ok, err := s.Acquire(t.Context(), name, owner, ttl)
+	ok, err := tryAcquire(t, s, name, owner, ttl)
 	require.NoError(t, err, "acquiring %q", name)
 
 	return ok
+}
+
+// tryAcquire calls [lock.Store.Acquire] within storeWait.
+func tryAcquire(t *testing.T, s lock.Store, name, owner string, ttl time.Duration) (bool, error) {
+	t.Helper()
+
+	return storeCall("Acquire", func() (bool, error) { return s.Acquire(t.Context(), name, owner, ttl) })
+}
+
+// storeCall runs call, the store's method op, and returns what it reports, or an error naming op when it panics, exits
+// its goroutine or doesn't return within storeWait.
+func storeCall(op string, call func() (bool, error)) (bool, error) {
+	var (
+		ok  bool
+		err error
+	)
+
+	if callErr := callWithin(storeWait, func() { ok, err = call() }); callErr != nil {
+		return false, fmt.Errorf("%s %w", op, callErr)
+	}
+
+	return ok, err
 }
 
 // refresh calls [lock.Store.Refresh] for longTTL, failing t on an error.
 func refresh(t *testing.T, s lock.Store, name, owner string) bool {
 	t.Helper()
 
-	ok, err := s.Refresh(t.Context(), name, owner, longTTL)
+	ok, err := storeCall("Refresh", func() (bool, error) { return s.Refresh(t.Context(), name, owner, longTTL) })
 	require.NoError(t, err, "refreshing %q", name)
 
 	return ok
@@ -454,7 +477,7 @@ func refresh(t *testing.T, s lock.Store, name, owner string) bool {
 func release(t *testing.T, s lock.Store, name, owner string) bool {
 	t.Helper()
 
-	ok, err := s.Release(t.Context(), name, owner)
+	ok, err := storeCall("Release", func() (bool, error) { return s.Release(t.Context(), name, owner) })
 	require.NoError(t, err, "releasing %q", name)
 
 	return ok

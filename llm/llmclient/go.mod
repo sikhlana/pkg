@@ -17,7 +17,7 @@ require (
 	go.saifmahmud.name/pkg/faults v0.1.0
 	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
 	go.saifmahmud.name/pkg/http/httpclient v0.5.0
-	go.saifmahmud.name/pkg/llm/llmschema v0.1.0
+	go.saifmahmud.name/pkg/llm/llmschema v0.1.4
 	go.uber.org/fx v1.24.0
 	golang.org/x/time v0.16.0
 	google.golang.org/protobuf v1.36.12

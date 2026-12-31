@@ -193,6 +193,30 @@ func TestConformanceFailsBrokenStores(t *testing.T) {
 			mentions: "never expired",
 			absent:   "the new owner refreshing the lease it took",
 		},
+		{
+			name:     "release by a non-owner leaving the store locked",
+			kind:     "leaky",
+			only:     "refresh_and_release_by_a_non-owner_change_nothing",
+			fails:    "refresh_and_release_by_a_non-owner_change_nothing",
+			mentions: "Acquire didn't return within",
+			absent:   "test timed out",
+		},
+		{
+			name:     "a stale release leaving the store locked",
+			kind:     "leaky",
+			only:     "a_stale_release_leaves_the_new_owner_holding",
+			fails:    "a_stale_release_leaves_the_new_owner_holding",
+			mentions: "Acquire didn't return within",
+			absent:   "test timed out",
+		},
+		{
+			name:     "acquire waiting for a held name, raced",
+			kind:     "waiting",
+			only:     "racing_owners_give_one_winner",
+			fails:    "racing_owners_give_one_winner",
+			mentions: "Acquire didn't return within",
+			absent:   "test timed out",
+		},
 	}
 
 	for _, tt := range tests {
@@ -274,10 +298,59 @@ func brokenStore(t *testing.T, kind string) lock.Store {
 		return &noResetStore{}
 	case "noreset-laggy":
 		return &slowStore{inner: &noResetStore{}, before: lag, after: lag}
+	case "leaky":
+		return &leakyStore{}
+	case "waiting":
+		return &waitingStore{}
 	default:
 		require.FailNow(t, "unknown broken store", "%s=%q", brokenEnv, kind)
 
 		return nil
+	}
+}
+
+// leakyStore is a store: a [lock.Local] behind a mutex, whose Release by an owner that doesn't hold the name returns
+// without unlocking it, so the next call never returns.
+type leakyStore struct {
+	lock.Local
+
+	mu sync.Mutex
+}
+
+func (s *leakyStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.Local.Acquire(ctx, name, owner, ttl)
+}
+
+func (s *leakyStore) Release(ctx context.Context, name, owner string) (bool, error) {
+	s.mu.Lock()
+
+	released, err := s.Local.Release(ctx, name, owner)
+
+	if released {
+		s.mu.Unlock()
+	}
+
+	return released, err
+}
+
+// waitingStore is a store: a [lock.Local] whose Acquire waits for a held name to be free, as a database's blocking lock
+// call does, rather than reporting it held.
+type waitingStore struct {
+	lock.Local
+}
+
+func (s *waitingStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	for {
+		if ok, err := s.Local.Acquire(ctx, name, owner, ttl); ok || err != nil {
+			return ok, err
+		}
+
+		if err := pause(ctx, 10*time.Millisecond); err != nil {
+			return false, err
+		}
 	}
 }
 

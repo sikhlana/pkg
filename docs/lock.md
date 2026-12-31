@@ -42,4 +42,4 @@ Every Redis call is one Lua script touching one key, the prefix, a colon and the
 
 ## locktest: one conformance suite for every store
 
-Unlike broadcast, lock ships a conformance suite, because its contract is small and checkable from outside: ten cases a store must pass, run against lock's local store, the fake and redislock on standalone and Cluster. It uses fresh random names per case, so it can share a store, waits out expiry by polling the store and leaves room for latency, so slow stores pass, and bounds every call, so a broken store fails a named case instead of hanging the run.
+Unlike broadcast, lock ships a conformance suite, because its contract is small and checkable from outside: a list of cases a store must pass, run against lock's local store, the fake and redislock on standalone and Cluster. It uses fresh random names per case, so it can share a store, waits out expiry by polling the store and leaves room for latency, so slow stores pass, and bounds every call, so a broken store fails a named case instead of hanging the run.

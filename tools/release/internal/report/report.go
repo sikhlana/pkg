@@ -25,7 +25,8 @@ type Problem struct {
 	Module string
 	// Message says what's wrong, on one line.
 	Message string
-	// Detail is optional longer output, such as a tool's report, that annotations show after the message.
+	// Detail is optional longer output, such as a tool's report, that annotations and check's report show after the
+	// message.
 	Detail string
 }
 

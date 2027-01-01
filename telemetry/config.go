@@ -23,7 +23,7 @@ import (
 type Config struct {
 	// Endpoint is the collector's base URL, such as http://collector:4318. The HTTP exporters append their signal's
 	// path: /v1/traces for spans, /v1/metrics for metrics. Its scheme picks plaintext (http) or TLS (https).
-	Endpoint string `mapstructure:"endpoint" validate:"omitempty,http_url"`
+	Endpoint string `mapstructure:"endpoint"`
 
 	// Headers are sent with every export request.
 	Headers map[string]string `mapstructure:"headers"`
@@ -33,11 +33,15 @@ type Config struct {
 	TLS tlsconfig.ClientConfig `mapstructure:"tls"`
 }
 
-// Validate returns every problem with the Config, joined: ErrInvalidHeaderName, ErrInvalidHeaderValue,
-// ErrTLSWithoutHTTPS and the TLS settings' own errors, each under its config key. An empty Config is valid. The
-// endpoint's shape is checked by its validate tag, which configvalidator.Validate runs.
+// Validate returns every problem with the Config, joined: ErrInvalidEndpoint, ErrInvalidHeaderName,
+// ErrInvalidHeaderValue, ErrTLSWithoutHTTPS and the TLS settings' own errors, each under its config key. An empty
+// Config is valid.
 func (c Config) Validate() error {
 	var errs []error
+
+	if c.Endpoint != "" && !httpURL(c.Endpoint) {
+		errs = append(errs, &configvalidator.Error{Key: "endpoint", Err: ErrInvalidEndpoint})
+	}
 
 	for _, name := range slices.Sorted(maps.Keys(c.Headers)) {
 		switch {
@@ -69,8 +73,9 @@ func (c Config) Validate() error {
 //
 // OTEL_<signal>_EXPORTER is read as a comma-separated list, each entry trimmed and lowercased: none alone turns the
 // signal off, and otherwise every entry must be otlp, or Enabled fails with ErrUnsupportedExporter. It fails with
-// ErrInvalidEndpointVariable when the endpoint variable the exporter would read is set to something the SDK can't
-// use: the signal's own when it's set, the generic one otherwise, and neither when Endpoint wins over both.
+// ErrInvalidEndpointVariable when the endpoint variable the exporter would read isn't an http or https URL with a host:
+// the signal's own when it's set, the generic one otherwise, and neither when Endpoint wins over both. Both are
+// trimmed, and a blank one counts as unset, as the SDK reads them.
 func (c Config) Enabled(signal string) (bool, error) {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("OTEL_SDK_DISABLED")), "true") {
 		return false, nil
@@ -96,19 +101,13 @@ func (c Config) Enabled(signal string) (bool, error) {
 		return true, nil
 	}
 
-	name := "OTEL_EXPORTER_OTLP_" + signal + "_ENDPOINT"
+	name, endpoint := otlpVariable(signal, "ENDPOINT")
 
-	if os.Getenv(name) == "" {
-		name = "OTEL_EXPORTER_OTLP_ENDPOINT"
-	}
-
-	v := os.Getenv(name)
-
-	if v == "" {
+	if endpoint == "" {
 		return false, nil
 	}
 
-	if !httpURL(v) {
+	if !httpURL(endpoint) {
 		return false, fmt.Errorf("%w: %s", ErrInvalidEndpointVariable, name)
 	}
 
@@ -155,6 +154,19 @@ func (c Config) Plaintext() bool {
 	return c.Endpoint != "" && err == nil && u.Scheme == "http"
 }
 
+// otlpVariable returns the name and value of the variable signal's exporter reads setting, such as ENDPOINT, from:
+// OTEL_EXPORTER_OTLP_<signal>_<setting>, or OTEL_EXPORTER_OTLP_<setting> when that one is blank. The value is trimmed, as
+// the SDK trims it. Both are empty when neither is set.
+func otlpVariable(signal, setting string) (string, string) {
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_" + setting, "OTEL_EXPORTER_OTLP_" + setting} {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return name, v
+		}
+	}
+
+	return "", ""
+}
+
 // envList returns the comma-separated entries of the variable name, each trimmed and lowercased, without empty ones.
 func envList(name string) []string {
 	var out []string
@@ -168,11 +180,12 @@ func envList(name string) []string {
 	return out
 }
 
-// httpURL reports whether s is an http or https URL with a host.
+// httpURL reports whether s is an http or https URL with a host. One with a port alone, such as http://:4318, has none,
+// though its Host isn't empty: an exporter would connect to this machine.
 func httpURL(s string) bool {
 	u, err := url.Parse(s)
 
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // https reports whether Endpoint is an https URL.

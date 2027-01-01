@@ -62,7 +62,8 @@ type Error struct {
 	// Err is the sentinel: ErrMalformedBody, ErrUnsupportedMediaType or ErrNotAcceptable.
 	Err error
 
-	// MediaType is the request body's media type for a 400 or a 415, and the request's Accept header for a 406.
+	// MediaType is the request body's media type for a 400 or a 415, and the request's Accept header for a 406, its
+	// lines joined when it came as several.
 	MediaType string
 
 	// Types lists the media types a codec would decode into the target for a 415, and those the value could be

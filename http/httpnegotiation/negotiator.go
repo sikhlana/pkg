@@ -208,9 +208,18 @@ func (n *Negotiator) negotiate(r *http.Request, v any) (Codec, error) {
 		}
 	}
 
-	accepted, _, err := contenttype.GetAcceptableMediaType(r, available)
+	lines := r.Header.Values("Accept")
+
+	if len(lines) == 0 && len(picked) > 0 {
+		return n.offers[picked[0]].codec, nil
+	}
+
+	// The lines of a list header are one list (RFC 9110, 5.3), and contenttype reads only the first of a request's.
+	accept := strings.Join(lines, ", ")
+
+	accepted, _, err := contenttype.GetAcceptableMediaTypeFromHeader(accept, available)
 	if err != nil {
-		return nil, n.notAcceptable(r, picked, err)
+		return nil, n.notAcceptable(accept, picked, err)
 	}
 
 	for i, mt := range available {
@@ -219,7 +228,7 @@ func (n *Negotiator) negotiate(r *http.Request, v any) (Codec, error) {
 		}
 	}
 
-	return nil, n.notAcceptable(r, picked, nil)
+	return nil, n.notAcceptable(accept, picked, nil)
 }
 
 // offered reports whether available holds mt's type and subtype.
@@ -233,18 +242,18 @@ func offered(available []contenttype.MediaType, mt contenttype.MediaType) bool {
 	return false
 }
 
-// notAcceptable returns the failure of a request whose Accept header matched none of the picked offers, carrying
-// contenttype's error when the header couldn't be parsed.
-func (n *Negotiator) notAcceptable(r *http.Request, picked []int, err error) error {
+// notAcceptable returns the failure of a request whose Accept header, accept, matched none of the picked offers,
+// carrying contenttype's error when the header couldn't be parsed.
+func (n *Negotiator) notAcceptable(accept string, picked []int, err error) error {
 	types := make([]string, 0, len(picked))
 
 	for _, i := range picked {
 		types = append(types, n.offers[i].name)
 	}
 
-	if errors.Is(err, contenttype.ErrNoAcceptableTypeFound) || errors.Is(err, contenttype.ErrNoAvailableTypeGiven) {
+	if errors.Is(err, contenttype.ErrNoAcceptableTypeFound) {
 		err = nil
 	}
 
-	return &Error{Err: ErrNotAcceptable, MediaType: r.Header.Get("Accept"), Types: types, Cause: err}
+	return &Error{Err: ErrNotAcceptable, MediaType: accept, Types: types, Cause: err}
 }

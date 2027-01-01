@@ -49,7 +49,7 @@ httpnegotiation has no Config. Which codecs an app speaks is developer wiring: l
 | ProvideCodec | Plugs the codec a constructor builds from the graph into CodecGroup. A constructor returning a nil Codec plugs in nothing. |
 | Error | A negotiation failure the client caused, rendering through http/httpproblem with the status of its sentinel, a code, and a supported or available member. errors.Is matches its sentinel and its cause. |
 | Error.Err | The sentinel: ErrMalformedBody, ErrUnsupportedMediaType or ErrNotAcceptable. |
-| Error.MediaType | The body's media type for a 400 or a 415, and the Accept header for a 406. |
+| Error.MediaType | The body's media type for a 400 or a 415, and the Accept header for a 406, its lines joined when it came as several. |
 | Error.Types | The media types a codec would decode into the target for a 415, or the value could be encoded in for a 406. |
 | Error.Cause | The decoder's error for a 400, or the Accept header's parse error for a 406. |
 | Error.Error | The sentinel's message, the media type and the cause, for logs and spans. A client never sees it. |
@@ -125,7 +125,7 @@ type uploadRequest struct {
 
 ### Responding
 
-Respond offers, in chain order, each codec that can encode the value, under the media type it writes and every other exact type it claims, and picks the best match for the Accept header, honouring q-values, parameters and the type/* and */* ranges. A media type goes to the first codec that can encode the value, so with protobuf.Module listed a plain struct asked for as application/json still goes to JSON. The response carries the codec's written media type, so protobuf asked for as application/protobuf is written as application/x-protobuf. A decode-only codec, such as Text, is never offered.
+Respond offers, in chain order, each codec that can encode the value, under the media type it writes and every other exact type it claims, and picks the best match for the Accept header, honouring q-values, parameters and the type/* and */* ranges. An Accept header sent as several lines counts as one list. A media type goes to the first codec that can encode the value, so with protobuf.Module listed a plain struct asked for as application/json still goes to JSON. The response carries the codec's written media type, so protobuf asked for as application/protobuf is written as application/x-protobuf. A decode-only codec, such as Text, is never offered.
 
 A request without an Accept header, or one leaving several media types equally acceptable, as */* does, goes to the first codec in chain order that can encode the value. Among types the client lists at equal q-value, its own listing order decides first. With the shipped orders, a proto message answered to curl is application/x-protobuf, and a plain struct is application/json; charset=utf-8.
 

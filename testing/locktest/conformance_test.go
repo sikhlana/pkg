@@ -217,6 +217,13 @@ func TestConformanceFailsBrokenStores(t *testing.T) {
 			mentions: "Acquire didn't return within",
 			absent:   "test timed out",
 		},
+		{
+			name:     "taking an expired lease in two steps",
+			kind:     "takeover",
+			fails:    "racing_owners_give_one_winner_for_an_expired_lease",
+			mentions: "racing for an expired lease",
+			absent:   "--- FAIL: TestConformanceFailsBrokenStores/racing_owners_give_one_winner (",
+		},
 	}
 
 	for _, tt := range tests {
@@ -302,6 +309,8 @@ func brokenStore(t *testing.T, kind string) lock.Store {
 		return &leakyStore{}
 	case "waiting":
 		return &waitingStore{}
+	case "takeover":
+		return &takeoverStore{rows: map[string]lease{}}
 	default:
 		require.FailNow(t, "unknown broken store", "%s=%q", brokenEnv, kind)
 
@@ -352,6 +361,92 @@ func (s *waitingStore) Acquire(ctx context.Context, name, owner string, ttl time
 			return false, err
 		}
 	}
+}
+
+// lease is one row of a takeoverStore.
+type lease struct {
+	owner  string
+	expiry time.Time
+}
+
+// takeoverStore is a store over a table of its own that keeps the contract but for one race: it takes a free name in
+// one step, but an expired lease in two, as a SQL store does that reads the expiry and then updates the row by name
+// alone. Two owners that read one expired lease both take it.
+type takeoverStore struct {
+	mu   sync.Mutex
+	rows map[string]lease
+}
+
+func (*takeoverStore) Open(context.Context) error {
+	return nil
+}
+
+func (s *takeoverStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+
+	row, leased := s.rows[name]
+
+	if !leased || row.owner == owner {
+		s.rows[name] = lease{owner: owner, expiry: time.Now().Add(ttl)}
+	}
+
+	s.mu.Unlock()
+
+	switch {
+	case !leased || row.owner == owner:
+		return true, nil
+	case time.Now().Before(row.expiry):
+		return false, nil
+	}
+
+	// The round trip between the two statements.
+	if err := pause(ctx, 20*time.Millisecond); err != nil {
+		return false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.rows[name] = lease{owner: owner, expiry: time.Now().Add(ttl)}
+
+	return true, nil
+}
+
+func (s *takeoverStore) Refresh(_ context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.holds(name, owner) {
+		return false, nil
+	}
+
+	s.rows[name] = lease{owner: owner, expiry: time.Now().Add(ttl)}
+
+	return true, nil
+}
+
+func (s *takeoverStore) Release(_ context.Context, name, owner string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.holds(name, owner) {
+		return false, nil
+	}
+
+	delete(s.rows, name)
+
+	return true, nil
+}
+
+func (*takeoverStore) Close(context.Context) error {
+	return nil
+}
+
+// holds reports whether owner holds name's lease and it hasn't expired. Call it with mu held.
+func (s *takeoverStore) holds(name, owner string) bool {
+	row := s.rows[name]
+
+	return row.owner == owner && time.Now().Before(row.expiry)
 }
 
 // sharedStore is a store over a [lock.Local] it shares with other stores, which it doesn't own, so its Close leaves

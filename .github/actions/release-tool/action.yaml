@@ -12,6 +12,11 @@ inputs:
   go-version:
     description: The Go patch the job's mise-tools step installed, required when setup-mise is "false".
     default: ""
+  cache:
+    description: >-
+      Restore the tool, and the Go that builds it, from the cache, and save them. "false" for a job with cache-mode none,
+      which then always builds the tool.
+    default: "true"
 
 outputs:
   release:
@@ -37,6 +42,7 @@ runs:
       uses: ./.github/actions/mise-tools
       with:
         job: release-tool
+        cache: ${{ inputs.cache }}
 
     - name: Resolve the Go Patch
       id: go
@@ -54,6 +60,7 @@ runs:
 
     - name: Restore from Cache
       id: cache
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.dir }}
@@ -73,7 +80,7 @@ runs:
 
     # Saved straight away rather than in a post step, so a job that fails later still fills the cache.
     - name: Save to Cache
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.dir }}

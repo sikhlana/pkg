@@ -183,7 +183,7 @@ The tests build throwaway git repositories, and the gorelease tests make the go 
 
 Anyone can open a pull request, and CI runs its code. So the jobs that run it hold nothing worth stealing: a read-only token, no secrets, and a GitHub-hosted runner that's thrown away. The workflow files add two guards:
 
-- **Publish restores no cache.** Every job on `main` can write `main`'s caches, and nothing signs or checks an entry. A compromised tool in a read-only job could leave a fake release tool there for publish, which holds `contents: write`, to run. So publish sets `cache-mode: none` and builds the tool itself, which costs it a compile. A pull request's caches were never a way in: only that pull request can restore them.
+- **Publish restores no cache.** Every job on `main` can write `main`'s caches, and nothing signs or checks an entry. A compromised tool in a read-only job could leave a fake release tool there for publish, which holds `contents: write`, to run. So publish sets `cache-mode: none` and builds the tool itself, which costs it a compile. It also tells its actions not to try the cache, since GitHub puts a warning on the run for each try it refuses; `cache-mode` stays the guard, in case a later cache step doesn't ask. A pull request's caches were never a way in: only that pull request can restore them.
 - **zizmor audits the workflows.** `make lint-ci` fails on a finding of medium severity or above, such as a pull request title interpolated into a script. Its low findings are style.
 
 The rest are repository settings:

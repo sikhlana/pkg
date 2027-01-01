@@ -57,7 +57,7 @@ jobs:
     permissions:
       contents: write
     # Every job on main can write its caches and nothing checks them, so the job that can release restores none and
-    # builds the release tool itself.
+    # builds the release tool itself. cache-mode is the guard; the step's cache input only skips tries it would refuse.
     cache-mode: none
     steps:
       - name: Check Out Repository
@@ -68,6 +68,8 @@ jobs:
       - name: Get the Release Tool
         id: tool
         uses: ./.github/actions/release-tool
+        with:
+          cache: "false"
       # publish tags the checked-out commit, the pushed one.
       - name: Create Missing Releases
         env:

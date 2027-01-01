@@ -124,7 +124,7 @@ func (a *keyAuthenticator[T]) Authenticate(ctx context.Context, token string) (T
 	head, sum := token[:len(token)-keyChecksumLength], token[len(token)-keyChecksumLength:]
 
 	if checksum(head) != sum {
-		return zero, ErrInvalidToken
+		return zero, fmt.Errorf("%w: checksum mismatch", ErrInvalidToken)
 	}
 
 	return a.lookup(ctx, sha256.Sum256([]byte(token)))

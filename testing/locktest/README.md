@@ -52,7 +52,7 @@ The suite checks that:
 - refresh and release by a non-owner change nothing;
 - refresh never takes back an expired or free name;
 - a release by an owner whose lease expired and was re-taken leaves the new owner holding;
-- owners racing for one name give exactly one winner;
+- owners racing for one name give exactly one winner, whether it was free or its lease had expired;
 - names are independent;
 - a call with a cancelled context returns within a second;
 - a store opened, closed and opened again acquires a free name, as when an app starts again.

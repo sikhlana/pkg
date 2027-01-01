@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,6 +66,46 @@ func (s *blipStore) Refresh(ctx context.Context, name, owner string, ttl time.Du
 	}
 
 	return s.Local.Refresh(ctx, name, owner, ttl)
+}
+
+// hungOnceStore is a Local whose first Refresh gets no answer until its context ends, as one sent down a connection that
+// died without closing, and which notes when each was sent.
+type hungOnceStore struct {
+	lock.Local
+
+	sent []time.Time
+}
+
+// Refresh waits for ctx to end the first time, and refreshes on the Local after that.
+func (s *hungOnceStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	s.sent = append(s.sent, time.Now())
+
+	if len(s.sent) == 1 {
+		<-ctx.Done()
+
+		return false, ctx.Err()
+	}
+
+	return s.Local.Refresh(ctx, name, owner, ttl)
+}
+
+// slowRefreshStore is a Local whose refresh replies take delay, unless the refresh's context ends first.
+type slowRefreshStore struct {
+	lock.Local
+
+	delay time.Duration
+}
+
+// Refresh refreshes on the Local, then waits out the delay.
+func (s *slowRefreshStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	ok, err := s.Local.Refresh(ctx, name, owner, ttl)
+
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-time.After(s.delay):
+		return ok, err
+	}
 }
 
 // slowStore is a Local whose acquire replies arrive late, after the Local applied them.
@@ -302,7 +343,69 @@ func TestRunHangingRefreshDoesNotDelayCancel(t *testing.T) {
 
 	require.ErrorIs(t, err, lock.ErrLeaseLost)
 	assert.InDelta(t, 2*time.Second, cancelled, float64(150*time.Millisecond))
-	assert.True(t, bounded.Load(), "each refresh runs on a context ending at the deadline")
+	assert.True(t, bounded.Load(), "each refresh runs on a context with a deadline of its own")
+}
+
+func TestRunRetriesAHungRefreshAtOnce(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const ttl = time.Minute
+
+		store := &hungOnceStore{}
+		l := startOn(t, store)
+		began := time.Now()
+
+		ran, err := l.Lock("nightly", ttl).Run(t.Context(), func(ctx context.Context) error {
+			time.Sleep(3 * ttl)
+
+			return ctx.Err()
+		})
+
+		require.NoError(t, err, "one refresh that gets no answer doesn't lose a lease the store still holds")
+		assert.True(t, ran)
+		require.GreaterOrEqual(t, len(store.sent), 3)
+		assert.Equal(t, 20*time.Second, store.sent[0].Sub(began), "a third of the TTL after the acquire")
+		assert.Equal(t, 30*time.Second, store.sent[1].Sub(began), "as soon as the first is given up on")
+		assert.Equal(t, 50*time.Second, store.sent[2].Sub(began), "a third of the TTL after the one that succeeded")
+	})
+}
+
+func TestRunWaitsASixthOfTheTTLForARefresh(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		delay time.Duration
+		lost  bool
+	}{
+		"a reply just within it": {delay: 499 * time.Millisecond},
+		"a reply just past it":   {delay: 501 * time.Millisecond, lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				const ttl = 3 * time.Second
+
+				l := startOn(t, &slowRefreshStore{delay: tc.delay})
+
+				_, err := l.Lock("nightly", ttl).Run(t.Context(), func(ctx context.Context) error {
+					select {
+					case <-ctx.Done():
+					case <-time.After(3 * ttl):
+					}
+
+					return nil
+				})
+
+				if tc.lost {
+					require.ErrorIs(t, err, lock.ErrLeaseLost)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		})
+	}
 }
 
 func TestRunReleasesAfterCallerCancelled(t *testing.T) {

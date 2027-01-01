@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"syscall"
 	"testing"
 	"time"
 
@@ -516,6 +517,22 @@ func TestExitCodeSurvives(t *testing.T) {
 	code, stderr := execute(t, root, "run")
 
 	assert.Equal(t, 3, code)
+	assert.Empty(t, stderr)
+}
+
+func TestInterruptedOneShotRunnerExitsWithTheSignalsCode(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+
+	root, _ := program(kernel.Options{}, kernelrun.WithOneShot("work", func(ctx context.Context) error {
+		cancel(&cli.SignalError{Signal: syscall.SIGTERM})
+		<-ctx.Done()
+
+		return ctx.Err()
+	}))
+
+	code, stderr := executeContext(ctx, root, "run")
+
+	assert.Equal(t, 143, code, "128 plus SIGTERM's number")
 	assert.Empty(t, stderr)
 }
 

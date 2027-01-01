@@ -17,7 +17,7 @@ None. Prompts are files the developer embeds; there's nothing for an operator to
 | ErrDuplicatePrompt | A define in one prompt file named like another prompt file or like a define in another file, which would silently replace it. The error names both files. |
 | ErrUnknownPrompt | A prompt name that isn't in the set. |
 
-Templates are Go's text/template, with these functions, each giving the same output for the same input. All but trunc and dig are [sprig](https://masterminds.github.io/sprig/)'s:
+Templates are Go's text/template, with these functions, each giving the same output for the same input. All but trunc, dig, toJson and toPrettyJson are [sprig](https://masterminds.github.io/sprig/)'s:
 
 | Group | Functions |
 |-------|-----------|
@@ -31,9 +31,13 @@ Nothing that reads the clock, randomness, the environment, the network or the lo
 
 trunc counts characters, where sprig's counts bytes, so it never cuts one in two: `{{trunc 200 .Body}}` keeps the first 200 and `{{trunc -200 .Body}}` the last 200. A character is a Unicode code point, so an emoji made of several can still lose some of them.
 
+toJson and toPrettyJson write `<`, `>` and `&` as they are, where sprig's write `\u003c`, `\u003e` and `\u0026`, so a model reads code and tagged text as written. A value JSON can't hold, such as NaN or a channel, fails the render, where sprig's write nothing.
+
 Reading a map key the data lacks fails the render, whether as a field, `{{.Tenant}}`, or through index, which reads a key that isn't an identifier: `{{index . "tenant-id"}}`. text/template's own index renders `<no value>`, nothing or a 0 there. For a key that may be missing, dig takes a default before the map: `{{dig "tenant-id" "unknown" .}}`, or `{{dig "site" "tenant-id" "unknown" .}}` for one in a nested map. It gives the default for a key that's missing or holds nil, and reads a map of any type, where sprig's takes only a map[string]any.
 
 Upgrading to 0.2.0: a template that reads an optional key as `{{default "unknown" (index . "tenant-id")}}`, or tests one with `{{if index . "tenant-id"}}`, now fails when the key is missing. Write `{{dig "tenant-id" "unknown" .}}` and `{{if dig "tenant-id" "" .}}` instead.
+
+Upgrading to 0.3.0: a prompt that uses toJson or toPrettyJson on text holding `<`, `>` or `&` renders differently, so refresh any test or cached answer that holds the old text.
 
 ## Usage
 

@@ -18,7 +18,7 @@ var (
 	ErrInvalidValue = errors.New("invalid value")
 	// ErrValueTooLong is a string longer than its column allows.
 	ErrValueTooLong = errors.New("value too long")
-	// ErrValueOutOfRange is a number outside its column's range.
+	// ErrValueOutOfRange is a number outside its column's range, or arithmetic whose result is outside its type's.
 	ErrValueOutOfRange = errors.New("value out of range")
 	// ErrDeadlock is a transaction the server chose as a deadlock's victim. The server has rolled it back, so retry
 	// the whole transaction, not the failed statement.

@@ -4,6 +4,7 @@
 package llmprompt
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"path"
@@ -162,9 +163,10 @@ func functions() []string {
 	}
 }
 
-// allowed returns the functions prompts may call: sprig's, but for two, and [index] and [dig].
+// allowed returns the functions prompts may call: sprig's, but for four, and [index] and [dig].
 // sprig's sortAlpha sorts a []string in place, and that's the caller's own list when a prompt passes
-// it one. sprig's trunc counts bytes, so it can cut a character in two.
+// it one. sprig's trunc counts bytes, so it can cut a character in two. Its toJson and toPrettyJson
+// escape markup for HTML, and write nothing for a value they can't encode.
 func allowed() template.FuncMap {
 	all := sprig.TxtFuncMap()
 	out := template.FuncMap{}
@@ -174,6 +176,7 @@ func allowed() template.FuncMap {
 	}
 
 	out["trunc"], out["index"], out["dig"] = trunc, index, dig
+	out["toJson"], out["toPrettyJson"] = toJSON(""), toJSON("  ")
 
 	if sortAlpha, ok := all["sortAlpha"].(func(any) []string); ok {
 		out["sortAlpha"] = func(list any) []string {
@@ -186,6 +189,25 @@ func allowed() template.FuncMap {
 	}
 
 	return out
+}
+
+// toJSON returns a function that encodes a value as JSON, each level indented by indent, or on one
+// line when it's empty. It leaves <, > and & as they are, so a model reads markup and code as
+// written, and fails for a value JSON can't hold.
+func toJSON(indent string) func(v any) (string, error) {
+	return func(v any) (string, error) {
+		var b strings.Builder
+
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", indent)
+
+		if err := enc.Encode(v); err != nil {
+			return "", err
+		}
+
+		return strings.TrimSuffix(b.String(), "\n"), nil
+	}
 }
 
 // trunc returns the first count characters of s, or its last -count when count is negative. A

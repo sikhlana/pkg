@@ -30,7 +30,7 @@ The mapped numbers. A sentinel written faults.Err... lives in [faults](../../fau
 | faults.ErrCheckViolation | 3819 | Constraint |
 | faults.ErrInvalidValue | 1366, 1292, 1265 | Input |
 | faults.ErrValueTooLong | 1406 | Input |
-| faults.ErrValueOutOfRange | 1264 | Input |
+| faults.ErrValueOutOfRange | 1264, 1690 | Input |
 | faults.ErrDeadlock | 1213 | Contention |
 | faults.ErrLockNotAvailable | 1205, 3572 | Contention |
 | ErrStatementTimeout | 3024 | Timeout |
@@ -42,7 +42,7 @@ The mapped numbers. A sentinel written faults.Err... lives in [faults](../../fau
 | faults.ErrUndefinedColumn | 1054 | Missing |
 | faults.ErrAccessDenied | 1044, 1045, 1142, 1143, 1227, 1698, 3118 | Denied |
 
-Any other number passes through unchanged. 1290 means the server is running with an option that forbids the statement; it's mapped only when the option is --read-only or --super-read-only, the signal a managed server such as RDS or Aurora gives after a failover. Another option, such as --secure-file-priv, passes through. Only the option's token is read, so a server whose lc_messages isn't English is classified too. 1205 (a lock wait that timed out) and 3572 (a lock NOWAIT refused) both match faults.ErrLockNotAvailable, as Postgres's 55P03 does for both; the fault's code tells them apart. 1364 is strict mode's usual NOT NULL failure, an insert that leaves out a NOT NULL column with no default. 1292 is an invalid date or time and 1265 a value truncated to fit, such as one outside an enum. 1216 and 1217 are what MySQL returns in place of 1452 and 1451 when the user can't see the parent table's details. MySQL errors carry a SQLSTATE too, but many unrelated errors share HY000, so only the listed numbers are mapped, with no fallback by class.
+Any other number passes through unchanged. 1290 means the server is running with an option that forbids the statement; it's mapped only when the option is --read-only or --super-read-only, the signal a managed server such as RDS or Aurora gives after a failover. Another option, such as --secure-file-priv, passes through. Only the option's token is read, so a server whose lc_messages isn't English is classified too. 1205 (a lock wait that timed out) and 3572 (a lock NOWAIT refused) both match faults.ErrLockNotAvailable, as Postgres's 55P03 does for both; the fault's code tells them apart. 1364 is strict mode's usual NOT NULL failure, an insert that leaves out a NOT NULL column with no default. 1292 is an invalid date or time and 1265 a value truncated to fit, such as one outside an enum. 1690 is arithmetic whose result doesn't fit its type, such as `stock - 5` on an unsigned column holding 3, where 1264 is a value given for a column that can't hold it. 1216 and 1217 are what MySQL returns in place of 1452 and 1451 when the user can't see the parent table's details. MySQL errors carry a SQLSTATE too, but many unrelated errors share HY000, so only the listed numbers are mapped, with no fallback by class.
 
 A fault's code and `Code` differ only for sql.ErrNoRows: the fault's code is NO_ROWS, while `Code` gives none, since there's no error number.
 

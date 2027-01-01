@@ -1,6 +1,7 @@
 package llmprompt_test
 
 import (
+	"math"
 	"strconv"
 	"sync"
 	"testing"
@@ -111,6 +112,52 @@ func TestTruncCountsCharacters(t *testing.T) {
 			got, renderErr := set.Render("answer.md", map[string]any{"Count": tc.count, "Body": tc.body})
 			require.NoError(t, renderErr)
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestJSONKeepsMarkupAsWritten(t *testing.T) {
+	set, err := llmprompt.Parse(fstest.MapFS{
+		"json.md":   file("{{toJson .Doc}}"),
+		"pretty.md": file("{{toPrettyJson .Doc}}"),
+	})
+	require.NoError(t, err)
+
+	type doc struct {
+		Title string   `json:"title"`
+		Tags  []string `json:"tags"`
+		Notes []string `json:"notes"`
+	}
+
+	data := map[string]any{"Doc": doc{Title: "a < b && <b>x</b> \"é\"\n", Tags: []string{"<rules>", "R&D"}}}
+
+	// Compared as text, since JSONEq would decode an escaped < and find it equal.
+	for name, want := range map[string]string{
+		"json.md": `{"title":"a < b && <b>x</b> \"é\"\n","tags":["<rules>","R&D"],"notes":null}`,
+		"pretty.md": `{
+  "title": "a < b && <b>x</b> \"é\"\n",
+  "tags": [
+    "<rules>",
+    "R&D"
+  ],
+  "notes": null
+}`,
+	} {
+		got, renderErr := set.Render(name, data)
+		require.NoError(t, renderErr)
+		assert.Equal(t, want, got, name)
+	}
+}
+
+func TestJSONFailsOnAValueItCantHold(t *testing.T) {
+	for _, name := range []string{"toJson", "toPrettyJson"} {
+		t.Run(name, func(t *testing.T) {
+			set, err := llmprompt.Parse(fstest.MapFS{"answer.md": file("Score: {{" + name + " .Score}}")})
+			require.NoError(t, err)
+
+			_, err = set.Render("answer.md", map[string]any{"Score": math.NaN()})
+			require.ErrorContains(t, err, "rendering answer.md: ")
+			require.ErrorContains(t, err, "NaN")
 		})
 	}
 }

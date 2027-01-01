@@ -271,6 +271,20 @@ func TestKeyAuthenticatorRefusesATokenItDoesNotMatch(t *testing.T) {
 	assert.Zero(t, tb.lookups.Load())
 }
 
+func TestKeyAuthenticatorSaysAChecksumIsWrong(t *testing.T) {
+	t.Parallel()
+
+	tb := newTable()
+	auth := httpauth.Keys(keyFormat(t, "acme_pat"), tb.byKeyHash)
+	mistyped := "acme_pat_" + strings.Repeat("0", 36)
+
+	_, err := auth.Authenticate(t.Context(), mistyped)
+
+	require.ErrorIs(t, err, httpauth.ErrInvalidToken)
+	require.EqualError(t, err, "invalid bearer token: checksum mismatch")
+	assert.Zero(t, tb.lookups.Load())
+}
+
 func TestKeyGuardDescribesItsSecurityScheme(t *testing.T) {
 	t.Parallel()
 

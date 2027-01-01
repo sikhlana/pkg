@@ -1,4 +1,4 @@
-package cachetiered
+package tieredcache
 
 import (
 	"time"
@@ -12,15 +12,15 @@ import (
 const DefaultMaxTTL = 30 * time.Second
 
 // instanceGroup is the private group tag [ProvideInstance] supplies each tiered instance's settings in.
-const instanceGroup = `group:"cachetiered:instance::provided"`
+const instanceGroup = `group:"tieredcache:instance::provided"`
 
 // InstanceSettings is a tiered instance's developer settings, which [ProvideInstance] declares it with. They set how
 // stale a copy can get, so they're the same in every environment. The zero InstanceSettings has no instance beneath.
 type InstanceSettings struct {
 	// Under names the declared instance L1 sits in front of, its L2, such as a redis instance, matched exactly by
-	// cache. Drops from other replicas match it ignoring case, so a drop from a replica on an earlier version, whose
-	// names cache matched ignoring case, still lands. Unset, undeclared, or itself layered, it fails startup with
-	// cache.ErrUndeclared or cache.ErrLayeredUnder once a cache uses the tiered instance.
+	// cache and by drops. Unset, undeclared, or itself layered, it fails startup with cache.ErrUndeclared or
+	// cache.ErrLayeredUnder once a cache uses the tiered instance. A store built by hand should set it, or its drops
+	// reach only stores that leave it unset too.
 	Under string
 
 	// MaxTTL caps how long L1 keeps a copy, and so how long a copy whose drop was lost stays stale. A copy never

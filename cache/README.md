@@ -42,7 +42,7 @@ Names, of instances and stores alike, are lowercase letters, digits, - and _, ma
 Upgrading to 0.6.0: the operator's cache config is keyed by instance, and instances are declared in code.
 
 1. Declare each instance with `cache.ProvideInstance(name)`, and list `cache.ProvideMemory()` or `cache.ProvideDiscard()` where the built-in memory or discard instance was used: Module no longer registers them, and an app with no store listed fails startup with ErrNothingDeclared.
-2. Move each `cache.<driver>.<name>` section to `cache.<name>.<driver>`, `cache.memory.<name>.max_size` to `cache.<name>.memory.max_size`, and set `cache.<name>.store` wherever more than one store is listed. A tiered instance is declared through cachetiered's own declaration, with under and max_ttl in its settings.
+2. Move each `cache.<driver>.<name>` section to `cache.<name>.<driver>`, `cache.memory.<name>.max_size` to `cache.<name>.memory.max_size`, and set `cache.<name>.store` wherever more than one store is listed. A tiered instance is declared through tieredcache's own declaration, with under and max_ttl in its settings.
 3. Move `cache.default` into `cache.Settings.Default`, through `cache.WithSettings`; unset, it's the only declared instance. A leftover `default` key fails at load; remove it from the environment too, such as `MY_SVC_CACHE_DEFAULT`.
 4. Change the app's cache section to `cache.Config[S]` over a struct of store sections, and hand it over with `cache.ProvideConfig`.
 5. Rename any instance whose name holds a capital or a dot. Match ErrUndeclared where code matched ErrUnknownName, and ErrDuplicateInstance where it matched ErrDuplicateStore for an instance name. Dashboards and alerts that filter on cache.store filter on cache.instance.

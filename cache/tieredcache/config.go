@@ -1,4 +1,4 @@
-package cachetiered
+package tieredcache
 
 import "go.saifmahmud.name/pkg/config/configsize"
 

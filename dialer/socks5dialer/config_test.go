@@ -10,7 +10,7 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
-	"go.saifmahmud.name/pkg/socks5/socks5dialer"
+	"go.saifmahmud.name/pkg/dialer/socks5dialer"
 )
 
 // problems returns what validating cfg found, by key.

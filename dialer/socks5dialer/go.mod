@@ -1,4 +1,4 @@
-module go.saifmahmud.name/pkg/socks5/socks5dialer
+module go.saifmahmud.name/pkg/dialer/socks5dialer
 
 go 1.27
 

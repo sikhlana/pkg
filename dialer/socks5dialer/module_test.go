@@ -11,7 +11,7 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalue"
 	"go.saifmahmud.name/pkg/dialer"
-	"go.saifmahmud.name/pkg/socks5/socks5dialer"
+	"go.saifmahmud.name/pkg/dialer/socks5dialer"
 )
 
 // backends is an app's struct of backend sections.

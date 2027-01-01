@@ -1,4 +1,4 @@
-package cachetiered
+package tieredcache
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,10 +23,10 @@ import (
 
 // Topic is the broadcast topic drops travel on. broadcast's backends already keep one service's topics apart from
 // another's, so it's a constant.
-const Topic = "cachetiered"
+const Topic = "tieredcache"
 
 // instrumentationName names the meter the store counts failed drops through.
-const instrumentationName = "go.saifmahmud.name/pkg/cache/cachetiered"
+const instrumentationName = "go.saifmahmud.name/pkg/cache/tieredcache"
 
 // broadcastTimeout bounds a drop's broadcast, which runs on a context detached from the caller's, so a caller leaving
 // once L2 accepted a change still tells the other replicas.
@@ -99,8 +98,7 @@ type relay struct {
 }
 
 // drop is the message a change broadcasts: the keys whose copies are stale, or every key, and the name of the instance
-// beneath the tiered instance that changed them. A drop naming no instance, from a replica running an earlier version,
-// reaches every layer.
+// beneath the tiered instance that changed them.
 type drop struct {
 	Keys  []string `json:"keys,omitempty"`
 	All   bool     `json:"all,omitempty"`
@@ -134,7 +132,7 @@ type layer struct {
 // can't be created.
 func New(p Params) (*Store, error) {
 	if err := wiring.CheckName(p.Name); err != nil {
-		return nil, err //nolint:wrapcheck // fxwiring's error names cachetiered and the name.
+		return nil, err //nolint:wrapcheck // fxwiring's error names tieredcache and the name.
 	}
 
 	mp := p.MeterProvider
@@ -180,8 +178,8 @@ func (*Store) Open(context.Context) error {
 }
 
 // OpenOver opens the store with an empty L1, bounded by [Config].MaxSize, over under, its L2, and makes it one of the
-// layers drops naming its instance beneath, or none, reach. It batches on L2 when L2 does. Opening again after
-// [Store.Close] starts over with an empty L1. Closing it never closes under.
+// layers drops naming its instance beneath reach. It batches on L2 when L2 does. Opening again after [Store.Close]
+// starts over with an empty L1. Closing it never closes under.
 func (s *Store) OpenOver(_ context.Context, under cache.Store) error {
 	l := &layer{
 		store:  s,
@@ -310,11 +308,10 @@ func (s *Store) layer() (*layer, error) {
 }
 
 // Subscriber returns the subscriber of [Topic] that drops the open store's copies of the keys other replicas changed,
-// skipping the process's own broadcasts, when a drop names the store's instance beneath, ignoring case, or none.
-// Before a store opens, and once it closes, it drops nothing. [Module] registers one subscriber for every instance it
-// builds; an app building the store by hand registers this one with broadcast itself. Stores built by hand don't keep
-// in-process sibling layers in step: two over one instance in a process don't drop each other's copies, so list
-// [Module] for that.
+// skipping the process's own broadcasts, when a drop names the store's instance beneath. Before a store opens, and once
+// it closes, it drops nothing. [Module] registers one subscriber for every instance it builds; an app building the
+// store by hand registers this one with broadcast itself. Stores built by hand don't keep in-process sibling layers in
+// step: two over one instance in a process don't drop each other's copies, so list [Module] for that.
 func (s *Store) Subscriber() broadcast.Subscriber {
 	return s.relay.subscriber()
 }
@@ -354,20 +351,19 @@ func (r *relay) siblings(ctx context.Context, l *layer, d drop) {
 	defer r.mu.RUnlock()
 
 	for _, o := range r.layers {
-		if o != l && strings.EqualFold(o.store.settings.Under, l.store.settings.Under) {
+		if o != l && o.store.settings.Under == l.store.settings.Under {
 			o.dropLocal(ctx, d)
 		}
 	}
 }
 
-// drop drops the copies d names from every open layer over the instance d names, ignoring case, or from every open
-// layer when d names none.
+// drop drops the copies d names from every open layer over the instance d names.
 func (r *relay) drop(ctx context.Context, d drop) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	for _, l := range r.layers {
-		if d.Under == "" || strings.EqualFold(l.store.settings.Under, d.Under) {
+		if l.store.settings.Under == d.Under {
 			l.dropLocal(ctx, d)
 		}
 	}

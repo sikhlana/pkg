@@ -189,7 +189,7 @@ defer host.Close()
 
 **The connections say when they were cut short.** A read ends normally only when the other side ended the stream. When the client was lost or closed first, reads return what had arrived, then ErrConnectionLost or ErrClosed, and writes fail with the same. Telling the two apart costs a round trip at the end of each stream.
 
-**The connections refuse deadlines.** Setting one on a connection DialContext returned fails, and database drivers and net/http's timeouts rely on them. Its addresses are zero. Closing it returns at once and ends a write that's blocked, whatever the link to the server is doing, but a read that's waiting on it ends only when the server answers or the client's connection has closed, which after Client.Close can take as long as that does.
+**The connections refuse deadlines.** Setting one on a connection DialContext returned fails, and database drivers and net/http's timeouts rely on them. Its addresses are zero. Closing it returns at once and ends a write that's blocked, whatever the link to the server is doing, but a read that's waiting on it ends only when the server answers or the client's connection has closed, which after Client.Close can take as long as that does. For whatever needs deadlines, use [ssh/sshdialer](../sshdialer/README.md), whose connections take them.
 
 **Closing the client right after a write can lose the end of it.** When it has to arrive, call CloseWrite on the connection and read it to its end before you close the client.
 

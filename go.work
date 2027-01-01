@@ -55,7 +55,9 @@ use (
 	./redis/redisfaults
 	./redis/redislock
 	./schedule
+	./socks5/socks5dialer
 	./ssh/sshclient
+	./ssh/sshdialer
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest

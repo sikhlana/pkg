@@ -330,9 +330,13 @@ At archive, the rationale in Decisions 1, 5, 6, 7 and 10 moves to `docs/dialer.m
   no `Dialers`, so a `dialer` in its `http` section would fail with `ErrUnknownDialer`. It takes `*dialer.Dialers` in its
   `Params` and passes them on. Under fx, or given an `HTTPClient` of its own, it isn't affected;
 - the check of an idle connection, which mysqlclient and redisclient each have a copy of. The clients can require only published
-  versions, and dialer 0.1.0 has nothing to share. It belongs in dialer, which both require already: tier 4's 0.1.2 can export it,
-  with the byte that starts a push as a setting, and the clients can move to it in a release after that;
-- an SFTP module, when one is needed.
+  versions, and dialer 0.1.0 has nothing to share. It belongs in dialer, which both require already: a later release of it can export
+  the check, with the byte that starts a push as a setting, and the clients can move to it in a release after that;
+- an SFTP module, when one is needed;
+- file-backed config values. configvalue's Reloader reads a file with no limit, so one on a file system that hangs holds whoever
+  asked, past their context, in socks5dialer and in every client whose password comes from a file;
+- dialertest dials a closed backend once. A backend that a fast dial can slip through as it closes passes, as socks5dialer's first
+  version would have.
 
 ## Decided during implementation
 
@@ -448,3 +452,59 @@ The suite and the clients settled more:
   failed, and a dial hook, which go-redis doesn't count as a dial function, can only be added to a client that's built, by when
   `min_idle_conns` may have dialled directly. The README, the Provider's godoc and docs/data-clients.md say so, and a test pins the
   number.
+
+The ssh and socks5 backends settled the rest:
+
+- Each has an exported `Backend` and a `New`, as the constitution asks of every backend, for an app that builds its dialers without
+  fx. sshdialer's takes the dialer's name, the section, the `Settings` and a `Params`, and socks5dialer's the same without settings.
+- sshdialer's settings are checked as the app is built, whether or not a dialer uses ssh, as amqpqueue's are. They're code, so a
+  wrong one is wrong in every environment.
+- The record of a reconnect is written before the dials that wait for it go on, so whoever sees one succeed finds the record.
+- A dial that the closing backend ends fails with dialer's `ErrClosed`, as native's do, and not with the cancelled attempt's error.
+- `CloseWrite` runs as a write does, in a goroutine, so a deadline or a close ends the wait for it too.
+- x/net hides the connection to the proxy behind an interface, where no driver finds its socket, so the backend keeps hold of it
+  through the dialer it gives x/net. x/net also reports a context that has ended as an I/O timeout, or gives up at its deadline just
+  before the context does. The backend waits for that and returns the context's error, so a cancelled dial isn't taken for one that
+  timed out.
+- socks5's password is checked as a connection is made, 30s after it last was, configvalue's default. No setting changes that: the
+  section needs none, and nothing relies on a shorter one. A password file that can't be read is a problem under `password`.
+- SOCKS5 takes a password of 1 to 255 bytes. x/net refuses a longer one only once something dials, and sends an empty one as it is,
+  which the proxy then rejects. So either is a problem under `password` as the dialer is built, with `ErrInvalidPassword`.
+  configvalue applies the same rule to what a file rotates to, as tlsconfig and llmclient have it do, so a file read while it's
+  being replaced doesn't take the last good password's place. `Validate` can't check it, since it opens nothing. A user with no
+  `password` key is still allowed, and sends an empty one, for a proxy that goes by the user alone.
+- Starting an app proves that something listens at the proxy's address, and not that it speaks SOCKS5.
+
+The Context's trial, repeated through the real modules: an fx app whose Redis, Postgres, MySQL, AMQP and HTTP clients all use the
+dialer `private`, with its config loaded from one file, on a network that reaches only an OpenSSH server and a SOCKS5 proxy. The five
+servers are on another network, whose names nothing else resolves.
+
+- Every client worked with `mode: ssh`, before and after each of 21 restarts of the SSH server, and with `mode: socks5`. A Postgres
+  query whose context ended was no longer running on the server a second later, whatever the mode.
+- Changing `mode` to `native`, and nothing else, made the same app connect directly where the names resolve, and fail to start where
+  they don't.
+- After a restart, with five idle connections in each pool, and with four callers of each client busy, three rounds or more of each:
+
+  | Client | First command after, idle | Failed of the first 20 | Failed of four busy callers' commands |
+  |---|---|---|---|
+  | Redis | 22 to 34 ms | 0 | 0 |
+  | Postgres | 26 to 36 ms | 0 | the 4 under way |
+  | MySQL | 23 to 31 ms | 0 | the 4 under way |
+  | HTTP | 21 to 33 ms | 0 | the 4 under way |
+  | AMQP | 4.5 to 4.9 s, and 13.3 s once | all until then | all until then |
+
+  The first command's time includes the new SSH connection. go-redis tries again by itself. net/http does too, and dials the SSH
+  server while it's still down. What fails for Postgres and MySQL is what a direct connection's loss fails.
+- AMQP's time is go-rabbitmq's own: it waited amqpclient's default of 5s before it first tried again, then twice as long after each
+  failure, up to 80s. A direct connection that the broker closed took 4.2s, 4.3s and 12.8s. So the default is now 1s, and the longest
+  wait 16s: after four more restarts of the SSH server the connection was back in 0.9s to 2.6s, where 5s took 4.1s to 4.8s. That
+  holds for every AMQP connection, through a dialer or not. A broker that's down is tried more often, which the jitter and the 16s
+  keep gentle.
+- The SSH server was also taken off its network for 35s, twice, with every client sending. No connection was closed, so nothing but
+  the keepalive could notice. With the default of 15s the connection counted as lost after 23s and 29s, and with 5s after 6s and 8s.
+  Redis, Postgres, MySQL and HTTP worked again within 0.8s of the network's return. AMQP took 17s and 22s with an interval of 1s. With
+  5s it took 3s once, and the other time wasn't back after 25s. The keepalive's default stays: a shorter one takes a slow link that's
+  full for a dead one, and ends every connection on it.
+- Callers with no pause between requests also ran the SSH server out of ports. net/http keeps two idle connections to a host, so four
+  callers dial for every other request, and each connection's port stays in use for a minute after it closes: about 28,000 to one
+  address, on the SSH server, where a direct client would use up its own. httpclient's `MaxIdleConnsPerHost` is the cure for both.

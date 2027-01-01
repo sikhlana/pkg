@@ -42,6 +42,12 @@ An optional input hides one more mistake: dig also gives it the zero value when 
 
 One gap stays, because fx can't tell an unused value under a tag from one never given: a constructor wrapped in `fx.Supply` instead of `fx.Provide` supplies the function itself, so the pairing is a stated rule.
 
+## Factories for what an instance runs on
+
+cache's stores and dialer's backends are registered alike. A constructor, called once with anything fx can supply, returns a factory, and the factory builds one store or backend for each instance from the instance's name and its own section of the operator's config. Matching the two takes reflection: the constructor's shape has to be checked, the factory registered in a group under its name, the app's struct of sections read, each section matched to a factory of its type, and the factory called. That's about 160 lines of the least obvious code in the repository, and nothing in it is about caches or dialers, so `FactoriesOf` holds it once rather than each module a copy of it.
+
+What's left to each module is what differs. It collects what's registered with a struct tag of its own, and gives `SectionsOf` the function that names a field's key, so that fxwiring doesn't come to depend on the validator whose rule that is. `Build` returns a factory's error as it is, because configvalidator can put a problem under the operator's key only when nothing has wrapped it: the module adds its own words around that. And `ProvideConfig` stays in each module, since what it checks is the module's own generic type.
+
 ## Declare, then check
 
 Names are declared at wiring time into a group per kind, and the check over the names operator config gives runs as an `fx.Invoke` while the graph is built. So a misspelt or leftover entry fails every command that lists the module, before anything starts, naming the key the operator wrote and the names that were declared, in sorted order, since dig shuffles groups. A mode resolves the same way: nothing declared is a wiring problem and fails first, the only declared backend is used when the mode is unset, and several declared backends make it required.

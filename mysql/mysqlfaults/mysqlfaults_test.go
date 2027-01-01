@@ -38,6 +38,12 @@ func TestFromMappedNumbers(t *testing.T) {
 		{number: 1265, sentinel: faults.ErrInvalidValue, category: faults.Input},
 		{number: 1406, sentinel: faults.ErrValueTooLong, category: faults.Input},
 		{number: 1264, sentinel: faults.ErrValueOutOfRange, category: faults.Input},
+		{
+			number:   1690,
+			message:  "BIGINT UNSIGNED value is out of range in '(`shop`.`items`.`stock` - 5)'",
+			sentinel: faults.ErrValueOutOfRange,
+			category: faults.Input,
+		},
 		{number: 1213, sentinel: faults.ErrDeadlock, category: faults.Contention},
 		{number: 1205, sentinel: faults.ErrLockNotAvailable, category: faults.Contention},
 		{number: 3572, sentinel: faults.ErrLockNotAvailable, category: faults.Contention},

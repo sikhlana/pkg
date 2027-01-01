@@ -32,7 +32,7 @@ None. `faults` is a set of types, sentinels and plain functions with nothing for
 | ErrCheckViolation | A write that would fail a check constraint. |
 | ErrInvalidValue | A value the column's type can't represent. |
 | ErrValueTooLong | A string longer than its column allows. |
-| ErrValueOutOfRange | A number outside its column's range. |
+| ErrValueOutOfRange | A number outside its column's range, or arithmetic whose result is outside its type's. |
 | ErrDeadlock | A transaction the server chose as a deadlock's victim. It has been rolled back: retry the whole transaction. |
 | ErrLockNotAvailable | A lock that couldn't be taken: NOWAIT refused to wait for it, or the wait for it timed out. The fault's code tells the two apart where the store does. Retry the whole transaction, not the failed statement. |
 | ErrShutdown | A server shutting down. |
@@ -53,7 +53,7 @@ None. `faults` is a set of types, sentinels and plain functions with nothing for
 | ErrCheckViolation | 23514 | 3819 | | |
 | ErrInvalidValue | 22P02 | 1366, 1292, 1265 | | |
 | ErrValueTooLong | 22001 | 1406 | | |
-| ErrValueOutOfRange | 22003 | 1264 | | |
+| ErrValueOutOfRange | 22003 | 1264, 1690 | | |
 | ErrDeadlock | 40P01 | 1213 | | |
 | ErrLockNotAvailable | 55P03 | 1205, 3572 | | |
 | ErrShutdown | 57P01, 57P02 | 1053 | | |

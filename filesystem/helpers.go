@@ -131,7 +131,9 @@ func (f *FS) IsEmpty(name string) (bool, error) {
 
 // Walk calls fn for what's at name and, when that's a directory, for everything under it in name order, as
 // [filepath.Walk] does. A symbolic link is visited as itself, never what it leads to, on a driver that can tell one. fn is
-// given each failure to read something, and decides whether the walk goes on.
+// given each failure to read something, and decides whether the walk goes on. Unlike filepath's, it visits a directory
+// that can't be read twice, as [filepath.WalkDir] does: first without an error, since it hasn't been read yet, and then
+// with the one reading it gave.
 func (f *FS) Walk(name string, fn filepath.WalkFunc) error {
 	err := afero.Walk(f, name, fn)
 

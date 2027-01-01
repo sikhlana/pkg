@@ -445,3 +445,14 @@ The third review found two mistakes in the local driver's errors, and two in wha
   name under a file, so the SFTP driver has to look at the parents before it passes one on.
 - `Glob`'s documentation said that a wildcard that reaches a link the disk can't follow fails. It's looking past one that fails: the last
   element only lists it. And only creating something cuts a mode to its permissions: `Chmod` passes all of it on, which is now said.
+
+The fourth review found three gaps in what's documented, and nothing in the code:
+
+- `Driver`'s contract had removing a name where nothing is fail, and left out that `RemoveAll` doesn't, so a driver that kept it as written
+  broke `FS.RemoveAll`. The contract now has both. For a name under a file `os.Root`'s does fail, and `FS.RemoveAll` sees to that, so a
+  driver may.
+- `FS.Walk` visits a directory it can't read twice, first without an error and then with it, as afero's does and filepath's `WalkDir`, where
+  `filepath.Walk` visits it once. The godoc and the README say so, and a test shows it.
+- The godoc's contract and the README's each had promises that the other lacked. Both now have all of them: that no name leads outside the
+  root, which afero's `BasePathFs` doesn't keep, what a file, an appended write and a directory opened as a file do, and that a link is
+  removed rather than what it leads to.

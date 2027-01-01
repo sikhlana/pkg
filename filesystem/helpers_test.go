@@ -528,6 +528,35 @@ func TestWalking(t *testing.T) {
 	assert.Equal(t, want, dirWalked)
 }
 
+func TestAWalkVisitsADirectoryItCannotReadTwice(t *testing.T) {
+	t.Parallel()
+
+	files := afero.NewMemMapFs()
+	require.NoError(t, files.MkdirAll("a/secret", 0o755))
+
+	disk := openDisk(t, guarded{Fs: files, open: map[string]error{"a/secret": fs.ErrPermission}})
+
+	var walked, dirWalked []error
+
+	require.NoError(t, disk.Walk("a", func(name string, _ os.FileInfo, err error) error {
+		if name == "a/secret" {
+			walked = append(walked, err)
+		}
+
+		return nil
+	}))
+	require.NoError(t, disk.WalkDir("a", func(name string, _ fs.DirEntry, err error) error {
+		if name == "a/secret" {
+			dirWalked = append(dirWalked, err)
+		}
+
+		return nil
+	}))
+
+	assert.Equal(t, []error{nil, fs.ErrPermission}, walked)
+	assert.Equal(t, walked, dirWalked)
+}
+
 func TestAWalkThatItsFunctionEndsIsNoFailure(t *testing.T) {
 	t.Parallel()
 

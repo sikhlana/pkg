@@ -25,20 +25,25 @@ var drivers = fxwiring.FactoriesOf[Driver](wiring, driverKind, ErrDuplicateDrive
 // and modes mean before it does. The filesystem keeps these promises in return:
 //
 //   - A name arrives relative to the disk's root, without a leading slash and cleaned, in the form [fs.ValidPath] asks
-//     for except that it may not be UTF-8. The root arrives as ".", and never to be removed or renamed. No name leads to
-//     anything outside the root, through a symbolic link included, wherever the driver can prevent it.
+//     for except that it may not be UTF-8. The root arrives as ".", and never to be removed or renamed.
+//   - No name leads to anything outside the root, through a symbolic link included, wherever the driver can prevent it.
 //   - The mode of a new file or directory arrives with its permission bits alone, and the one Chmod is given whole. A
 //     driver that can't keep them says so.
+//   - Creating or renaming something fails when its parent isn't there, and MkdirAll makes every missing one. MkdirAll's
+//     error for a file where a directory should be doesn't match [fs.ErrExist], which tells whoever makes a file's
+//     parents that the file is there.
+//   - Nothing is under a file, so opening, describing, changing or renaming a name there, and Remove, fail with an error
+//     matching [fs.ErrNotExist]. Creating something there fails too, with any error but one matching [fs.ErrExist].
+//   - RemoveAll returns no error when nothing is at the name. It may fail for a name under a file, as the os package's
+//     does: an [*FS] looks at the parents then, and returns none.
+//   - A file keeps the contracts of the io interfaces it has, at offsets too. A write to one opened for appending goes to
+//     the end of what the file holds by then. Reading a directory as a file fails, and so does opening one to write.
 //   - A file's Name is the name it was opened by. What Stat or a listing returns doesn't change afterwards.
 //   - A listing read a few entries at a time gives each once, and then io.EOF by itself, never beside the last of them.
-//   - Creating or renaming something makes no parent that's missing, and MkdirAll makes them all. MkdirAll's error for a
-//     file where a directory should be doesn't match [fs.ErrExist], which tells whoever makes a file's parents that the
-//     file is there.
 //   - Errors match [fs.ErrNotExist], [fs.ErrExist] and [fs.ErrPermission] where they apply, and
 //     [errors.ErrUnsupported] for what the storage can't do. Nothing returns no error for what it didn't do.
-//   - Nothing is under a file, so opening, describing, changing, removing or renaming a name there fails with an error
-//     matching [fs.ErrNotExist]. Creating something there fails too, with any error but one matching [fs.ErrExist].
-//   - One whose storage has symbolic links implements [afero.Lstater], so that walking a tree doesn't follow them.
+//   - One whose storage has symbolic links implements [afero.Lstater], so that walking a tree doesn't follow them, and
+//     removes a link rather than what it leads to.
 type Driver interface {
 	// Open returns the disk's filesystem, having proved within ctx that its files can be reached. ctx ends as soon as
 	// every disk has opened, or one has failed to, so it bounds connecting and nothing later: a driver that needs a

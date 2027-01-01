@@ -79,6 +79,8 @@ and each runs and fails before the code it covers. "The scenarios of X" means th
 - [x] 3.14 Review round 3: the godoc and the README say when a link or a directory fails a pattern, and that only creating something cuts a
   mode to its permissions
 - [x] 3.15 Repeat 3.2, 3.3 and the sweep. Done when they pass
+- [x] 3.16 Review round 4: `Driver`'s godoc and the README's contract have the same promises, `RemoveAll` of what isn't there among them, and
+  `Walk`'s godoc and row say that it visits a directory it can't read twice. Done when 3.2, 3.3 and the sweep pass again
 
 ## 4. Tier 2: testing/filesystemtest (waits for filesystem 0.1.0 to be published)
 

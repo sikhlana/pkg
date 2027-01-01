@@ -43,6 +43,7 @@ SSH connection as it comes, Redis, MySQL and AMQP fail on their first use and a 
 ### Modified Capabilities
 
 - `redisclient`, `postgresclient`, `mysqlclient`, `amqpclient`, `httpclient`: each can connect through a named dialer.
+- `amqpclient`: a dropped connection waits 1s by default before it first tries again, where it waited 5s.
 - `fxwiring`: modules register named factories and read their config sections through it.
 
 ## Impact
@@ -52,6 +53,10 @@ Exported API changes, all additions:
 - `fx/fxwiring` 0.2.0: the factories and sections.
 - `redis/redisclient`, `postgres/postgresclient`, `mysql/mysqlclient` 0.4.0, `amqp/amqpclient` 0.3.0 and `http/httpclient`
   0.6.0: `Config.Dialer` and `ProviderParams.Dialers`. Each requires `dialer`.
+
+Behaviour behind an unchanged API:
+
+- `amqp/amqpclient` 0.4.0: the default reconnect interval, for every connection, through a dialer or not.
 
 Internals only:
 

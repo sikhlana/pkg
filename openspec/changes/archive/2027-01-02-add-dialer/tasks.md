@@ -130,48 +130,55 @@ dials, so a connection that bypasses it fails.
 
 ## 6. Tier 4: ssh/sshdialer (waits for dialer 0.1.1 and dialertest 0.1.0 to be published)
 
-- [ ] 6.1 Create the module at 0.1.0, as 3.1 does. Done when `make -C ssh/sshdialer lint` runs
-- [ ] 6.2 `conn.go`: the wrapper of design.md Decision 7. Test it with `nettest.TestConn` over a tunnel, and by itself: data that
+- [x] 6.1 Create the module at 0.1.0, as 3.1 does. Done when `make -C ssh/sshdialer lint` runs
+- [x] 6.2 `conn.go`: the wrapper of design.md Decision 7. Test it with `nettest.TestConn` over a tunnel, and by itself: data that
   arrives after a deadline is kept, a write after a timed-out one stays in order and gets its failure, a write on a lost connection
   reports 0 written, a write ended by closing reports what was sent, failures are `*net.OpError`s and a normal end a bare `io.EOF`,
   `CloseWrite` follows what was written, and closing ends a waiting read at once. Done when they pass under `-race`, ten times
   over
-- [ ] 6.3 `backend.go`: the shared connection of Decision 6. Test every scenario of the sshdialer delta against an in-process server
+- [x] 6.3 `backend.go`: the shared connection of Decision 6. Test every scenario of the sshdialer delta against an in-process server
   built with x/crypto that forwards, stalls, refuses, restarts and counts its clients, and that closing the backend ends an attempt
   under way and leaves no goroutine. Done when they pass under `-race`
-- [ ] 6.4 `module.go` and `settings.go`: `Module`, `Settings`, `WithSettings` and `AsSettings`. Test under fxtest with the real
+- [x] 6.4 `module.go` and `settings.go`: `Module`, `Settings`, `WithSettings` and `AsSettings`. Test under fxtest with the real
   modules, a bad setting included. Done when they pass
-- [ ] 6.5 Run `dialertest.Conformance` over it, and one integration test against OpenSSH in a container, skipped under `-short`: a
+- [x] 6.5 Run `dialertest.Conformance` over it, and one integration test against OpenSSH in a container, skipped under `-short`: a
   name only the server resolves, a server restart with a MySQL pool whose idle connection died in it, and a rotated key. Done when
   they pass
-- [ ] 6.6 `ssh/sshdialer/README.md`: the section, wiring beside `sshclient.Module`, what a lost server looks like, to Redis
+- [x] 6.6 `ssh/sshdialer/README.md`: the section, wiring beside `sshclient.Module`, what a lost server looks like, to Redis
   too, and how long it takes to notice, sharing one connection, two entries for two, and waiting for the answer to what has
   to arrive before the app stops. Done when `make lint` passes and every export has a row
-- [ ] 6.7 Verify `ssh/sshdialer`
+- [x] 6.7 Verify `ssh/sshdialer`
 
 ## 7. Tier 4: socks5/socks5dialer (waits for dialer 0.1.1 and dialertest 0.1.0 to be published)
 
-- [ ] 7.1 Create the module at 0.1.0, as 3.1 does. Done when `make -C socks5/socks5dialer lint` runs
-- [ ] 7.2 `config.go` and `backend.go`, as design.md Decision 8 describes. Test every scenario of the socks5dialer delta against
+- [x] 7.1 Create the module at 0.1.0, as 3.1 does. Done when `make -C socks5/socks5dialer lint` runs
+- [x] 7.2 `config.go` and `backend.go`, as design.md Decision 8 describes. Test every scenario of the socks5dialer delta against
   go-socks5, with a name only the proxy resolves, a refused address, a rotated password and a rejected one searched for in the error
   and the log, and that its connections still have a socket the drivers can check. Done when they pass
-- [ ] 7.3 `module.go`, and `dialertest.Conformance` over the backend. Done when both pass
-- [ ] 7.4 `socks5/socks5dialer/README.md`: the section, that the proxy resolves names, what startup does and doesn't prove,
+- [x] 7.3 `module.go`, and `dialertest.Conformance` over the backend. Done when both pass
+- [x] 7.4 `socks5/socks5dialer/README.md`: the section, that the proxy resolves names, what startup does and doesn't prove,
   and a VPN sidecar as the example. Done when `make lint` passes and every export has a row
-- [ ] 7.5 Verify `socks5/socks5dialer`
+- [x] 7.5 Verify `socks5/socks5dialer`
+- [x] 7.6 Refuse a password that's empty or longer than 255 bytes, under `password`, as the dialer is built, and keep the last good
+  one when a file rotates to such a one. Test both, with dials that go on working through a bad rotation, and that no error or record
+  holds the password or its length. Say it in the README, `Config`'s godoc and the delta. Done when they pass, and 7.5 passes again
 
 ## 8. Tier 4: the whole of it
 
-- [ ] 8.1 Repeat the trial of design.md's Context through the real modules, by hand and in workspace mode: an fx app with
+- [x] 8.1 Repeat the trial of design.md's Context through the real modules, by hand and in workspace mode: an fx app with
   Redis, Postgres, MySQL, AMQP and HTTP clients, `mode: ssh` against OpenSSH and `mode: socks5` against a proxy, to servers
   only the far side resolves, with the SSH server restarted halfway. Write the results into design.md. Done when every
   client works before and after the restart, a cancelled query stops on the server, and changing `mode` alone moves the app
   to a direct connection
-- [ ] 8.2 `docs/dialer.md` from Decisions 1, 5, 6, 7 and 10, Decision 3's reasoning in `docs/wiring.md`, a pointer in `docs/ssh.md`
+- [x] 8.2 `docs/dialer.md` from Decisions 1, 5, 6, 7 and 10, Decision 3's reasoning in `docs/wiring.md`, a pointer in `docs/ssh.md`
   where it says deadlines are left out, and the root README's rows and docs line. Done when each link resolves
-- [ ] 8.3 Link the backends from `dialer/README.md` (0.1.1 to 0.1.2), and `ssh/sshdialer` from `ssh/sshclient/README.md`
+- [x] 8.3 Link the backends from `dialer/README.md` (0.1.1 to 0.1.2), and `ssh/sshdialer` from `ssh/sshclient/README.md`
   where it says its connections refuse deadlines (0.1.0 to 0.1.1), both patch for docs, and give both backends the placement
   dialer has for `pkg docs`. Done when `make check-readmes` and the placement test pass, and both modules verify
-- [ ] 8.4 `make gowork`, and `cmd/pkg/VERSION` from 0.1.10 to 0.1.11 (patch: baked values and placement notes). Done when
+- [x] 8.4 `make gowork`, and `cmd/pkg/VERSION` from 0.1.10 to 0.1.11 (patch: baked values and placement notes). Done when
   `make check-generated` and `make check-readmes` pass and `cmd/pkg` verifies
-- [ ] 8.5 Run `make sweep`. If it fails, fix, and repeat 6.7, 7.5, 8.3, 8.4 and the sweep until it passes
+- [x] 8.5 Run `make sweep`. If it fails, fix, and repeat 6.7, 7.5, 8.3, 8.4 and the sweep until it passes
+- [x] 8.6 `amqp/amqpclient`: a default `ReconnectInterval` of 1s, where it was 5s, with the delta's requirement, the README's row and
+  an upgrade note, and a test that reads the wait from go-rabbitmq's own record. Cut the SSH server's network under the trial's app,
+  with the keepalive and the interval at their defaults and shorter, and write the results into design.md. Bump
+  `amqp/amqpclient/VERSION` from 0.3.0 to 0.4.0 (minor: a behaviour change). Done when it verifies and `make sweep` passes

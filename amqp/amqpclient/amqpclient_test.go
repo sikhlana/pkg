@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -211,7 +212,13 @@ func TestRabbitMQ(t *testing.T) {
 
 		b.addUser(t, "defaults", "defaults-s3cret")
 
-		conn := build(t, amqpclient.ProviderParams{}, amqpclient.Spec{Config: amqpclient.Config{
+		var logs syncBuffer
+
+		p := amqpclient.ProviderParams{
+			Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
+
+		conn := build(t, p, amqpclient.Spec{Config: amqpclient.Config{
 			Addrs:    []string{b.addr},
 			User:     "defaults",
 			Password: configvalue.Literal("defaults-s3cret"),
@@ -222,6 +229,18 @@ func TestRabbitMQ(t *testing.T) {
 		assert.False(t, conn.IsClosed())
 		assert.Equal(t, "/", c.Vhost)
 		assert.Equal(t, 10, c.Timeout, "the heartbeat")
+
+		b.forceClose(t, "defaults")
+		b.connected(t, "defaults", c)
+
+		// go-rabbitmq says how long it's about to wait, which a busy machine doesn't change.
+		waits := regexp.MustCompile(`waiting (\S+) to attempt to reconnect`).FindStringSubmatch(logs.String())
+		require.Len(t, waits, 2, "the wait before the first attempt:\n%s", logs.String())
+
+		wait, err := time.ParseDuration(waits[1])
+		require.NoError(t, err)
+		assert.LessOrEqual(t, wait, time.Second)
+		assert.GreaterOrEqual(t, wait, 750*time.Millisecond, "a second, less up to a quarter of jitter")
 	})
 
 	t.Run("reconnects after a forced close", func(t *testing.T) {

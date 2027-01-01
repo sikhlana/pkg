@@ -4,7 +4,7 @@ Gives an app's clients named ways out of the process, which the operator defines
 
 ## Configuration
 
-The operator defines the dialers, as entries under the app's dialers section, and a client's own config names the one it uses. The code lists the backends they may run on: ProvideNative, a backend module, or one of the app's own. dialer registers none of its own accord. The app's Config type is dialer.Config over its own struct of backend sections, one field per backend that takes one, tagged with the backend's name and marked `validate:"-"`.
+The operator defines the dialers, as entries under the app's dialers section, and a client's own config names the one it uses. The code lists the backends they may run on: ProvideNative, a backend module, which is [ssh/sshdialer](../ssh/sshdialer/README.md) or [socks5/socks5dialer](../socks5/socks5dialer/README.md), or one of the app's own. dialer registers none of its own accord. The app's Config type is dialer.Config over its own struct of backend sections, one field per backend that takes one, tagged with the backend's name and marked `validate:"-"`.
 
 | Field | Type | Description |
 |-------|------|-------------|

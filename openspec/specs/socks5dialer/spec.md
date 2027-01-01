@@ -1,10 +1,10 @@
-# Spec Delta
+# socks5dialer Specification
 
 ## Purpose
 
 Connects an app's clients through a SOCKS5 proxy, such as a VPN's sidecar or an egress proxy, with credentials that can rotate.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Connections go through the proxy
 
@@ -34,13 +34,26 @@ problem at once.
 
 ### Requirement: The password is read for every connection
 
-The password SHALL be read from its config value as connections are made, so a rotated file is used without a restart. With no
-user, the dialer SHALL offer the proxy no credentials. No error or record SHALL hold the password.
+The password SHALL be read from its config value as connections are made, so a rotated file is used without a restart. One that's
+empty or longer than 255 bytes SHALL fail whatever first asks for the dialer, under `password`, and SHALL NOT take the last good
+one's place when the file rotates. With no user, the dialer SHALL offer the proxy no credentials. No error or record SHALL hold the
+password.
 
 #### Scenario: A rotated password
 
 - **WHEN** the password file changes and the proxy accepts only the new password
 - **THEN** a connection made after the reload interval goes through
+
+#### Scenario: A file read while it's being replaced
+
+- **GIVEN** a dialer whose password file was good when it was first read
+- **WHEN** the file is empty as it's read again
+- **THEN** connections go on being made with the last good password, and a record says so
+
+#### Scenario: A password SOCKS5 has no room for
+
+- **WHEN** the password is longer than 255 bytes, and a client asks for the dialer
+- **THEN** the client's build fails under `password`, and the error says neither what the password is nor how long
 
 #### Scenario: A rejected password
 

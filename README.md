@@ -61,7 +61,9 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 | [redis/redisfaults](./redis/redisfaults) | Turns Redis error replies and go-redis's nil reply and failed transaction into faults: a named sentinel per common reply, matched by its exact code word, a category saying how to retry, and a message that never repeats the reply's text |
 | [redis/redislock](./redis/redislock) | A lock store over Redis on single node, Sentinel or cluster: one single-key Lua script each for owner-checked acquire, refresh and release, keys namespaced by a required prefix so services sharing one Redis never contend for each other's names, and leases expiring on Redis's own clock |
 | [schedule](./schedule) | Runs a service's cron jobs, fixed in code or listed as keyed entries by the app's own sources, once per tick across its replicas through lock: each tick claimed under the instant its clock time first occurs in its IANA timezone, so a late replica, a repeated daylight-saving hour or a timezone change that keeps the tick on the same instant never runs it twice, runs capped per replica, overlapping runs skipped unless a job allows them, the tick on the run's context for idempotent work, and spans and metrics by injection |
+| [socks5/socks5dialer](./socks5/socks5dialer) | The socks5 backend for dialer: an app's connections through a SOCKS5 proxy, such as a VPN's sidecar, host names left to the proxy, each still a TCP connection whose socket drivers can check, and a password re-read as its file rotates |
 | [ssh/sshclient](./ssh/sshclient) | Connects to SSH servers from operator config with their host keys checked against a known hosts file, runs commands on them with every argument quoted and opens connections through them: connecting bounded handshake and all, keepalives, and rotated keys and known hosts read per connection |
+| [ssh/sshdialer](./ssh/sshdialer) | The ssh backend for dialer: an app's connections through an SSH server, host names left to the server, over one SSH connection that all of a dialer's clients share and the next dial makes again once it's lost, each with working deadlines and closing, so database drivers run over it as they do over TCP |
 | [telemetry](./telemetry) | Sets OpenTelemetry up through fx: resource, W3C propagation and OTLP trace and metric export over HTTP or gRPC, configured from operator config over the OTEL_* variables, and off until an endpoint is set |
 | [testing/broadcasttest](./testing/broadcasttest) | Test doubles for code that uses broadcast: a spy Sender that records broadcasts and fails them on demand, and an in-memory hub whose backend links several apps in one test as replicas through broadcast's real core |
 | [testing/cachetest](./testing/cachetest) | Test helpers for cache: a conformance suite that proves a store honours cache's store contract, and a fake store that keeps values in-process and lets a test make the store fail |
@@ -87,6 +89,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/schedule.md](./docs/schedule.md) says why schedule makes the promises it does.
 [docs/migrate.md](./docs/migrate.md) says why migrate makes the promises it does.
 [docs/ssh.md](./docs/ssh.md) says why sshclient makes the promises it does.
+[docs/dialer.md](./docs/dialer.md) says why dialer, sshdialer, socks5dialer and dialertest make the promises they do.
 
 ## Installation
 

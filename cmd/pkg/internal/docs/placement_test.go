@@ -26,3 +26,15 @@ func TestPlacementOfTheDialer(t *testing.T) {
 	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
 	assert.Contains(t, text, "every command's graph declares what the one config file names")
 }
+
+func TestPlacementOfADialersBackends(t *testing.T) {
+	want, ok := docs.Placement("dialer")
+	assert.True(t, ok)
+
+	for _, backend := range []string{"sshdialer", "socks5dialer"} {
+		text, found := docs.Placement(backend)
+
+		assert.True(t, found, backend)
+		assert.Equal(t, want, text, backend)
+	}
+}

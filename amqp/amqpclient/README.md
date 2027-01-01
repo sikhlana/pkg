@@ -6,6 +6,8 @@ AMQP 0-9-1 connections for an fx app, as [go-rabbitmq](https://github.com/wagsla
 
 One Config per connection, as separate fields: there's no URL. configloader validates it when it loads it; the Provider validates the Config it's handed too. The connect timeout, heartbeat and reconnect interval aren't operator config: they're the developer's Settings, beside the Config in the connection's Spec (see Usage).
 
+Upgrading to 0.4.0: a connection that drops waits 1s before it first tries again, where it waited 5s, and up to 16s between later attempts, where it waited up to 80s. Set `Settings.ReconnectInterval` to keep the old wait.
+
 Upgrading to 0.2.0: `connect_timeout`, `heartbeat` and `reconnect_interval` are no longer config keys. Set them in code, as `Settings.ConnectTimeout`, `Settings.Heartbeat` and `Settings.ReconnectInterval` in the Spec the connection's constructor returns, or leave them unset for the same defaults as before. Remove them from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_ORDERS_AMQP_HEARTBEAT`: a stale variable is ignored without a word. ProvideClient's constructor now returns an `amqpclient.Spec` rather than a Config, and one still returning the Config fails startup with ErrInvalidBuild; the Provider takes a Spec too, and `WithReloadInterval` is `Settings.ReloadInterval`, set per connection. Connection names are now lowercase letters, digits, `-` and `_`: a name with a capital or a full stop fails startup with ErrInvalidName.
 
 | Field | Type | Description |
@@ -59,7 +61,7 @@ A negative Settings duration, or a Settings.Heartbeat above zero and under 1s, w
 | DefaultVhost | /, used when vhost is empty. |
 | DefaultConnectTimeout | 10s, used when Settings.ConnectTimeout is zero. |
 | DefaultHeartbeat | 10s, used when Settings.Heartbeat is zero. |
-| DefaultReconnectInterval | 5s, used when Settings.ReconnectInterval is zero. |
+| DefaultReconnectInterval | 1s, used when Settings.ReconnectInterval is zero, so repeated failures back off to 16s. |
 | ErrInvalidAddress | An address that isn't a non-empty host and a port from 1 to 65535, with an IPv6 host in brackets, or that amqp091 couldn't parse in a URL. |
 | ErrServerNameRequired | TLS verifying against a CA, insecure_skip_verify off, with several addresses, any of them an IP address, and no server_name. |
 | ErrInvalidName | A ProvideClient name that's empty or holds a character other than a lowercase letter, a digit, a hyphen or an underscore. Names the module and the name. fxwiring's ErrInvalidName. |

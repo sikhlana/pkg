@@ -1,4 +1,4 @@
-package cachetiered
+package tieredcache
 
 import "errors"
 

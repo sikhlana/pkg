@@ -1,4 +1,4 @@
-package cachetiered_test
+package tieredcache_test
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ import (
 
 	"go.saifmahmud.name/pkg/broadcast"
 	"go.saifmahmud.name/pkg/cache"
-	"go.saifmahmud.name/pkg/cache/cachetiered"
+	"go.saifmahmud.name/pkg/cache/tieredcache"
 	"go.saifmahmud.name/pkg/testing/broadcasttest"
 )
 
@@ -58,11 +58,11 @@ type receiverParams struct {
 
 // sections is the test apps' store sections: the tiered section alone.
 type sections struct {
-	Tiered cachetiered.Config `mapstructure:"tiered" validate:"-"`
+	Tiered tieredcache.Config `mapstructure:"tiered" validate:"-"`
 }
 
 // tieredSections gives cache each tiered section in cfgs, by instance name.
-func tieredSections(cfgs map[string]cachetiered.Config) fx.Option {
+func tieredSections(cfgs map[string]tieredcache.Config) fx.Option {
 	return cache.ProvideConfig(func() cache.Config[sections] {
 		c := cache.Config[sections]{}
 
@@ -93,14 +93,14 @@ func replica(
 	hub *broadcasttest.Hub,
 	backing cache.Store,
 	def string,
-	s cachetiered.InstanceSettings,
+	s tieredcache.InstanceSettings,
 	opts ...fx.Option,
 ) *cache.Cache {
 	t.Helper()
 
 	c, _ := replicaOf(t, hub, def, nil, append([]fx.Option{
 		instanceOn(backingMode, backing),
-		cachetiered.ProvideInstance(tieredName, s),
+		tieredcache.ProvideInstance(tieredName, s),
 	}, opts...)...)
 
 	return c
@@ -132,7 +132,7 @@ func replicaOf(
 		fx.Supply(broadcast.Config{Mode: "hub"}),
 		broadcast.ProvideBackend("hub", hub.Backend),
 		fx.Options(opts...),
-		cachetiered.Module,
+		tieredcache.Module,
 		fx.Populate(&c, &caches, &receiver),
 		fx.Invoke(func(p receiverParams) {
 			p.Lifecycle.Append(fx.Hook{OnStart: p.Receiver.Start, OnStop: p.Receiver.Stop})
@@ -172,10 +172,10 @@ func replicaOf(
 // detached returns a tiered store with s that receives drops from the other replicas on hub, through an app
 // serving a broadcast receiver with its subscriber, without cache's core, so a test opens and closes the store itself.
 // Its own drops go to a spy. It waits for the receiver to serve, and stops it all when the test ends.
-func detached(t *testing.T, hub *broadcasttest.Hub, settings cachetiered.InstanceSettings) *cachetiered.Store {
+func detached(t *testing.T, hub *broadcasttest.Hub, settings tieredcache.InstanceSettings) *tieredcache.Store {
 	t.Helper()
 
-	s, err := cachetiered.New(cachetiered.Params{Name: tieredName, Settings: settings, Sender: &broadcasttest.Spy{}})
+	s, err := tieredcache.New(tieredcache.Params{Name: tieredName, Settings: settings, Sender: &broadcasttest.Spy{}})
 	require.NoError(t, err)
 
 	var receiver *broadcast.Receiver
@@ -227,7 +227,7 @@ func sender(t *testing.T, hub *broadcasttest.Hub) broadcast.Sender {
 		fx.Supply(broadcast.Config{Mode: "hub"}),
 		broadcast.ProvideBackend("hub", hub.Backend),
 		fx.Supply(fx.Annotate(
-			broadcast.NewSubscriber(cachetiered.Topic, func(context.Context, json.RawMessage) error { return nil },
+			broadcast.NewSubscriber(tieredcache.Topic, func(context.Context, json.RawMessage) error { return nil },
 				broadcast.SkipSelf()),
 			fx.ResultTags(broadcast.SubscriberGroup),
 		)),
@@ -242,7 +242,7 @@ func sender(t *testing.T, hub *broadcasttest.Hub) broadcast.Sender {
 
 // tiered builds and starts one replica whose default cache is the tiered instance over backing, declared with s, and
 // opts.
-func tiered(t *testing.T, backing *cache.Memory, s cachetiered.InstanceSettings, opts ...fx.Option) *cache.Cache {
+func tiered(t *testing.T, backing *cache.Memory, s tieredcache.InstanceSettings, opts ...fx.Option) *cache.Cache {
 	t.Helper()
 
 	return replica(t, broadcasttest.NewHub(), backing, tieredName, s, opts...)

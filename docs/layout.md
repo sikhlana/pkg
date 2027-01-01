@@ -20,6 +20,14 @@ Sentinels are a package's documented failure modes, and a caller matching them w
 
 `x_test.go` tests `x.go`, so a change and its tests sit next to each other and a test file never outlives the code it tested. `helpers_test.go` and `export_test.go` hold shared plumbing, and a test that drives the package through its entry point to check behaviour spanning several files stays in `<package>_test.go`: forcing it into one idea's file would misdescribe what it tests.
 
+## Stores and backends
+
+A store or backend is named for what operator config calls it, then the module it serves: `store: redis` picks `rediscache`, and `mode: ssh` picks `sshdialer`. The operator's word leads to the package, and every backend of one module reads alike where an app lists them. In a client's group the order comes by itself, since the group's name is the operator's word. The other order, for a module nested in the one it serves, was turned down because it would call the socks5 backend `dialersocks5`, apart from the `sshdialer` listed beside it. Keeping both, one for layers over another store and one for backends, would need a judgment on every new module.
+
+It lives with the client it builds on, or else with the module it serves. `rediscache` takes redisclient's `Config` into its own section and changes when the client does, so it sits beside it in `redis/`. `tieredcache` and `socks5dialer` build on no client here, and so have only cache and dialer to sit with. They're modules inside those directories, not packages of cache and dialer, because their tests run the conformance suite of the module they serve, which requires that module; tieredcache would also bring broadcast into cache's dependencies.
+
+No group is made for one backend alone. A group is for a client and what builds on it, or for a family of modules such as `http`, and a directory that holds a single backend says nothing its package name doesn't. A module's directory isn't a group either, even with a module nested in it. If it were, `<group>/<group><name>` would apply there and ask for the other order again.
+
 ## Moves are checked, not trusted
 
 Applying the rule moved code in every module at once, so each move was checked mechanically: every non-import line before and after compared as a multiset, `go doc` output compared, and test counts compared. A move that changed a line showed up as a difference, and the only differences allowed were regrouped declarations and build tags. A refactor of this kind should be checked the same way.

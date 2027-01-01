@@ -6,7 +6,7 @@ use (
 	./amqp/amqpqueue
 	./broadcast
 	./cache
-	./cache/cachetiered
+	./cache/tieredcache
 	./cli
 	./cmd/pkg
 	./codec
@@ -16,6 +16,7 @@ use (
 	./config/configvalue
 	./crypt
 	./dialer
+	./dialer/socks5dialer
 	./faults
 	./fx/fxwiring
 	./grpc/grpcserver
@@ -55,7 +56,6 @@ use (
 	./redis/redisfaults
 	./redis/redislock
 	./schedule
-	./socks5/socks5dialer
 	./ssh/sshclient
 	./ssh/sshdialer
 	./telemetry

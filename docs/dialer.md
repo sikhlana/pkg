@@ -1,6 +1,6 @@
 # Dialer
 
-[dialer/README.md](../dialer/README.md) says how an operator defines a dialer and how an app lists the ways out it may use, [ssh/sshdialer/README.md](../ssh/sshdialer/README.md) and [socks5/socks5dialer/README.md](../socks5/socks5dialer/README.md) how to configure those two, and [testing/dialertest/README.md](../testing/dialertest/README.md) how to prove one of your own. This page says why they make the promises they do. [docs/data-clients.md](./data-clients.md#connections-can-go-through-a-dialer) says what each database client does to follow one. The full discussion, with its measurements, is in the [add-dialer](../openspec/changes/archive/2027-01-02-add-dialer/design.md) change.
+[dialer/README.md](../dialer/README.md) says how an operator defines a dialer and how an app lists the ways out it may use, [ssh/sshdialer/README.md](../ssh/sshdialer/README.md) and [dialer/socks5dialer/README.md](../dialer/socks5dialer/README.md) how to configure those two, and [testing/dialertest/README.md](../testing/dialertest/README.md) how to prove one of your own. This page says why they make the promises they do. [docs/data-clients.md](./data-clients.md#connections-can-go-through-a-dialer) says what each database client does to follow one. The full discussion, with its measurements, is in the [add-dialer](../openspec/changes/archive/2027-01-02-add-dialer/design.md) change.
 
 ## The operator names the dialers
 

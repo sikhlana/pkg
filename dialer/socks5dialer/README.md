@@ -1,6 +1,6 @@
-# socks5/socks5dialer
+# dialer/socks5dialer
 
-The socks5 backend for [dialer](../../dialer/README.md): connects an app's clients through a SOCKS5 proxy, such as a VPN's sidecar or an egress proxy. The proxy resolves host names, and a rotated password is read without a restart.
+The socks5 backend for [dialer](../README.md): connects an app's clients through a SOCKS5 proxy, such as a VPN's sidecar or an egress proxy. The proxy resolves host names, and a rotated password is read without a restart.
 
 ## Configuration
 

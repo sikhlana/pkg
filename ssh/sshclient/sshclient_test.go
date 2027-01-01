@@ -6,8 +6,6 @@ import (
 	"crypto"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -387,22 +385,15 @@ func TestAgainstOpenSSH(t *testing.T) {
 		require.ErrorIs(t, err, sshclient.ErrHostKeyChanged)
 	})
 
-	t.Run("files through goph", func(t *testing.T) {
+	t.Run("SFTP starts over the same connection", func(t *testing.T) {
 		t.Parallel()
 
 		client := s.connectAs(t, "deploy")
-		contents := strings.Repeat("some of it\n", 100_000)
-		local := writeFile(t, "report", contents)
 
-		require.NoError(t, client.Goph().Upload(local, "/home/deploy/report"))
-		assert.Equal(t, contents, output(t, client, "cat", "/home/deploy/report"))
-
-		back := filepath.Join(t.TempDir(), "back")
-		require.NoError(t, client.Goph().Download("/home/deploy/report", back))
-
-		downloaded, err := os.ReadFile(back)
+		session, err := client.SSH().NewSession()
 		require.NoError(t, err)
-		assert.Equal(t, contents, string(downloaded))
+		require.NoError(t, session.RequestSubsystem("sftp"))
+		require.NoError(t, session.Close())
 		requireRuns(t, client)
 	})
 }

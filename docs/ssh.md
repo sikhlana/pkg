@@ -4,7 +4,7 @@
 
 ## Connecting is bounded as a whole
 
-golang.org/x/crypto/ssh takes no context for a handshake, and goph applies its timeout to the TCP connection alone, so a server that accepts and then says nothing hangs both. The module runs the handshake in a goroutine and returns as soon as the attempt's timeout or the caller's context ends, leaving the goroutine to clean up after itself. Closing the connection isn't enough to end it: a handshake can be waiting for an SSH agent on another socket, and closing a connection that runs through another SSH server doesn't end a read on it until that server answers. A deadline isn't either, since such a connection refuses them.
+golang.org/x/crypto/ssh takes no context for a handshake, and its timeout covers the TCP connection alone, so a server that accepts and then says nothing hangs it. The module runs the handshake in a goroutine and returns as soon as the attempt's timeout or the caller's context ends, leaving the goroutine to clean up after itself. Closing the connection isn't enough to end it: a handshake can be waiting for an SSH agent on another socket, and closing a connection that runs through another SSH server doesn't end a read on it until that server answers. A deadline isn't either, since such a connection refuses them.
 
 Any failure but one moves on to the next address, since that may be a healthy server whatever is wrong with this one. The exception is the operator's own agent, which would fail every address the same way. Which it was is decided where the failure happens and never from the error, because the function that opens the connection may be another SSH client that failed for a reason of its own.
 
@@ -56,6 +56,8 @@ A writer that fails stops the command, since x/crypto stops reading there and th
 
 When a command is given up, the end of its input is held back until the signal has been sent. A reader often ends with what ended the command, as a request's body does, and the program would otherwise take half an upload for the whole.
 
-## goph is there for files alone
+## Nothing over x/crypto, and no SFTP
 
-goph's own commands aren't quoted and leave the program running when a context ends, so the client doesn't embed it: `RunContext` would sit beside `Run`, one autocompletion away. It's behind `Goph()` for SFTP, which is worth having and isn't worth writing again.
+[goph](https://github.com/melbahja/goph) wraps x/crypto's client as well, but its handshake isn't bounded, its commands aren't quoted, and a cancelled one is left running. Without those, what's left of it is SFTP, which is pkg/sftp underneath. An app that never copies a file shouldn't carry either, so the module has neither. pkg/sftp takes the client `SSH()` returns, so an app that does copy files adds it by itself.
+
+The client has `SSH()` rather than embedding x/crypto's: `NewSession` and `Dial` would sit beside `Run` and `DialContext`, one autocompletion away, with none of their promises.

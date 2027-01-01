@@ -203,12 +203,32 @@ func ExampleClient_Run() {
 	// running sh: Process exited with status 3: no space left
 }
 
-func ExampleClient_Goph() { //nolint:testableexamples // The test server has no SFTP; the test against OpenSSH runs this.
-	var client *sshclient.Client // connected by a Provider
+func ExampleClient_SSH() {
+	t := &exampleT{}
+	defer t.done()
 
-	if err := client.Goph().Upload("report.csv", "/srv/reports/report.csv"); err != nil {
+	host := startServer(t, serverOptions{})
+
+	client, err := sshclient.NewProvider(sshclient.ProviderParams{})(context.Background(), host.spec(t))
+	if err != nil {
 		panic(err)
 	}
+	defer client.Close()
+
+	session, err := client.SSH().NewSession()
+	if err != nil {
+		panic(err)
+	}
+	defer session.Close()
+
+	// The server's shell gets this line as it is, where Run would have quoted it.
+	said, err := session.Output(`greeting=hello; echo "$greeting"`)
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Print(string(said))
+	// Output: hello
 }
 
 func Example_hostKeyFailures() {

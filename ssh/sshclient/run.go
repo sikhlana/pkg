@@ -168,7 +168,7 @@ func (c *Client) run(ctx context.Context, line string, o runOptions) error {
 		over:   func() bool { return running.Err() != nil || c.ended(ctx) != nil },
 		halted: make(chan struct{}),
 	}
-	cmd := &command{client: c.goph.Client, line: line, stdin: in, started: make(chan *ssh.Session, 1)}
+	cmd := &command{client: c.conn, line: line, stdin: in, started: make(chan *ssh.Session, 1)}
 	cmd.stdout, cmd.stderr = out.guard(o.stdout, o.stderr)
 
 	r, err := await(running, func() (result, error) { return cmd.execute(running), nil }, nil)

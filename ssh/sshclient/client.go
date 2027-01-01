@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/melbahja/goph"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -26,7 +25,7 @@ const maxName = 255
 // for any reason, it stays ended, and the caller connects again for another. The caller closes it. Every method is safe
 // for concurrent use.
 type Client struct {
-	goph   *goph.Client
+	conn   *ssh.Client
 	logger *slog.Logger
 
 	// life ends with the client, and its cause is the first reason to end it: [ErrClosed] or [ErrConnectionLost].
@@ -58,7 +57,7 @@ type probe struct {
 // newClient returns a client for conn, which it closes when a keepalive goes unanswered for interval.
 func newClient(conn *ssh.Client, logger *slog.Logger, interval time.Duration) *Client {
 	life, end := context.WithCancelCause(context.Background())
-	c := &Client{goph: &goph.Client{Client: conn}, logger: logger, life: life, end: end}
+	c := &Client{conn: conn, logger: logger, life: life, end: end}
 
 	go func() { c.lose(conn.Wait()) }()
 	go c.keepAlive(interval)
@@ -124,11 +123,11 @@ func checkAddress(network, addr string) error {
 	return nil
 }
 
-// Goph returns a goph client over the same connection, for SFTP: its NewSftp, Upload and Download. Those take no
-// context. Its methods that run commands don't quote their arguments, and leave the program running when a context
-// ends; [Client.Run] does neither. The connection stays the Client's to close.
-func (c *Client) Goph() *goph.Client {
-	return c.goph
+// SSH returns the x/crypto client under this one, for what this one doesn't do, such as SFTP through a library that takes
+// it. Its sessions take no context, and the commands they run aren't quoted or asked to stop; [Client.Run]'s are. The
+// connection stays the Client's to close.
+func (c *Client) SSH() *ssh.Client {
+	return c.conn
 }
 
 // Wait waits until the client ends. It returns nil once the caller has closed it, and [ErrConnectionLost] with the cause
@@ -163,7 +162,7 @@ func (c *Client) Close() error {
 		defer cancel()
 
 		within(ctx, c.commands.Wait)
-		within(ctx, func() { _ = c.goph.Close() })
+		within(ctx, func() { _ = c.conn.Close() })
 	})
 
 	return nil
@@ -185,7 +184,7 @@ func (c *Client) open(ctx context.Context, network, addr string) (net.Conn, erro
 	defer stop()
 
 	conn, err := await(opening,
-		func() (net.Conn, error) { return c.goph.Dial(network, addr) },
+		func() (net.Conn, error) { return c.conn.Dial(network, addr) },
 		func(late net.Conn) { _ = late.Close() },
 	)
 
@@ -287,7 +286,7 @@ func (c *Client) lose(cause error) {
 
 	c.end(fmt.Errorf("%w: %w", ErrConnectionLost, cause))
 
-	go func() { _ = c.goph.Close() }()
+	go func() { _ = c.conn.Close() }()
 }
 
 // probe asks the server for a sign of life, after everything the caller has sent. Any answer is one, a refusal being how
@@ -317,7 +316,7 @@ func (c *Client) send(p *probe) {
 
 	close(p.sent)
 
-	_, _, p.err = c.goph.SendRequest("keepalive@openssh.com", true, nil)
+	_, _, p.err = c.conn.SendRequest("keepalive@openssh.com", true, nil)
 
 	close(p.answered)
 }

@@ -683,6 +683,13 @@ Built in one pull request, as planned: `ssh/sshclient` 0.1.0 and `cmd/pkg` 0.1.7
 "Review fixes" hold every deviation. The largest are the keys being offered one at a time, the connections from
 `DialContext` being wrapped, and `Close` waiting for cancelled commands to be stopped.
 
+Changed after the change was archived, in the same pull request: **goph is gone** (Decision 7). Only SFTP came from it, which
+is `github.com/pkg/sftp` underneath, and that takes an `*ssh.Client` directly. `Client.SSH` returns the x/crypto client in
+place of `Goph`, and the client holds that itself. Modules that use this one no longer carry goph, pkg/sftp, kr/fs or
+pkg/errors, and goph's unquoted commands are no longer one call away. It was done before the first release, since removing an
+export later is a breaking change. No requirement in the spec named goph, so none changed. Where the decisions, the proposal
+and the tasks mention goph, they say what was first built.
+
 Known limits, left as they are, beside those under Risks:
 
 - A host certificate signed for a pattern is refused, though OpenSSH takes it. Accepting patterns would break nobody.

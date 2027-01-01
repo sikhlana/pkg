@@ -1,6 +1,6 @@
 # ssh/sshclient
 
-Connects to SSH servers with their host keys checked, runs commands on them with every argument quoted, and opens network connections through them. Built on [goph](https://github.com/melbahja/goph) and golang.org/x/crypto/ssh: connecting is bounded from the first packet to the last, a cancelled command is asked to stop, keepalives notice a dead connection, and rotated keys and known hosts are read for every new one.
+Connects to SSH servers with their host keys checked, runs commands on them with every argument quoted, and opens network connections through them. Built on golang.org/x/crypto/ssh: connecting is bounded from the first packet to the last, a cancelled command is asked to stop, keepalives notice a dead connection, and rotated keys and known hosts are read for every new one.
 
 ## Configuration
 
@@ -81,7 +81,7 @@ A key the agent can't sign with, such as one on a token that's been unplugged, i
 | Client.DialContext | Opens a TCP connection from the server's side, where the host name is resolved. The context bounds opening it, not its use. A read on it returns io.EOF only when the other side ended the stream, and fails with ErrConnectionLost or ErrClosed when the client ended first. A write once the other side has closed it fails with syscall.EPIPE. |
 | Client.Wait | Waits until the client ends: nil once the caller has closed it, and ErrConnectionLost with the cause when the connection was lost first. |
 | Client.Close | Ends the client at once, waits until the server has handled the signal to stop the commands that were running or just cancelled, then closes the connection. Takes up to 2 seconds when the server isn't answering. Always returns nil, and does nothing to a client whose connection was lost. |
-| Client.Goph | Returns a goph client over the same connection, for SFTP. |
+| Client.SSH | Returns the golang.org/x/crypto/ssh client under this one, for what this one doesn't do. |
 | RunOption | An option of one Client.Run. A nil one is skipped. |
 | WithStdin | Gives the command a reader as its standard input. Without it, the input is empty. |
 | WithStdout | Writes the command's output to a writer. Without it, the output is discarded. |
@@ -237,30 +237,34 @@ err := client.Run(ctx, []string{"/srv/app/bin/migrate"}, sshclient.WithStdout(ou
 
 When the context ends or a writer fails, Run sends the program SIGTERM, closes its session and returns, without waiting for the server. What to know about that, and about the server:
 
-- **Arguments are quoted for a POSIX shell.** For a user whose shell isn't one, such as fish or PowerShell, quote the line yourself and run it through Goph.
+- **Arguments are quoted for a POSIX shell.** For a user whose shell isn't one, such as fish or PowerShell, quote the line yourself and run it on a session of the client SSH returns.
 - **Closing the client right after a cancel is fine.** Close waits until the server has handled the signal, for up to 2 seconds when it isn't answering.
 - **A command line has a limit.** Many servers take no more than 128 KiB for one, which fails in their shell, and Run sends none over 256,000 bytes. That one is OpenSSH's: a server needn't take more than 35,000 (RFC 4253), and another may end the whole connection over a longer line. Give a program more on its standard input, which has no such limit, such as a script to `sh -s`.
 - **A program that ignores SIGTERM runs on**, and OpenSSH holds its session until it exits. Those count towards the server's MaxSessions, 10 by default, and once they fill it every command fails with ErrCommandRefused until one exits or the client connects again. Wrap such a program in `timeout`.
 - **A command can be cancelled too soon to stop.** One cancelled in its first milliseconds on a busy server can miss the signal and run on.
 - **The signal waits for the server to say it started the command**, so a server that never answers keeps a cancelled command's session open until it does or the client ends.
 - **OpenSSH passes no signal to a forced command**, one set by ForceCommand or by an authorized key's `command=`, so it runs on after a cancel too.
-- **A forced command sees every word in quotes**, the program's name too. One that parses SSH_ORIGINAL_COMMAND itself, as git hosts do, may not take that: send such a line through Goph.
+- **A forced command sees every word in quotes**, the program's name too. One that parses SSH_ORIGINAL_COMMAND itself, as git hosts do, may not take that: send such a line on a session of the client SSH returns.
 - **A writer that blocks holds Run up**, even after the context has ended, since Run promises not to touch a writer once it has returned. It doesn't hold up the other stream's, until 2 MiB of the program's output is waiting, which both share.
 - **A reader that blocks doesn't**, but one read already under way outlives Run, and what it takes is lost. Nothing else is read after Run returns. Give another attempt a reader of its own, rather than the same one rewound.
 - **A program the signal doesn't stop sees its input end** when Run closes its session, as if it had all arrived. That goes for a forced command, and for one that ignores SIGTERM or was cancelled too soon. Where a part would do harm, have the program check what it got, by its length or a checksum, before using it.
 - **A program can't tell a reader that failed from one that ended.** Run returns the reader's error, but the program may have taken what it got for the whole: a script given to `sh -s` can run in part.
 
-### Copying files
+### What the client doesn't do
 
-goph's client gives SFTP over the same connection:
+SSH returns the golang.org/x/crypto/ssh client under this one, over the same connection. An SFTP library that takes one, such as [pkg/sftp](https://github.com/pkg/sftp), copies files with it, and its sessions run a line exactly as it's written:
 
 ```go
-if err := client.Goph().Upload("report.csv", "/srv/reports/report.csv"); err != nil {
+session, err := client.SSH().NewSession()
+if err != nil {
 	return err
 }
+defer session.Close()
+
+err = session.Run("git-upload-pack 'team/app.git'")
 ```
 
-goph's `Upload` and `Download` take no context, so only closing the client stops one. They write straight to the target, so one that's cut short leaves part of a file there, and `Upload` drops an error from closing the remote file. For anything that matters, use the client `NewSftp` returns: write to a temporary name, close it, check the error, then rename. goph's methods that run commands don't quote their arguments and leave a cancelled program running; use Run.
+Its sessions take no context. Closing one, or the client, ends it, but a program run this way isn't asked to stop.
 
 ### When the connection ends
 

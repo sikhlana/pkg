@@ -48,7 +48,7 @@ The suite checks that:
 
 - a stored value reads back with the lifetime it has left, and a put replaces the value and its lifetime;
 - a missing key reads as missing;
-- a value expires after its lifetime;
+- a value expires once its lifetime has passed, and never reads back with no lifetime left;
 - forget removes one key, and forgetting a missing key succeeds;
 - batched reads and writes match single ones, when the store is a cache.ManyStore;
 - keys are independent;
@@ -64,7 +64,7 @@ The suite checks that:
 - flush removes the store's keys and leaves those of a second store opened with open;
 - a store opened, closed and opened again reads back a value put after reopening, as when an app starts again.
 
-Cases that wait for a value to expire use lifetimes of 300ms and poll for up to 10s, so a store that adds latency passes; a value must read back until its lifetime, timed from before its write was sent, has passed. A lifetime a store reports must be no more than the value was stored for and more than 10s under it, so a lifetime read in the wrong unit fails. Expire values on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes. Lifetimes have millisecond precision: keep a value for its lifetime to the millisecond and report what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract. A cache.Layered store is opened with OpenOver over a fresh cache.Memory, opened first, as cache opens it over the store beneath, and that store is closed after the layer. Opening gets a context that ends as soon as it returns, as an app's start context does, so a store must not keep it for its calls. Close may run while a call the cancelled-context case left behind, blocked on its ended context, is still in flight, so a Close that waits for calls in flight must not wait on that one. Subtests run one after another and finish before Conformance returns.
+Cases that wait for a value to expire use lifetimes of 300ms and poll. A value must read back until its lifetime, timed from before its write was sent, has passed, and a read sent over 500ms after its lifetime, timed from when its write returned, must find it missing, so a store that adds latency passes and one that serves expired values until a sweep deletes them fails. A read that fails as the value expires, as one fetching the value and its lifetime in two commands can, fails the case too. A lifetime a store reports must be no more than the value was stored for and more than 10s under it, so a lifetime read in the wrong unit fails. Expire values on the store's own clock (a Redis TTL, a database's now()), never a clock compared across processes. Lifetimes have millisecond precision: keep a value for its lifetime to the millisecond and report what remains to the millisecond, so a store with whole-second expiry doesn't meet the contract. A cache.Layered store is opened with OpenOver over a fresh cache.Memory, opened first, as cache opens it over the store beneath, and that store is closed after the layer. Opening gets a context that ends as soon as it returns, as an app's start context does, so a store must not keep it for its calls. Close may run while a call the cancelled-context case left behind, blocked on its ended context, is still in flight, so a Close that waits for calls in flight must not wait on that one. Subtests run one after another and finish before Conformance returns.
 
 The fake works without fx too, as the store handed to cache.New:
 

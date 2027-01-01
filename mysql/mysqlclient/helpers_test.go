@@ -343,15 +343,16 @@ func newAuthority(t *testing.T) authority {
 	return authority{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
-// issue writes a server certificate for localhost and 127.0.0.1, its key and the CA to dir, and returns their paths.
-func (a authority) issue(t *testing.T, dir string) (string, string, string) {
+// issue writes a server certificate for localhost, 127.0.0.1 and names, its key and the CA to dir, and returns their
+// paths.
+func (a authority) issue(t *testing.T, dir string, names ...string) (string, string, string) {
 	t.Helper()
 
 	key := newKey(t)
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(t),
 		Subject:      pkix.Name{CommonName: "localhost"},
-		DNSNames:     []string{"localhost"},
+		DNSNames:     append([]string{"localhost"}, names...),
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),

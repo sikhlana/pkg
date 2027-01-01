@@ -41,6 +41,11 @@ type Config struct {
 	// Its keys sit at the top level of the Config.
 	Topology Topology `mapstructure:",squash"`
 
+	// Dialer names the one of the app's dialers that every connection the client makes goes through: to the node, to each
+	// node of a cluster, or to the Sentinels and the primary they name. Host names are then resolved on the dialer's far
+	// side. Unset connects directly. The [Provider] checks that the app has it.
+	Dialer string `mapstructure:"dialer"`
+
 	// User is the ACL user the client authenticates as. Empty is the default user. Set without Password, or with
 	// an empty one, the client still authenticates as that user, with an empty password, as an ACL nopass user expects.
 	User string `mapstructure:"user"`

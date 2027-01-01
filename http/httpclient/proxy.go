@@ -34,9 +34,9 @@ func (p *proxy) forRequest(req *http.Request) (*url.URL, error) {
 	return p.choose(req.URL)
 }
 
-// withProxy returns t sending its requests through the proxy cfg names, or directly when it names none. A file-backed
-// URL is re-read at most once per interval, by a rotatingTransport that starts from t; any other never changes, so t
-// itself is returned.
+// withProxy returns t sending its requests through the proxy cfg names, or through none when it names none. A
+// file-backed URL is re-read at most once per interval, by a rotatingTransport that starts from t; any other never
+// changes, so t itself is returned.
 func withProxy(
 	t *http.Transport,
 	cfg ProxyConfig,

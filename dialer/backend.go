@@ -27,8 +27,10 @@ type Backend interface {
 	// goroutines, before, during and after [Backend.Open]. It returns as soon as ctx ends, with an error matching ctx's,
 	// and leaves host names to be resolved on the far side. An address that fails doesn't affect the next dial.
 	//
-	// The connection keeps [net.Conn]'s contract in full: deadlines, reads, writes and a close at once, and a close that
-	// ends a waiting call. Its remote address, dialled through the same backend, reaches the same server.
+	// The connection outlives ctx, which bounds the dial alone and which callers end as soon as the dial returns. It
+	// keeps [net.Conn]'s contract in full: deadlines, reads, writes and a close at once, and a close that ends a
+	// waiting call. The error for a passed deadline matches [os.ErrDeadlineExceeded]. The connection's remote address,
+	// dialled through the same backend, reaches the same server.
 	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// Close releases what the backend holds, returning by the time ctx ends. [Dialers] calls it once, whether or not

@@ -19,6 +19,7 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/dialer"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -35,10 +36,11 @@ const pinned = "host=localhost port=5432 user=postgres dbname='' password='' pas
 // Provider builds a pool from a [Spec]. The Spec's Config is validated, then its Settings are checked, each problem
 // under its field path, such as Settings.ConnectTimeout; with TLS enabled the CA and key pair are read once, then
 // re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read
-// for every new connection. The build fails with ErrServiceEnvironment while PGSERVICE or PGSERVICEFILE is set. The
-// pool connects lazily: building it pings nothing, though pgxpool's health check starts at once, and a non-zero
-// min_idle_conns dials in the background. The caller closes it. opts set per-build options, such as [WithName], and a
-// nil Option is skipped.
+// for every new connection. The build fails with ErrServiceEnvironment while PGSERVICE or PGSERVICEFILE is set. A
+// Config that names a dialer makes every connection go through it, those that ask the server to stop a cancelled query
+// included; one the app doesn't have is among the Config's problems. The pool connects lazily: building it pings
+// nothing, though pgxpool's health check starts at once, and a non-zero min_idle_conns dials in the background. The
+// caller closes it. opts set per-build options, such as [WithName], and a nil Option is skipped.
 type Provider func(spec Spec, opts ...Option) (*pgxpool.Pool, error)
 
 // ProviderParams is NewProvider's input.
@@ -48,6 +50,10 @@ type ProviderParams struct {
 	// Logger receives the pools' records: the password's and tlsconfig's, when they're loaded and rotate. Nil, or none
 	// in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// Dialers are the app's dialers, one of which a Spec's Config may name. Nil, or none in the graph, is an app with
+	// none, where a Config that names one fails the build.
+	Dialers *dialer.Dialers `optional:"true"`
 
 	// TracerProvider and MeterProvider instrument every pool the Provider builds when either is set: each query, batch,
 	// copy, prepare and connection gets a client span carrying the SQL text but never the query's parameters, and the
@@ -74,15 +80,17 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&spec.Config); err != nil {
+		d, err := checkConfig(&spec.Config, p.Dialers)
+		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+		err = configvalidator.ValidateField(&spec, &spec.Settings)
+		if err != nil {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		poolCfg, err := poolConfig(spec, logger)
+		poolCfg, err := poolConfig(spec, d, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -100,9 +108,9 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// poolConfig returns the pgxpool config for spec: the pinned connection string's, with every field spec owns
-// overwritten.
-func poolConfig(spec Spec, logger *slog.Logger) (*pgxpool.Config, error) {
+// poolConfig returns the pgxpool config for spec, connecting through d unless it's nil: the pinned connection string's,
+// with every field spec owns overwritten.
+func poolConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*pgxpool.Config, error) {
 	cfg, interval := spec.Config, spec.ReloadInterval
 
 	if err := checkServiceEnvironment(); err != nil {
@@ -143,6 +151,11 @@ func poolConfig(spec Spec, logger *slog.Logger) (*pgxpool.Config, error) {
 
 	if cc.RuntimeParams == nil {
 		cc.RuntimeParams = map[string]string{}
+	}
+
+	if d != nil {
+		cc.DialFunc = d.DialContext
+		cc.LookupFunc = unresolved
 	}
 
 	poolCfg.MaxConns = cfg.Pool.maxConns()

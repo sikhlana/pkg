@@ -1,15 +1,21 @@
 package redisclient_test
 
 import (
+	"context"
+	"errors"
 	"io/fs"
+	"net"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
@@ -257,4 +263,137 @@ func TestProvideClientClosesTheClientWhenStartFails(t *testing.T) {
 		"client is closed",
 		"a failed start closes what it built",
 	)
+}
+
+// mute returns the address of a server that accepts connections and never answers.
+func mute(t *testing.T) string {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	return ln.Addr().String()
+}
+
+func TestProvideClientWhoseServerNeverAnswersNamesTheClient(t *testing.T) {
+	t.Parallel()
+
+	errLost := errors.New("no way out")
+	silent := &failing{fail: func(ctx context.Context) error {
+		<-ctx.Done()
+
+		return errLost
+	}}
+	server := mute(t)
+
+	requiresLastDial := func(t *testing.T, err error) {
+		t.Helper()
+
+		require.ErrorIs(t, err, errLost, "the last dial's own error")
+		require.ErrorContains(t, err, "dialer private")
+		require.ErrorContains(t, err, "redis.invalid:6379")
+	}
+
+	tests := map[string]struct {
+		cfg      redisclient.Config
+		requires func(t *testing.T, err error)
+	}{
+		"a dialer that never answers": {
+			cfg:      privately("redis.invalid:6379"),
+			requires: requiresLastDial,
+		},
+		"a cluster behind a dialer that never answers": {
+			cfg:      privately("redis.invalid:6379", "redis.invalid:6379", "redis.invalid:6379", "redis.invalid:6379"),
+			requires: requiresLastDial,
+		},
+		"an address that never answers": {
+			// Nothing has this address, by RFC 5737.
+			cfg: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{"192.0.2.1:6379"}}},
+			requires: func(t *testing.T, err error) {
+				t.Helper()
+
+				dialErr, isOpErr := errors.AsType[*net.OpError](err)
+				require.True(t, isOpErr, "%v", err)
+				assert.Equal(t, "dial", dialErr.Op)
+				assert.Equal(t, "192.0.2.1:6379", dialErr.Addr.String())
+			},
+		},
+		"a server that accepts and never answers": {
+			cfg: redisclient.Config{Topology: redisclient.Topology{Addrs: []string{server}}},
+			requires: func(t *testing.T, err error) {
+				t.Helper()
+
+				require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+				require.ErrorContains(t, err, server)
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := newTelemetryRecorder(t)
+			dialers := through(t, silent)
+
+			var (
+				got   pools
+				calls atomic.Int32
+			)
+
+			app := fx.New(
+				fx.NopLogger,
+				redisclient.Module,
+				fx.Supply(dialers, fx.Annotate(rec.mp, fx.As(new(metric.MeterProvider)))),
+				provide(redisclient.Spec{Config: tt.cfg, ConnectTimeout: 400 * time.Millisecond}, &calls),
+				fx.Populate(&got),
+			)
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			err := app.Start(ctx)
+
+			require.ErrorContains(t, err, `pinging client "orders"`)
+			tt.requires(t, err)
+			require.NoError(t, ctx.Err(), "it's known before the app's time to start is up")
+
+			require.ErrorIs(t, got.Orders.Ping(t.Context()).Err(), redis.ErrClosed)
+			require.Eventually(t, func() bool {
+				_, found := rec.collect(t)["db.client.connections.usage"]
+
+				return !found
+			}, 5*time.Second, 10*time.Millisecond, "the pool metrics are unregistered")
+		})
+	}
+}
+
+func TestPingEndsBeforeTheStart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		for _, tt := range []struct{ left, want time.Duration }{
+			{left: 15 * time.Second, want: 14500 * time.Millisecond},
+			{left: 5 * time.Second, want: 4500 * time.Millisecond},
+			{left: time.Second, want: 900 * time.Millisecond},
+			{left: 100 * time.Millisecond, want: 90 * time.Millisecond},
+		} {
+			start, cancelStart := context.WithTimeout(t.Context(), tt.left)
+			ping, cancelPing := redisclient.PingContext(start)
+
+			deadline, bounded := ping.Deadline()
+			assert.True(t, bounded)
+			assert.Equal(t, tt.want, time.Until(deadline), "with %s left", tt.left)
+
+			cancelPing()
+			cancelStart()
+		}
+
+		ping, cancel := redisclient.PingContext(t.Context())
+		defer cancel()
+
+		_, bounded := ping.Deadline()
+		assert.False(t, bounded, "a start with no deadline gives the ping none")
+	})
 }

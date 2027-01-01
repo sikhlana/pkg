@@ -95,8 +95,9 @@ func ProvideConfig(constructor any, anns ...fx.Annotation) fx.Option
 - `DialContext` is called from many goroutines, before, during and after `Open`. It makes whatever connection it needs, returns as
   soon as ctx ends, with an error matching ctx's, and leaves host names to the far side. One address that fails doesn't affect the
   next;
-- what it returns keeps `net.Conn`'s own contract in full: deadlines, reads, writes and a close at once, and a close that ends a
-  waiting call. Its `RemoteAddr`, dialled through the same backend, reaches the same server;
+- what it returns outlives that ctx, which bounds the dial alone, and keeps `net.Conn`'s own contract in full: deadlines, reads,
+  writes and a close at once, and a close that ends a waiting call. The error for a passed deadline matches
+  `os.ErrDeadlineExceeded`. The connection's `RemoteAddr`, dialled through the same backend, reaches the same server;
 - `Open` proves that the way out works, and is called at most once, perhaps after a dial has connected already;
 - `Close` is called once, whether or not `Open` was or succeeded, except in an app that fails before its dialers' turn to start. It
   ends an attempt to connect, and may end the connections still open. A dial after it fails.
@@ -254,9 +255,12 @@ couldn't run `testing/dialertest`, which needs `dialer`.
   has one, as `tls.Dialer` does in go-redis and as amqpclient does. It also sets go-redis's endpoint type for maintenance
   notifications to none. That skips the lookup, and a server about to move then has the client reconnect to the address in its
   config rather than to one of the server's choosing, which the far side may not reach. Turning the notifications off would skip
-  the lookup too, and lose the warning.
+  the lookup too, and lose the warning. Without TLS, a connection that has no socket is returned as one go-redis can check, as
+  mysqlclient's is below. With TLS go-redis checks none, whoever dialled it.
 - **postgresclient** also replaces `LookupFunc` with one that returns the host as it is.
-- **mysqlclient** and **amqpclient** only swap the dial function. Their own timeouts already bound it.
+- **mysqlclient** and **amqpclient** swap the dial function. Their own timeouts already bound it. mysqlclient's also returns a
+  connection that has no socket as one the driver can check before it reuses it: it answers the driver's question with a read whose
+  deadline is 5ms ahead, once the connection has been idle for a second, as pgxpool pings.
 - **httpclient** wraps it in a context with its dial timeout, which `net.Dialer` applied until now. The keep-alive setting has no
   meaning through a dialer and the README says so. With a proxy too, net/http dials the proxy through `DialContext`, so the
   dialer carries the way to the proxy. Refusing the pair would rule out a proxy behind a bastion, which is a real setup.
@@ -286,11 +290,17 @@ lines.
   fail at the client's own timeout. The interval is a setting, and the README says what it means.
 - [Every client of a dialer shares one TCP connection, so a bulk transfer slows the others, and a loss ends them all] → Documented.
   Two entries for one server give two connections.
-- [A pooled connection through SSH has no socket to check, so go-redis and go-sql-driver find out that it's dead by using it] →
-  Its failure reads as a direct one's would, so they retry. `database/sql` ends up opening a new connection, so a query succeeds.
-  go-redis makes four attempts, each of which can take another dead connection, so with a pool of idle ones the first few commands
-  after a loss can fail. A direct client with TLS has the same gap, since go-redis checks only a bare socket. Documented for both
-  redisclient and sshdialer.
+- [A pooled connection through SSH has no socket to check, so go-redis finds out that it's dead by using it] → It makes four
+  attempts, each of which can take another dead connection, so one command fails for every four. Measured with eight idle
+  connections and sixteen commands after: two failed when the server closed them, and two when the SSH connection was lost. So
+  redisclient checks such a connection itself, as Decision 9 says, and none fails. What's lost within a second of its last use
+  isn't noticed, and there two of the sixteen still fail. With TLS go-redis checks no connection, direct or not. Documented for
+  redisclient, and for sshdialer with its README.
+- [go-sql-driver has no socket to check either, and doesn't retry] → When the server closes a connection and the way to it stays up,
+  the query's write succeeds and its read fails, with an error `database/sql` doesn't retry. Measured with five idle connections
+  killed on the server and ten queries after: none failed directly and five through a dialer. So mysqlclient checks such a
+  connection itself, as Decision 9 says, and none fails. One that's reused within a second isn't checked, so if the server closed it
+  in that second, one query still fails. Documented for mysqlclient.
 - [A last message that no one answers can be lost as the app stops] → Documented, in sshdialer's README.
 - [Moving cache's code could change cache] → Its tests and those of its layers run unchanged, error texts included.
 - [A dialer named after a place, such as `bastion`, reads oddly once its mode is `native`] → The README names them after what
@@ -313,7 +323,16 @@ Nothing changes for an app until its config sets `dialer`. Rolling back is remov
 native and an app's own backends; ssh and socks5 follow.
 
 At archive, the rationale in Decisions 1, 5, 6, 7 and 10 moves to `docs/dialer.md`, Decision 3's to `docs/wiring.md`, and
-`docs/ssh.md` points to the first for deadlines. Follow-ups: telemetry's exporters, and an SFTP module when one is needed.
+`docs/ssh.md` points to the first for deadlines. Follow-ups:
+
+- telemetry's exporters;
+- llmclient, when it next moves to httpclient 0.6.0. Built without fx, it makes its HTTP client through httpclient's Provider with
+  no `Dialers`, so a `dialer` in its `http` section would fail with `ErrUnknownDialer`. It takes `*dialer.Dialers` in its
+  `Params` and passes them on. Under fx, or given an `HTTPClient` of its own, it isn't affected;
+- the check of an idle connection, which mysqlclient and redisclient each have a copy of. The clients can require only published
+  versions, and dialer 0.1.0 has nothing to share. It belongs in dialer, which both require already: tier 4's 0.1.2 can export it,
+  with the byte that starts a push as a setting, and the clients can move to it in a release after that;
+- an SFTP module, when one is needed.
 
 ## Decided during implementation
 
@@ -347,3 +366,85 @@ Building dialer settled what the decisions above leave open:
 - A backend that connected while the app was built isn't closed when the app fails before the dialers' start hook, because a later
   constructor or an earlier hook failed. fx stops only the hooks that started. The process is on its way out by then, so `Backend`'s
   contract says so, and nothing more is done.
+
+The suite and the clients settled more:
+
+- `Conformance` needs a dial that waits, to see that one ends with its context and holds up no other. A listener whose queue is cut
+  to one connection and filled gives an address that neither accepts nor refuses. That works on macOS and Linux, through a call
+  Windows has in another form, so the two cases that need it are skipped off Unix.
+- Each case has a backend of its own, closed once when the case ends, so one that breaks a backend can't fail the next. Of nettest's
+  cases, the one on closing passes over a close that leaves a read or a write waiting, since its echo keeps data coming. The
+  suite's own two cases are what catch that.
+- A suite that has to fail is tested by running the test binary again, in a process that runs it over every broken backend. Those
+  failures never reach the module's own result.
+- A dialer that can't be had is one more problem with the client's Config, reported with the others: the Provider asks for it
+  after `configvalidator.Validate`, and appends it under `dialer`. configloader can't check it, since it has no dialers.
+- redisclient bounds the dial and the handshake itself. go-redis bounds the dial for a command, and leaves the one for a
+  subscription to the dial function, where its own has a timeout.
+- amqpclient's type `dialer` is now `connector`: a file can't import dialer beside a type of that name.
+- The suite makes every call to a backend within a limit, closing included, so one that never returns fails its case and later
+  ones still run. nettest calls a connection with no limit of its own, so what it gets is the backend's connection behind one
+  whose calls return once the suite has given up. After a call that never returned, nettest's remaining cases fail at once, since
+  each would wait as long for the same. That covers every method of a connection, its deadlines and addresses included. The limits
+  are 5s for a call, 1s for one whose wait has ended or that closes a connection as a case ends, and 10s for a case of nettest's.
+  The documentation gives those and no total for a case, which may make several calls. Ending a stuck case closes the far end
+  last: nettest reports from goroutines it doesn't wait for, and a case can finish as soon as that end closes.
+- A case of the suite's own sets a deadline a short way ahead of a read and of a write, and looks for `os.ErrDeadlineExceeded`.
+  nettest looks only at the error's `Timeout` method, which a lost connection's error can report too. mysqlclient's check and
+  redisclient's rely on the difference: a backend with a timeout of its own would pass nettest, and have both replace its
+  connections after every idle second. A deadline that has passed before the call begins gives the same error, so a slow machine
+  changes nothing.
+- The suite reads a dial's error before its connection, as callers do. A helper that returns a concrete type gives back a nil
+  pointer that isn't a nil `net.Conn`, so there's a connection to close only when there's no error. A backend that connects after
+  its dial's context has ended fails that case, which closes the connection all the same.
+- Whether an address never answers is told by order, not by time. 127.0.0.1 delivers in order, so a connection that isn't up once a
+  later one to another server is will stay that way. Three unanswered in a row count as a full queue, and the kernel goes on trying
+  them until the case ends, so they take any room before the backend's dial can.
+- A machine whose loopback dials go through network filters can take seconds to answer one while it's busy, so no test of the
+  suite's own depends on a dial being quick, and the case that makes many at once runs for one backend at a time. With a busy loop
+  for each core the package's tests pass five times in five on Linux, and can fail under the same load on such a machine, where
+  even the native backend's dials can outlast the 5s a call gets.
+- mysqlclient's check reads from the connection beneath TLS, where the driver's own looks too, so finding nothing leaves the TLS
+  session as it was. Only an error matching `os.ErrDeadlineExceeded` means a good connection: a keep-alive that had no answer is
+  also a timeout, and that connection is lost. The driver takes anything else for a dead one, and `database/sql` another. Idle time
+  is counted from the last read or write on the monotonic clock. The other place where the driver looks at a connection's type is
+  to turn on TCP keep-alive, which needs a socket. On Windows the driver checks no connection, with a socket or without.
+- redisclient's check differs from mysqlclient's in three ways. A server that speaks RESP3 can push to an idle connection, and
+  go-redis takes one with a push waiting for a good one, so a byte that starts a push is kept for the next read, and go-redis reads
+  the push with the next command's reply. Anything else unasked for is a dead connection. Reads and the check share a lock, and a
+  connection being read is taken for a good one without a check: go-redis may be setting one up on another server as it's checked.
+  And a check counts as use, since after five idle seconds go-redis asks twice for one command, once for the connection and once
+  for a push. mysqlclient needs neither: database/sql gives a connection to one caller at a time, and its driver asks once.
+- go-redis checks a connection in two places (`isHealthyConn`, in its `pool.go`). `getConn` does for each command, on a connection
+  it has taken and with the pool's lock released, so the wait delays that command alone: about 7ms after an idle second, where a
+  direct one takes 1. `ConnPool.Close` does for every idle connection in turn while it holds the lock. Closing took 57ms with ten
+  idle connections and about 570ms with a hundred, where it took under 1ms before. New commands fail at once by then, and only one that's
+  handing its connection back can wait. A cluster's nodes close one after another. That's accepted, and documented: nothing tells
+  the check who's asking, and a shorter wait would take a dead connection for a good one on a busy machine.
+- Losing the SSH connection itself costs no more than a server that closes its connections. Measured through OpenSSH with Decision
+  7's prototype, three times each: with eight connections idle for over a second none of sixteen commands failed, and two without
+  the check; with eight used within the second two failed either way; and with eight callers busy as it was lost, none of about
+  28,000 failed, since go-redis tries again. The first command after a loss took 50ms to 140ms, the new SSH connection included.
+- A named Redis client's ping ends before the app's start does: by half a second, or a tenth of what's left when that's less, so a
+  short start timeout still leaves most of it to the ping. Once the start's context has ended, fx returns that context's error in
+  place of the hook's. Four dials of 10s don't fit in fx's 15s, so an app whose Redis never answered through a dialer failed to
+  start with `context deadline exceeded` and no client's name. It holds for every named client, since a primary that's down behind
+  a Sentinel is dialled four times directly too. A start with no deadline gives the ping none.
+- Ending the ping early names the client, and not what failed. go-redis dials apart from the command that waits, so a command whose
+  context ends meanwhile gets the context's error alone. So each named client keeps the error of its last dial, through go-redis's
+  dial hook, as its metrics package does, and a ping that fails adds it. The hook leaves commands as they are and doesn't count as
+  a dial function, so a direct client still dials once. With the default timeouts such an app now fails after 14.5s, naming the
+  client, the dialer and the address. A start timeout shorter than the connect timeout ends before any dial has failed, and the
+  error names the client alone.
+- With TLS through a dialer, a server that accepts the connection and never answers the handshake fails a command after one dial:
+  its error is the context's, which go-redis doesn't retry. One that hangs up during the handshake is dialled four times, as its
+  error is `io.EOF`.
+- Through a dialer, a Redis command that can't connect dials up to four times. go-redis takes a dial function to mean that the next
+  dial may reach another server, and retries it as it does a command. Measured with one command, no deadline and a server that
+  never answers: on a single node a direct client dials once and a dialer's four times, a cluster's node that's down takes one
+  connect timeout directly and four dials through a dialer, and seeds, Sentinels and a primary behind a Sentinel cost the same
+  either way, four attempts for the primary. Each dial has the connect timeout to itself, so only the command's own deadline bounds
+  them together. Two ways round it were left: an error other than a `*net.OpError` would end the retries and hide from callers what
+  failed, and a dial hook, which go-redis doesn't count as a dial function, can only be added to a client that's built, by when
+  `min_idle_conns` may have dialled directly. The README, the Provider's godoc and docs/data-clients.md say so, and a test pins the
+  number.

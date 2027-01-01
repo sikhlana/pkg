@@ -429,7 +429,7 @@ func TestMySQLTLS(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	caPath, certPath, keyPath := newAuthority(t).issue(t, dir)
+	caPath, certPath, keyPath := newAuthority(t).issue(t, dir, "db.invalid")
 
 	srv := startServer(t,
 		testcontainers.WithFiles(
@@ -451,6 +451,12 @@ func TestMySQLTLS(t *testing.T) {
 			QueryRowContext(t.Context(), "SHOW SESSION STATUS LIKE 'Ssl_cipher'").Scan(&name, &cipher), host)
 		assert.NotEmpty(t, cipher, host)
 	}
+
+	cfg := srv.config()
+	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
+
+	assertVerifiesHosts(t, srv, cfg)
+	assertReplacesLostConnections(t, srv, cfg)
 }
 
 func TestMySQLTimestampsOnANonUTCServer(t *testing.T) {

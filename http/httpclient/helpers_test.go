@@ -62,8 +62,8 @@ func newAuthority(t *testing.T) authority {
 	return authority{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
-// issue returns a server certificate valid for 127.0.0.1.
-func (a authority) issue(t *testing.T) tls.Certificate {
+// issue returns a server certificate valid for 127.0.0.1, and for names.
+func (a authority) issue(t *testing.T, names ...string) tls.Certificate {
 	t.Helper()
 
 	key := newKey(t)
@@ -71,6 +71,7 @@ func (a authority) issue(t *testing.T) tls.Certificate {
 		SerialNumber: serial(t),
 		Subject:      pkix.Name{CommonName: "server"},
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		DNSNames:     names,
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -101,15 +102,15 @@ func serial(t *testing.T) *big.Int {
 	return n
 }
 
-// tlsServer starts a TLS server for h on 127.0.0.1:0 with a certificate the authority issued, offering HTTP/2 and
-// HTTP/1.1 through ALPN, and closes it at the end of the test.
-func tlsServer(t *testing.T, a authority, h http.Handler) *httptest.Server {
+// tlsServer starts a TLS server for h on 127.0.0.1:0 with a certificate the authority issued, valid for names too,
+// offering HTTP/2 and HTTP/1.1 through ALPN, and closes it at the end of the test.
+func tlsServer(t *testing.T, a authority, h http.Handler, names ...string) *httptest.Server {
 	t.Helper()
 
 	srv := httptest.NewUnstartedServer(h)
 	srv.EnableHTTP2 = true
 	srv.TLS = &tls.Config{
-		Certificates: []tls.Certificate{a.issue(t)},
+		Certificates: []tls.Certificate{a.issue(t, names...)},
 		NextProtos:   []string{"h2", "http/1.1"},
 		MinVersion:   tls.VersionTLS12,
 	}

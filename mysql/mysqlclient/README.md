@@ -12,6 +12,7 @@ Upgrading to 0.3.0: `params`, `connect_timeout`, `read_timeout`, `write_timeout`
 |-------|------|-------------|
 | host | string | The server's host name or IP address. Required. |
 | port | int | The server's port, 0 to 65535. Zero means 3306. |
+| dialer | string | The one of the app's dialers that every connection goes through, where host is then resolved. Unset connects directly. See Through a dialer below. |
 | user | string | The account the pool connects as. |
 | password | configvalue.String | The user's password, or a file: URI. Re-read for every new connection, so a rotated file is picked up without a restart. Unset sends none. |
 | database | string | The default database of every connection. Empty selects none. |
@@ -25,6 +26,8 @@ A missing host, a port out of range, and a negative limit each fail validation u
 **TLS.** With tls enabled, a handshake that fails fails the connection; there's no fallback to plaintext. The server is verified against host unless server_name is set, so a host given as an IP address needs a certificate carrying that address, or a server_name the certificate carries. The TLS settings go on the pool's own driver config: the driver's global registry of named TLS configs is never used.
 
 **Times scan in UTC.** DATETIME and TIMESTAMP columns scan into `time.Time` in UTC, as sqlc's generated code expects. That's how the code scans, so it can't be changed. The server hands a TIMESTAMP over in the session's time zone, so each connection sets time_zone to '+00:00' and TIMESTAMPs scan as the instants they hold whatever the server's own zone. Settings.Params can set time_zone, matched in any case, to override it, but TIMESTAMPs then scan shifted by that zone's offset, labelled UTC. DATETIME columns hold no zone and scan as written.
+
+**Through a dialer.** With dialer set, every connection goes through the dialer of that name, within the same connect timeout. The process doesn't look up host itself: the dialer's far side does, so a name that exists only there works. TLS still verifies the server against host unless server_name is set. A name the app has no dialer for fails the build under dialer, naming the ones there are, and nothing falls back to a direct connection. Before it reuses a direct connection, the driver asks its socket whether the server has closed it, and has database/sql take another if so. A connection that shares a tunnel has no socket of its own, so the client checks it instead, by reading for up to 5ms once it has been idle for a second. One that's reused within a second isn't checked, so if the server closed it in that second, one query still fails, with the driver's ErrInvalidConn. [dialer](../../dialer/README.md) says how the operator defines one, and how the app lists the ways out it may use.
 
 ### pool
 
@@ -41,14 +44,15 @@ A missing host, a port out of range, and a negative limit each fail validation u
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, trace.TracerProvider and metric.MeterProvider when it has them. |
+| Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, [dialer](../../dialer/README.md)'s *Dialers, trace.TracerProvider and metric.MeterProvider when it has them. |
 | ProvideClient | Provides a pool under a name, built through the app's Provider with WithName from the Spec a constructor returns, optionally with an error; a constructor returning anything else, the Config alone included, fails startup with ErrInvalidBuild, naming the pool. Nothing is built, and no file read, unless something injects the pool. Pings it when the app starts, so an unreachable server or rejected credentials fail startup, closing it again when the start fails, and closes it when the app stops. With a metric.MeterProvider in the graph, the pool reports its connections from start to stop. Every failure names the pool. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a pool is provided under: name:"mysqlclient:client:NAME". |
 | Provider | Builds a *sql.DB from a Spec and any Options. Validates the Spec's Config, then checks its Settings, naming each problem's field path, such as Settings.ReadTimeout; reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded. Pings nothing and registers nothing: the caller closes the pool. A failure to connect names the server's address. Skips a nil Option. |
 | Option | A per-build option of a Provider. |
 | WithName | Names the pool: every record it logs, the password's and tlsconfig's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every pool. |
-| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the pools. |
+| ProviderParams | NewProvider's input: an optional Logger, the app's optional Dialers, and the optional providers that instrument the pools. |
 | ProviderParams.Logger | Receives the pools' records: the password's and tlsconfig's, as they load and rotate, and the driver's own log output. Nil discards them. |
+| ProviderParams.Dialers | The app's dialers, one of which a Config may name. Under fx, [dialer](../../dialer/README.md)'s, when the app lists its Module. Nil is an app with none. |
 | ProviderParams.TracerProvider | Starts a client span for every query, statement, transaction and connection when set. Under fx, the app's trace.TracerProvider, when there is one. |
 | ProviderParams.MeterProvider | Records the database client operation duration for every call when set. Under fx, the app's metric.MeterProvider, when there is one. With either set the pools are instrumented, the absent one a no-op, never OpenTelemetry's global; with neither set they aren't. |
 | NewProvider | Returns a Provider whose pools log through ProviderParams.Logger and are instrumented through its providers. |

@@ -11,6 +11,7 @@ Upgrading to 0.2.0: `connect_timeout`, `heartbeat` and `reconnect_interval` are 
 | Field | Type | Description |
 |-------|------|-------------|
 | addrs | list of strings | The brokers' host:port addresses, an IPv6 host in brackets, tried in turn on every connect and reconnect until one accepts. There's no default port. Required. |
+| dialer | string | The one of the app's dialers that every connect and reconnect goes through, for each address. Unset connects directly. See Through a dialer below. |
 | user | string | The user the connection authenticates as. Required. |
 | password | configvalue.String | The user's password, or a file: URI. Re-read on every connect, so a rotated file is picked up by the next connection made after the reload interval. Optional: unset authenticates with amqp091's default password, guest. |
 | vhost | string | The virtual host the connection opens. Empty means /. |
@@ -28,20 +29,23 @@ A negative Settings duration, or a Settings.Heartbeat above zero and under 1s, w
 
 **TLS across several brokers.** Each broker is verified under the host it's dialled at, unless server_name is set, so a certificate needs to carry only its own broker's name. A single address given as an IP address is verified against that address, so its certificate needs to carry it. With a CA set, several addresses with an IP address among them need a server_name every broker's certificate carries: crypto/tls sends no name for an IP address, so there'd be nothing to verify that broker under. With the system roots, an IP address is verified against the certificate's IP addresses, and no server_name is needed.
 
+**Through a dialer.** With dialer set, every connect and reconnect goes through the dialer of that name, for each address, within the same connect timeout. The process doesn't look up a host name itself: the dialer's far side does, so a name that exists only there works. A connection connects as it's built, before the app starts, and so then does its dialer. A name the app has no dialer for fails the build under dialer, naming the ones there are, and nothing falls back to a direct connection. [dialer](../../dialer/README.md) says how the operator defines one, and how the app lists the ways out it may use.
+
 **Credentials stay out of logs and errors.** The connection's URLs are built from the fields as it connects, and never reach an error. Errors name the addresses, and a URL in go-rabbitmq's log lines, whether a string or inside a *url.Error, has its password masked.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Provider, over the app's *slog.Logger when it has one. Builds no connection itself. |
+| Module | Provides the Provider, over the app's *slog.Logger and [dialer](../../dialer/README.md)'s *Dialers when it has them. Builds no connection itself. |
 | ProvideClient | Provides a connection under a name, built through the app's Provider with WithName from the Spec a constructor returns, optionally with an error; a constructor returning anything else, the Config alone included, fails startup with ErrInvalidBuild, naming the client. Nothing is built, and no file read, unless something injects the connection. Connects as it's built, so an unreachable broker or rejected credentials fail building the app. Closes it when the app stops, bounded by the stop context. Every failure names the client. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a connection is provided under: name:"amqpclient:client:NAME". |
 | Provider | Builds a *rabbitmq.Conn from a Spec and any Options, connecting before it returns. Validates the Spec's Config, then checks its Settings, naming each problem's field path, such as Settings.Heartbeat; reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded or when no address accepts. Registers nothing: the caller closes the connection, once, since a second close blocks forever. Skips a nil Option. |
 | Option | A per-build option of a Provider. |
 | WithName | Names the connection: the broker lists it under the name as its connection name, and every record it logs, the password's and tlsconfig's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every connection. |
-| ProviderParams | NewProvider's input: an optional Logger. |
+| ProviderParams | NewProvider's input: an optional Logger and the app's optional Dialers. |
 | ProviderParams.Logger | Receives the connections' records: go-rabbitmq's own, and the password's and tlsconfig's, as they load and rotate. Nil discards them. |
+| ProviderParams.Dialers | The app's dialers, one of which a Config may name. Under fx, [dialer](../../dialer/README.md)'s, when the app lists its Module. Nil is an app with none. |
 | NewProvider | Returns a Provider whose connections log through ProviderParams.Logger. |
 | Spec | What a connection is built from: the operator's Config and the developer's Settings, embedded. ProvideClient's constructor returns it, and the Provider takes it. |
 | Spec.Config | The connection's operator settings. |

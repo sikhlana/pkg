@@ -9,6 +9,7 @@ One Config per client: where it connects through and whether its target is outsi
 | Field | Type | Description |
 |-------|------|-------------|
 | tls | tlsconfig.ClientConfig | Sets the client's TLS settings when enabled, re-reading the CA and key pair as they rotate. Its problems are reported under tls. See [tls/tlsconfig](../../tls/tlsconfig/README.md) for its fields. |
+| dialer | string | The one of the app's dialers that every connection goes through, those to the proxy included. Unset connects without one. See Through a dialer below. |
 | proxy | ProxyConfig | Chooses the proxy requests go through. See below. |
 | external | bool | Marks a client that calls hosts outside the system, such as third-party APIs. On an instrumented client its requests carry the trace context but not the caller's baggage. Does nothing on a client that isn't instrumented. See Instrumentation below. |
 
@@ -18,7 +19,7 @@ The client's timeouts, connection pool limits and reload interval are the develo
 |-------|------|-------------|
 | Timeout | time.Duration | Bounds a whole exchange, from sending the request to reading the end of the response body, redirects included. Zero means 30s. |
 | DialTimeout | time.Duration | Bounds opening a connection. Zero means 30s. |
-| KeepAlive | time.Duration | The interval between TCP keep-alive probes on open connections. Zero means 30s. |
+| KeepAlive | time.Duration | The interval between TCP keep-alive probes on open connections. Zero means 30s. Means nothing with a dialer, whose connections are its own to keep alive. |
 | TLSHandshakeTimeout | time.Duration | Bounds a TLS handshake. Zero means 10s. |
 | ResponseHeaderTimeout | time.Duration | Bounds the wait for a response's headers once the request is written. Zero leaves it bounded by Timeout alone. |
 | IdleConnTimeout | time.Duration | Bounds how long an idle connection stays in the pool. Zero means 90s. |
@@ -35,16 +36,18 @@ Upgrading to 0.5.0: `timeout`, `dial_timeout`, `keep_alive`, `tls_handshake_time
 
 **HTTP/2.** The transport is cloned from net/http's default, so it negotiates HTTP/2 with servers that offer it over TLS, whether or not the tls section is enabled. Plaintext requests use HTTP/1.1.
 
+**Through a dialer.** With dialer set, every connection goes through the dialer of that name, within DialTimeout, and the process never looks up a host name itself: the dialer's far side does. So localhost and loopback addresses are the far side's own, not this machine's. HTTP/2 and TLS work as they do directly. A proxy is reached through the dialer as well, which suits one behind a bastion, and so are the hosts that bypass it. A name the app has no dialer for fails the build under dialer, naming the ones there are, and nothing falls back to a direct connection. [dialer](../../dialer/README.md) says how the operator defines one, and how the app lists the ways out it may use.
+
 ### proxy
 
-The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are never read: a client with no proxy.url connects directly.
+The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are never read: a client with no proxy.url uses no proxy.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| url | configvalue.String | The proxy every request goes through, http and https targets alike, with scheme http, https or socks5, and any credentials as user information. Takes the URL or a file: URI; a file is re-read as it rotates, with trailing line breaks removed. Unset connects directly. |
-| no_proxy | list of strings | The hosts reached directly, matched as NO_PROXY matches them: an IP address or CIDR range, a domain and its subdomains, a leading dot for subdomains only, an optional port, or * for every host. |
+| url | configvalue.String | The proxy every request goes through, http and https targets alike, with scheme http, https or socks5, and any credentials as user information. Takes the URL or a file: URI; a file is re-read as it rotates, with trailing line breaks removed. Unset uses no proxy. |
+| no_proxy | list of strings | The hosts reached without the proxy, matched as NO_PROXY matches them: an IP address or CIDR range, a domain and its subdomains, a leading dot for subdomains only, an optional port, or * for every host. |
 
-**Loopback targets always go direct.** A request to localhost or a loopback address skips the proxy whatever url and no_proxy say, as under net/http's own proxy selection.
+**Loopback targets always skip the proxy**, whatever url and no_proxy say, as under net/http's own proxy selection. With a dialer set, they and the hosts in no_proxy still go through the dialer.
 
 **An invalid URL fails the build** with ErrInvalidProxyURL: one that doesn't parse, has another scheme, or has no host. A rotated file that doesn't hold a valid URL is logged at Warn and the last good proxy stays in use. A new URL or new credentials apply to the next request after the file is checked, which never reuses a connection made through the old proxy; requests already in flight finish on theirs.
 
@@ -56,7 +59,7 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Provider and checks at startup that every ProvideMiddleware names a provided client. Builds no client itself. Takes the app's *slog.Logger when there is one. |
+| Module | Provides the Provider and checks at startup that every ProvideMiddleware names a provided client. Builds no client itself. Takes the app's *slog.Logger and [dialer](../../dialer/README.md)'s *Dialers when it has them. |
 | ProvideClient | Provides a client under a name, built from the Spec a constructor returns, optionally with an error. Builds it through the app's Provider with WithName, so its records carry the name and a decoration of the Provider at the app's root applies to it, then wraps its transport in that name's middleware. Nothing is built, and no file read, unless something injects the client. Every build failure names it. Fails startup with ErrInvalidName for an invalid name, when a name is provided twice, and in every command with ErrInvalidBuild for a constructor that doesn't return a Spec. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a client is provided under: name:"httpclient:client:NAME". |
 | ProvideMiddleware | Adds the middleware a constructor builds to the named client's chain. The constructor returns any type implementing Middleware and runs only when the client is built. A constructor returning a nil Middleware leaves it out. Fails startup with ErrUnknownClient for an unknown name and ErrInvalidName for an invalid one. Further fx annotations apply to the constructor after its own. |
@@ -64,8 +67,9 @@ The environment's HTTP_PROXY, HTTPS_PROXY and NO_PROXY, in either case, are neve
 | Provider | Builds a *http.Client from a Spec and any Options. Checks the Spec, reporting every problem with its Config and its Settings together, reads the TLS material and a file-backed proxy URL, which are then re-read as they rotate, and fails for material that can't be loaded or an invalid proxy URL. The transport has no middleware. Skips a nil Option. |
 | Option | A per-build setting of a Provider. |
 | WithName | Names the client: every record it logs, tlsconfig's and the proxy URL's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every client. |
-| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the clients. |
+| ProviderParams | NewProvider's input: an optional Logger, the app's optional Dialers, and the optional providers that instrument the clients. |
 | ProviderParams.Logger | Receives the clients' records: tlsconfig's and the proxy URL's, as they load and rotate. Nil discards them. |
+| ProviderParams.Dialers | The app's dialers, one of which a Config may name. Under fx, [dialer](../../dialer/README.md)'s, when the app lists its Module. Nil is an app with none. |
 | ProviderParams.TracerProvider | Starts a client span for every round trip when set. Under fx, the app's trace.TracerProvider, when there is one. |
 | ProviderParams.MeterProvider | Records the HTTP client metrics for every round trip when set. Under fx, the app's metric.MeterProvider, when there is one. |
 | ProviderParams.Propagator | Injects the trace context into every request when set. Under fx, the app's propagation.TextMapPropagator, when there is one. With any of the three set the clients are instrumented, each absent one a no-op, never OpenTelemetry's global; with none set they aren't. |

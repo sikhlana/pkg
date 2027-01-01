@@ -10,10 +10,11 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	go.saifmahmud.name/pkg/config/configloader v0.4.0
-	go.saifmahmud.name/pkg/config/configvalidator v0.3.0
+	go.saifmahmud.name/pkg/config/configloader v0.5.4
+	go.saifmahmud.name/pkg/config/configvalidator v0.4.2
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/dialer v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.2.0
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/net v0.64.0

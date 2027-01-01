@@ -16,6 +16,7 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/dialer"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
@@ -23,11 +24,12 @@ import (
 // attempt bounded by Settings.ConnectTimeout, and fails when none accepts. Building can therefore block for up to the
 // number of addresses times the connect timeout. The Spec's Config is validated, then its Settings are checked, each
 // problem under its field path, such as Settings.Heartbeat; with TLS enabled the CA and key pair are read once, then
-// re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read
-// on every connect. Once built, the connection reconnects on its own when it drops, waiting Settings.ReconnectInterval
-// and backing off on repeated failures. Errors name addresses, never a URL or the password. The caller closes the
-// connection, once: a second Close blocks forever. opts set per-build options, such as [WithName], and a nil Option is
-// skipped.
+// re-read as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read on
+// every connect. A Config that names a dialer makes every connect go through it, within the same timeout; one the app
+// doesn't have is among the Config's problems. Once built, the connection reconnects on its own when it drops, waiting
+// Settings.ReconnectInterval and backing off on repeated failures. Errors name addresses, never a URL or the password.
+// The caller closes the connection, once: a second Close blocks forever. opts set per-build options, such as
+// [WithName], and a nil Option is skipped.
 type Provider func(spec Spec, opts ...Option) (*rabbitmq.Conn, error)
 
 // ProviderParams is NewProvider's input.
@@ -37,6 +39,10 @@ type ProviderParams struct {
 	// Logger receives the connections' records: go-rabbitmq's own, such as failed connects and reconnects, and the
 	// password's and tlsconfig's, when they're loaded and rotate. Nil, or none in the graph, discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// Dialers are the app's dialers, one of which a Spec's Config may name. Nil, or none in the graph, is an app with
+	// none, where a Config that names one fails the build.
+	Dialers *dialer.Dialers `optional:"true"`
 }
 
 // NewProvider returns a Provider whose connections log through p.Logger.
@@ -55,15 +61,17 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&spec.Config); err != nil {
+		d, err := checkConfig(&spec.Config, p.Dialers)
+		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+		err = configvalidator.ValidateField(&spec, &spec.Settings)
+		if err != nil {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		r, amqpCfg, err := connectionSettings(spec, o, logger)
+		r, amqpCfg, err := connectionSettings(spec, dialWith(d), o, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -81,8 +89,13 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// connectionSettings returns the resolver and the amqp091 config a connection for spec dials with.
-func connectionSettings(spec Spec, o options, logger *slog.Logger) (*resolver, amqp.Config, error) {
+// connectionSettings returns the resolver and the amqp091 config a connection for spec connects with, over dial.
+func connectionSettings(
+	spec Spec,
+	dial dialFunc,
+	o options,
+	logger *slog.Logger,
+) (*resolver, amqp.Config, error) {
 	cfg := spec.Config
 
 	// tlsconfig's verifier takes server_name when the config is built, and crypto/tls sends no name for an IP address,
@@ -115,20 +128,20 @@ func connectionSettings(spec Spec, o options, logger *slog.Logger) (*resolver, a
 		props["connection_name"] = o.name
 	}
 
-	d := &dialer{
+	c := &connector{
 		timeout: spec.connectTimeout(),
 		// One and a half heartbeats, as long as amqp091 gives a read.
 		writeTimeout: spec.heartbeat() * 3 / 2,
 		tls:          tlsConfig,
 		serverName:   cfg.TLS.ServerName,
-		dial:         (&net.Dialer{}).DialContext,
+		dial:         dial,
 	}
 
 	return r, amqp.Config{
 		Vhost:      cfg.vhost(),
 		Heartbeat:  spec.heartbeat(),
 		Properties: props,
-		Dial:       d.Dial,
+		Dial:       c.Dial,
 	}, nil
 }
 
@@ -157,7 +170,7 @@ func (r *resolver) Resolve() ([]string, error) {
 	return urls, nil
 }
 
-// amqpURL returns the URL go-rabbitmq dials addr with. The scheme stays amqp:// even with TLS: the dialer does the
+// amqpURL returns the URL go-rabbitmq dials addr with. The scheme stays amqp:// even with TLS: the connector does the
 // handshake, since amqp091 would verify every address under the first one's name.
 func amqpURL(user *url.Userinfo, addr string) string {
 	u := url.URL{Scheme: "amqp", User: user, Host: addr}
@@ -165,14 +178,14 @@ func amqpURL(user *url.Userinfo, addr string) string {
 	return u.String()
 }
 
-// dialer opens the transport for one connection attempt: TCP, then TLS when it's enabled, verified under the host
+// connector opens the transport for one connection attempt: TCP, then TLS when it's enabled, verified under the host
 // dialled unless server_name is set.
-type dialer struct {
+type connector struct {
 	timeout      time.Duration
 	writeTimeout time.Duration
 	tls          *tls.Config
 	serverName   string
-	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
+	dial         dialFunc
 }
 
 // boundedConn is a connection each of whose writes fails after timeout. amqp091 bounds only reads. A write to a broker
@@ -195,19 +208,19 @@ func (c *boundedConn) Write(b []byte) (int, error) {
 
 // Dial connects to addr within the timeout and leaves the deadline on the connection, so the AMQP handshake runs under
 // it too; amqp091 clears it once the connection is open. Each write to the connection gets the write timeout.
-func (d *dialer) Dial(network, addr string) (net.Conn, error) {
-	deadline := time.Now().Add(d.timeout)
+func (c *connector) Dial(network, addr string) (net.Conn, error) {
+	deadline := time.Now().Add(c.timeout)
 
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
-	tcpConn, err := d.dial(ctx, network, addr)
+	tcpConn, err := c.dial(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
 
 	// Under TLS, so the connection amqp091 gets is still the *tls.Conn.
-	conn := &boundedConn{Conn: tcpConn, timeout: d.writeTimeout}
+	conn := &boundedConn{Conn: tcpConn, timeout: c.writeTimeout}
 
 	err = conn.SetDeadline(deadline)
 	if err != nil {
@@ -216,13 +229,13 @@ func (d *dialer) Dial(network, addr string) (net.Conn, error) {
 		return nil, fmt.Errorf("setting deadline on %s: %w", addr, err)
 	}
 
-	if d.tls == nil {
+	if c.tls == nil {
 		return conn, nil
 	}
 
-	cfg := d.tls.Clone()
+	cfg := c.tls.Clone()
 
-	if d.serverName == "" {
+	if c.serverName == "" {
 		cfg.ServerName, _, _ = net.SplitHostPort(addr)
 	}
 

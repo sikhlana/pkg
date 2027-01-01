@@ -18,6 +18,7 @@ use (
 	./dialer
 	./dialer/socks5dialer
 	./faults
+	./filesystem
 	./fx/fxwiring
 	./grpc/grpcserver
 	./http/httpaccesslog

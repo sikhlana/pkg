@@ -5,10 +5,11 @@ import "io"
 // backends is where a module that declares backends or named instances is wired.
 const backends = "Declare its backends and named instances, such as lock.ProvideLocal(), queue.ProvideLocal(), " +
 	"broadcast.ProvideLocal(), cache.ProvideMemory(), cache.ProvideInstance, dialer.ProvideNative(), " +
-	"httpratelimit.DeclareLimiter or jwt.DeclareIssuer, in the shared tiers of internal/app/app.go " +
-	"(InfrastructureModules, DomainModules, ServiceModules), so every command's graph declares what the one config " +
-	"file names. No module registers a backend implicitly: list the local or in-memory one you want, and mode, or a " +
-	"cache instance's store, resolves to it when it's the only one listed."
+	"filesystem.ProvideLocal(), filesystem.ProvideDisk, httpratelimit.DeclareLimiter or jwt.DeclareIssuer, in the " +
+	"shared tiers of internal/app/app.go (InfrastructureModules, DomainModules, ServiceModules), so every command's " +
+	"graph declares what the one config file names. No module registers a backend implicitly: list the local or " +
+	"in-memory one you want, and mode, a cache instance's store, or a disk's driver, resolves to it when it's the " +
+	"only one listed."
 
 // Placement returns where a module's wiring goes in a scaffold pkg new wrote, by its package name, for the modules
 // whose wiring has a set place there.
@@ -48,7 +49,7 @@ func Placement(pkg string) (string, bool) {
 			"two otlpgrpc packages, and telemetry.InstallGlobals for third-party code that reads OpenTelemetry's " +
 			"globals.", true
 	case "lock", "queue", "broadcast", "cache", "tieredcache", "redislock", "rediscache", "redisbroadcast",
-		"amqpqueue", "httpratelimit", "httpauth", "dialer", "sshdialer", "socks5dialer":
+		"amqpqueue", "httpratelimit", "httpauth", "dialer", "sshdialer", "socks5dialer", "filesystem":
 		return backends, true
 	default:
 		return "", false

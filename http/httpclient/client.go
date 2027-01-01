@@ -40,14 +40,17 @@ type clientParams struct {
 	Provider Provider
 }
 
-// newClient builds the client name from spec through the Provider, its transport wrapped in mws.
+// newClient builds the client name from spec through the Provider, its transport wrapped in mws. It wraps a copy, since
+// a decorated Provider may return one client for every name.
 func newClient(name string, spec Spec, mws []Middleware, p clientParams) (*http.Client, error) {
-	c, err := p.Provider(spec, WithName(name))
+	built, err := p.Provider(spec, WithName(name))
 	if err != nil {
 		return nil, fmt.Errorf("building client %q: %w", name, err)
 	}
 
+	c := *built
+
 	c.Transport = Chain(c.Transport, mws...)
 
-	return c, nil
+	return &c, nil
 }

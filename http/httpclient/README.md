@@ -195,7 +195,7 @@ fx.Decorate(func(p httpclient.Provider) httpclient.Provider {
 })
 ```
 
-The client a decoration returns is wrapped in its middleware afterwards, so a transport a decoration installs runs inside the middleware. A decoration that replaces the client's transport replaces its instrumentation too.
+The client a decoration returns is wrapped in its middleware afterwards, so a transport a decoration installs runs inside the middleware. A decoration that replaces the client's transport replaces its instrumentation too. What's wrapped is a copy, so a decoration can return the same client for every name, such as a test server's own: the named clients then share its transport, but not their middleware.
 
 #### Logging
 

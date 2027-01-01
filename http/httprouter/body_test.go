@@ -150,6 +150,28 @@ func uploads(t *testing.T, dir string) []string {
 	return files
 }
 
+// postFile posts a multipart form holding a file to path, on a server of its own for e, and returns the status once
+// the server has finished the request, which is when net/http removes its temp files.
+func postFile(t *testing.T, e *echo.Echo, path string) int {
+	t.Helper()
+
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+
+	body, contentType := multipartForm(t, configsize.KiB)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, strings.NewReader(body))
+	require.NoError(t, err)
+
+	req.Header.Set(echo.HeaderContentType, contentType)
+
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	return resp.StatusCode
+}
+
 func TestUploadedTempFilesAreRemoved(t *testing.T) {
 	type key struct{}
 
@@ -203,25 +225,48 @@ func TestUploadedTempFilesAreRemoved(t *testing.T) {
 			}})
 			e.Pre(tt.pre...)
 
-			srv := httptest.NewServer(e)
-			defer srv.Close()
+			require.Equal(t, tt.status, postFile(t, e, "/upload"))
+			require.Len(t, spilled, 1, "the upload went to disk")
+			assert.Empty(t, uploads(t, dir))
+		})
+	}
+}
 
-			body, contentType := multipartForm(t, configsize.KiB)
+func TestUploadedTempFilesAreRemovedUnderAMount(t *testing.T) {
+	for name, tt := range map[string]struct {
+		finish func(w http.ResponseWriter)
+		status int
+	}{
+		"a handler that succeeds": {
+			finish: func(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) },
+			status: http.StatusNoContent,
+		},
+		"a handler that panics": {
+			finish: func(http.ResponseWriter) { panic("boom") },
+			status: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
 
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/upload",
-				strings.NewReader(body))
-			require.NoError(t, err)
+			var spilled []string
 
-			req.Header.Set(echo.HeaderContentType, contentType)
+			e := router(t, plain(), httprouter.Mount("/files", http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					if err := r.ParseMultipartForm(1); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
 
-			resp, err := srv.Client().Do(req)
-			require.NoError(t, err)
-			require.NoError(t, resp.Body.Close())
-			require.Equal(t, tt.status, resp.StatusCode)
+						return
+					}
 
-			// Close waits for the request to finish, which is when net/http removes its temp files.
-			srv.Close()
+					spilled = uploads(t, dir)
 
+					tt.finish(w)
+				},
+			)))
+
+			require.Equal(t, tt.status, postFile(t, e, "/files/upload"))
 			require.Len(t, spilled, 1, "the upload went to disk")
 			assert.Empty(t, uploads(t, dir))
 		})

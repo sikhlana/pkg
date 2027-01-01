@@ -79,7 +79,8 @@ func withProxy(
 func parseProxy(text []byte, noProxy string) (*proxy, error) {
 	u, err := url.Parse(string(bytes.TrimRight(text, "\r\n")))
 
-	if err != nil || u.Host == "" {
+	// Hostname, since Host is ":3128" for a URL with a port alone, which net/http would dial on this machine.
+	if err != nil || u.Hostname() == "" {
 		return nil, ErrInvalidProxyURL
 	}
 

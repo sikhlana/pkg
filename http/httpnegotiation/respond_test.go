@@ -84,6 +84,49 @@ func TestRespondClientListingOrderAtEqualQ(t *testing.T) {
 	assert.JSONEq(t, `{"messageName":"a"}`, rec.Body.String())
 }
 
+func TestRespondSeveralAcceptLines(t *testing.T) {
+	const jsonType, testType = "application/json; charset=utf-8", "application/x-test"
+
+	for name, tt := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"only the second acceptable": {lines: []string{"application/xml", "application/json"}, want: jsonType},
+		"the second preferred":       {lines: []string{"application/json;q=0.5", "application/x-test"}, want: testType},
+		"the second refused": {
+			lines: []string{"*/*", "application/x-test;q=0, application/vnd.test;q=0"}, want: jsonType,
+		},
+		"none acceptable": {lines: []string{"application/xml", "text/html, image/png"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x, rec := newExchange(t, "")
+			x.r = x.r.WithContext(
+				httpnegotiation.NewContext(x.r.Context(), newNegotiator(t, append(core(), binary())...)),
+			)
+
+			for _, line := range tt.lines {
+				x.r.Header.Add("Accept", line)
+			}
+
+			err := httpnegotiation.Respond(x, http.StatusOK, &message{Name: "a"})
+
+			if tt.want == "" {
+				var refused *httpnegotiation.Error
+
+				require.ErrorAs(t, err, &refused)
+				require.ErrorIs(t, err, httpnegotiation.ErrNotAcceptable)
+				assert.Equal(t, "application/xml, text/html, image/png", refused.MediaType)
+				assert.NoError(t, refused.Cause)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
 func TestRespondPlainStructBesideProtojson(t *testing.T) {
 	n := newNegotiator(t, append(core(), binary(), protoLike{})...)
 

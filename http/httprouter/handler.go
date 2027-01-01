@@ -31,7 +31,22 @@ func (m mount) Register(g *echo.Group) {
 		panic(fmt.Errorf("%w: %q", ErrInvalidPrefix, m.prefix))
 	}
 
-	g.Any(m.prefix+"/*", echo.WrapHandler(http.StripPrefix(m.prefix, m.handler)))
+	g.Any(m.prefix+"/*", echo.WrapHandler(http.HandlerFunc(m.serve)))
+}
+
+// serve passes r to the handler with the prefix stripped, on a copy of r as [http.StripPrefix] makes, and puts the
+// multipart form the handler parsed back on r: net/http removes a form's temp files only through the request it handed
+// out, and returnForm passes the form on from there.
+func (m mount) serve(w http.ResponseWriter, r *http.Request) {
+	http.StripPrefix(m.prefix, http.HandlerFunc(func(w http.ResponseWriter, stripped *http.Request) {
+		defer func() {
+			if stripped.MultipartForm != nil {
+				r.MultipartForm = stripped.MultipartForm
+			}
+		}()
+
+		m.handler.ServeHTTP(w, stripped)
+	})).ServeHTTP(w, r)
 }
 
 // RegisterFunc adapts a function to a Handler: Register calls it with the handler's group, so the routes and

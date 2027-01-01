@@ -360,7 +360,9 @@ func TestProviderSendsLoopbackTargetsDirect(t *testing.T) {
 func TestProviderFailsOnAnInvalidProxyURL(t *testing.T) {
 	t.Parallel()
 
-	for _, rawURL := range []string{"ftp://proxy.test", "http://", "not a url", "://proxy.test"} {
+	for _, rawURL := range []string{
+		"ftp://proxy.test", "http://", "http://:3128", "socks5://alice:s3cret@:1080", "not a url", "://proxy.test",
+	} {
 		t.Run(rawURL, func(t *testing.T) {
 			t.Parallel()
 
@@ -403,23 +405,29 @@ func TestProviderPicksUpNewProxyCredentials(t *testing.T) {
 func TestProviderKeepsTheLastProxyOnABrokenRotation(t *testing.T) {
 	t.Parallel()
 
-	p := newProxy(t, "a")
-	rec := newRecorder()
-	dir := t.TempDir()
-	path := writeProxyFile(t, dir, p.url(nil))
-	c := build(t, reloading(withProxyFile(path)), slog.New(rec))
+	for _, broken := range []string{"not a url", "http://:3128"} {
+		t.Run(broken, func(t *testing.T) {
+			t.Parallel()
 
-	writeProxyFile(t, dir, "not a url")
-	time.Sleep(20 * time.Millisecond)
+			p := newProxy(t, "a")
+			rec := newRecorder()
+			dir := t.TempDir()
+			path := writeProxyFile(t, dir, p.url(nil))
+			c := build(t, reloading(withProxyFile(path)), slog.New(rec))
 
-	_, body := get(t, c, "http://example.test/")
+			writeProxyFile(t, dir, broken)
+			time.Sleep(20 * time.Millisecond)
 
-	assert.Equal(t, "via a", body)
+			_, body := get(t, c, "http://example.test/")
 
-	warning, found := rec.find("parsing proxy url failed, keeping the last good one")
-	require.True(t, found)
-	assert.Equal(t, slog.LevelWarn, warning.Level)
-	assert.Contains(t, warning.Attrs["error"], httpclient.ErrInvalidProxyURL.Error())
+			assert.Equal(t, "via a", body)
+
+			warning, found := rec.find("parsing proxy url failed, keeping the last good one")
+			require.True(t, found)
+			assert.Equal(t, slog.LevelWarn, warning.Level)
+			assert.Contains(t, warning.Attrs["error"], httpclient.ErrInvalidProxyURL.Error())
+		})
+	}
 }
 
 func TestProviderFailsOnAMissingProxyFile(t *testing.T) {

@@ -89,7 +89,9 @@ func Run(ctx context.Context, o Options, opts ...fx.Option) error {
 
 	if err := s.run(ctx, app, o.startTimeout(), o.stopTimeout()); err != nil {
 		switch {
-		case !endedBy(ctx, err):
+		// A failed hook is judged by its own error. err also holds those of the OnStop hooks run since, and one may
+		// have returned a context.Canceled of its own.
+		case !endedBy(ctx, cmp.Or(s.failed(), err)):
 			return fmt.Errorf("starting the app: %w", dig.RootCause(err))
 		case slices.ContainsFunc(p.Runners, func(r Runner) bool { return r.OneShot }):
 			// The caller ended the start before a one-shot runner's work ran.

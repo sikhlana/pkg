@@ -79,9 +79,10 @@ error SHALL name the address.
 
 ### Requirement: Any one listed key type is enough
 
-When the known hosts file lists only some of a server's host key types, the connection SHALL be made with a listed one. A
-signature algorithm that's considered insecure SHALL NOT be accepted for a checked host key, whether the server signs
-with it or an authority signed the server's certificate with it.
+When the known hosts file lists only some of a server's host key types, the connection SHALL be made with a listed one.
+When the file also trusts an authority for the address, a server's certificate SHALL be what's checked, and the key it
+certifies when the certificate isn't accepted. A signature algorithm that's considered insecure SHALL NOT be accepted
+for a checked host key, whether the server signs with it or an authority signed the server's certificate with it.
 
 #### Scenario: One of several types listed
 - **WHEN** a server has ECDSA and Ed25519 host keys and the known hosts file lists only the Ed25519 one
@@ -90,6 +91,11 @@ with it or an authority signed the server's certificate with it.
 #### Scenario: None of the listed types
 - **WHEN** the known hosts file lists only an Ed25519 key for the address and the server has only an ECDSA one
 - **THEN** connecting fails with an exported sentinel, naming the types on each side
+
+#### Scenario: Another type listed beside an authority
+- **WHEN** the known hosts file trusts one authority for the address and lists the server's ECDSA key, and the server
+  presents another authority's certificate for its Ed25519 key
+- **THEN** connecting fails with the changed sentinel, as it does with OpenSSH
 
 #### Scenario: An insecure signature
 - **WHEN** the known hosts file lists a server's RSA key and the server signs only with SHA-1
@@ -213,9 +219,9 @@ log a warning when an interval passes with no answer. Keepalives can't be turned
 ### Requirement: The end of a connection is told plainly
 
 Once a connection is lost, by a failed keepalive, the network or the server, waiting on the client SHALL return an
-error matching an exported sentinel, and so SHALL every command running, every later command and every later connection
-opened through it. Once the caller has closed the client, waiting SHALL return no error, and the rest SHALL fail with a
-sentinel of their own.
+error matching an exported sentinel. So SHALL every command running, every later command and every connection being
+opened through it then or later, unless its context has ended. Once the caller has closed the client, waiting SHALL
+return no error, and the rest SHALL fail with a sentinel of their own, unless their context has ended.
 
 #### Scenario: Lost while a command runs
 - **WHEN** the server stops answering while a command runs
@@ -269,8 +275,8 @@ arguments given. A command with no arguments at all SHALL fail with an exported 
 ### Requirement: A command's input and output are the caller's
 
 A command SHALL read its standard input from the caller's reader and write its output and errors to the caller's writers,
-when given. Output with no writer SHALL be discarded. One writer given for both SHALL never be written to by two
-goroutines at once.
+when given. Output with no writer SHALL be discarded. One writer given for both, of a type that can be compared, SHALL
+never be written to by two goroutines at once.
 
 #### Scenario: Input and output
 - **WHEN** a client runs `cat` with a reader holding `hello` and a writer for its output
@@ -283,11 +289,16 @@ goroutines at once.
 ### Requirement: A failing writer ends the command
 
 When one of the caller's writers returns an error, running the command SHALL stop it as if its context had ended, and
-SHALL return an error matching the writer's.
+SHALL return an error matching the writer's. A writer that returns another count than the bytes it was given SHALL be taken
+for one that failed.
 
 #### Scenario: A writer that fails
 - **WHEN** a program writes without stopping to a writer that returns an error
 - **THEN** running it returns an error matching the writer's, and the connection stays usable
+
+#### Scenario: A writer that counts too much
+- **WHEN** a program writes without stopping to a writer that adds a prefix and counts it
+- **THEN** running it returns an error that says so, and the connection stays usable
 
 ### Requirement: A failed command says why
 
@@ -316,11 +327,26 @@ exported sentinel. The error SHALL name the program and SHALL NOT hold its argum
 - **WHEN** a client runs a command on a server that refuses every session but opens connections
 - **THEN** running it fails with the sentinel, and opening a connection through the client works
 
+### Requirement: A command that can't be sent fails alone
+
+A command with a NUL byte in an argument, or whose line is too long for one SSH message to OpenSSH, SHALL fail with an
+exported sentinel before anything reaches the server. The error SHALL name the program and SHALL NOT hold its arguments, and
+whatever else uses the connection SHALL NOT be affected.
+
+#### Scenario: A NUL byte
+- **WHEN** a client runs `echo` with an argument holding a NUL byte while another command runs on it
+- **THEN** running it fails with the sentinel, and the other command isn't affected
+
+#### Scenario: A line that's too long
+- **WHEN** a client runs `sh` with a script of 300 KiB as an argument
+- **THEN** running it fails with the sentinel, and another command runs on the same client
+
 ### Requirement: A command ends with its context
 
 When a command's context ends, at any point from opening its session to its exit, running it SHALL ask the remote
 program to stop and return an error matching both the context's and its cause, without waiting for the server. The
-caller's writers SHALL NOT be written to after running returns, and the connection SHALL stay usable.
+caller's writers SHALL NOT be written to after running returns, nor SHALL its reader be read from, except by one read
+already under way, and the connection SHALL stay usable.
 
 #### Scenario: Cancelled while running
 - **WHEN** the context is cancelled while a remote program writes without stopping
@@ -344,10 +370,43 @@ caller's context, with an error matching both the context's and its cause.
 - **WHEN** a client opens a connection to a name only the server can resolve
 - **THEN** the connection reaches it
 
+### Requirement: A tunnelled connection says when it was cut short
+
+A read on a connection opened through a client SHALL end normally only when the other side ended the stream. When the
+client was lost or closed first, a read SHALL return what had arrived, then an error matching that sentinel, and so
+SHALL a write that fails for the same reason.
+
+#### Scenario: Lost while reading
+- **WHEN** the server drops the SSH connection while a caller reads a tunnelled connection to its end
+- **THEN** the read returns what arrived, then the lost sentinel
+
+#### Scenario: Closed while reading
+- **WHEN** the caller closes the client while reading a tunnelled connection to its end
+- **THEN** the read returns what arrived, then the closed sentinel
+
+#### Scenario: Ended by the other side
+- **WHEN** the other side sends its data and closes the connection
+- **THEN** the read returns all of it and ends normally
+
+### Requirement: An address that can't be sent fails alone
+
+Opening a connection to an address with a NUL byte in its host name, or whose host name is too long to be one, SHALL
+fail with the invalid address sentinel before anything reaches the server, and whatever else uses the client SHALL NOT
+be affected.
+
+#### Scenario: A NUL byte in the host name
+- **WHEN** a client opens a connection to a host name holding a NUL byte while a command runs on it
+- **THEN** opening it fails with the sentinel, and the command isn't affected
+
+#### Scenario: A host name that's too long
+- **WHEN** a client opens a connection to a host name of 300 KiB
+- **THEN** opening it fails with the sentinel, and another connection opens on the same client
+
 ### Requirement: The caller can supply the way to the server
 
 A caller SHALL be able to supply the function that opens the connection to the server, such as another client's. The host
-key SHALL still be checked against the configured address, and the connect timeout and context SHALL bound the function.
+key SHALL still be checked against the configured address, and the connect timeout and context SHALL bound the function. A
+nil function SHALL leave the client to open the connection itself.
 
 #### Scenario: Through another server
 - **WHEN** a client connects to a host through a first client's connections, and the known hosts file lists the host

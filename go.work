@@ -54,6 +54,7 @@ use (
 	./redis/redisfaults
 	./redis/redislock
 	./schedule
+	./ssh/sshclient
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest

@@ -17,3 +17,12 @@ func TestPlacementOfTheAccessLog(t *testing.T) {
 	assert.Contains(t, text, "a field of that server's Config")
 	assert.Contains(t, text, `g.Use(route.Show("id")) at the top of its Register`)
 }
+
+func TestPlacementOfTheDialer(t *testing.T) {
+	text, ok := docs.Placement("dialer")
+
+	assert.True(t, ok)
+	assert.Contains(t, text, "dialer.ProvideNative()")
+	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
+	assert.Contains(t, text, "every command's graph declares what the one config file names")
+}

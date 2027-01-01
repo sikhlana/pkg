@@ -22,39 +22,39 @@ fails before the code it covers.
 
 ## 2. Tier 2: cache onto the factories (waits for fxwiring 0.2.0 to be published)
 
-- [ ] 2.1 Raise the fxwiring requirement and replace cache's own registration, section and matching code. Done when its tests
+- [x] 2.1 Raise the fxwiring requirement and replace cache's own registration, section and matching code. Done when its tests
   pass unchanged, and no exported name or error text differs
-- [ ] 2.2 Bump `cache/VERSION` from 0.6.2 to 0.7.0 (minor: a raised requirement)
-- [ ] 2.3 Verify `cache`, and run the tests of `cache/cachetiered`, `redis/rediscache` and `testing/cachetest` in workspace mode
+- [x] 2.2 Bump `cache/VERSION` from 0.6.2 to 0.7.0 (minor: a raised requirement)
+- [x] 2.3 Verify `cache`, and run the tests of `cache/cachetiered`, `redis/rediscache` and `testing/cachetest` in workspace mode
 
 ## 3. Tier 2: dialer (waits for fxwiring 0.2.0 to be published)
 
-- [ ] 3.1 Create the module at 0.1.0: go.mod, Makefile, VERSION, a README from `go run ./cmd/pkg readme new`, and `make gowork`.
+- [x] 3.1 Create the module at 0.1.0: go.mod, Makefile, VERSION, a README from `go run ./cmd/pkg readme new`, and `make gowork`.
   Done when `make -C dialer lint` runs
-- [ ] 3.2 `backend.go`, `config.go` and `errors.go`: `Backend`, `ProvideBackend`, `Config`, `EntryConfig`, `ProvideConfig` and the
+- [x] 3.2 `backend.go`, `config.go` and `errors.go`: `Backend`, `ProvideBackend`, `Config`, `EntryConfig`, `ProvideConfig` and the
   sentinels, as design.md Decision 2 describes. Test the scenarios of the dialer delta on names, backends, modes and sections,
   through configloader where the config comes from a file, an entry left empty in the file and filled from the environment
   included, and that a section's problems carry their full key. Done when they pass
-- [ ] 3.3 `dialer.go`: `Dialers`, `Dialer`, `New` and `Params`, as Decisions 4 and 5 describe. Test the rest of the delta's
+- [x] 3.3 `dialer.go`: `Dialers`, `Dialer`, `New` and `Params`, as Decisions 4 and 5 describe. Test the rest of the delta's
   scenarios with backends of the test's own: a dial from a constructor, an unused entry, opening before and closing after a
   client's hooks, two slow ones that open at once, one of two that fails to open, a dial after the app has stopped, a nil
   `*Dialers`, asking for one name from many goroutines, building by hand, and a failed dial as a `*net.OpError` that's a timeout
   only when the backend's error was. Done when they pass under `-race`
-- [ ] 3.4 `native.go`: `ProvideNative`. Run `nettest.TestConn` over its connections, and dial one's remote address again. Done when
+- [x] 3.4 `native.go`: `ProvideNative`. Run `nettest.TestConn` over its connections, and dial one's remote address again. Done when
   they pass
-- [ ] 3.5 `module.go`: `Module`, which checks every entry as the app is built, whether or not anything asks for a dialer. Done when
+- [x] 3.5 `module.go`: `Module`, which checks every entry as the app is built, whether or not anything asks for a dialer. Done when
   a mistyped mode fails an app that has no client
-- [ ] 3.6 `dialer/README.md`: the config as a table and a file, naming dialers after what they reach, that an entry has to be in
+- [x] 3.6 `dialer/README.md`: the config as a table and a file, naming dialers after what they reach, that an entry has to be in
   the file before the environment can fill it, several commands over one config file, wiring with native and with a backend of the
   app's own, what the `Backend` contract asks, and use without fx. Done when `make lint` passes and every export has a row
-- [ ] 3.7 The root README's Modules row, in order, and dialer's placement for `pkg docs`, beside the other modules with backends.
+- [x] 3.7 The root README's Modules row, in order, and dialer's placement for `pkg docs`, beside the other modules with backends.
   Done when the row is there and a placement test passes
-- [ ] 3.8 `openspec/config.yaml`: the exception of design.md Decision 1 after the declared-names rule, and `dialer` beside `codec`
+- [x] 3.8 `openspec/config.yaml`: the exception of design.md Decision 1 after the declared-names rule, and `dialer` beside `codec`
   as a contract module. `docs/config.md`: the same exception with its reason. Done when both say it
-- [ ] 3.9 Verify `dialer`
-- [ ] 3.10 Run `make gowork`, bump `cmd/pkg/VERSION` from 0.1.8 to 0.1.9 (patch: baked values and a placement note), and verify
+- [x] 3.9 Verify `dialer`
+- [x] 3.10 Run `make gowork`, bump `cmd/pkg/VERSION` from 0.1.8 to 0.1.9 (patch: baked values and a placement note), and verify
   `cmd/pkg`. Done when `make check-generated` and `make check-readmes` pass
-- [ ] 3.11 Run `make sweep`. If it fails, fix, and repeat 2.3, 3.9, 3.10 and the sweep until it passes
+- [x] 3.11 Run `make sweep`. If it fails, fix, and repeat 2.3, 3.9, 3.10 and the sweep until it passes
 
 ## 4. Tier 3: testing/dialertest (waits for dialer 0.1.0 to be published)
 

@@ -15,6 +15,7 @@ use (
 	./config/configvalidator
 	./config/configvalue
 	./crypt
+	./dialer
 	./faults
 	./fx/fxwiring
 	./grpc/grpcserver

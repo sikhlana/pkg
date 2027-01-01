@@ -5,11 +5,11 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 // instanceKind is the kind cache declares its instances under, which operator config names.
@@ -112,24 +112,18 @@ type configSource interface {
 	// storesType returns the type of the app's store sections.
 	storesType() reflect.Type
 
+	// appSections returns the app's store sections as an instance with no entry holds them.
+	appSections() []fxwiring.Section
+
 	// entries returns each configured instance's entry, by name.
 	entries() map[string]instanceEntry
 }
 
-// instanceEntry is an instance's entry in [Config]: the store it names, and its section for each store, by the store's
-// name: cache's memory section and each field of the app's store sections.
+// instanceEntry is an instance's entry in [Config]: the store it names, and its sections, cache's memory section and
+// the app's store sections.
 type instanceEntry struct {
 	store    string
-	sections map[string]reflect.Value
-}
-
-// sectionField is a field of the app's store sections: the store its key names, the field's Go name, and its index
-// and type.
-type sectionField struct {
-	store string
-	name  string
-	index []int
-	typ   reflect.Type
+	sections []fxwiring.Section
 }
 
 // storesType returns S.
@@ -137,59 +131,29 @@ func (Config[S]) storesType() reflect.Type {
 	return reflect.TypeFor[S]()
 }
 
-// entries returns each instance's entry, with a section per field of S under the field's key.
+// appSections returns the sections of a zero S.
+func (Config[S]) appSections() []fxwiring.Section {
+	var zero S
+
+	return fxwiring.SectionsOf(zero, configvalidator.KeySegment)
+}
+
+// entries returns each instance's entry, with its memory section and those of S.
 func (c Config[S]) entries() map[string]instanceEntry {
-	fields := storeFields(reflect.TypeFor[S]())
 	out := make(map[string]instanceEntry, len(c))
 
 	for name, ic := range c {
-		e := instanceEntry{store: ic.Store, sections: map[string]reflect.Value{memoryName: reflect.ValueOf(ic.Memory)}}
-		stores := reflect.ValueOf(ic.Stores)
+		memory := fxwiring.Section{Key: memoryName, Field: "Memory", Value: reflect.ValueOf(ic.Memory)}
 
-		for _, f := range fields {
-			e.sections[f.store] = stores.FieldByIndex(f.index)
+		out[name] = instanceEntry{
+			store: ic.Store,
+			sections: append(
+				[]fxwiring.Section{memory},
+				fxwiring.SectionsOf(ic.Stores, configvalidator.KeySegment)...),
 		}
-
-		out[name] = e
 	}
 
 	return out
-}
-
-// storeFields returns the fields of st, the app's store sections, each under its config key, as configvalidator names
-// it, walking into squashed structs, whose fields mapstructure decodes at st's level. A field's name is its Go path,
-// such as Shared.Redis.
-func storeFields(st reflect.Type) []sectionField {
-	return appendStoreFields(nil, st, nil, "")
-}
-
-// appendStoreFields appends to fields those of st, which sits at index and Go path prefix within the app's store
-// sections.
-func appendStoreFields(fields []sectionField, st reflect.Type, index []int, prefix string) []sectionField {
-	for f := range st.Fields() {
-		key, ok := configvalidator.KeySegment(f)
-
-		if !ok {
-			continue
-		}
-
-		at := append(slices.Clone(index), f.Index...)
-		name := prefix + f.Name
-
-		if key == "" {
-			if f.Type.Kind() == reflect.Struct {
-				fields = appendStoreFields(fields, f.Type, at, name+".")
-			}
-
-			continue
-		}
-
-		// mapstructure matches a key to a field ignoring case, and store names are lowercase, so a field untagged or
-		// tagged in another case is still its store's section.
-		fields = append(fields, sectionField{store: strings.ToLower(key), name: name, index: at, typ: f.Type})
-	}
-
-	return fields
 }
 
 // configParams is the input of what reads the app's [Config].

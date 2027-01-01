@@ -3,19 +3,20 @@ package cache
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"time"
 
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 //go:generate mockgen -typed -destination=mock_store_test.go -package=cache_test . Store,Layered
 
-// storeGroup is the private group tag [ProvideStore] and [ProvidePinnedStore] register stores in.
-const storeGroup = `group:"cache:store::registered"`
+// stores registers the stores cache's instances are on, in the group group:"cache:store::registered".
+var stores = fxwiring.FactoriesOf[Store](wiring, "store", ErrDuplicateStore)
 
-// builtFactory names a store constructor's factory inside the private module that registers it.
-const builtFactory = `name:"cache:factory::built"`
+// pinnedGroup is the private group tag [ProvidePinnedStore] adds the names of its stores to.
+const pinnedGroup = `group:"cache:store::pinned"`
 
 // The names the stores cache itself offers are registered under.
 const (
@@ -104,38 +105,6 @@ type Entry struct {
 	TTL   time.Duration
 }
 
-// storeRegistration is a registered store: its name, whether it serves only instances pinned to it, the section type
-// its factory takes, and the factory, which builds one instance's [Store] from the instance's name and section.
-type storeRegistration struct {
-	name    string
-	pinned  bool
-	section reflect.Type
-	factory reflect.Value
-}
-
-// build returns the [Store] of the instance name, built by the factory from section, of the registration's section
-// type.
-func (r storeRegistration) build(name string, section reflect.Value) (Store, error) {
-	out := r.factory.Call([]reflect.Value{reflect.ValueOf(name), section})
-
-	if len(out) == 2 && !out[1].IsNil() {
-		err, _ := reflect.TypeAssert[error](out[1])
-
-		return nil, fmt.Errorf("building cache instance %s: %w", name, err)
-	}
-
-	store, _ := reflect.TypeAssert[Store](out[0]) // The factory's shape was checked when the store was registered.
-
-	return store, nil
-}
-
-// registrationParams is the input of the adapter a store registration pairs its factory with its name through.
-type registrationParams struct {
-	fx.In
-
-	Factory any `name:"cache:factory::built"`
-}
-
 // ProvideStore registers the store name, which a declared instance not pinned to another store may choose with its
 // store key. constructor can take any parameters fx can supply, and returns a factory, optionally followed by an
 // error: a func taking an instance's name and its section for this store, of the store's own section type, and
@@ -152,7 +121,7 @@ func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option
 		return fx.Error(err)
 	}
 
-	return provideStore(name, false, constructor, anns)
+	return stores.Provide(name, constructor, anns...)
 }
 
 // ProvidePinnedStore registers the store name as [ProvideStore] does, but to serve only the instances
@@ -163,7 +132,10 @@ func ProvidePinnedStore(name string, constructor any, anns ...fx.Annotation) fx.
 		return fx.Error(err)
 	}
 
-	return provideStore(name, true, constructor, anns)
+	return fx.Options(
+		stores.Provide(name, constructor, anns...),
+		fx.Supply(fx.Annotate(name, fx.ResultTags(pinnedGroup))),
+	)
 }
 
 // checkReserved fails with [ErrInvalidBuild] for memory, the name of cache's own memory store, which [ProvideMemory]
@@ -178,50 +150,4 @@ func checkReserved(name string) error {
 	}
 
 	return nil
-}
-
-// provideStore registers the store name, pinned or not, after checking its name and constructor.
-func provideStore(name string, pinned bool, constructor any, anns []fx.Annotation) fx.Option {
-	if err := wiring.CheckName(name); err != nil {
-		return fx.Error(err)
-	}
-
-	section, err := factorySection(name, reflect.TypeOf(constructor))
-	if err != nil {
-		return fx.Error(err)
-	}
-
-	return wiring.Module(
-		fx.Provide(fx.Private, fx.Annotate(
-			constructor,
-			append([]fx.Annotation{fx.As(new(any)), fx.ResultTags(builtFactory)}, anns...)...,
-		)),
-		fx.Provide(fx.Annotate(func(p registrationParams) storeRegistration {
-			return storeRegistration{name: name, pinned: pinned, section: section, factory: reflect.ValueOf(p.Factory)}
-		}, fx.ResultTags(storeGroup))),
-	)
-}
-
-// factorySection returns the section type of the factory ct, a store constructor's type, returns, failing with
-// [ErrInvalidBuild] unless ct is a func returning one factory, optionally followed by an error, that takes a string and
-// a section and returns a [Store], optionally followed by an error.
-func factorySection(name string, ct reflect.Type) (reflect.Type, error) {
-	errorType, storeType := reflect.TypeFor[error](), reflect.TypeFor[Store]()
-
-	returnsOne := func(t reflect.Type, want func(reflect.Type) bool) bool {
-		return t.NumOut() == 1 && want(t.Out(0)) || t.NumOut() == 2 && want(t.Out(0)) && t.Out(1) == errorType
-	}
-
-	isFactory := func(t reflect.Type) bool {
-		return t.Kind() == reflect.Func && !t.IsVariadic() && t.NumIn() == 2 && t.In(0) == reflect.TypeFor[string]() &&
-			returnsOne(t, func(out reflect.Type) bool { return out.Implements(storeType) })
-	}
-
-	if ct == nil || ct.Kind() != reflect.Func || !returnsOne(ct, isFactory) {
-		return nil, fmt.Errorf("%w: cache: store %q: constructor is %v, not a func returning a factory, optionally "+
-			"followed by an error, that takes an instance's name and section and returns a cache.Store, optionally "+
-			"followed by an error", ErrInvalidBuild, name, ct)
-	}
-
-	return ct.Out(0).In(1), nil
 }

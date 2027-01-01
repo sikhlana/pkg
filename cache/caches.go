@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +12,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 // cachesParams is the input of [Caches]' constructor.
@@ -24,7 +24,10 @@ type cachesParams struct {
 	Lifecycle fx.Lifecycle
 
 	// Stores are the stores registered with [ProvideStore] and [ProvidePinnedStore].
-	Stores []storeRegistration `group:"cache:store::registered"`
+	Stores []fxwiring.Factory[Store] `group:"cache:store::registered"`
+
+	// Pinned are the names of those registered with [ProvidePinnedStore].
+	Pinned []string `group:"cache:store::pinned"`
 
 	// Instances are the instances declared with [ProvideInstance].
 	Instances []instanceDecl `group:"cache:instance::provided"`
@@ -82,9 +85,18 @@ type handed struct {
 // that names no registered store or holds another section type, and for an instance whose store doesn't resolve,
 // [ErrPinnedStore] for a pinned instance given another store, and with a factory's error.
 func newCaches(p cachesParams) (*Caches, error) {
-	stores, err := registered(p.Stores)
+	var (
+		entries  map[string]instanceEntry
+		sections []fxwiring.Section
+	)
+
+	if p.Config != nil {
+		entries, sections = p.Config.entries(), p.Config.appSections()
+	}
+
+	registered, err := stores.Index(p.Stores, sections)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // fxwiring's error names cache, the section and the stores.
 	}
 
 	instances, err := declaredInstances(p.Instances)
@@ -92,18 +104,7 @@ func newCaches(p cachesParams) (*Caches, error) {
 		return nil, err
 	}
 
-	var entries map[string]instanceEntry
-
-	if p.Config != nil {
-		entries = p.Config.entries()
-
-		err = checkSections(storeFields(p.Config.storesType()), stores)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	built, err := buildInstances(instances, entries, stores)
+	built, err := buildInstances(instances, entries, registered, p.Pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -195,24 +196,6 @@ func newCachesOver(
 	return c
 }
 
-// registered returns the registered stores by name, failing with [ErrDuplicateStore] for the first name, in sorted
-// order, registered twice.
-func registered(regs []storeRegistration) (map[string]storeRegistration, error) {
-	stores := make(map[string]storeRegistration, len(regs))
-
-	slices.SortFunc(regs, func(a, b storeRegistration) int { return strings.Compare(a.name, b.name) })
-
-	for _, r := range regs {
-		if _, taken := stores[r.name]; taken {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateStore, r.name)
-		}
-
-		stores[r.name] = r
-	}
-
-	return stores, nil
-}
-
 // declaredInstances returns the declared instances, sorted by name, failing with [ErrDuplicateInstance] for the first
 // name, in sorted order, declared twice.
 func declaredInstances(decls []instanceDecl) ([]instanceDecl, error) {
@@ -230,38 +213,18 @@ func declaredInstances(decls []instanceDecl) ([]instanceDecl, error) {
 	return decls, nil
 }
 
-// checkSections fails with [ErrUndeclared] for a field of the app's store sections whose key names no registered
-// store, and with [ErrInvalidBuild] for one whose type isn't the section type its store takes, the errors joined.
-func checkSections(fields []sectionField, stores map[string]storeRegistration) error {
-	var errs []error
-
-	for _, f := range fields {
-		r, ok := stores[f.store]
-
-		switch {
-		case !ok:
-			errs = append(errs, fmt.Errorf("%w: cache: store section %s, field %s, names no registered store; %s",
-				ErrUndeclared, f.store, f.name, registeredList(stores)))
-		case f.typ != r.section:
-			errs = append(errs, fmt.Errorf("%w: cache: store section %s, field %s, is %v, but store %s takes %v",
-				ErrInvalidBuild, f.store, f.name, f.typ, r.name, r.section))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
 // buildInstances resolves each declared instance's store and builds the instance on it, from its entry's section for
 // that store, or the zero section, joining the failures.
 func buildInstances(
 	instances []instanceDecl,
 	entries map[string]instanceEntry,
-	stores map[string]storeRegistration,
+	registered map[string]fxwiring.Factory[Store],
+	pinned []string,
 ) ([]namedStore, error) {
 	var choices []string
 
-	for name, r := range stores {
-		if !r.pinned {
+	for name := range registered {
+		if !slices.Contains(pinned, name) {
 			choices = append(choices, name)
 		}
 	}
@@ -273,22 +236,16 @@ func buildInstances(
 	for _, d := range instances {
 		entry := entries[d.name]
 
-		r, err := resolveStore(d, entry.store, choices, stores)
+		r, err := resolveStore(d, entry.store, choices, registered)
 		if err != nil {
 			errs = append(errs, err)
 
 			continue
 		}
 
-		section, ok := entry.sections[r.name]
-
-		if !ok {
-			section = reflect.Zero(r.section)
-		}
-
-		store, err := r.build(d.name, section)
+		store, err := r.Build(d.name, entry.sections)
 		if err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("building cache instance %s: %w", d.name, err))
 
 			continue
 		}
@@ -309,44 +266,37 @@ func resolveStore(
 	d instanceDecl,
 	given string,
 	choices []string,
-	stores map[string]storeRegistration,
-) (storeRegistration, error) {
+	registered map[string]fxwiring.Factory[Store],
+) (fxwiring.Factory[Store], error) {
+	var none fxwiring.Factory[Store]
+
 	if d.pin == "" {
 		name, err := wiring.Choose("store", fmt.Sprintf("%s.%s.store", cacheSection, d.name), given, choices)
 		if err != nil {
-			return storeRegistration{}, err //nolint:wrapcheck // fxwiring's error names cache, the key and the stores.
+			return none, err //nolint:wrapcheck // fxwiring's error names cache, the key and the stores.
 		}
 
-		return stores[name], nil
+		return registered[name], nil
 	}
 
 	if given != "" && given != d.pin {
-		return storeRegistration{}, fmt.Errorf("%w: cache: instance %q: %s.%s.store is %q, and it's pinned to %q",
+		return none, fmt.Errorf("%w: cache: instance %q: %s.%s.store is %q, and it's pinned to %q",
 			ErrPinnedStore, d.name, cacheSection, d.name, given, d.pin)
 	}
 
-	r, ok := stores[d.pin]
+	r, ok := registered[d.pin]
 
 	if !ok {
-		return storeRegistration{}, fmt.Errorf(
+		return none, fmt.Errorf(
 			"%w: cache: instance %q is pinned to store %q, which isn't registered; %s",
 			ErrUndeclared,
 			d.name,
 			d.pin,
-			registeredList(stores),
+			stores.List(registered),
 		)
 	}
 
 	return r, nil
-}
-
-// registeredList describes the registered stores, sorted, for an error.
-func registeredList(stores map[string]storeRegistration) string {
-	if len(stores) == 0 {
-		return "none registered"
-	}
-
-	return "registered: " + strings.Join(slices.Sorted(maps.Keys(stores)), ", ")
 }
 
 // declaredList describes the declared instances, sorted, for an error.

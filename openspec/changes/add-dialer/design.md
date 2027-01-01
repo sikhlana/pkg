@@ -98,8 +98,8 @@ func ProvideConfig(constructor any, anns ...fx.Annotation) fx.Option
 - what it returns keeps `net.Conn`'s own contract in full: deadlines, reads, writes and a close at once, and a close that ends a
   waiting call. Its `RemoteAddr`, dialled through the same backend, reaches the same server;
 - `Open` proves that the way out works, and is called at most once, perhaps after a dial has connected already;
-- `Close` is called once, whether or not `Open` was or succeeded. It ends an attempt to connect, and may end the connections still
-  open. A dial after it fails.
+- `Close` is called once, whether or not `Open` was or succeeded, except in an app that fails before its dialers' turn to start. It
+  ends an attempt to connect, and may end the connections still open. A dial after it fails.
 
 `S` is the app's struct of sections, one field per backend, each tagged with the backend's name and `validate:"-"`, as
 `cache.Config[S]` has for stores. `ProvideBackend`'s constructor returns a factory, `func(name string, section C) (Backend,
@@ -326,3 +326,24 @@ two things will differ once task 2.1 moves cache itself, and both are meant to:
 - An app with two mistakes at once may hear of them in another order. `Index` checks for duplicate stores and then the sections in
   one call, and cache checks for duplicate instances between the two today. So an app with a duplicate instance and a section no
   store takes hears of the section first.
+
+Building dialer settled what the decisions above leave open:
+
+- `Native` and `NewNative` are exported, beside `ProvideNative`. Every backend can be built directly, as the constitution asks, and
+  an app that uses `New` without fx needs one to give it.
+- `New` closes every backend it's given, including one nothing asked for. It can't tell whether such a backend holds anything, and
+  nothing else would close it.
+- The first dialer that fails to open ends the others' attempts, and startup names that one alone. A failure would otherwise wait
+  for the slowest, and could be lost to the start hooks' own deadline.
+- An app started again after it stopped fails with `ErrClosed` if its clients use a dialer, rather than start with dialers that
+  refuse every dial.
+- `ProvideConfig` fails startup when its constructor asks for something nothing provides. The Config is an optional input of
+  `Module`'s, and fx gives an optional input whose constructor can't be called its zero value, as if it had never been given. The
+  app would start with no dialers, and no word of why.
+- `ErrUnknownDialer`'s text says where to look. The same rule of fx's leaves a client listed before `dialer.Module` with a nil
+  `*Dialers` when a backend's input is missing, and one that asks before `ProvideConfig`'s own check with no Config. "None defined"
+  would send the reader to a config file that's right. So with no `*Dialers` the error names the Module and its backends' inputs,
+  with no Config `ProvideConfig` and its constructor's, and only a Config with no entries reads "none defined".
+- A backend that connected while the app was built isn't closed when the app fails before the dialers' start hook, because a later
+  constructor or an earlier hook failed. fx stops only the hooks that started. The process is on its way out by then, so `Backend`'s
+  contract says so, and nothing more is done.

@@ -240,7 +240,10 @@ context: |
     wiring time, including one it looks up at runtime. Operator
     config configures and chooses among declared names only, and a
     name it gives that nothing declared fails startup, naming the
-    declared ones.
+    declared ones. The exception is dialer's section, whose names are
+    the operator's: only the operator's own config refers to them, so
+    code has none to declare, and a client that names one that isn't
+    there fails startup.
   - No module registers a backend, store or instance implicitly. A
     local or in-memory one is wiring the developer opts into, like
     any other.
@@ -400,8 +403,9 @@ context: |
   - A module declares and exports the interfaces it consumes, rather
     than importing an implementation's module for them. The exception
     is a contract module whose purpose is the interface (codec.Codec,
-    which broadcast, queue and httpnegotiation consume), so its
-    consumers share one contract.
+    which broadcast, queue and httpnegotiation consume, and dialer,
+    which the client modules connect through), so its consumers share
+    one contract.
   - Empty lines split a function body into its logical operations:
     each one has an empty line before and after it, except at the
     start or end of a block. Every block statement (if, for, switch,

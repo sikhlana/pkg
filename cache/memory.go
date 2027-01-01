@@ -82,11 +82,11 @@ func (deadlineExpiry) ExpireAfterRead(entry otter.Entry[string, memoryEntry]) ti
 // the budget its entry's memory section sets, checked when the instance opens: a negative budget then fails startup,
 // reported under the instance's memory section, while an instance no cache uses is never checked.
 func ProvideMemory() fx.Option {
-	return provideStore(memoryName, false, func() func(string, MemoryConfig) Store {
+	return stores.Provide(memoryName, func() func(string, MemoryConfig) Store {
 		return func(name string, c MemoryConfig) Store {
 			return &memoryInstance{Memory: NewMemory(c), name: name, config: c}
 		}
-	}, nil)
+	})
 }
 
 // memoryInstance is an instance on the memory store: a [Memory] that checks its section when it opens.

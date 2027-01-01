@@ -69,6 +69,8 @@ A value is operator config when the operator is the one who knows it: it differs
 
 Code declares what exists, and operator config configures and chooses only among it. Implicit local backends were the sharpest case: an operator could set lock's mode to local on a deployment of several replicas, and mutual exclusion would vanish without an error. With every backend, instance, job, queue and limiter declared at wiring time, a name the operator gives that nothing declared fails startup, and mode can resolve to the only declared backend, since forgetting it no longer means silently using memory.
 
+The one exception is [dialer](../dialer)'s section, whose names are the operator's: each entry under `dialers` defines a way out of the process, and a client's own `dialer` key names one. The rule is there so that a name code looks up always exists, and no code looks a dialer up; only another config key does. Declaring them would make a new bastion wait for a release, for a name whose only reader is the operator. What the rule protects still holds, because a client that names an entry that isn't there fails startup, and never falls back to a direct connection. What's lost is that a mistyped entry nobody uses goes unnoticed, which costs nothing, and its `mode` is still checked.
+
 Developer settings arrive as one struct rather than a helper per knob: a router alone would have grown about sixteen pairs of helpers. Named instances carry them in the Spec their constructor already returns, beside the operator's Config, so settings can't name the wrong instance; singletons take a Settings struct through WithSettings.
 
 ## Byte sizes

@@ -47,7 +47,7 @@ func Placement(pkg string) (string, bool) {
 			"and trace.Module (and metric.Module in an HTTP service): each exporter's ProvideExporter(), aliasing the " +
 			"two otlpgrpc packages, and telemetry.InstallGlobals for third-party code that reads OpenTelemetry's " +
 			"globals.", true
-	case "lock", "queue", "broadcast", "cache", "cachetiered", "redislock", "rediscache", "redisbroadcast",
+	case "lock", "queue", "broadcast", "cache", "tieredcache", "redislock", "rediscache", "redisbroadcast",
 		"amqpqueue", "httpratelimit", "httpauth", "dialer", "sshdialer", "socks5dialer":
 		return backends, true
 	default:

@@ -1,4 +1,4 @@
-module go.saifmahmud.name/pkg/cache/cachetiered
+module go.saifmahmud.name/pkg/cache/tieredcache
 
 go 1.27
 

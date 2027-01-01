@@ -27,6 +27,18 @@ func TestPlacementOfTheDialer(t *testing.T) {
 	assert.Contains(t, text, "every command's graph declares what the one config file names")
 }
 
+func TestPlacementOfACachesStores(t *testing.T) {
+	want, ok := docs.Placement("cache")
+	assert.True(t, ok)
+
+	for _, store := range []string{"rediscache", "tieredcache"} {
+		text, found := docs.Placement(store)
+
+		assert.True(t, found, store)
+		assert.Equal(t, want, text, store)
+	}
+}
+
 func TestPlacementOfADialersBackends(t *testing.T) {
 	want, ok := docs.Placement("dialer")
 	assert.True(t, ok)

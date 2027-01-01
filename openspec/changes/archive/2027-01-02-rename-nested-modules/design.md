@@ -163,3 +163,26 @@ Those are `VERSION`, decision 3's edits, the relative links and upgrade note in 
    above their last releases, as restored ones do, and `cache`, `dialer` and `cmd/pkg` take their next patch.
 
 Decisions 1 and 2 are for `docs/layout.md`, which the change updates itself.
+
+## Review fixes
+
+Round 1 of the implementation review, 2027-01-02. Neither changed behaviour.
+
+1. **Nothing tested that a store naming no instance takes a drop naming none** (Decision 3). The spec asks for it, and the suite
+   still passed with `relay.drop` changed to ignore every nameless drop. Test:
+   `TestAHandBuiltStoreNamingNoInstanceAppliesDropsNamingNone`, which fails with that change.
+2. **The godoc of `InstanceSettings.Under` said only that an unset one fails startup** (Decision 3). That holds for an instance a
+   cache uses, while `New` accepts a store without one. The godoc now has the README's warning: a store built by hand should set
+   it, or its drops reach only stores that leave it unset too.
+
+## What happened
+
+Built as planned, in one pull request, with no change to a decision. The comparison decision 6 asks for found only the differences
+it lists.
+
+- **Beyond the plan:** three rows of the root README said that the operator declares cache instances, and one that the operator
+  sets how long tieredcache keeps a copy. Both are set in code, and have been since `cache` 0.6.0. The rows now say so.
+- **Archiving:** it was the first here to retire a spec. Without `retire_capabilities`, `openspec archive` refuses, and with it
+  deletes cachetiered's.
+
+Left open: where `add-filesystem` puts its SFTP driver, which the new rule would put in `ssh/`.

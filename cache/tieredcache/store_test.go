@@ -1,4 +1,4 @@
-package cachetiered_test
+package tieredcache_test
 
 import (
 	"context"
@@ -13,14 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/cache"
-	"go.saifmahmud.name/pkg/cache/cachetiered"
+	"go.saifmahmud.name/pkg/cache/tieredcache"
 	"go.saifmahmud.name/pkg/testing/broadcasttest"
 	"go.saifmahmud.name/pkg/testing/cachetest"
 )
 
 var (
-	_ cache.Layered   = (*cachetiered.Store)(nil)
-	_ cache.ManyStore = (*cachetiered.Store)(nil)
+	_ cache.Layered   = (*tieredcache.Store)(nil)
+	_ cache.ManyStore = (*tieredcache.Store)(nil)
 )
 
 func TestConformanceOverMemory(t *testing.T) {
@@ -29,9 +29,9 @@ func TestConformanceOverMemory(t *testing.T) {
 	cachetest.Conformance(t, func(t *testing.T) cache.Store {
 		t.Helper()
 
-		c, err := cachetiered.New(cachetiered.Params{
+		c, err := tieredcache.New(tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: "memory"},
+			Settings: tieredcache.InstanceSettings{Under: "memory"},
 			Sender:   &broadcasttest.Spy{},
 		})
 		require.NoError(t, err)
@@ -48,9 +48,9 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 
 	var logs syncBuffer
 
-	s, err := cachetiered.New(cachetiered.Params{
+	s, err := tieredcache.New(tieredcache.Params{
 		Name:          "app",
-		Settings:      cachetiered.InstanceSettings{Under: backingMode},
+		Settings:      tieredcache.InstanceSettings{Under: backingMode},
 		Sender:        spy,
 		MeterProvider: meterProvider{counter: failures},
 		Logger:        textLogger(&logs),
@@ -95,7 +95,7 @@ func TestAFailedBroadcastDoesntFailTheWrite(t *testing.T) {
 	calls := spy.Calls()
 
 	require.NotEmpty(t, calls)
-	assert.Equal(t, cachetiered.Topic, calls[0].Topic)
+	assert.Equal(t, tieredcache.Topic, calls[0].Topic)
 
 	sent, err := json.Marshal(calls[0].Value)
 	require.NoError(t, err)
@@ -107,8 +107,8 @@ func TestCountersAndSwapsGoToL2(t *testing.T) {
 
 	spy := &broadcasttest.Spy{}
 
-	s, err := cachetiered.New(
-		cachetiered.Params{Name: tieredName, Settings: cachetiered.InstanceSettings{Under: backingMode}, Sender: spy},
+	s, err := tieredcache.New(
+		tieredcache.Params{Name: tieredName, Settings: tieredcache.InstanceSettings{Under: backingMode}, Sender: spy},
 	)
 	require.NoError(t, err)
 
@@ -147,20 +147,20 @@ func TestCountersAndSwapsGoToL2(t *testing.T) {
 func TestOpenAloneFails(t *testing.T) {
 	t.Parallel()
 
-	s, err := cachetiered.New(cachetiered.Params{Name: tieredName, Sender: &broadcasttest.Spy{}})
+	s, err := tieredcache.New(tieredcache.Params{Name: tieredName, Sender: &broadcasttest.Spy{}})
 	require.NoError(t, err)
 
 	err = s.Open(t.Context())
-	require.ErrorIs(t, err, cachetiered.ErrOpenedAlone)
+	require.ErrorIs(t, err, tieredcache.ErrOpenedAlone)
 }
 
 func TestACopyReportsTheLifetimeItsValueHasLeft(t *testing.T) {
 	t.Parallel()
 
-	s, err := cachetiered.New(
-		cachetiered.Params{
+	s, err := tieredcache.New(
+		tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Settings: tieredcache.InstanceSettings{Under: backingMode},
 			Sender:   &broadcasttest.Spy{},
 		},
 	)
@@ -188,10 +188,10 @@ func TestACopyReportsTheLifetimeItsValueHasLeft(t *testing.T) {
 func TestConcurrentWritersLeaveL1InStepWithL2(t *testing.T) {
 	t.Parallel()
 
-	s, err := cachetiered.New(
-		cachetiered.Params{
+	s, err := tieredcache.New(
+		tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Settings: tieredcache.InstanceSettings{Under: backingMode},
 			Sender:   &broadcasttest.Spy{},
 		},
 	)
@@ -262,9 +262,9 @@ func TestADropOutlivesItsCallersContext(t *testing.T) {
 	sender := &ctxSender{}
 	failures := &counter{}
 
-	s, err := cachetiered.New(cachetiered.Params{
+	s, err := tieredcache.New(tieredcache.Params{
 		Name:          tieredName,
-		Settings:      cachetiered.InstanceSettings{Under: backingMode},
+		Settings:      tieredcache.InstanceSettings{Under: backingMode},
 		Sender:        sender,
 		MeterProvider: meterProvider{counter: failures},
 	})
@@ -288,8 +288,8 @@ func TestOnlyChangesThatMayHaveWrittenBroadcast(t *testing.T) {
 
 	spy := &broadcasttest.Spy{}
 
-	s, err := cachetiered.New(
-		cachetiered.Params{Name: tieredName, Settings: cachetiered.InstanceSettings{Under: backingMode}, Sender: spy},
+	s, err := tieredcache.New(
+		tieredcache.Params{Name: tieredName, Settings: tieredcache.InstanceSettings{Under: backingMode}, Sender: spy},
 	)
 	require.NoError(t, err)
 
@@ -370,10 +370,10 @@ func TestAHungBroadcastDoesntHoldUpWrites(t *testing.T) {
 
 	sender := blockingSender{release: make(chan struct{})}
 
-	s, err := cachetiered.New(
-		cachetiered.Params{
+	s, err := tieredcache.New(
+		tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Settings: tieredcache.InstanceSettings{Under: backingMode},
 			Sender:   sender,
 		},
 	)
@@ -439,10 +439,10 @@ func (s *duringGet) Get(ctx context.Context, k string) ([]byte, time.Duration, e
 func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	t.Parallel()
 
-	s, err := cachetiered.New(
-		cachetiered.Params{
+	s, err := tieredcache.New(
+		tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Settings: tieredcache.InstanceSettings{Under: backingMode},
 			Sender:   &broadcasttest.Spy{},
 		},
 	)
@@ -456,7 +456,7 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 	// Another key in a stripe of its own, so its change doesn't discard the read's copy.
 	other := "other"
 
-	for i := 0; cachetiered.Stripe(s, other) == cachetiered.Stripe(s, key); i++ {
+	for i := 0; tieredcache.Stripe(s, other) == tieredcache.Stripe(s, key); i++ {
 		other = "other-" + strconv.Itoa(i)
 	}
 
@@ -495,10 +495,10 @@ func TestAChangeToAnotherKeyKeepsAConcurrentReadsCopy(t *testing.T) {
 func TestANeverOpenedStoreFailsItsCallsAndClosesQuietly(t *testing.T) {
 	t.Parallel()
 
-	s, err := cachetiered.New(
-		cachetiered.Params{
+	s, err := tieredcache.New(
+		tieredcache.Params{
 			Name:     tieredName,
-			Settings: cachetiered.InstanceSettings{Under: backingMode},
+			Settings: tieredcache.InstanceSettings{Under: backingMode},
 			Sender:   &broadcasttest.Spy{},
 		},
 	)
@@ -551,8 +551,8 @@ func TestReopeningStartsWithAnEmptyL1AndTakesDrops(t *testing.T) {
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	other := replica(t, hub, backing, tieredName, cachetiered.InstanceSettings{Under: backingMode})
-	s := detached(t, hub, cachetiered.InstanceSettings{Under: backingMode})
+	other := replica(t, hub, backing, tieredName, tieredcache.InstanceSettings{Under: backingMode})
+	s := detached(t, hub, tieredcache.InstanceSettings{Under: backingMode})
 
 	value := func() string {
 		got, _, err := s.Get(t.Context(), key)
@@ -578,12 +578,12 @@ func TestReopeningStartsWithAnEmptyL1AndTakesDrops(t *testing.T) {
 	require.NoError(t, s.Close(t.Context()))
 }
 
-func TestAHandBuiltStoreAppliesDropsNamingItsInstanceOrNone(t *testing.T) {
+func TestAHandBuiltStoreAppliesOnlyDropsNamingItsInstance(t *testing.T) {
 	t.Parallel()
 
 	hub := broadcasttest.NewHub()
 	backing := backed()
-	s := detached(t, hub, cachetiered.InstanceSettings{Under: backingMode})
+	s := detached(t, hub, tieredcache.InstanceSettings{Under: backingMode})
 	send := sender(t, hub)
 
 	require.NoError(t, s.OpenOver(t.Context(), backing))
@@ -596,38 +596,72 @@ func TestAHandBuiltStoreAppliesDropsNamingItsInstanceOrNone(t *testing.T) {
 		return string(got)
 	}
 
-	for _, k := range []string{"other", "named", "none"} {
+	for _, k := range []string{"other", "none", "capitals", "named"} {
 		require.NoError(t, backing.Put(t.Context(), k, []byte(`"old"`), time.Minute))
 		require.JSONEq(t, `"old"`, value(k), "copied into L1")
 		require.NoError(t, backing.Put(t.Context(), k, []byte(`"new"`), time.Minute))
 	}
 
-	// The drop naming another instance goes first, so once the later ones have landed it has too.
-	for _, d := range []struct{ key, under string }{{"other", "elsewhere"}, {"named", "BACKING"}, {"none", ""}} {
+	// The drops to ignore go first, so once the last one has landed they've arrived too.
+	for _, d := range []struct{ key, under string }{
+		{"other", "elsewhere"},
+		{"none", ""},
+		{"capitals", "BACKING"},
+		{"named", backingMode},
+	} {
 		require.NoError(
 			t,
-			send.Broadcast(t.Context(), cachetiered.Topic, map[string]any{"keys": []string{d.key}, "under": d.under}),
+			send.Broadcast(t.Context(), tieredcache.Topic, map[string]any{"keys": []string{d.key}, "under": d.under}),
 		)
 	}
 
-	for _, k := range []string{"named", "none"} {
-		assert.Eventually(t, func() bool { return value(k) == `"new"` }, 5*time.Second, time.Millisecond, k)
-	}
+	require.Eventually(t, func() bool { return value("named") == `"new"` }, 5*time.Second, time.Millisecond,
+		"a drop naming the store's instance lands")
 
 	assert.JSONEq(t, `"old"`, value("other"), "a drop naming another instance is ignored")
+	assert.JSONEq(t, `"old"`, value("none"), "a drop naming no instance is ignored")
+	assert.JSONEq(t, `"old"`, value("capitals"), "a drop naming the instance in capitals is ignored")
+}
+
+func TestAHandBuiltStoreNamingNoInstanceAppliesDropsNamingNone(t *testing.T) {
+	t.Parallel()
+
+	hub := broadcasttest.NewHub()
+	backing := backed()
+	s := detached(t, hub, tieredcache.InstanceSettings{})
+	send := sender(t, hub)
+
+	require.NoError(t, s.OpenOver(t.Context(), backing))
+	t.Cleanup(func() { _ = s.Close(context.WithoutCancel(t.Context())) })
+
+	value := func() string {
+		got, _, err := s.Get(t.Context(), key)
+		require.NoError(t, err)
+
+		return string(got)
+	}
+
+	put(t, backing, "old", time.Minute)
+	require.JSONEq(t, `"old"`, value(), "copied into L1")
+	put(t, backing, "new", time.Minute)
+
+	require.NoError(t, send.Broadcast(t.Context(), tieredcache.Topic, map[string]any{"keys": []string{key}}))
+
+	assert.Eventually(t, func() bool { return value() == `"new"` }, 5*time.Second, time.Millisecond,
+		"a drop naming no instance lands on a store naming none")
 }
 
 func TestNewRequiresAnInstanceName(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range []string{"", "a:b", "a b", "App", "app.v2"} {
-		_, err := cachetiered.New(cachetiered.Params{Name: name, Sender: &broadcasttest.Spy{}})
+		_, err := tieredcache.New(tieredcache.Params{Name: name, Sender: &broadcasttest.Spy{}})
 
 		require.ErrorIs(t, err, cache.ErrInvalidName, "%q", name)
 	}
 
 	for _, name := range []string{"app", "app-2", "app_2"} {
-		_, err := cachetiered.New(cachetiered.Params{Name: name, Sender: &broadcasttest.Spy{}})
+		_, err := tieredcache.New(tieredcache.Params{Name: name, Sender: &broadcasttest.Spy{}})
 
 		require.NoError(t, err, "%q", name)
 	}

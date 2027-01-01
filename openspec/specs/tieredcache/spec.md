@@ -1,4 +1,4 @@
-# cachetiered Specification
+# tieredcache Specification
 
 ## Purpose
 
@@ -82,7 +82,8 @@ The tiered store SHALL pass the cache store conformance suite over the `memory` 
 
 A drop SHALL name the instance beneath the tiered instance whose change broadcast it, and on every replica each
 tiered instance over that instance SHALL drop its copy, the sender's own sibling layers included; tiered instances over
-other instances SHALL keep theirs.
+other instances SHALL keep theirs. A tiered store, built by the module or by hand, SHALL take a drop only when both
+name the same instance beneath, exactly, or neither names one.
 
 #### Scenario: Two layers over one instance stay in step
 
@@ -97,16 +98,12 @@ other instances SHALL keep theirs.
 - **WHEN** one replica stores a new value under `user:1` through `app`
 - **THEN** every `local` copy stays
 
-### Requirement: A drop naming no instance reaches every layer
+#### Scenario: A store built by hand takes only its own instance's drops
 
-A drop naming no instance, as one from a replica running an earlier version does, SHALL reach every tiered instance on
-the replica. A tiered store built without the module SHALL apply the drops that name its own instance beneath, or
-none.
-
-#### Scenario: A drop from an earlier version reaches every instance
-
-- **WHEN** a replica receives a drop of the key `user:1` that names no instance
-- **THEN** every tiered instance on the replica drops its copy of `user:1`
+- **GIVEN** a tiered store built without the module, over the instance `shared`, holding copies of `user:1` to `user:4`
+- **WHEN** it receives a drop of `user:1` that names `fast`, one of `user:2` that names no instance, one of `user:3` that
+  names `SHARED`, and one of `user:4` that names `shared`
+- **THEN** it drops its copy of `user:4` and keeps the other three
 
 ### Requirement: L1's budget is a size
 
@@ -136,7 +133,7 @@ never be among the stores a plain instance's `store` resolves among.
 
 #### Scenario: A tiered instance needs no store key
 
-- **GIVEN** an app listing the memory store, rediscache's Module and cachetiered's Module, with the instance hot
+- **GIVEN** an app listing the memory store, rediscache's Module and tieredcache's Module, with the instance hot
   declared as tiered over sessions and no `store` in hot's entry
 - **WHEN** the app starts and a value is read through the cache over hot
 - **THEN** it's read through hot's L1 over sessions
@@ -149,6 +146,6 @@ never be among the stores a plain instance's `store` resolves among.
 
 #### Scenario: Listing the tiered store leaves other instances' choices alone
 
-- **GIVEN** an app listing only the memory store and cachetiered's Module, with the instance limiter declared plainly
+- **GIVEN** an app listing only the memory store and tieredcache's Module, with the instance limiter declared plainly
 - **WHEN** limiter leaves `store` unset
 - **THEN** limiter resolves to memory

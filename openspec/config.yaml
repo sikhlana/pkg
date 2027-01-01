@@ -25,9 +25,9 @@ context: |
     SDK, not hand-rolled code.
 
   Versioning and releases:
-  - Modules are tagged <module>/v<version>; nested modules keep their
-    path (http/httpserver/v0.2.0). CI creates the tag and GitHub release
-    on merge to main. Never tag by hand.
+  - Modules are tagged <module>/v<version>; modules below the root keep
+    their path (http/httpserver/v0.2.0). CI creates the tag and GitHub
+    release on merge to main. Never tag by hand.
   - Each module has a VERSION file holding its semver. Every PR that
     changes a module's files bumps that module's VERSION, including
     test-only, README, godoc and example edits, and compile fixes
@@ -258,7 +258,7 @@ context: |
     module's Settings embeds as its Config embeds the inner Config. A
     helper that declares a name, rather than building a client or
     server from operator config, takes the name's settings as a value
-    (jwt.DeclareIssuer, cachetiered.ProvideInstance). A singleton
+    (jwt.DeclareIssuer, tieredcache.ProvideInstance). A singleton
     module takes a Settings struct through WithSettings and
     AsSettings, and New takes it beside the Config for construction
     without fx. A single piece of wiring (a logger, an HTTP client, a
@@ -548,25 +548,27 @@ context: |
     behaviour spanning several files (an end-to-end run) stays in
     <package>_test.go. A platform-specific test takes the file's name
     and the platform suffix (tint_unix_test.go).
-  - A nested module lives at <group>/<group><name> (config/configloader,
-    http/httpserver), and its package name equals its directory name.
-    Outside the filesystem path and the tag, which the go command
-    needs, the package name is the module's identity: its fx.Module
-    name, the <module> segment of its name and group tags, its spec
-    folder and its commit scope.
-  - A group directory may itself be a module (telemetry). Packages
-    inside a module are named for their role (telemetry/trace,
-    telemetry/trace/otlpgrpc), not <group><name>; the
-    <group>/<group><name> rule is for nested modules. Such a package
+  - A module in a group lives at <group>/<group><name>
+    (config/configloader, http/httpserver). Every library module's
+    package name equals its directory name. Outside the filesystem
+    path and the tag, which the go command needs, the package name is
+    the module's identity: its fx.Module name, the <module> segment of
+    its name and group tags, its spec folder and its commit scope.
+  - A module's directory isn't a group, whether it holds packages
+    (telemetry) or nested modules (cache). Packages inside a module
+    are named for their role (telemetry/trace,
+    telemetry/trace/otlpgrpc), not <group><name>. Such a package
     takes its repo path as its fx.Module name and tag prefix, and
     shares its module's spec and commit scope.
   - A module directory holds packages, not modules, with one
     exception: code that can't join the module, because its tests run
     the module's own consumer-facing double or it would pull a
     sibling's dependencies into the module, is a nested module at
-    <module>/<module><name> (cache/cachetiered, which runs
-    testing/cachetest's conformance suite and needs broadcast). A
-    backend's group comes first when there is one (redis/rediscache).
+    <module>/<name><module>, where <name> is what operator config
+    calls it (cache/tieredcache, dialer/socks5dialer). One built on a
+    client module here lives in that client's group instead
+    (redis/rediscache, ssh/sshdialer), and none gets a group made for
+    it alone. docs/layout.md says why.
   - Consumer-facing doubles are the one exception to
     <group>/<group><name>: they live at testing/<module>test
     (testing/logtest), and their package name still equals their

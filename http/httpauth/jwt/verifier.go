@@ -399,26 +399,26 @@ func (v *Verifier) verify(ctx context.Context, token string) ([]byte, error) {
 		return nil, &UnavailableError{Issuer: v.name, RetryAfter: v.keys.untilNextTry()}
 	}
 
-	payload, unknown := verifySignature(keys, token)
+	payload, unknown, err := verifySignature(keys, token)
 
 	if unknown {
-		windowEnd, err := v.keys.refreshUnknown(ctx)
+		windowEnd, refreshErr := v.keys.refreshUnknown(ctx)
 
 		switch {
-		case err != nil && ctx.Err() != nil:
+		case refreshErr != nil && ctx.Err() != nil:
 			return nil, ctx.Err()
-		case err != nil:
+		case refreshErr != nil:
 			return nil, &UnavailableError{Issuer: v.name, RetryAfter: time.Until(windowEnd)}
 		}
 
-		payload, _ = verifySignature(v.keys.current.Load(), token)
+		payload, _, err = verifySignature(v.keys.current.Load(), token)
 	}
 
-	if payload == nil {
-		return nil, httpauth.ErrInvalidToken
+	if err != nil {
+		return nil, fmt.Errorf("%w: verifying signature: %w", httpauth.ErrInvalidToken, err)
 	}
 
-	if err := v.validate(payload); err != nil {
+	if err = v.validate(payload); err != nil {
 		return nil, fmt.Errorf("%w: %w", httpauth.ErrInvalidToken, err)
 	}
 
@@ -458,27 +458,32 @@ func (v *Verifier) validateAudience(_ context.Context, tok jwxjwt.Token) error {
 		}
 	}
 
-	return httpauth.ErrInvalidToken
+	return jwxjwt.InvalidAudienceError()
 }
 
-// verifySignature returns token's payload once a key in keys verifies its signature, or nil, reporting whether it
-// failed because keys hold no key with the token's kid.
-func verifySignature(keys *keySet, token string) ([]byte, bool) {
+// verifySignature returns token's payload once a key in keys verifies its signature, or why none does, reporting
+// whether that's because keys hold no key with the token's kid.
+func verifySignature(keys *keySet, token string) ([]byte, bool, error) {
 	kp := &keyProvider{keys: keys}
 
 	payload, err := jws.Verify([]byte(token), jws.WithCompact(), jws.WithKeyProvider(kp))
-	if err != nil {
-		return nil, kp.unknown
-	}
 
-	return payload, false
+	switch {
+	case err == nil:
+		return payload, false, nil
+	case kp.err != nil:
+		return nil, kp.unknown, kp.err
+	default:
+		return nil, false, err
+	}
 }
 
-// keyProvider hands jws.Verify the usable keys with a token's kid that suit its alg, recording whether the JWKS holds
-// no key with the kid. A token without a kid gets no key.
+// keyProvider hands jws.Verify the usable keys with a token's kid that suit its alg, recording why it handed over
+// none, and whether that's because the JWKS holds no key with the kid. A token without a kid gets no key.
 type keyProvider struct {
 	keys    *keySet
 	unknown bool
+	err     error
 }
 
 // FetchKeys sends sink each key sig's kid names whose type, and own alg, suit sig's alg.
@@ -488,24 +493,34 @@ func (p *keyProvider) FetchKeys(_ context.Context, sink jws.KeySink, sig *jws.Si
 	kid, _ := h.KeyID()
 
 	if kid == "" {
-		return httpauth.ErrInvalidToken
+		p.err = errors.New("the token has no key ID")
+
+		return p.err
 	}
 
 	if !p.keys.ids[kid] {
 		p.unknown = true
+		p.err = errors.New("the jwks has no key with its key ID")
 
-		return httpauth.ErrInvalidToken
+		return p.err
 	}
 
 	alg, _ := h.Algorithm()
+	suited := false
 
 	for _, key := range p.keys.byKeyID[kid] {
 		if suits(alg, key) {
 			sink.Key(alg, key)
+
+			suited = true
 		}
 	}
 
-	return nil
+	if !suited {
+		p.err = errors.New("no usable key with its key ID suits its alg")
+	}
+
+	return p.err
 }
 
 // isCompact reports whether token is a compact JWS: three base64url segments, with only that alphabet and the two dots

@@ -157,7 +157,8 @@ func TestEveryInvalidTokenGetsTheSameRefusal(t *testing.T) {
 
 	revoked := &stub{prefix: "revoked_", err: fmt.Errorf("%w: revoked", httpauth.ErrInvalidToken)}
 	expired := &stub{prefix: "expired_", err: httpauth.ErrInvalidToken}
-	s := newServer(httpauth.Required[principal](revoked, expired).Middleware())
+	talkative := &stub{prefix: "talkative_", err: &talkativeError{}}
+	s := newServer(httpauth.Required[principal](revoked, expired, talkative).Middleware())
 
 	var first *httptest.ResponseRecorder
 
@@ -167,6 +168,7 @@ func TestEveryInvalidTokenGetsTheSameRefusal(t *testing.T) {
 		"Bearer unmatched",
 		"Bearer revoked_1",
 		"Bearer expired_1",
+		"Bearer talkative_1",
 	} {
 		rec := s.get(t, authorization)
 
@@ -186,6 +188,64 @@ func TestEveryInvalidTokenGetsTheSameRefusal(t *testing.T) {
 	}
 
 	assert.Zero(t, s.handled.Load())
+}
+
+// talkativeError is a refusal carrying every member a problem can have, which the client must never see.
+type talkativeError struct{}
+
+func (*talkativeError) Error() string { return "key revoked on 1 May" }
+
+func (*talkativeError) Is(target error) bool { return target == httpauth.ErrInvalidToken }
+
+func (*talkativeError) StatusCode() int { return http.StatusForbidden }
+
+func (*talkativeError) Title() string { return "Revoked" }
+
+func (*talkativeError) Detail() string { return "key revoked on 1 May" }
+
+func (*talkativeError) Type() string { return "urn:acme:revoked" }
+
+func (*talkativeError) Code() string { return "revoked" }
+
+func (*talkativeError) Instance() string { return "/keys/42" }
+
+func (*talkativeError) Extensions() map[string]any { return map[string]any{"revoked_by": "ops"} }
+
+func (*talkativeError) Header() http.Header { return http.Header{"X-Revoked": {"1"}} }
+
+func TestRefusalSaysWhyInItsMessage(t *testing.T) {
+	t.Parallel()
+
+	guard := httpauth.Required[principal](
+		&stub{prefix: "revoked_", err: fmt.Errorf("%w: revoked", httpauth.ErrInvalidToken)},
+		&stub{prefix: "plain_", err: httpauth.ErrInvalidToken},
+		&stub{prefix: "talkative_", err: &talkativeError{}},
+	)
+
+	for authorization, want := range map[string]string{
+		"":                   "missing bearer token",
+		"Bearer":             "invalid bearer token: empty",
+		"Bearer other_1":     "invalid bearer token: no authenticator takes it",
+		"Bearer revoked_1":   "invalid bearer token: revoked",
+		"Bearer plain_1":     "invalid bearer token",
+		"Bearer talkative_1": "key revoked on 1 May",
+	} {
+		t.Run(authorization, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			req.Header.Set(echo.HeaderAuthorization, authorization)
+
+			err := guard.Middleware()(func(c *echo.Context) error {
+				return c.NoContent(http.StatusNoContent)
+			})(echo.New().NewContext(req, httptest.NewRecorder()))
+
+			require.EqualError(t, err, want)
+
+			_, leaks := errors.AsType[*talkativeError](err)
+			assert.False(t, leaks, "the cause isn't in the chain, where a problem would take its members")
+		})
+	}
 }
 
 func TestTokenGoesToTheFirstAuthenticatorThatMatchesIt(t *testing.T) {

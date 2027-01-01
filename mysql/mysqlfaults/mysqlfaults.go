@@ -89,7 +89,8 @@ func classify(myErr *mysql.MySQLError) (mapping, bool) {
 		return mapping{sentinel: faults.ErrInvalidValue, category: faults.Input}, true
 	case 1406:
 		return mapping{sentinel: faults.ErrValueTooLong, category: faults.Input}, true
-	case 1264:
+	// 1690 is arithmetic whose result doesn't fit its type, such as an unsigned column taken below zero.
+	case 1264, 1690:
 		return mapping{sentinel: faults.ErrValueOutOfRange, category: faults.Input}, true
 	case 1213:
 		return mapping{sentinel: faults.ErrDeadlock, category: faults.Contention}, true

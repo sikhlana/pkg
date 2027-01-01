@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,6 +78,21 @@ func unsigned(t *testing.T, claims map[string]any, kid string) string {
 	return base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload) + "."
 }
 
+// withPayload returns token with claims as its payload, keeping the header and signature it has.
+func withPayload(t *testing.T, token string, claims map[string]any) string {
+	t.Helper()
+
+	payload, err := json.Marshal(claims)
+	require.NoError(t, err)
+
+	segments := strings.Split(token, ".")
+	require.Len(t, segments, 3)
+
+	segments[1] = base64.RawURLEncoding.EncodeToString(payload)
+
+	return strings.Join(segments, ".")
+}
+
 func TestJWTVerifiesOnlyAgainstAnAsymmetricKeyFromItsIssuer(t *testing.T) {
 	t.Parallel()
 
@@ -106,6 +122,7 @@ func TestJWTVerifiesOnlyAgainstAnAsymmetricKeyFromItsIssuer(t *testing.T) {
 	require.NoError(t, err)
 
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	otherEC, otherRSA := newKey(t, jwa.ES256(), "ec", true), newKey(t, jwa.RS256(), "rsa", false)
 	before := p.fetches.Load()
 
 	for name, token := range map[string]string{
@@ -115,6 +132,9 @@ func TestJWTVerifiesOnlyAgainstAnAsymmetricKeyFromItsIssuer(t *testing.T) {
 		"an alg other than the key's own":      signer{key: stated.key, raw: stated.raw, alg: jwa.PS256()}.sign(t, valid),
 		"an unsigned token":                    unsigned(t, valid, "ec"),
 		"a token without a key ID":             es256.signWithKeyID(t, valid, ""),
+		"another EC key under a published ID":  otherEC.sign(t, valid),
+		"another RSA key under a published ID": otherRSA.sign(t, valid),
+		"a payload changed after signing":      withPayload(t, es256.sign(t, claims(iss, "sites-api", time.Minute)), valid),
 	} {
 		refused(t, s.get(t, token), name)
 	}
@@ -254,7 +274,8 @@ func TestTwoIssuersOnOneGuard(t *testing.T) {
 	t.Parallel()
 
 	users, services := newProvider(t), newProvider(t)
-	userKey, serviceKey := newKey(t, jwa.ES256(), "users-1", true), newKey(t, jwa.ES256(), "services-1", true)
+	// Both issuers name their key k1, so only the issuer's own JWKS can tell the two apart.
+	userKey, serviceKey := newKey(t, jwa.ES256(), "k1", true), newKey(t, jwa.ES256(), "k1", true)
 	users.publish(t, userKey.key)
 	services.publish(t, serviceKey.key)
 
@@ -284,6 +305,63 @@ func TestTwoIssuersOnOneGuard(t *testing.T) {
 	assert.Equal(t, &principal{Subject: "services:user-42"}, s.seen.Load(), "the services verifier handles it")
 
 	refused(t, usersOnly.get(t, token), "an issuer the guard doesn't list")
+
+	forged := serviceKey.sign(t, claims("https://users.example.com", "sites-api", time.Hour))
+
+	refused(t, s.get(t, forged), "one issuer's key signing as another")
+	refused(t, usersOnly.get(t, forged), "one issuer's key signing as another, on a guard of one issuer")
+}
+
+// numericSubject is a claims type whose sub doesn't match the provider's.
+type numericSubject struct {
+	Subject int `json:"sub"`
+}
+
+func TestRefusalNamesTheCheckThatFailed(t *testing.T) {
+	t.Parallel()
+
+	p := newProvider(t)
+	key, other := newKey(t, jwa.ES256(), "k1", true), newKey(t, jwa.ES256(), "k1", true)
+	p.publish(t, key.key)
+
+	v := started(t, p, 0)
+	valid := claims(iss, "sites-api", time.Hour)
+
+	noExpiry := claims(iss, "sites-api", time.Hour)
+	delete(noExpiry, "exp")
+
+	for _, tc := range []struct {
+		name  string
+		token string
+		want  string
+	}{
+		{"another service's audience", key.sign(t, claims(iss, "billing-api", time.Hour)), `"aud" not satisfied`},
+		{"expired", key.sign(t, claims(iss, "sites-api", -time.Minute)), `"exp" not satisfied`},
+		{"no expiry", key.sign(t, noExpiry), `"exp" is missing`},
+		{"no key ID", key.signWithKeyID(t, valid, ""), "no key ID"},
+		{"a key ID the JWKS lacks", key.signWithKeyID(t, valid, "k2"), "the jwks has no key with its key ID"},
+		{"an alg its key doesn't suit", hmacToken(t, valid, []byte(strings.Repeat("s", 32)), "k1"), "suits its alg"},
+		{"another key's signature", other.sign(t, valid), "verifying signature: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := jwt.Claims[principal](v).Authenticate(t.Context(), tc.token)
+
+			require.ErrorIs(t, err, httpauth.ErrInvalidToken)
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, 1, strings.Count(err.Error(), httpauth.ErrInvalidToken.Error()), "%q repeats itself", err)
+
+			for segment := range strings.SplitSeq(tc.token, ".") {
+				assert.NotContains(t, err.Error(), segment, "the error holds none of the token")
+			}
+		})
+	}
+
+	_, err := jwt.Claims[numericSubject](v).Authenticate(t.Context(), key.sign(t, valid))
+
+	require.ErrorIs(t, err, httpauth.ErrInvalidToken)
+	require.ErrorContains(t, err, "decoding claims: ")
 }
 
 func TestGuardDescribesItsJWTSecurityScheme(t *testing.T) {

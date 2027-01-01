@@ -12,7 +12,7 @@ A guard over several authenticators hands each token to the first whose shape it
 
 ## A refusal says nothing, and a failure is never a refusal
 
-Every token a guard can't accept, malformed, mistyped, forged, expired, unknown or revoked, gets the same RFC 6750 401, so a client can't probe which check failed. A request without a token gets the plain `Bearer` challenge, since the client knows it sent nothing.
+Every token a guard can't accept, malformed, mistyped, forged, expired, unknown or revoked, gets the same RFC 6750 401, so a client can't probe which check failed. Operators do need to know, since a wrong audience in the config and a skewed clock both look like bad tokens, so the refusal's message says which check failed, for logs and traces. The error behind it stays out of the chain: httpproblem takes a problem's members from any error there, so an app's own refusal with a detail would hand the client the reason. A request without a token gets the plain `Bearer` challenge, since the client knows it sent nothing.
 
 A token that can't be checked is a different outcome. When the app's lookup fails or an issuer's keys can't be fetched, the request is never let through, and it never gets a 401 either: clients drop a token on a 401, so an outage answered that way would sign every user out. The lookup's own error renders with its own status, or a 500, and an issuer whose keys can't be fetched answers 503 with `Retry-After`. Rate limiting makes the opposite call, letting requests through when its store fails, because an unenforced limit is degraded service, while unenforced authentication is a breach.
 

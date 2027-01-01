@@ -20,14 +20,16 @@ import (
 )
 
 // The timings the suite's cases use: a short lifetime for the values a case waits out, a long one for values that
-// must outlast the case, how long a case waits for a short value to expire and how often it polls meanwhile, and how
-// soon a call with a cancelled context must return.
+// must outlast the case, how far under the long one a lifetime read back may be, how long past its lifetime a value may
+// still read back, for a store's clock that steps, how often a case polls meanwhile, and how soon a call with a
+// cancelled context must return.
 const (
-	shortTTL     = 300 * time.Millisecond
-	longTTL      = time.Minute
-	expiryWait   = 10 * time.Second
-	expiryPoll   = 20 * time.Millisecond
-	promptReturn = time.Second
+	shortTTL      = 300 * time.Millisecond
+	longTTL       = time.Minute
+	lifetimeSlack = 10 * time.Second
+	expirySlack   = 500 * time.Millisecond
+	expiryPoll    = 20 * time.Millisecond
+	promptReturn  = time.Second
 )
 
 // callWait bounds opening and closing the store and every store call a case makes, so a store that never answers
@@ -83,7 +85,7 @@ func cases(openAnother func(t *testing.T, first cache.Store) cache.Store) []conf
 //
 //   - a stored value reads back with the lifetime it has left, and a put replaces the value and its lifetime;
 //   - a missing key reads as missing;
-//   - a value expires after its lifetime;
+//   - a value expires once its lifetime has passed, and never reads back with no lifetime left;
 //   - forget removes one key, and forgetting a missing key succeeds;
 //   - batched reads and writes match single ones, when the store is a [cache.ManyStore], and the case is skipped
 //     otherwise;
@@ -117,9 +119,10 @@ func cases(openAnother func(t *testing.T, first cache.Store) cache.Store) []conf
 // survives; open returning the same store twice fails the case, saying so. For a layered store it doesn't check what a
 // flush does to the store beneath, since each opened layer sits on a fresh memory store of its own. Keys are random and fresh in every subtest, so the suite can otherwise run against a backend shared with
 // other tests, or in parallel with itself. Cases that wait for a value to expire use lifetimes of 300ms and poll for
-// the expiry for up to 10s, so a store adding latency passes; expiry must follow the store's own clock, and a value
-// must read back until its lifetime, timed from before the write was sent, has passed. Subtests run one after another
-// and finish before Conformance returns.
+// the expiry. Expiry must follow the store's own clock: a value must read back until its lifetime, timed from before
+// the write was sent, has passed, and a read sent over 500ms after its lifetime, timed from when the write returned,
+// must find it missing, so a store adding latency passes. A read that fails as the value expires fails the case.
+// Subtests run one after another and finish before Conformance returns.
 func Conformance(t *testing.T, open func(t *testing.T) cache.Store) {
 	t.Helper()
 
@@ -313,11 +316,13 @@ func valueExpires(t *testing.T, s cache.Store) {
 
 	put(t, s, key, []byte("short"), shortTTL)
 
+	written := time.Now()
+
 	if value, ttl := get(t, s, key); requireLive(t, sent, value != nil, "a value") {
 		assert.LessOrEqual(t, ttl, shortTTL, "the lifetime a value stored for %s has left", shortTTL)
 	}
 
-	awaitExpiry(t, s, key)
+	awaitExpiry(t, s, key, written)
 }
 
 // forgetRemovesOneKey checks forget removes the key it's given and no other, and succeeds for a missing key.
@@ -578,6 +583,8 @@ func incrementKeepsLifetime(t *testing.T, s cache.Store) {
 
 	put(t, s, key, []byte("1"), shortTTL)
 
+	written := time.Now()
+
 	if _, found := incr(t, s, key, 1); !requireLive(t, sent, found, "a counter being incremented") {
 		return
 	}
@@ -586,7 +593,7 @@ func incrementKeepsLifetime(t *testing.T, s cache.Store) {
 		assert.LessOrEqual(t, ttl, shortTTL, "the lifetime an incremented counter stored for %s has left", shortTTL)
 	}
 
-	awaitExpiry(t, s, key)
+	awaitExpiry(t, s, key, written)
 }
 
 // incrementDoesNotCreate checks an increment of a missing key reports it missing and stores nothing.
@@ -732,29 +739,36 @@ func flushRemovesKeys(t *testing.T, s, other cache.Store) {
 	}
 }
 
-// awaitExpiry polls for key to read as missing, and stops t unless it does within expiryWait, so a value that never
-// expires fails the case once, not again in every check that follows.
-func awaitExpiry(t *testing.T, s cache.Store, key string) {
+// awaitExpiry polls for key, stored for shortTTL by a write that returned at written, to read as missing, and stops t
+// when a read fails, when a value reads back with no lifetime left, and when a read sent over expirySlack after the
+// value's lifetime still finds it. The store had applied the write by written, so however slow its calls are, a read
+// sent once shortTTL has passed since then finds nothing in a store that keeps to the lifetime.
+func awaitExpiry(t *testing.T, s cache.Store, key string, written time.Time) {
 	t.Helper()
 
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		e, err := call("Get", func() (cache.Entry, error) {
-			value, ttl, err := s.Get(t.Context(), key)
+	for {
+		sent := time.Since(written)
+		value, ttl := get(t, s, key)
 
-			return cache.Entry{Value: value, TTL: ttl}, err
-		})
-		require.NoError(c, err, "reading a key once its lifetime ends")
-		assert.Nil(c, e.Value, "reading a key once its lifetime ends")
-	}, expiryWait, expiryPoll, "the value under %q never expired", key)
+		if value == nil {
+			return
+		}
+
+		require.Positive(t, ttl, "the lifetime a value read back has left")
+		require.LessOrEqual(t, sent, shortTTL+expirySlack,
+			"a value stored for %s read back %s after its write returned", shortTTL, sent)
+
+		time.Sleep(expiryPoll)
+	}
 }
 
 // assertLifetime checks ttl, the lifetime a value stored for longTTL reports left, is no more than longTTL and more
-// than longTTL less expiryWait, so a lifetime read in the wrong unit fails.
+// than longTTL less lifetimeSlack, so a lifetime read in the wrong unit fails.
 func assertLifetime(t *testing.T, ttl time.Duration, msg string) {
 	t.Helper()
 
 	assert.LessOrEqual(t, ttl, longTTL, "%s, stored for %s", msg, longTTL)
-	assert.Greater(t, ttl, longTTL-expiryWait, "%s, stored for %s", msg, longTTL)
+	assert.Greater(t, ttl, longTTL-lifetimeSlack, "%s, stored for %s", msg, longTTL)
 }
 
 // requireLive checks a value stored for shortTTL by a write sent at sent was found, unless shortTTL has passed since,

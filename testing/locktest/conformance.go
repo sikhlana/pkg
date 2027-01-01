@@ -35,7 +35,7 @@ const storeWait = 5 * time.Second
 // still held: long enough for the case's calls before the refresh to reach a store with slow round trips.
 const heldTTL = time.Second
 
-// racers is how many owners race for one name in the racing case.
+// racers is how many owners race for one name in the racing cases.
 const racers = 16
 
 // conformanceCase is one case of the contract, run as a subtest under its name on the store the subtest opened.
@@ -60,6 +60,7 @@ func cases() []conformanceCase {
 		{"refresh never takes back an expired or free name", onStore(refreshNeverRetakes)},
 		{"a stale release leaves the new owner holding", onStore(staleReleaseLeavesNewOwner)},
 		{"racing owners give one winner", onStore(racingOwnersGiveOneWinner)},
+		{"racing owners give one winner for an expired lease", onStore(racingOwnersGiveOneWinnerForExpired)},
 		{"names are independent", onStore(namesAreIndependent)},
 		{"a cancelled context returns promptly", onStore(cancelledContextReturnsPromptly)},
 		{"a closed store opens again and works", closedStoreReopens},
@@ -78,7 +79,7 @@ func cases() []conformanceCase {
 //   - refresh and release by a non-owner change nothing;
 //   - refresh never takes back an expired or free name;
 //   - a release by an owner whose lease expired and was re-taken leaves the new owner holding;
-//   - owners racing for one name give exactly one winner;
+//   - owners racing for one name give exactly one winner, whether it was free or its lease had expired;
 //   - names are independent;
 //   - a call with a cancelled context returns within a second;
 //   - a store opened, closed and opened again acquires a free name, as when an app starts again.
@@ -333,7 +334,28 @@ func staleReleaseLeavesNewOwner(t *testing.T, s lock.Store) {
 
 // racingOwnersGiveOneWinner checks owners acquiring one free name at once give exactly one winner, and no errors.
 func racingOwnersGiveOneWinner(t *testing.T, s lock.Store) {
-	name := newName()
+	race(t, s, newName(), "a free name")
+}
+
+// racingOwnersGiveOneWinnerForExpired checks owners taking over one expired lease at once give exactly one winner, and
+// no errors. A store can insert a free name atomically and still read an expired lease and take it in two steps, so
+// that every owner that read it wins. A sentinel name taken just after the lease, for as long, tells when it has
+// expired without touching the name itself.
+func racingOwnersGiveOneWinnerForExpired(t *testing.T, s lock.Store) {
+	name, sentinel, owner := newName(), newName(), newOwner()
+
+	require.True(t, acquire(t, s, name, owner, shortTTL), "acquiring a free name")
+	require.True(t, acquire(t, s, sentinel, owner, shortTTL), "acquiring the sentinel name")
+
+	awaitExpiry(t, s, sentinel)
+
+	race(t, s, name, "an expired lease")
+}
+
+// race has racers owners acquire name at once, and checks exactly one wins, with no errors. what says what they race
+// for.
+func race(t *testing.T, s lock.Store, name, what string) {
+	t.Helper()
 
 	var (
 		wg      sync.WaitGroup
@@ -361,8 +383,8 @@ func racingOwnersGiveOneWinner(t *testing.T, s lock.Store) {
 
 	wg.Wait()
 
-	assert.Empty(t, errs, "racing owners acquiring one name")
-	assert.Equal(t, 1, winners, "winners among %d owners racing for one name", racers)
+	assert.Empty(t, errs, "owners racing for %s", what)
+	assert.Equal(t, 1, winners, "winners among %d owners racing for %s", racers, what)
 }
 
 // namesAreIndependent checks holding or releasing one name has no effect on another.

@@ -121,6 +121,34 @@ func TestConformanceFailsBrokenStore(t *testing.T) {
 			mentions: "read missing",
 		},
 		{
+			name:     "values served until a sweep deletes them",
+			kind:     "swept",
+			only:     "a_value_expires_after_its_lifetime",
+			fails:    []string{"a_value_expires_after_its_lifetime"},
+			mentions: "after its write returned",
+		},
+		{
+			name:     "a counter served until a sweep deletes it",
+			kind:     "swept",
+			only:     "increment_keeps_the_lifetime",
+			fails:    []string{"increment_keeps_the_lifetime"},
+			mentions: "after its write returned",
+		},
+		{
+			name:     "values served with no lifetime left",
+			kind:     "lapsed",
+			only:     "a_value_expires_after_its_lifetime",
+			fails:    []string{"a_value_expires_after_its_lifetime"},
+			mentions: "the lifetime a value read back has left",
+		},
+		{
+			name:     "a read failing as the value expires",
+			kind:     "lapsefails",
+			only:     "a_value_expires_after_its_lifetime",
+			fails:    []string{"a_value_expires_after_its_lifetime"},
+			mentions: "the key expired between two commands",
+		},
+		{
 			name:     "increment reporting a stored counter missing",
 			kind:     "incrmissing",
 			only:     "increment_keeps_the_lifetime",
@@ -226,6 +254,16 @@ func brokenStore(t *testing.T, kind string, shared, same *cache.Memory) cache.St
 		return &flushAllStore{prefixStore: newPrefixStore(shared)}
 	case "putdeletes":
 		return &putDeletingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
+	case "swept":
+		return &sweptStore{Memory: cache.NewMemory(cache.MemoryConfig{}), overstay: 3 * time.Second}
+	case "lapsed":
+		return &sweptStore{
+			Memory:   cache.NewMemory(cache.MemoryConfig{}),
+			overstay: 500 * time.Millisecond,
+			honest:   true,
+		}
+	case "lapsefails":
+		return &lapseFailingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "incrmissing":
 		return &incrementMissingStore{Memory: cache.NewMemory(cache.MemoryConfig{})}
 	case "incrrounds":
@@ -502,6 +540,63 @@ func (s *putDeletingStore) Put(ctx context.Context, key string, value []byte, tt
 	}
 
 	return s.Memory.Put(ctx, key, value, ttl)
+}
+
+// sweptStore is a store: a [cache.Memory] that serves each value for overstay after its lifetime has passed, as a store
+// does that checks no expiry on a read and deletes expired rows now and then. It reports a lifetime of a millisecond for
+// one it should have dropped or, when honest is set, the zero or negative lifetime left.
+type sweptStore struct {
+	*cache.Memory
+
+	overstay time.Duration
+	honest   bool
+}
+
+func (s *sweptStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	return s.Memory.Put(ctx, key, value, ttl+s.overstay)
+}
+
+func (s *sweptStore) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
+	value, ttl, err := s.Memory.Get(ctx, key)
+
+	if err != nil || value == nil {
+		return nil, 0, err
+	}
+
+	ttl -= s.overstay
+
+	if !s.honest {
+		ttl = max(ttl, time.Millisecond)
+	}
+
+	return value, ttl, nil
+}
+
+// errLapsed is what lapseFailingStore's Get fails with the first time it finds a value gone.
+var errLapsed = errors.New("the key expired between two commands")
+
+// lapseFailingStore is a store: a [cache.Memory] whose Get fails once as a value it has read expires, as one reading the
+// value and its lifetime in two commands can.
+type lapseFailingStore struct {
+	*cache.Memory
+
+	found  atomic.Bool
+	failed atomic.Bool
+}
+
+func (s *lapseFailingStore) Get(ctx context.Context, key string) ([]byte, time.Duration, error) {
+	value, ttl, err := s.Memory.Get(ctx, key)
+
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case value != nil:
+		s.found.Store(true)
+	case s.found.Load() && !s.failed.Swap(true):
+		return nil, 0, errLapsed
+	}
+
+	return value, ttl, nil
 }
 
 // incrementMissingStore is a store: a [cache.Memory] whose Increment reports every key missing.

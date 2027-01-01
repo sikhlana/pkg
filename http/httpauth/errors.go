@@ -28,20 +28,28 @@ const headerWWWAuthenticate = "Www-Authenticate"
 // UnauthenticatedError is the error a guard returns when it refuses a request: a required guard's request without a
 // bearer token, matching [ErrMissingToken], or any guard's request with a token it can't accept, matching
 // [ErrInvalidToken]. It renders through httpproblem as a 401 titled Unauthorized, with no detail, so the problem never
-// says which check failed, and with the RFC 6750 WWW-Authenticate header from [UnauthenticatedError.Header]. The zero
-// value is the refusal of a request without a token.
+// says which check failed, and with the RFC 6750 WWW-Authenticate header from [UnauthenticatedError.Header]. Only
+// [UnauthenticatedError.Error] says, for logs and traces. The zero value is the refusal of a request without a token.
 type UnauthenticatedError struct {
-	invalid bool
+	// cause is why a token was refused, and nil for a missing one. It stays out of the chain: httpproblem takes a
+	// problem's members from any error there, so a consumer's own refusal could tell the client why.
+	cause error
 }
 
-// Error returns the message of the sentinel the error matches.
+// Error returns why the token was refused: the message of the error that refused it, which usually starts with
+// [ErrInvalidToken]'s. For a missing token it returns [ErrMissingToken]'s message.
 func (e *UnauthenticatedError) Error() string {
-	return e.Unwrap().Error()
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+
+	return ErrMissingToken.Error()
 }
 
-// Unwrap returns [ErrInvalidToken] for a refused token and [ErrMissingToken] for a missing one.
+// Unwrap returns [ErrInvalidToken] for a refused token and [ErrMissingToken] for a missing one, never the error that
+// refused it.
 func (e *UnauthenticatedError) Unwrap() error {
-	if e.invalid {
+	if e.cause != nil {
 		return ErrInvalidToken
 	}
 
@@ -63,7 +71,7 @@ func (*UnauthenticatedError) Title() string {
 func (e *UnauthenticatedError) Header() http.Header {
 	challenge := "Bearer"
 
-	if e.invalid {
+	if e.cause != nil {
 		challenge += ` error="invalid_token"`
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -54,9 +55,9 @@ func Optional[T any](auths ...Authenticator[T]) *Guard[T] {
 // request's context for [FromContext]. A header with another scheme counts as no token, which a required guard
 // refuses with an [*UnauthenticatedError] matching [ErrMissingToken] and an optional one lets through without a
 // value. An empty token, a token no authenticator matches and one its authenticator refuses get an
-// [*UnauthenticatedError] matching [ErrInvalidToken], identical whatever the reason. Any other error the
-// authenticator returns fails the request unchanged, so it renders with its own status, or 500 without one: a request
-// that couldn't be checked is never let through, nor told its token is bad.
+// [*UnauthenticatedError] matching [ErrInvalidToken], which renders identically whatever the reason and names it only
+// in its message. Any other error the authenticator returns fails the request unchanged, so it renders with its own
+// status, or 500 without one: a request that couldn't be checked is never let through, nor told its token is bad.
 func (g *Guard[T]) Middleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -107,7 +108,7 @@ func (g *Guard[T]) authenticate(ctx context.Context, token string) (T, error) {
 	var zero T
 
 	if token == "" {
-		return zero, &UnauthenticatedError{invalid: true}
+		return zero, &UnauthenticatedError{cause: fmt.Errorf("%w: empty", ErrInvalidToken)}
 	}
 
 	for _, a := range g.auths {
@@ -119,7 +120,7 @@ func (g *Guard[T]) authenticate(ctx context.Context, token string) (T, error) {
 
 		switch {
 		case errors.Is(err, ErrInvalidToken):
-			return zero, &UnauthenticatedError{invalid: true}
+			return zero, &UnauthenticatedError{cause: err}
 		case err != nil:
 			return zero, err
 		}
@@ -127,7 +128,7 @@ func (g *Guard[T]) authenticate(ctx context.Context, token string) (T, error) {
 		return v, nil
 	}
 
-	return zero, &UnauthenticatedError{invalid: true}
+	return zero, &UnauthenticatedError{cause: fmt.Errorf("%w: no authenticator takes it", ErrInvalidToken)}
 }
 
 // bearer returns the token of an Authorization header value, reporting whether it holds the Bearer scheme. A bare

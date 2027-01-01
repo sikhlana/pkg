@@ -59,8 +59,8 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 | KeyHash | The SHA-256 of a whole key. |
 | Keys | Returns an Authenticator of a KeyFormat's keys over the app's lookup: matches exactly the prefix, an underscore and 36 base62 characters, refuses a bad checksum without calling the lookup, then calls the lookup with the key's KeyHash. Its security scheme is named key. followed by the prefix, such as key.acme_pat, an HTTP bearer scheme with the prefix as its bearer format. |
 | UnauthenticatedError | The error a guard returns when it refuses a request. Renders through httpproblem as a 401 titled Unauthorized, with no detail and the WWW-Authenticate header from its Header. The zero value is the refusal of a request without a token. |
-| UnauthenticatedError.Error | Returns the message of the sentinel it matches. |
-| UnauthenticatedError.Unwrap | Returns ErrInvalidToken for a refused token and ErrMissingToken for a missing one. |
+| UnauthenticatedError.Error | Returns why the token was refused, the message of the error that refused it, such as invalid bearer token: checksum mismatch, or ErrMissingToken's message for a missing token. For logs and traces; the problem never holds it. |
+| UnauthenticatedError.Unwrap | Returns ErrInvalidToken for a refused token and ErrMissingToken for a missing one, never the error that refused it, so nothing that error carries reaches the problem. |
 | UnauthenticatedError.StatusCode | Returns 401. |
 | UnauthenticatedError.Title | Returns Unauthorized. |
 | UnauthenticatedError.Header | Returns WWW-Authenticate: Bearer, with error="invalid_token" when a token was sent, as RFC 6750 gives it. httpproblem's writer sets it on the response, as an httpproblem.Headerer. |
@@ -108,6 +108,8 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 ## Usage
 
 A guard reads only the Authorization header's Bearer token. It hands the token to the first of its authenticators whose Matches accepts it, by the token's shape alone: a key authenticator matches its own prefix and length, and a JWT verifier the token's unverified iss. A token no authenticator matches is invalid. Whatever the reason a token is refused, malformed, mistyped, forged, expired, unknown or revoked, the response is the same 401 problem with WWW-Authenticate: Bearer error="invalid_token", so a client learns nothing about which check failed. A request without a token gets WWW-Authenticate: Bearer from a required guard, and reaches the handler with no value from an optional one.
+
+The reason is for operators only, in the error's message, which httprouter records on the request's span: a wrong audience, an expired token, a key ID the JWKS lacks, or a token no authenticator takes, which is what a wrong issuer in the config gives. The module's own reasons never quote the token. A lookup's or a resolver's refusal is recorded with the message it has, so leave secrets out of it.
 
 A header with another scheme, such as Basic, counts as no token, so an optional guard lets it through without a value. A bare Bearer counts as an invalid token, not a missing one: the client tried to send one.
 

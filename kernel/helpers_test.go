@@ -128,13 +128,18 @@ func kernelFlagsRoot() *cobra.Command {
 func execute(t *testing.T, root *cobra.Command, args ...string) (int, string) {
 	t.Helper()
 
+	return executeContext(t.Context(), root, args...)
+}
+
+// executeContext runs root as execute does, with ctx.
+func executeContext(ctx context.Context, root *cobra.Command, args ...string) (int, string) {
 	var stderr bytes.Buffer
 
 	root.SetErr(&stderr)
 	root.SetOut(&bytes.Buffer{})
 	root.SetArgs(args)
 
-	return cli.Execute(t.Context(), root), stderr.String()
+	return cli.Execute(ctx, root), stderr.String()
 }
 
 func flagRunner(ran *bool) fx.Option {

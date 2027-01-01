@@ -31,8 +31,8 @@ of its helpers return no error when a file can't be created. `ssh/sshclient` is 
 - Every driver gets the same names and gives the same results for the same mistakes, so code that works on the memory driver in a
   test works on a disk. No name reaches outside the disk's root.
 - A disk opens when the app starts and closes when it stops. A driver that needs a context for its own work makes one as it opens.
-- New module `sftp/sftpfilesystem`: the `sftp` driver, over `sshclient` and `pkg/sftp`, apart so that only apps that use it
-  carry them. It connects again on the next call after a loss.
+- New module `ssh/sshfilesystem`: the `sftp` driver, over `sshclient` and `pkg/sftp`, apart so that only apps that use it carry them. It
+  connects again on the next call after a loss.
 - New module `testing/filesystemtest`: a suite that proves a driver keeps the contract, and a ready disk for an app's own tests.
 - Out of scope:
   - conforming to `io/fs`. Something that needs an `fs.FS` wraps a disk with afero's own `NewIOFS`;
@@ -48,7 +48,7 @@ of its helpers return no error when a file can't be created. `ssh/sshclient` is 
 - `filesystem`: the named disks an app declares, the drivers the operator chooses among, what a disk promises whatever its driver,
   and the local and memory drivers.
 - `filesystemtest`: the suite that proves a driver keeps the contract, and the disk for an app's tests.
-- `sftpfilesystem`: a disk whose files are on an SFTP server.
+- `sshfilesystem`: a disk whose files are on an SFTP server.
 
 ### Modified Capabilities
 
@@ -61,8 +61,8 @@ New modules, all at 0.1.0:
 - `filesystem`: a singleton, `Disks`, with a `Module`, a `Config` and no runner. `Local` and `Memory` are exported and can be built
   directly. Needs `github.com/spf13/afero`, which every app that loads its config through configloader already builds.
 - `testing/filesystemtest`: a test helper, with no `Module`, `Config` or runner.
-- `sftp/sftpfilesystem`: a `Module` that registers the `sftp` driver, a `Config` and no runner. Needs `github.com/pkg/sftp`, and
-  sshclient's `golang.org/x/crypto`.
+- `ssh/sshfilesystem`: a `Module` that registers the `sftp` driver, a `Config` and no runner. Needs `github.com/pkg/sftp`, and sshclient's
+  `golang.org/x/crypto`.
 
 Internals only, with no change to an exported API:
 
@@ -70,8 +70,9 @@ Internals only, with no change to an exported API:
 - `ssh/sshclient`, a patch: its README points to the SFTP driver where it says how to copy files.
 - `cmd/pkg`, a patch in each pull request: its generated index, and where a scaffold wires a disk and its drivers.
 
-Three root README rows, `go.work` registrations, a new `docs/filesystem.md`, and a pointer in `docs/ssh.md`, which says sshclient
-has no SFTP.
+Three root README rows, `go.work` registrations, a new `docs/filesystem.md`, a pointer in `docs/ssh.md`, which says sshclient has no SFTP,
+and a sentence of `docs/layout.md`, which `ssh/sshfilesystem` makes untrue: the `driver` it serves is `sftp`, and its name starts with its
+client's.
 
 The change touches files `add-dialer`'s last tier also changes (`cmd/pkg`, `go.work`, the root README, sshclient's README and
 `docs/ssh.md`), so it starts once that has merged.

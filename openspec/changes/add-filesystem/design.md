@@ -204,17 +204,23 @@ A wrapper under one lock checks first what a disk's own system would:
 | Writes, makes a directory or renames with no parent there, creating it | Fails as not existing |
 | Does the same under a file, and makes a directory over one | Fails |
 | Removes a directory that isn't empty, and leaves its files behind | Fails |
-| Renames a file over a directory, and a directory over a file, over one that holds something, or into itself | Fails |
+| Renames a file over a directory, and a directory over a file, over another or itself, or into itself | Fails |
 | Renames a missing file to its own name without an error | Fails as not existing |
 | Refuses to open a file without write permission through `OpenFile`, to read it too | Opens it to read |
 | Opens a directory to write, and reads one as an empty file | Fails |
+| Creates a file that's there as a new one, which those who have it open don't see, with a new mode | Empties the one that's there |
+| Sets a zero time and an owner of -1 as they are | Leaves what was there |
 | Returns information, from `Stat` and from a listing, that follows a file as it changes | Returns a copy |
-| Seeks before the start of a file | Fails |
+| Takes any offset and whence to seek with, one before the start included | Fails |
+| Panics when it reads or writes before the start | Fails |
 | Ends a read at an offset past the end with `io.ErrUnexpectedEOF` | Ends it with `io.EOF` |
-| Writes an appended part where the file ended when it was opened | Writes it at the end |
+| Writes an appended part where the file ended when it was opened, and takes an offset there | Writes it at the end, and fails |
+| Reads a file that was opened only to write | Fails |
+| Says that a closed file is closed with an error of its own, or does what it's asked | Fails, matching `fs.ErrClosed` |
+| Takes a file's closing for a change to it | Leaves its time |
 
-The last five need a file type of ours around afero's. Its storage and reading stay, and the order and paging of its listings, which pass
-the standard library's own tests.
+Those about an open file need a file type of ours around afero's. Its storage and reading stay, and the order and paging of its listings,
+which pass the standard library's own tests.
 
 Two alternatives were turned down. A filesystem of our own in memory is more to own, for parts that already work. A temporary directory
 under `os.Root` would behave exactly as a disk, and needs a writable one, which a container with a read-only root doesn't have, and
@@ -225,8 +231,11 @@ own is the better trade, and this decision is taken again.
 
 ### 7. SFTP goes through sshclient, over one connection
 
-`sftpfilesystem.Config` holds `root` and `client`, an `sshclient.Config`, as rediscache holds its client's. Its `Settings` embed
-sshclient's, for the connect timeout and keepalive, and apply to all the app's SFTP disks.
+The module is `ssh/sshfilesystem`, since it's built on sshclient, takes that one's `Config` into its own section and changes when it does.
+A group for it alone would say nothing its name doesn't. It registers the driver as `sftp`, which is what an operator calls it, so here
+the package's name and the `driver` it serves differ. `sshfilesystem.Config` holds `root` and `client`, an `sshclient.Config`, as
+rediscache holds its client's. Its `Settings` embed sshclient's, for the connect timeout and keepalive, and apply to all the app's SFTP
+disks.
 
 **The connection.** The driver keeps one SSH connection with one SFTP session on it, or the attempt to make them, under a mutex. A call
 takes it, joins the attempt, or starts one. The attempt runs on a context made in `Open` and ended in `Close`, since the calls have none.
@@ -312,7 +321,7 @@ its two drivers from the workspace before that tier is merged, and its own tests
 - `github.com/spf13/afero` v1.16.1, in `filesystem`: the interface drivers are written to, its functions, and the memory storage. An
   interface of our own would mean adapters for every backend that exists for it. It's maintained, Apache 2.0, and already in the build of
   an app that uses configloader.
-- `github.com/pkg/sftp` v1.13.13, in `sftpfilesystem` alone: the SFTP client, BSD, maintained, and the version that fixes GO-2026-7077.
+- `github.com/pkg/sftp` v1.13.13, in `sshfilesystem` alone: the SFTP client, BSD, maintained, and the version that fixes GO-2026-7077.
   Nobody should write that protocol again. Its server is used in tests.
 - afero's `sftpfs` is left out, for what Context says of it.
 
@@ -347,7 +356,8 @@ can only require published versions of its siblings:
 
 1. `filesystem` 0.1.0, after running the suite over it from the workspace.
 2. `testing/filesystemtest` 0.1.0, with `filesystem` 0.1.1, whose README then lists its test helper.
-3. `sftp/sftpfilesystem` 0.1.0, with `docs/filesystem.md`, the pointers in `docs/ssh.md` and sshclient's README, and the archive.
+3. `ssh/sshfilesystem` 0.1.0, with `docs/filesystem.md`, the pointers in `docs/ssh.md` and sshclient's README, the corrected sentence in
+   `docs/layout.md`, and the archive.
 
 Each also bumps `cmd/pkg` by a patch, for the module index. Nothing changes for an app until it lists the Module, and there is nothing to
 roll back beyond that.
@@ -358,3 +368,80 @@ At archive, the rationale of Decisions 1, 3, 4, 5, 6, 7 and 8 moves to `docs/fil
 - the connection code sshdialer and this driver each have;
 - reading ahead on an SFTP file, for `http.ServeContent`;
 - reporting `WriteReader` and `SafeWriteReader` to afero.
+
+## Decided during implementation
+
+Task 1.2 checked the Context against afero 1.16.1 and Go 1.27.5, each claim about afero and `os.Root` by a test or in the source, and
+found them right. It also found what the Context leaves out:
+
+- `afero.Walk` returns the error a function ends a walk with: `filepath.SkipAll`, and `filepath.SkipDir` from a file directly in the
+  directory that's walked. filepath's own returns none, and nor does afero's `WalkDir`. So `FS.Walk` calls afero's and drops those two.
+- `os.Root` replaces no directory by renaming, an empty one included, and refuses one renamed to its own name. So the memory driver does
+  the same, where the spec lets a driver choose.
+- `os.Root` fails to remove everything under a name that's under a file, since a parent isn't a directory. Nothing can be there, and the
+  spec has removing what isn't there succeed, so `FS.RemoveAll` looks at the parents as `Exists` does and then returns no error.
+- `MemMapFs` takes more that a disk refuses than Decision 6 had. Its table now has the whole list.
+
+The suite then ran over both drivers, as they are and opened a second time, on macOS and Linux, and found nothing more. To see whether
+the table is complete, 6,000 runs of 60 random calls each went to a local and a memory disk side by side. They found the directory renamed
+to its own name. What's left are differences the spec makes no promise about: which error creating something under a file gets, whether
+the process's user may ignore a file's permissions, and what a directory that's open lists once what's in it has changed. They also
+differed in the error for looking up a name under a file, which the spec does make a promise about, and which the third review had
+corrected. The wrapper is about half as much code as the storage it corrects, so Decision 6 stands.
+
+Building the module settled what the decisions leave open:
+
+- Looking at the parents, `Exists` and `DirExists` answer no for one that isn't there, as for one that's a file: nothing can be under it
+  either.
+- `Chmod` passes its mode on whole. Only a new file's mode is cut, and dropping a bit someone asked for would report work that wasn't done.
+- `Glob` returns names as a driver has them, relative to the root and cleaned, and sorted as a whole. It checks each element of the pattern
+  before it asks the driver anything, so a malformed one fails whatever is on the disk.
+- `TempDir` takes a pattern as `TempFile` does, where afero's takes a prefix. A pattern with a slash is refused, as the os package's is. A
+  driver that says of every name that it's taken is asked ten times.
+- `IsEmpty` reads one name and not the whole listing, and takes only `io.EOF` itself for its end, since a loss can wrap it.
+- A disk's `Name` is the name it was declared under.
+- While the app runs, from the first disk's opening until the last has closed, asking for a disk nothing had asked for fails with
+  `ErrStarted`. After a start that failed, or a stop, it can be asked for again.
+- The tests of `helpers.go` are in `helpers_test.go`, where a package's shared test helpers usually are, so those are in
+  `plumbing_test.go`.
+
+The first review of tier 1 found three things, each with a test that failed before its fix:
+
+- The README's recipe for a file others read wrote it with `TempFile`, whose mode is 0600, and renaming keeps the new file's mode. So a feed
+  that anyone could read became its owner's alone, and a rename that failed left the temporary file behind. The recipe now writes with
+  `WriteFile`, the mode the file is meant to have and a random name of its own, and removes what it wrote when either step fails. A test on
+  the local driver runs the same code. The modes `TempFile`, `TempDir` and `WriteReader` create with are documented.
+- One symbolic link the disk can't follow, as it leads out, leads to itself or is absolute, makes `Glob` fail for everything beside it. A
+  change that left out what's past such a link was made, and taken back in the second review.
+- `IsEmpty` called a directory empty when its last entry came with `io.EOF`, and returned true beside a listing's error. It now goes by the
+  entry first. The contract says that `io.EOF` comes by itself, as it does from `os`, since a caller that stops at it would miss what came
+  with it. The suite fails a driver whose last entries come with it.
+
+The second review found two things:
+
+- Leaving out what's past a link the disk can't follow made `Glob` take a failure for nothing there, which the spec rules out. An inbox
+  that's itself a link out of the root matched no files and gave no error, where listing it fails. So did a link to a stale network mount,
+  whose `Stat` fails with an I/O error. An app that polls either would see an empty inbox for ever. Telling a link that leads nowhere from
+  one that failed takes the reason, and `os.Root`'s error for a name that leads out is unexported. So `Glob` is as it was: it leaves out
+  what isn't there, a link with no target and a name under a file among it, and fails for everything else, with an error that names what
+  failed. What that costs is documented: a pattern that has to look past one such link, or inside a directory the user may not read, fails.
+  The top of an ext4 volume has one, `lost+found`, so the README says to put a disk's root below it.
+- One driver given to `New` under two names was opened twice at once, which is a data race in `Local`, and only one of its roots was closed.
+  `Params.Drivers` now says that each disk needs a driver of its own. Nothing checks it. Under fx, our drivers' factories build one for
+  each disk.
+
+The third review found two mistakes in the local driver's errors, and two in what's documented:
+
+- `os.Root`'s `MkdirAll` answers `EEXIST` for a file where a directory should be. So `SafeWriteReader` under a file failed with
+  `fs.ErrExist`, which a caller takes for the file being stored already. The local driver now gives `ENOTDIR`, as the memory driver does
+  and the os package's own `MkdirAll`.
+- A name under a file gave `ENOTDIR` from every lookup on the local driver, where the spec has what isn't there match `fs.ErrNotExist`, and
+  the memory driver and OpenSSH have it so. An app that answers 404 for it in a test would have answered 500 on a disk. The local driver
+  now gives `ENOENT` for opening without creating, describing, changing, removing and renaming such a name. A rename's `ENOTDIR` can also be
+  for the new name, or for a directory over a file, so the old name is looked up before it's translated. Creating something under a file
+  keeps the system's error.
+- Both are in `Driver`'s contract, and the suite checks each call. The 6,000 runs, now comparing which calls say that something is there or
+  isn't, find the drivers alike on every lookup. A server needn't be as helpful as OpenSSH: `pkg/sftp`'s own answers a bare failure for a
+  name under a file, so the SFTP driver has to look at the parents before it passes one on.
+- `Glob`'s documentation said that a wildcard that reaches a link the disk can't follow fails. It's looking past one that fails: the last
+  element only lists it. And only creating something cuts a mode to its permissions: `Chmod` passes all of it on, which is now said.

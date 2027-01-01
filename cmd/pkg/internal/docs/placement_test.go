@@ -38,3 +38,13 @@ func TestPlacementOfADialersBackends(t *testing.T) {
 		assert.Equal(t, want, text, backend)
 	}
 }
+
+func TestPlacementOfTheFilesystem(t *testing.T) {
+	text, ok := docs.Placement("filesystem")
+
+	assert.True(t, ok)
+	assert.Contains(t, text, "filesystem.ProvideDisk")
+	assert.Contains(t, text, "filesystem.ProvideLocal()")
+	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
+	assert.Contains(t, text, "a disk's driver")
+}

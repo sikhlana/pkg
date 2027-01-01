@@ -12,6 +12,7 @@ Upgrading to 0.3.0: `params`, `connect_timeout`, `pool.conn_max_lifetime`, `pool
 |-------|------|-------------|
 | host | string | The server's host name or IP address. Required. |
 | port | int | The server's port, 0 to 65535. Zero means 5432. |
+| dialer | string | The one of the app's dialers that every connection goes through, where host is then resolved. Unset connects directly. See Through a dialer below. |
 | user | string | The role the pool connects as. Required, so the OS user is never the default. |
 | password | configvalue.String | The user's password, or a file: URI. Re-read for every new connection, so a rotated file is picked up without a restart. Unset sends none, for trust or certificate authentication. |
 | database | string | The database to connect to. Empty means the server's default, a database named after the user. |
@@ -25,6 +26,8 @@ A missing host or user, a port out of range, a negative limit, and a min_idle_co
 **TLS never falls back to plaintext.** With tls enabled, a handshake that fails, or a server that refuses TLS, fails the connection. The server is verified against host unless server_name is set, so a host given as an IP address needs a certificate carrying that address, or a server_name the certificate carries. With tls disabled the pool connects in plaintext only.
 
 **The environment is ignored.** pgx reads the PG* environment variables, ~/.pgpass, ~/.pg_service.conf and ~/.postgresql while it parses a config. The Provider pins every setting those could supply, so none of them changes a pool or fails its build: host, port, user, database, password, passfile, every sslmode and certificate setting, sslnegotiation, connect_timeout, target_session_attrs, the protocol versions, channel_binding, require_auth, and the runtime parameters, which come from Settings.Params alone. PGAPPNAME, PGOPTIONS and PGTZ don't reach the server. PGSERVICE alone can't be pinned, since pgx reads the service file it names whatever the connection string says, so the Provider refuses to build while PGSERVICE or PGSERVICEFILE is set, even to an empty string, failing with ErrServiceEnvironment naming the variable. Unset them in the service's environment.
+
+**Through a dialer.** With dialer set, every connection goes through the dialer of that name. The process doesn't look up host itself: the dialer's far side does, so a name that exists only there works. TLS still verifies the server against host unless server_name is set. A query whose context ends is still stopped on the server, which pgx asks over a second connection through the same dialer. A name the app has no dialer for fails the build under dialer, naming the ones there are, and nothing falls back to a direct connection. [dialer](../../dialer/README.md) says how the operator defines one, and how the app lists the ways out it may use.
 
 ### pool
 
@@ -41,14 +44,15 @@ A missing host or user, a port out of range, a negative limit, and a min_idle_co
 
 | Name | Description |
 |------|-------------|
-| Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, trace.TracerProvider and metric.MeterProvider when it has them. |
+| Module | Provides the Provider. Builds no pool itself. Takes the app's *slog.Logger, [dialer](../../dialer/README.md)'s *Dialers, trace.TracerProvider and metric.MeterProvider when it has them. |
 | ProvideClient | Provides a pool under a name, built through the app's Provider with WithName from the Spec a constructor returns, optionally with an error; a constructor returning anything else, the Config alone included, fails startup with ErrInvalidBuild, naming the pool. Nothing is built, and no file read, unless something injects the pool. Pings it when the app starts, so an unreachable server or rejected credentials fail startup, closing it again when the start fails, and closes it when the app stops. Stop returns when its context ends, naming the pool, even while a connection is still held; the pool then closes once it's released. With a metric.MeterProvider in the graph, the pool reports its connections from start to stop. Every failure names the pool. Fails startup with ErrInvalidName for an invalid name, and when a name is provided twice. Further fx annotations apply to the constructor after its own. |
 | NameTag | Returns the name tag a pool is provided under: name:"postgresclient:client:NAME". |
 | Provider | Builds a *pgxpool.Pool from a Spec and any Options. Validates the Spec's Config, then checks its Settings, naming each problem's field path, such as Settings.Pool.HealthCheckPeriod; reads the password and the TLS material, which are then re-read, and fails for material that can't be loaded, and with ErrServiceEnvironment while PGSERVICE or PGSERVICEFILE is set. Pings nothing and registers nothing: the caller closes the pool. Skips a nil Option. |
 | Option | A per-build option of a Provider. |
 | WithName | Names the pool: every record it logs, the password's and tlsconfig's included, carries the name as client. An empty name adds nothing. ProvideClient passes it for every pool. |
-| ProviderParams | NewProvider's input: an optional Logger, and the optional providers that instrument the pools. |
+| ProviderParams | NewProvider's input: an optional Logger, the app's optional Dialers, and the optional providers that instrument the pools. |
 | ProviderParams.Logger | Receives the pools' records: the password's and tlsconfig's, as they load and rotate. Nil discards them. |
+| ProviderParams.Dialers | The app's dialers, one of which a Config may name. Under fx, [dialer](../../dialer/README.md)'s, when the app lists its Module. Nil is an app with none. |
 | ProviderParams.TracerProvider | Starts a client span for every query, batch, copy, prepare and connection when set. Under fx, the app's trace.TracerProvider, when there is one. |
 | ProviderParams.MeterProvider | Records the database client operation duration for every query when set. Under fx, the app's metric.MeterProvider, when there is one. With either set the pools are instrumented, the absent one a no-op, never OpenTelemetry's global; with neither set they aren't. |
 | NewProvider | Returns a Provider whose pools log through ProviderParams.Logger and are instrumented through its providers. |

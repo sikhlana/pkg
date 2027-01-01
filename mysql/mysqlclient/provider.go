@@ -23,15 +23,18 @@ import (
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/config/configvalue"
+	"go.saifmahmud.name/pkg/dialer"
 	"go.saifmahmud.name/pkg/tls/tlsconfig"
 )
 
 // Provider builds a pool from a [Spec]. The Spec's Config is validated, then its Settings are checked, each problem
 // under its field path, such as Settings.ReadTimeout; with TLS enabled the CA and key pair are read once, then re-read
-// as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read for
-// every new connection. The pool connects lazily: building it pings nothing, though database/sql's connection opener
-// starts at once. DATETIME and TIMESTAMP columns scan into time.Time in UTC. The caller closes the pool. opts set
-// per-build options, such as [WithName], and a nil Option is skipped.
+// as they rotate, and material that can't be loaded fails the build. A set password is read too, and re-read for every
+// new connection. The pool connects lazily: building it pings nothing, though database/sql's connection opener starts
+// at once. A Config that names a dialer makes every connection go through it, within Settings.ConnectTimeout; one the
+// app doesn't have is among the Config's problems. Such a connection with no socket of its own is checked before it's
+// reused, once it has been idle for a second. DATETIME and TIMESTAMP columns scan into time.Time in UTC. The caller
+// closes the pool. opts set per-build options, such as [WithName], and a nil Option is skipped.
 type Provider func(spec Spec, opts ...Option) (*sql.DB, error)
 
 // ProviderParams is NewProvider's input.
@@ -42,6 +45,10 @@ type ProviderParams struct {
 	// driver's own log output, the connection errors it reports beside the ones it returns. Nil, or none in the graph,
 	// discards them.
 	Logger *slog.Logger `optional:"true"`
+
+	// Dialers are the app's dialers, one of which a Spec's Config may name. Nil, or none in the graph, is an app with
+	// none, where a Config that names one fails the build.
+	Dialers *dialer.Dialers `optional:"true"`
 
 	// TracerProvider and MeterProvider instrument every pool the Provider builds when either is set: each query,
 	// statement, transaction and connection gets a client span carrying the SQL text but never the query's arguments,
@@ -68,15 +75,17 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		if err := configvalidator.Validate(&spec.Config); err != nil {
+		d, err := checkConfig(&spec.Config, p.Dialers)
+		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
 
-		if err := configvalidator.ValidateField(&spec, &spec.Settings); err != nil {
+		err = configvalidator.ValidateField(&spec, &spec.Settings)
+		if err != nil {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		driverCfg, err := driverConfig(spec, logger)
+		driverCfg, err := driverConfig(spec, d, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -108,9 +117,9 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// driverConfig returns the go-sql-driver config for spec. TLS goes on the config itself, so the driver's global
-// registry of named TLS configs is never used.
-func driverConfig(spec Spec, logger *slog.Logger) (*mysql.Config, error) {
+// driverConfig returns the go-sql-driver config for spec, connecting through d unless it's nil. TLS goes on the config
+// itself, so the driver's global registry of named TLS configs is never used.
+func driverConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*mysql.Config, error) {
 	cfg, interval := spec.Config, spec.ReloadInterval
 
 	// The driver names the server only when native verification is on, and tlsconfig turns it off to verify in its
@@ -139,6 +148,10 @@ func driverConfig(spec Spec, logger *slog.Logger) (*mysql.Config, error) {
 	driverCfg.ParseTime = true
 	driverCfg.Loc = time.UTC
 	driverCfg.Logger = driverLogger{logger: logger}
+
+	if d != nil {
+		driverCfg.DialFunc = dialFunc(d)
+	}
 
 	if !cfg.Password.IsSet() {
 		return driverCfg, nil

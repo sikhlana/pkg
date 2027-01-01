@@ -59,6 +59,7 @@ use (
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest
+	./testing/dialertest
 	./testing/httpclienttest
 	./testing/httproutertest
 	./testing/llmclienttest

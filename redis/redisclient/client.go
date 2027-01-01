@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
@@ -25,6 +26,8 @@ func NameTag(name string) string {
 // followed by an error; one returning anything else, the Config alone included, fails startup with ErrInvalidBuild,
 // naming the client. Nothing is built, and no file is read, until something injects the client. The app pings the
 // client when it starts, so an unreachable server or rejected credentials fail startup, and closes it when it stops.
+// The ping ends half a second before the app's time to start is up, or a tenth of what's left when that's less, so that
+// a server that never answers fails startup with an error that names the client and the last dial that failed.
 // With a metric.MeterProvider in the graph, the client records each command's duration and reports its pool from the
 // moment it's built, so a cluster node created by a constructor that uses it before start is reported too, until it's
 // closed. Every failure names the client. A name provided twice fails startup, and an invalid one with
@@ -54,6 +57,8 @@ func newClient(name string, spec Spec, p clientParams) (redis.UniversalClient, e
 
 	c := &client{name: name, rdb: rdb}
 
+	c.dials.watch(rdb)
+
 	err = c.instrument(p.MeterProvider)
 	if err != nil {
 		return nil, err
@@ -66,8 +71,9 @@ func newClient(name string, spec Spec, p clientParams) (redis.UniversalClient, e
 
 // client is a named client's lifecycle.
 type client struct {
-	name string
-	rdb  redis.UniversalClient
+	name  string
+	rdb   redis.UniversalClient
+	dials lastDial
 
 	// unregister, closed on stop or a failed start, unregisters the pool metrics redisotel registered. It's nil when
 	// there's no meter provider.
@@ -99,18 +105,42 @@ func (c *client) instrument(mp metric.MeterProvider) error {
 	return nil
 }
 
+// reportTime is the most a ping leaves of the app's time to start, for its failure to be returned in.
+const reportTime = 500 * time.Millisecond
+
+// pingContext returns the context a client pings with as the app starts within ctx. It ends a little before ctx does,
+// by reportTime or a tenth of what's left, whichever is less: once ctx has ended, fx returns its error in place of the
+// hook's, which is the one that names the client.
+func pingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, bounded := ctx.Deadline()
+
+	if !bounded {
+		return context.WithCancel(ctx)
+	}
+
+	return context.WithDeadline(ctx, deadline.Add(-min(reportTime, time.Until(deadline)/10)))
+}
+
 // start pings the client. fx runs no OnStop for a hook whose OnStart failed, so a failure unregisters the metrics and
 // closes the client before it's returned, stopping its pool's dialers.
 func (c *client) start(ctx context.Context) error {
-	if err := c.rdb.Ping(ctx).Err(); err != nil {
-		if c.unregister != nil {
-			close(c.unregister)
-		}
+	pingCtx, cancel := pingContext(ctx)
+	defer cancel()
 
-		return errors.Join(fmt.Errorf("pinging client %q: %w", c.name, err), c.rdb.Close())
+	err := c.rdb.Ping(pingCtx).Err()
+	if err == nil {
+		return nil
 	}
 
-	return nil
+	if dialErr := c.dials.failure(); dialErr != nil && !errors.Is(err, dialErr) {
+		err = fmt.Errorf("%w: last dial: %w", err, dialErr)
+	}
+
+	if c.unregister != nil {
+		close(c.unregister)
+	}
+
+	return errors.Join(fmt.Errorf("pinging client %q: %w", c.name, err), c.rdb.Close())
 }
 
 // stop unregisters the pool metrics and closes the client.

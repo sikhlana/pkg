@@ -419,7 +419,25 @@ func TestRedisClusterBehindOneEndpoint(t *testing.T) {
 func TestRedisTLS(t *testing.T) {
 	t.Parallel()
 
-	caPath, certPath, keyPath := newAuthority(t).issue(t, t.TempDir())
+	srv, caPath := startTLSServer(t)
+
+	cfg := srv.config()
+	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
+
+	require.NoError(t, build(t, redisclient.ProviderParams{}, cfg).Ping(t.Context()).Err())
+
+	cfg.Topology.Addrs = []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(srv.port))}
+
+	require.NoError(t, build(t, redisclient.ProviderParams{}, cfg).Ping(t.Context()).Err(),
+		"the certificate carries the IP address, so the host verifies it")
+}
+
+// startTLSServer starts a Redis container that takes only TLS, with a certificate for localhost, 127.0.0.1 and names,
+// and returns it with the path of its CA.
+func startTLSServer(t *testing.T, names ...string) (server, string) {
+	t.Helper()
+
+	caPath, certPath, keyPath := newAuthority(t).issue(t, t.TempDir(), names...)
 
 	srv := startServer(t,
 		testcontainers.WithFiles(
@@ -437,15 +455,7 @@ func TestRedisTLS(t *testing.T) {
 		),
 	)
 
-	cfg := srv.config()
-	cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
-
-	require.NoError(t, build(t, redisclient.ProviderParams{}, cfg).Ping(t.Context()).Err())
-
-	cfg.Topology.Addrs = []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(srv.port))}
-
-	require.NoError(t, build(t, redisclient.ProviderParams{}, cfg).Ping(t.Context()).Err(),
-		"the certificate carries the IP address, so the host verifies it")
+	return srv, caPath
 }
 
 // hasHistogram reports whether m holds a float64 histogram data point whose attributes include attr.

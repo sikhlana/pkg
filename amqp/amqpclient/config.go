@@ -28,6 +28,11 @@ type Config struct {
 	// until one accepts. Required.
 	Addrs []string `mapstructure:"addrs"`
 
+	// Dialer names the one of the app's dialers that every connect and reconnect goes through, for each address. Host
+	// names are then resolved on the dialer's far side. Unset connects directly. The [Provider] checks that the app has
+	// it.
+	Dialer string `mapstructure:"dialer"`
+
 	// User is the user the connection authenticates as. Required.
 	User string `mapstructure:"user"`
 

@@ -9,8 +9,8 @@ import (
 // wiring wires mysqlclient's named pools.
 var wiring = fxwiring.For("mysqlclient")
 
-// Module provides the Provider, over the app's *slog.Logger, trace.TracerProvider and metric.MeterProvider when it
-// has them.
+// Module provides the Provider, over the app's *slog.Logger, *dialer.Dialers, trace.TracerProvider and
+// metric.MeterProvider when it has them.
 var Module = wiring.Module(
 	fx.Provide(NewProvider),
 )

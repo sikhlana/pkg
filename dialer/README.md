@@ -187,6 +187,16 @@ Database drivers, brokers and HTTP clients run over what a backend returns, so i
 
 - **Building one opens nothing.**
 - **DialContext is called from many goroutines**, before, during and after Open, and makes whatever connection it needs. It returns as soon as its context ends, with an error matching the context's. It leaves host names to the far side, and an address that fails doesn't affect the next.
-- **A connection behaves as a TCP one does.** Deadlines work. Reads, writes and a close can happen at once, and a close ends a waiting call. Its remote address, dialled through the same backend, reaches the same server: that's how a cancelled Postgres query is stopped.
+- **A connection behaves as a TCP one does.** It outlives the context it was dialled with, which callers end as soon as the dial returns. Deadlines work, and a call whose deadline passes fails with an error that matches os.ErrDeadlineExceeded and reports a timeout, as net.Conn says: that's how the MySQL client tells a good idle connection from a lost one. Reads, writes and a close can happen at once, and a close ends a waiting call. Its remote address, dialled through the same backend, reaches the same server: that's how a cancelled Postgres query is stopped.
 - **Open proves that the way out works**, within its context. It's called at most once, perhaps after a dial has connected already.
 - **Close is called once**, whether or not Open was or succeeded, except in an app that fails before its dialers' turn to start, which never calls it, since fx stops only what had started: what a dial connected by then lasts until the process ends. It ends an attempt to connect, and may end the connections still open. A dial after it fails.
+
+## Test Helpers
+
+[testing/dialertest](../testing/dialertest/README.md) proves that a backend keeps the contract above, for a backend's own tests. Give it a function that returns a new backend, not opened, which reaches the test process on 127.0.0.1:
+
+```go
+dialertest.Conformance(t, func(*testing.T) dialer.Backend {
+	return newTunnel("private", cfg, logger)
+})
+```

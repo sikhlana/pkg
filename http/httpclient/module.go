@@ -19,8 +19,8 @@ const (
 	middlewareTargets = `group:"httpclient:middleware_targets"`
 )
 
-// Module provides the Provider, over the app's *slog.Logger when it has one, and checks at startup that every name
-// given to ProvideMiddleware matches a ProvideClient.
+// Module provides the Provider, over the app's *slog.Logger and *dialer.Dialers when it has them, and checks at startup
+// that every name given to ProvideMiddleware matches a ProvideClient.
 var Module = wiring.Module(
 	fx.Provide(NewProvider),
 	fx.Invoke(checkNames),

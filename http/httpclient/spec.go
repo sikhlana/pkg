@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/dialer"
 )
 
 const (
@@ -47,7 +48,8 @@ type Settings struct {
 	// DialTimeout bounds opening a connection. Zero means [DefaultDialTimeout].
 	DialTimeout time.Duration `validate:"gte=0"`
 
-	// KeepAlive is the interval between TCP keep-alive probes on open connections. Zero means [DefaultKeepAlive].
+	// KeepAlive is the interval between TCP keep-alive probes on open connections. Zero means [DefaultKeepAlive]. It
+	// means nothing on a client with a dialer, whose connections are the dialer's to keep alive.
 	KeepAlive time.Duration `validate:"gte=0"`
 
 	// TLSHandshakeTimeout bounds a TLS handshake. Zero means [DefaultTLSHandshakeTimeout].
@@ -75,22 +77,39 @@ type Settings struct {
 	ReloadInterval time.Duration `validate:"gte=0"`
 }
 
-// validate returns every problem with s together, as one [configvalidator.Errors]: the Config's under their config
-// keys, as configloader reports them, then the Settings' under their field paths, such as Settings.Timeout.
-func (s *Spec) validate() error {
-	var errs configvalidator.Errors
+// validate returns the one of dialers s's Config names, or nil when it names none, or every problem with s together, as
+// one [configvalidator.Errors]: the Config's under their config keys, as configloader reports them, a dialer that can't
+// be had among them, then the Settings' under their field paths, such as Settings.Timeout.
+func (s *Spec) validate(dialers *dialer.Dialers) (*dialer.Dialer, error) {
+	var (
+		errs configvalidator.Errors
+		d    *dialer.Dialer
+	)
 
-	for _, err := range []error{configvalidator.Validate(&s.Config), configvalidator.ValidateField(s, &s.Settings)} {
+	collect := func(err error) {
 		if violations, found := errors.AsType[configvalidator.Errors](err); found {
 			errs = append(errs, violations...)
 		}
 	}
 
-	if len(errs) == 0 {
-		return nil
+	collect(configvalidator.Validate(&s.Config))
+
+	if s.Config.Dialer != "" {
+		var err error
+
+		d, err = dialers.Dialer(s.Config.Dialer)
+		if err != nil {
+			errs = append(errs, &configvalidator.Error{Key: "dialer", Err: err})
+		}
 	}
 
-	return errs
+	collect(configvalidator.ValidateField(s, &s.Settings))
+
+	if len(errs) > 0 {
+		return nil, errs
+	}
+
+	return d, nil
 }
 
 func (s Settings) timeout() time.Duration {

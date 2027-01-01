@@ -9,13 +9,21 @@ need, before any of them runs over it.
 
 ### Requirement: The suite proves a backend's connections
 
-The suite SHALL check that a backend's connections honour read, write and past deadlines, allow reads, writes and closing at
-once, and end waiting calls when they're closed. Each check SHALL be a test of its own, named for what it checks.
+The suite SHALL check that a backend's connections honour read, write and past deadlines, that a read and a write whose deadline
+passes each fail with an error that matches `os.ErrDeadlineExceeded` and reports a timeout, and that connections allow reads,
+writes and closing at once, and end waiting calls when they're closed. Each check SHALL be a test of its own, named for what it
+checks.
 
 #### Scenario: A backend that ignores deadlines
 
 - **WHEN** the suite runs against a backend whose connections accept a deadline and ignore it
 - **THEN** it fails, naming the deadline checks, and doesn't hang
+
+#### Scenario: A timeout of the backend's own
+
+- **WHEN** the suite runs against a backend whose connections report a passed deadline with a timeout that doesn't match
+  `os.ErrDeadlineExceeded`
+- **THEN** it fails, naming that check alone
 
 #### Scenario: A close that leaves a read waiting
 

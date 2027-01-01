@@ -367,7 +367,7 @@ func TestPostgresTLS(t *testing.T) {
 	t.Parallel()
 
 	ca := newAuthority(t)
-	caPath, certPath, keyPath := ca.issue(t, t.TempDir())
+	caPath, certPath, keyPath := ca.issue(t, t.TempDir(), "db.invalid")
 
 	srv := startServer(t,
 		tcpostgres.WithSSLCert(caPath, certPath, keyPath),
@@ -402,6 +402,15 @@ func TestPostgresTLS(t *testing.T) {
 
 		require.NoError(t, build(t, postgresclient.ProviderParams{}, cfg).Ping(t.Context()),
 			"the certificate carries the IP address, so the host verifies it")
+	})
+
+	t.Run("through a dialer", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := srv.config()
+		cfg.TLS = tlsconfig.ClientConfig{Enabled: true, CA: fileURI[[]byte](caPath)}
+
+		assertVerifiesHosts(t, srv, cfg)
 	})
 
 	t.Run("no plaintext fallback", func(t *testing.T) {

@@ -28,6 +28,10 @@ type Config struct {
 	// Port is the server's port. Zero means DefaultPort.
 	Port int `mapstructure:"port" validate:"gte=0,lte=65535"`
 
+	// Dialer names the one of the app's dialers that every connection the pool makes goes through. Host is then resolved
+	// on the dialer's far side. Unset connects directly. The [Provider] checks that the app has it.
+	Dialer string `mapstructure:"dialer"`
+
 	// User is the role the pool connects as. Required, so the OS user is never the default.
 	User string `mapstructure:"user" validate:"required"`
 

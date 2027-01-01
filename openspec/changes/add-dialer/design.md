@@ -314,3 +314,15 @@ native and an app's own backends; ssh and socks5 follow.
 
 At archive, the rationale in Decisions 1, 5, 6, 7 and 10 moves to `docs/dialer.md`, Decision 3's to `docs/wiring.md`, and
 `docs/ssh.md` points to the first for deadlines. Follow-ups: telemetry's exporters, and an SFTP module when one is needed.
+
+## Decided during implementation
+
+Task 1.2 moved a copy of cache onto fxwiring's factories. No test changed and every error cache words itself reads the same, but
+two things will differ once task 2.1 moves cache itself, and both are meant to:
+
+- Cache will read sections squashed through a pointer. Today it ignores them without a word and builds the store from a zero
+  section, though configloader fills them. `SectionsOf` follows the pointer, as the fxwiring delta asks, so such a section reaches
+  its store, and startup fails when no store takes it.
+- An app with two mistakes at once may hear of them in another order. `Index` checks for duplicate stores and then the sections in
+  one call, and cache checks for duplicate instances between the two today. So an app with a duplicate instance and a section no
+  store takes hears of the section first.

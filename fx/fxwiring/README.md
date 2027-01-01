@@ -1,6 +1,6 @@
 # fxwiring
 
-How this repo's modules wire themselves into fx: one name rule for instance and declared names, the per-instance tags, named instances built from their spec, singletons with optional settings, and the check that operator config names only what code declared. Modules use it while wiring; their consumers never import it.
+How this repo's modules wire themselves into fx: one name rule for instance and declared names, the per-instance tags, named instances built from their spec, singletons with optional settings, registered factories that build what an instance runs on from its config section, and the check that operator config names only what code declared. Modules use it while wiring; their consumers never import it.
 
 ## Configuration
 
@@ -29,13 +29,25 @@ How this repo's modules wire themselves into fx: one name rule for instance and 
 | Wiring.Declare | Declares a name of a kind in the module, so operator config may name it. Declaring it twice counts once. An invalid name fails startup; an invalid kind panics. |
 | Wiring.CheckNames | Checks, as the app is built and before anything starts, that the names a constructor returns from operator config were declared for a kind. Each undeclared one fails startup with ErrUndeclared, naming its section.name key and the declared names, in sorted order. Names that aren't a constructor returning a string slice, such as one returning the config's map itself, fail startup with ErrInvalidBuild. Panics on an invalid kind. |
 | Wiring.Choose | Resolves a choice, such as a mode, among the declared names: the chosen one when declared, or the only one when none was chosen. Fails with ErrNothingDeclared, ErrChoiceRequired or ErrUndeclared, naming the module, the key and the declared names. Panics on an invalid kind. |
+| Factories | Registers what a module's instances can run on, such as a cache's stores: each under a name, with a factory that builds one from an instance's name and its config section. Build it with FactoriesOf and keep it in a package-level variable. |
+| FactoriesOf | Returns the Factories of a Wiring's module, typed by what a factory builds. Takes the noun the errors call it by, such as store, and the module's own sentinel for a name registered twice. The module collects what's registered from the group group:"module:noun::registered". Panics on an invalid noun. A function rather than a method, since methods can't take type parameters. |
+| Factories.Provide | Registers a factory under a name. The constructor takes anything fx can supply, and returns a func taking an instance's name and its section, of any type, and returning what the module asks for; both may return an error too. The annotations are for the constructor's inputs; one that tags its result fails startup with fx's error. An invalid name fails startup with ErrInvalidName, and a constructor of another shape with ErrInvalidBuild, naming the module, the name and the type. |
+| Factories.Index | Returns the registered factories by name, once the app's sections are checked against them. Fails with the module's own sentinel for a name registered twice, with ErrUndeclared for each section whose key names no registered factory, and with ErrInvalidBuild for each of another type than its factory takes, naming the field. Takes the app's sections only: one of the module's own goes to Factory.Build, since here it would fail an app that doesn't register its factory. |
+| Factories.List | Describes the registered names, sorted, for an error of the module's own. |
+| Factory | One registered factory, which a module takes from the group and Factories.Index checks. |
+| Factory.Build | Builds an instance from its name and its own sections: the factory gets the section under its name, or a zero one. Returns the factory's error as it is, for the module to word. |
+| Section | One field of an app's struct of sections, as SectionsOf reads it. A module whose Config holds a section itself gives Factory.Build one of its own beside the app's, and never gives it to Factories.Index. |
+| Section.Key | The section's config key in lowercase, which names the factory it belongs to. |
+| Section.Field | The field's Go path, such as Shared.Redis, for errors. |
+| Section.Value | The section itself, as a reflect.Value. |
+| SectionsOf | Returns the sections an app's struct holds, one per field that has a key, walking into squashed structs and pointers to them. Takes the function that returns a field's key, which is configvalidator's KeySegment, and matches keys ignoring case. Panics on anything but a struct. |
 | ErrInvalidName | An instance or declared name that's empty or holds a character other than a lowercase letter, a digit, a hyphen or an underscore. |
-| ErrUndeclared | A name operator config gives, or a choice, that nothing declared. |
+| ErrUndeclared | A name operator config gives, or a choice, that nothing declared, or a section whose key names no registered factory. |
 | ErrChoiceRequired | No choice made among several declared names. |
 | ErrNothingDeclared | A choice with nothing declared to choose from, whatever was chosen. |
-| ErrInvalidBuild | A build that doesn't take what Wiring.Instance or Wiring.Singleton passes it, or doesn't return one value optionally followed by an error, nil and variadic builds included; a spec that doesn't return exactly the spec its build takes; or names that don't come from a constructor returning a string slice. Names the module, the instance when there is one, and the types involved. |
+| ErrInvalidBuild | A build that doesn't take what Wiring.Instance or Wiring.Singleton passes it, or doesn't return one value optionally followed by an error, nil and variadic builds included; a spec that doesn't return exactly the spec its build takes; names that don't come from a constructor returning a string slice; a constructor that doesn't return a factory; or a section of another type than its factory takes. Names the module, the instance, factory or field when there is one, and the types involved. |
 
-A module re-exports every sentinel its errors can carry under its own name, so its callers match through the module they use. ErrInvalidBuild is among them wherever a consumer writes the spec constructor.
+A module re-exports every sentinel its errors can carry under its own name, so its callers match through the module they use. ErrInvalidBuild is among them wherever a consumer writes the spec or the factory's constructor.
 
 ## Usage
 
@@ -153,3 +165,65 @@ var Module = wiring.Module(
 ```
 
 An operator entry under `queues.renders` with only `orders` and `emails` declared fails with `ErrUndeclared`: `queues.renders names no declared queue; declared: emails, orders`.
+
+A module whose instances run on something the app picks, such as a cache's stores, keeps a `Factories` beside its `Wiring`. Its own helper registers each one, and the module collects them from `group:"<module>:<noun>::registered"`:
+
+```go
+package cache
+
+var wiring = fxwiring.For("cache")
+
+// stores registers what an instance keeps its values on.
+var stores = fxwiring.FactoriesOf[Store](wiring, "store", ErrDuplicateStore)
+
+// ProvideStore registers the store name. constructor returns its factory, a func(name string, section C) (Store, error).
+func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option {
+	return stores.Provide(name, constructor, anns...)
+}
+
+// InstanceConfig is an instance's operator config. S is the app's struct, with a section per store it lists.
+type InstanceConfig[S any] struct {
+	Store  string `mapstructure:"store"`
+	Stores S      `mapstructure:",squash"`
+}
+
+type storeParams struct {
+	fx.In
+
+	Registered []fxwiring.Factory[Store] `group:"cache:store::registered"`
+}
+
+// newStore builds the instance name's store: the one its config names, or the only one registered.
+func newStore[S any](name string, cfg InstanceConfig[S], p storeParams) (Store, error) {
+	sections := fxwiring.SectionsOf(cfg.Stores, configvalidator.KeySegment)
+
+	registered, err := stores.Index(p.Registered, sections)
+	if err != nil {
+		return nil, err // ErrDuplicateStore, ErrUndeclared or ErrInvalidBuild
+	}
+
+	store, err := wiring.Choose("store", "cache."+name+".store", cfg.Store, slices.Collect(maps.Keys(registered)))
+	if err != nil {
+		return nil, err
+	}
+
+	return registered[store].Build(name, sections)
+}
+```
+
+The app registers a store under a name, and gives its section the same one. Each instance on that store is built from the section in its own entry:
+
+```go
+type Stores struct {
+	Redis RedisConfig `mapstructure:"redis" validate:"-"`
+}
+
+app := fx.New(
+	cache.ProvideStore("redis", func(logger *slog.Logger) func(string, RedisConfig) (cache.Store, error) {
+		return func(name string, cfg RedisConfig) (cache.Store, error) { return newRedisStore(name, cfg, logger) }
+	}),
+	// ...
+)
+```
+
+A module with many instances calls `Index` once, with the sections of a zero `Stores`, so a section no store takes fails startup even when no instance has an entry.

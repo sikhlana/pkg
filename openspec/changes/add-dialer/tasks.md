@@ -6,19 +6,19 @@ fails before the code it covers.
 
 ## 1. Tier 1: fx/fxwiring, factories and sections
 
-- [ ] 1.1 `factories.go`: `Factories`, `Factory`, `Section`, `FactoriesOf` and `SectionsOf`, as design.md Decision 3 describes.
+- [x] 1.1 `factories.go`: `Factories`, `Factory`, `Section`, `FactoriesOf` and `SectionsOf`, as design.md Decision 3 describes.
   Test every scenario of the fxwiring delta under fxtest, the shapes a constructor can wrongly have (nil, variadic, one returning
   the instance itself, a factory with other parameters, and one returning another type), and that a factory's error comes back
   unwrapped. Done when they pass
-- [ ] 1.2 Check it against cache before it's published: move a copy of cache outside the branch onto it, and run its tests,
+- [x] 1.2 Check it against cache before it's published: move a copy of cache outside the branch onto it, and run its tests,
   cachetiered's and rediscache's over that. Done when all pass with no test changed, error texts included
-- [ ] 1.3 `fx/fxwiring/README.md`: a row for each export, how a module uses them with the group tag it collects from, and the
+- [x] 1.3 `fx/fxwiring/README.md`: a row for each export, how a module uses them with the group tag it collects from, and the
   factories in the overview. Done when `make lint` passes
-- [ ] 1.4 Bump `fx/fxwiring/VERSION` from 0.1.1 to 0.2.0 (minor: new exports)
-- [ ] 1.5 Verify `fx/fxwiring`
-- [ ] 1.6 Run `make gowork`, bump `cmd/pkg/VERSION` from 0.1.7 to 0.1.8 (patch: baked values), and verify `cmd/pkg`. Done when
+- [x] 1.4 Bump `fx/fxwiring/VERSION` from 0.1.1 to 0.2.0 (minor: new exports)
+- [x] 1.5 Verify `fx/fxwiring`
+- [x] 1.6 Run `make gowork`, bump `cmd/pkg/VERSION` from 0.1.7 to 0.1.8 (patch: baked values), and verify `cmd/pkg`. Done when
   `make check-generated` passes
-- [ ] 1.7 Run `make sweep`. If it fails, fix, and repeat 1.5, 1.6 and the sweep until it passes
+- [x] 1.7 Run `make sweep`. If it fails, fix, and repeat 1.5, 1.6 and the sweep until it passes
 
 ## 2. Tier 2: cache onto the factories (waits for fxwiring 0.2.0 to be published)
 

@@ -1,6 +1,7 @@
 // Package fxwiring is how this repo's modules wire themselves into fx: one name rule for instance and declared names,
-// the per-instance tags, named instances built from their spec, singletons with optional settings, and the check that
-// operator config names only what code declared. Modules use it; their consumers never import it.
+// the per-instance tags, named instances built from their spec, singletons with optional settings, registered factories
+// that build what an instance runs on from its config section, and the check that operator config names only what code
+// declared. Modules use it; their consumers never import it.
 //
 // A module keeps one [Wiring] in a package-level variable, built by [For] from its [fx.Module] name, and calls its
 // methods, so every tag and error carries the module's name without repeating it.

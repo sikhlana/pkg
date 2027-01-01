@@ -103,6 +103,8 @@ go.opentelemetry.io/otel/sdk/metric v1.47.0 h1:lfISg2j93VT6yqdk9OfUaZmw/GfcZqCCV
 go.opentelemetry.io/otel/sdk/metric v1.47.0/go.mod h1:ypLp+mW1Nt2x+Szt3b5/i1syodyts49lMOwxpDI3VGw=
 go.opentelemetry.io/otel/trace v1.47.0 h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=
 go.opentelemetry.io/otel/trace v1.47.0/go.mod h1:jNaSLa2PZEYFG6fRjJABAu+bw4FS08uDmPg28lTghu0=
+go.saifmahmud.name/pkg/codec v0.2.0 h1:jMFiSjGv3wZ8iFwoVHjbg6WSkwUdUjDf9Z7cIuRh2S4=
+go.saifmahmud.name/pkg/codec v0.2.0/go.mod h1:lR4q6co0oVLyXQN8F1mWPRrG90u2IDW4eqFwdLreo9s=
 go.saifmahmud.name/pkg/config/configloader v0.5.0 h1:Zt0lT3/uE+iz9LVVDuv7EZ2w1+QdAMfQ9qzI0IzZjRQ=
 go.saifmahmud.name/pkg/config/configloader v0.5.0/go.mod h1:33NkxmdnUGhaY7pg3DcEjduhJHfVMI2+ekuZRWDSMjk=
 go.saifmahmud.name/pkg/config/configsize v0.1.0 h1:kL9HVkbR+RBdYWs7n2HQze8pj36vVoMlVl0yl4Vc0YI=
@@ -115,8 +117,8 @@ go.saifmahmud.name/pkg/crypt v0.1.0 h1:SGInAFIHD4qfDqEp9kK7TfGPmAgCk+rkqhWbChkne
 go.saifmahmud.name/pkg/crypt v0.1.0/go.mod h1:h39It+dkBtfo5we0Mm4bAKbIZe0AHfmuVzf+wJLB5FI=
 go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
 go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
-go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0 h1:I7wPb7y7cscF8aX77tQDZNq0rhRVIzatQdPZSiz5FUA=
-go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0/go.mod h1:nEVNobDIZ9+h3MtsuJSjAWqqRmicfvsff4Jr1NrnK8M=
+go.saifmahmud.name/pkg/http/httpnegotiation v0.5.1 h1:+DOm2zF9sHATurgrI3cmrvNjApGe4ThUuOTMbStPlj4=
+go.saifmahmud.name/pkg/http/httpnegotiation v0.5.1/go.mod h1:KB+yz2RqbTcMhHWH+cgVX7N5jo13VddB/kfQSxAgfSY=
 go.saifmahmud.name/pkg/http/httppagination v0.5.0 h1:nmbREFyvf3MFsHA/s1HYvhYONXhcbzWx1brJ23Ghgs0=
 go.saifmahmud.name/pkg/http/httppagination v0.5.0/go.mod h1:akZJ7XK9AGo4JZrvuk8Wyum1HQLQ62Fuv/Z+2nIWhFI=
 go.saifmahmud.name/pkg/http/httpproblem v0.4.0 h1:3LJ/0xKpsHcFnH4CxbQkSZxSaRPTMQabmZ0pDVnBga0=

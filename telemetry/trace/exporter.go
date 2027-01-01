@@ -42,8 +42,8 @@ type Exporter struct {
 var httpExporter = Exporter{Provider: NewHTTPExporter, Protocols: []string{ProtocolHTTPProtobuf, ProtocolHTTPJSON}}
 
 // NewHTTPExporter is the ExporterProvider for OTLP over HTTP. An endpoint from the Config has /v1/traces appended, as
-// OTEL_EXPORTER_OTLP_ENDPOINT does. The payload encoding is left to OTEL_EXPORTER_OTLP_TRACES_PROTOCOL and
-// OTEL_EXPORTER_OTLP_PROTOCOL, protobuf when neither is set.
+// OTEL_EXPORTER_OTLP_ENDPOINT does. The payload is JSON when the environment's protocol, as [telemetry.Protocol] reads
+// it, is http/json, and protobuf otherwise.
 func NewHTTPExporter(ctx context.Context, cfg telemetry.Config, logger *slog.Logger) (sdktrace.SpanExporter, error) {
 	var opts []otlptracehttp.Option
 
@@ -71,6 +71,11 @@ func NewHTTPExporter(ctx context.Context, cfg telemetry.Config, logger *slog.Log
 	case cfg.Plaintext():
 		// The SDK would otherwise refuse to start with TLS settings from the environment beside an http endpoint.
 		opts = append(opts, otlptracehttp.WithTLSClientConfig(nil))
+	}
+
+	// The SDK would take HTTP/JSON, in any case but lower, for protobuf.
+	if telemetry.Protocol("TRACES") == ProtocolHTTPJSON {
+		opts = append(opts, otlptracehttp.WithEncoding(otlptracehttp.EncodingJSON))
 	}
 
 	exporter, err := otlptracehttp.New(ctx, opts...)

@@ -3,6 +3,11 @@ package telemetry
 import "errors"
 
 var (
+	// ErrInvalidEndpoint reports a Config's endpoint that isn't an http or https URL with a host. One with a port alone,
+	// such as http://:4318, has none: everything would be exported to this machine. The error never holds the endpoint,
+	// since a URL can carry credentials.
+	ErrInvalidEndpoint = errors.New("not an http or https URL with a host")
+
 	// ErrInvalidHeaderName reports a header name that isn't a valid HTTP field name.
 	ErrInvalidHeaderName = errors.New("invalid header name")
 

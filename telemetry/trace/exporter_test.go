@@ -34,6 +34,23 @@ func TestEndpointLayers(t *testing.T) {
 			},
 		},
 		{
+			name: "a variable from a file that ends in a newline",
+			layers: func(a, _ *collector) []fx.Option {
+				t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", a.URL+"\n")
+
+				return nil
+			},
+		},
+		{
+			name: "a blank per-signal variable leaves the generic one",
+			layers: func(a, _ *collector) []fx.Option {
+				t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", a.URL)
+				t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", " ")
+
+				return nil
+			},
+		},
+		{
 			name: "the per-signal variable wins over the generic one",
 			layers: func(a, b *collector) []fx.Option {
 				t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", b.URL)
@@ -131,15 +148,34 @@ func TestPlaintextConfigBeatsEnvironmentTLS(t *testing.T) {
 	assert.Equal(t, []string{"served"}, c.spans())
 }
 
-func TestProtocolIgnoresCaseAndSpace(t *testing.T) {
-	setup(t)
-	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", " HTTP/Protobuf ")
+func TestEncodingFollowsTheProtocolInAnyCase(t *testing.T) {
+	const jsonType, protobufType = "application/json", "application/x-protobuf"
 
-	c := newCollector(t)
+	for name, tt := range map[string]struct {
+		generic, signal string
+		want            string
+	}{
+		"protobuf":                        {generic: " HTTP/Protobuf ", want: protobufType},
+		"JSON":                            {generic: " HTTP/JSON ", want: jsonType},
+		"the signal's JSON over protobuf": {generic: "http/protobuf", signal: "HTTP/Json", want: jsonType},
+		"the signal's protobuf over JSON": {generic: "HTTP/JSON", signal: "http/protobuf", want: protobufType},
+		"JSON beside a blank variable of its own": {generic: "HTTP/JSON", signal: " ", want: jsonType},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", tt.generic)
+			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", tt.signal)
 
-	run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+			c := newCollector(t)
 
-	assert.Equal(t, []string{"served"}, c.spans())
+			run(t, &recorder{}, fx.Supply(telemetry.Config{Endpoint: c.URL}))
+
+			requests := c.all()
+			require.Len(t, requests, 1)
+			assert.Equal(t, tt.want, requests[0].ContentType)
+			assert.Equal(t, []string{"served"}, requests[0].Spans)
+		})
+	}
 }
 
 func TestProtocol(t *testing.T) {

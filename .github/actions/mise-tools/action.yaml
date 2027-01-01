@@ -17,6 +17,11 @@ inputs:
   go:
     description: Install Go, at the patch mise resolves for .go-version. "false" for jobs that run no Go.
     default: "true"
+  cache:
+    description: >-
+      Restore and save mise's data directory. "false" for a job with cache-mode none, where GitHub refuses each try with
+      a warning.
+    default: "true"
 
 outputs:
   go-version:
@@ -55,6 +60,7 @@ runs:
 
     # No restore-keys: a partial match would bring back another Go patch or another job's tools.
     - name: Cache Tools
+      if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/mise

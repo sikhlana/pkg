@@ -13,11 +13,12 @@ import (
 // fn isn't called and Run returns false with a nil error. Otherwise it returns true and fn's error. The handle stays
 // claimed until the release, so every acquire on it meanwhile fails with [ErrAlreadyHeld].
 //
-// While fn runs, the lease is refreshed a third of its TTL after the last acquire or refresh was sent. When a refresh
-// reports the lease lost, or no refresh succeeds before a third of the TTL is left of the lease's last confirmed
-// expiry, fn's context is cancelled with cause [ErrLeaseLost] and Run's error matches [ErrLeaseLost]: fn decides how to
-// stop, since nothing can stop it. The release runs even when ctx has ended, bounded by the TTL or 5s, whichever is
-// shorter; a failed release is logged and joined to the error, and the lease then ends at its TTL.
+// While fn runs, the lease is refreshed a third of its TTL after the last acquire or refresh was sent, and a refresh
+// that fails, or gets no answer within a sixth of the TTL, is sent again while there's time. When a refresh reports the
+// lease lost, or no refresh succeeds before a third of the TTL is left of the lease's last confirmed expiry, fn's
+// context is cancelled with cause [ErrLeaseLost] and Run's error matches [ErrLeaseLost]: fn decides how to stop, since
+// nothing can stop it. The release runs even when ctx has ended, bounded by the TTL or 5s, whichever is shorter; a
+// failed release is logged and joined to the error, and the lease then ends at its TTL.
 //
 // A store failure while acquiring is returned without calling fn, after one owner-checked release, since the store may
 // have taken the name; a ctx that ended before the acquire reaches no store and needs none. Run fails with
@@ -124,13 +125,17 @@ func (k *Lock) warnRelease(ctx context.Context, err error) {
 // lease frees itself at its TTL anyway, so a caller whose store is unreachable shouldn't wait out a long one.
 const releaseTimeout = 5 * time.Second
 
-// retryFraction divides the keep-alive interval into the delay before a failed refresh is retried.
+// refreshFraction divides the keep-alive interval into how long a refresh may take. Half leaves one that got no answer,
+// such as on a connection that died without closing, as long again for a second.
+const refreshFraction = 2
+
+// retryFraction divides the keep-alive interval into how long after a failed refresh was sent it's retried.
 const retryFraction = 4
 
 // keepAlive refreshes a run's lease a third of its TTL after each acquire or refresh was sent, and cancels the run
 // with [ErrLeaseLost] once a refresh reports the lease lost or its deadline passes: a third of the TTL before the
 // lease's last confirmed expiry. The deadline fires from its own timer, so a refresh blocked in the store can't delay
-// it, and each refresh runs on a context ending at it.
+// it, and no refresh's context outlasts it.
 type keepAlive struct {
 	k        *Lock
 	s        Store
@@ -199,9 +204,11 @@ func (ka *keepAlive) stop() bool {
 
 // loop refreshes the lease a third of its TTL after the last acquire or refresh, sent at sent, was sent, until it's
 // lost or stop is called. Scheduling from the send, not the reply, keeps a slow reply from eating into the window
-// before the deadline. A failed refresh is retried a quarter of that interval later, so one transient error doesn't
-// lose a lease the store still holds; when that retry couldn't start before the deadline, the loop returns and leaves
-// the lease to the deadline's timer.
+// before the deadline. A refresh that gets no answer is given up on halfway through that window, and its late arrival
+// does no harm, since a store refreshes only for the owner. A failed refresh is retried a quarter of the interval after
+// it was sent, or at once when it took longer, so one transient error or dead connection doesn't lose a lease the store
+// still holds; when that retry couldn't start before the deadline, the loop returns and leaves the lease to the
+// deadline's timer.
 func (ka *keepAlive) loop(sent time.Time) {
 	defer close(ka.done)
 
@@ -223,7 +230,7 @@ func (ka *keepAlive) loop(sent time.Time) {
 			return
 		}
 
-		ctx, cancel := context.WithDeadline(ka.loopCtx, deadline)
+		ctx, cancel := context.WithTimeout(ka.loopCtx, min(ka.interval/refreshFraction, time.Until(deadline)))
 		ok, refreshSent, err := ka.k.refresh(ctx, ka.s)
 
 		cancel()
@@ -231,7 +238,7 @@ func (ka *keepAlive) loop(sent time.Time) {
 		switch {
 		case err != nil:
 			// A retry that can't start before the deadline is pointless: the deadline's timer loses the lease.
-			retry := ka.interval / retryFraction
+			retry := max(time.Until(refreshSent.Add(ka.interval/retryFraction)), 0)
 
 			if retry >= time.Until(deadline) {
 				return

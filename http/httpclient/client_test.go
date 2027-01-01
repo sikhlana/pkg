@@ -226,6 +226,37 @@ func TestProvideClientDecorationReachesEveryClient(t *testing.T) {
 	assert.ElementsMatch(t, []string{"billing", "search"}, names, "the decoration passed each client's name on")
 }
 
+func TestProvideClientLeavesAClientADecorationReusesAlone(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	tr := &trail{}
+	srv := server(t, ok)
+	reused := srv.Client()
+
+	got := inject(t,
+		shared(slog.New(slog.DiscardHandler), configs{"billing": {}, "search": {}},
+			provide("billing", &calls),
+			provide("search", &calls),
+			httpclient.ProvideMiddleware("billing", func() step { return step{tr, "billing"} }),
+			httpclient.ProvideMiddleware("search", func() step { return step{tr, "search"} }),
+		),
+		fx.Decorate(func(httpclient.Provider) httpclient.Provider {
+			return func(httpclient.Spec, ...httpclient.Option) (*http.Client, error) { return reused, nil }
+		}),
+	)
+
+	get(t, got.Billing, srv.URL)
+	assert.Equal(t, []string{"billing"}, tr.all())
+
+	get(t, got.Search, srv.URL)
+	assert.Equal(t, []string{"billing", "search"}, tr.all())
+
+	get(t, reused, srv.URL)
+	assert.Equal(t, []string{"billing", "search"}, tr.all(), "the client itself gets no middleware")
+}
+
 func TestProvideClientForwardsAnnotations(t *testing.T) {
 	t.Parallel()
 

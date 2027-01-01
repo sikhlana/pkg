@@ -212,20 +212,36 @@ func TestARollbackPastTheStopTimeoutStillReportsTheFailure(t *testing.T) {
 func TestASignalDuringARollbackKeepsTheFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	for name, tt := range map[string]struct {
+		stop error
+		want string
+	}{
+		"a stop hook that succeeds": {want: "starting the app: ping failed"},
+		// As one that cancels a loop of its own and returns what the loop did.
+		"a stop hook that returns context.Canceled": {
+			stop: context.Canceled, want: "starting the app: ping failed; context canceled",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	err := runContext(ctx, kernelrun.Options{},
-		hooks(returnNil, func(ctx context.Context) error {
-			cancel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
-			return ctx.Err()
-		}),
-		hooks(ignoring(0, errors.New("ping failed")), nil),
-		kernelrun.WithRunner("api", returnNil),
-	)
+			err := runContext(ctx, kernelrun.Options{},
+				hooks(returnNil, func(ctx context.Context) error {
+					cancel()
 
-	require.EqualError(t, err, "starting the app: ping failed")
+					return errors.Join(ctx.Err(), tt.stop)
+				}),
+				hooks(ignoring(0, errors.New("ping failed")), nil),
+				kernelrun.WithOneShot("import", returnNil),
+			)
+
+			require.EqualError(t, err, tt.want)
+			assert.NotErrorIs(t, err, kernelrun.ErrInterrupted)
+		})
+	}
 }
 
 func TestAStartThatEndsStopsHooksHoweverRegistered(t *testing.T) {

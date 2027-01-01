@@ -514,6 +514,20 @@ func TestModuleMemoryIsReservedForCachesOwnStore(t *testing.T) {
 	}
 }
 
+func TestModuleConfigWithItsInputMissingFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	type app struct{ Cache cache.Config[noStores] }
+
+	// The Config is optional to Module, and fx takes an optional input whose constructor can't be called for one that
+	// was never given, which would leave every instance on an empty entry and no word of it.
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		cache.ProvideConfig(func(a app) cache.Config[noStores] { return a.Cache }))
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "missing type: cache_test.app")
+}
+
 func TestModuleConfigConstructorOfAnotherShape(t *testing.T) {
 	t.Parallel()
 

@@ -271,7 +271,7 @@ again after it closed. Sharing it now would settle its shape from one finished u
 with, with the option to look the size up by handle, so a file that's replaced or removed while it's open still copies. It has a
 `ReadFrom` of its own, which fills 32 KiB before each write. `pkg/sftp`'s can't be used, because it takes a failed send for the end of the
 source. Leaving it out would have `io.Copy` send whatever size the source gives: 1 MiB from a reader of 4 KiB parts took 256 writes, each
-a round trip, in place of 32.
+a round trip, in place of 32. (The first review of tier 3 had `WriteTo` taken out, and that option with it: see the end.)
 
 **Reading ahead.** Only `io.Copy` of the file itself finds `WriteTo`. `io.CopyN`, `io.TeeReader` and `io.SectionReader` put a reader of
 their own around the file, `http.ServeContent` uses the first, and `io.ReadAll`, `bufio.Scanner` and `json.Decoder` read for themselves.
@@ -381,7 +381,16 @@ At archive, the rationale of Decisions 1, 3, 4, 5, 6, 7 and 8 moves to `docs/fil
 - a `dialer` key for sshclient, which this driver would then have too;
 - the connection code sshdialer and this driver each have;
 - a setting for how far an SFTP file reads ahead;
-- reporting `WriteReader` and `SafeWriteReader` to afero.
+- reporting `WriteReader` and `SafeWriteReader` to afero;
+- the reason that the record of a reconnect gives, which is wrong when `pkg/sftp` itself gave up the session over an answer that made no
+  sense: it says that the server ended it;
+- flags that SFTP has nothing for besides `os.O_SYNC`, such as `O_NOFOLLOW`, which are ignored;
+- a server that sends data packets of no length, which no server tried does: it can end a large read early, or keep a small one going;
+- the two races left. A caller of `Mkdir` who loses to one that removes the directory within a round trip can get the server's bare
+  refusal. So can a `Rename` over a file that goes meanwhile, on a server without OpenSSH's extension;
+- opening a named pipe to write, or with `os.O_CREATE`, which holds up the disk until somebody is at the other end;
+- for sshclient, counting any data that arrives as a sign of life, as OpenSSH's client does. A slow link would then never be taken for a
+  dead one, whatever is read over it.
 
 ## Decided during implementation
 
@@ -594,3 +603,197 @@ what holds:
   lets it.
 - The suite's README and godoc had it try each mix of flags. They now say which: `O_EXCL` beside `O_CREATE`, and `O_TRUNC` and `O_APPEND` on
   files opened to write.
+
+Building the SFTP driver found Decision 7's list of answers right, and these beside it, each now a test:
+
+- OpenSSH says that there's no such file when a directory is renamed over a file, and for anything done to a file it wasn't opened for. So a
+  rename that's refused looks for both names, and the driver itself refuses a write to a file opened to read, and a read of one opened to
+  write, which also saves the round trip.
+- `pkg/sftp`'s `RemoveAll` fails with "not there" when something in the tree goes meanwhile, which would have read as done with the rest
+  still there, and its `MkdirAll` makes the root when that has gone. The driver has its own of both, from the client's single calls. A
+  listing of `pkg/sftp`'s leaves out `.` and `..` already.
+- The text of a server's refusal can hold its own path for a file, as `pkg/sftp`'s server's does. It's passed on only when there's no slash in
+  it, and otherwise the error has the answer's code.
+- Connecting again can fail because a key or a known hosts file is gone, with an error that matches `fs.ErrNotExist`. A call would have taken
+  that for its own file, so only its text is passed on. It doesn't match `ErrConnectionLost` either, since nothing was sent.
+- A name with a NUL byte never comes: `FS` refuses it. OpenSSH ends the session over a request of more than 256 KiB too, so the driver
+  refuses a path of more than 4,096 bytes, which is as long as one can be on Linux.
+- The moment between a server's ending a connection and the disk's hearing of it can't be closed. A call that starts in it fails as lost, and
+  the next connects again. An idle session that ended earlier costs nobody anything.
+
+Reading had more to it than the prototype:
+
+- `pkg/sftp` sends many requests at once and takes a short answer to one for the file's end, which cut a file short on a server that
+  answers less than it's asked for. So a read that ends short goes on from the end of the short part, and only the server's own word is
+  the end. That's one more round trip for a large read that ends short. The suite also runs over a server that answers 1,000 bytes at
+  most.
+- `Read` and `ReadAt` each hold what they read ahead, and share the 1 MiB a file may hold. A single read of more than that has no more on
+  the way at once either, where `pkg/sftp` would have 2 MiB.
+- Any write through the same file is counted, before and after, and what was read ahead is good only for the count it was asked at. So a
+  read that's on the way while a write is leaves nothing stale behind for the next one.
+- `Seek` sends nothing unless it's from the end, so it looks for itself whether the file is closed or its connection lost.
+- With 10ms each way, 1 MiB took 0.13s to 0.2s whichever function read it, under the race detector.
+
+Task 6.1 ran an app with two disks behind an HTTP handler, changing only `driver` in its config. 100 MiB went up through the handler, was
+listed, and came down again with `http.ServeContent`, whole and as a range, and the other disk kept its checksum. A missing file gave 404 on
+each:
+
+| Driver | Upload | Download | Same checksum |
+|---|---|---|---|
+| local | 0.1s | under 0.1s | yes |
+| memory | 0.1s | under 0.1s | yes |
+| sftp, OpenSSH in a container | 1.1s | 2.0s | yes |
+
+The first review of tier 3 found eleven faults. Each that's in the code has a test that failed before its fix:
+
+- `WriteTo` is gone, which departs from Decision 7. `pkg/sftp`'s holds its file's lock for the whole copy, the writes included, and every
+  other method needs that lock. So a copy from one part of a file to another never ended, nor did one whose writer used the file, and
+  closing a file whose reader had gone away waited for ever. Not even losing the connection ended them, as they waited for each other.
+  `io.Copy` now reads ahead like everything else. Over 20ms, 8 MiB take 0.37s where they took 0.23s, and the spec allows a second. 64 MiB
+  take 2.0s where they took 1.4s. With no delay there's no difference.
+- With it went the option to look the size up by handle, which decided nothing else: a file's own `Stat`, and a seek from its end, always
+  go by handle, and a test has both on a file whose name has gone. The limit on requests at once stays, as it also holds for one large
+  read.
+- It had also asked a server that answers 16 KiB at most for 68 times what the file held, as each short answer started the whole window
+  again. Reading ahead asks for 2.7 times as much, and a test holds it to three. Such a server is slow either way: 4 MiB take 5s over
+  20ms.
+- `Seek` dropped what was held even when it moved within it. `archive/tar` seeks past each entry, so listing 200 entries of 1 KiB took
+  4.8s, and takes 0.13s now that moving forward within what's held keeps the rest. Any other seek still drops it.
+- `Remove` of a link that leads nowhere said that nothing was there when the server had only refused, and `RemoveAll` took that for done:
+  `pkg/sftp` goes by what the link leads to. So "nothing is there" counts only once the name can't be read as a link.
+- `RemoveAll` of a link to a directory emptied the directory on ProFTPD, which describes such a link as what it leads to. It now asks for
+  the name to be removed first, as `os.RemoveAll` does, and goes into what's refused only when that can't be read as a link and is a
+  directory. Inside, it goes by the listing, which has links as links there too. That's four more requests for a directory that holds
+  something and two more where nothing is, and one fewer for a file.
+- A part of a listing had room behind it for the entries still to come, so appending to it wrote over them. It's clipped.
+- `pkg/sftp` cuts a time to 32 bits of seconds, so a zero one became 2042, and 1960 became 2096. A zero time now leaves that one as it is,
+  to the second. The protocol sends both times or neither, so the one that's left alone is looked up first and sent back. What can't be
+  sent fails as unsupported, before anything is.
+- A file whose end fell where what was read ahead did kept up to 32 KiB after `io.EOF`. Nothing is held then, whichever way it's read.
+- A server's text with a backslash in it may hold a path as well, and isn't passed on.
+- `filesystem/README.md` named no driver module, and names this one.
+
+The second review of tier 3 found six things. Each that changes what a call does has a test that failed before its fix:
+
+- Walking a tree on ProFTPD went into directories that links lead to, and again and again into one above, since the driver passed on what
+  the server says of a link. What's said to be a directory is now read as a link before it's taken for one. That's one more request for
+  each directory in a walk, and none for anything else. `RemoveAll` goes by the same. Inside a directory it still goes by the listing,
+  which has links as links on every server tried.
+- `Read` and `ReadAt` share the 1 MiB a file may hold, and the one that had used it up kept it. A scan of a file whose first 3 MiB had
+  been read at offsets took about 6s for 1 MiB over 20ms, 4 KiB at a time, and now takes 0.13s. Whichever needs more has the other come down
+  to half, keeping what's next of what it had read, unless that one is waiting for the server at that moment. Neither takes the last 32
+  KiB, which the other can have whenever it starts, so a file read one way asks for 992 KiB at most.
+- Having both come down to half by themselves was tried and left out. Two copies at once were done in 0.51s where they now take 0.63s, but
+  one beside something the other had left took 0.48s where it now takes 0.34s, and that's the common one.
+- A server without OpenSSH's rename that refused one for another reason, such as no permission, had the error say "unsupported". Only an
+  answer that says no more than that it failed does now.
+- Reading and writing no bytes returned no error on a file that was closed or lost. They now look first, as `Seek` does, and so does a
+  copy to it, before it takes anything from its source. What had arrived before a loss is still given out first. `io.Copy` from an empty
+  `strings.Reader` never reaches the file, which is so for an `os.File` too.
+- Three errors were variables of the package without being exported. Two are now made where they're returned. The third, for a link the
+  server won't remove, is the bare refusal that `pkg/sftp` keeps to itself.
+- The README names the suite as the way to see what another server keeps, and `O_EXCL` as what to use on ProFTPD in place of `Mkdir`: of
+  ten callers creating each of 200 files at once, one was first each time.
+
+The third review of tier 3 found five things. Each in the code has a test that failed before its fix:
+
+- `RemoveAll` returned the server's first refusal when another caller had removed the rest of the directory by the time the driver looked,
+  which the second review's change had brought in. It's gone, so there's no error. A link that the server won't remove still fails, and is
+  told apart by being read as one.
+- Whoever lost an exclusive create to a file that was removed before the driver looked got the server's bare refusal, which an app that
+  waits for `fs.ErrExist` gives up on. Nothing is there then, so the driver asks again, for a directory too. Six callers that created and
+  removed one lock file as fast as they could had 9,983 such errors in 6s. Asking twice left 825, three times 92, and five times one at
+  most. A server that's out of room answers the same, so five is the most.
+- It isn't a promise for a directory that's removed within a round trip. Of the answers that six callers of `Mkdir` got who did so, one in
+  20 was still a bare refusal with no delay, and one in three over 2ms. Once a directory stayed for longer than a round trip there were
+  none, and for files there were none over 2ms however soon they went.
+- A file read to its known length, as `http.ServeContent` and `io.CopyN` do, kept its buffer until it was closed, since nobody read on to
+  `io.EOF`. The buffer now goes with the last of what it held, if the server had said that the file ends there. The next read gives
+  `io.EOF` without asking.
+- A server without OpenSSH's rename may answer with "file already exists", a status of later versions of the protocol. It's taken as the
+  bare refusal is, for creating something as well. Asked directly, ProFTPD 1.3.9g answers a plain rename over a file with it, and Apache
+  MINA SSHD 2.21.0 a plain rename, a `Mkdir` and an exclusive create.
+- `ssh/sshclient/README.md` read as if `pkg/sftp`'s sessions ran a command, and names x/crypto's client now.
+
+The fourth review of tier 3 found two faults in the code and one in a test:
+
+- A buffer that was let go of stayed in memory, since an empty slice of it was kept, and so did the old one while a larger one was being
+  filled. Thirty files of 3 MiB, read to their length and left open, kept 30 MiB that wasn't counted. A test now has weak pointers to a
+  file's buffers, and after a collection what's still there is what's counted. Nothing that runs beside it can change that.
+- Opening a named pipe to read held up everyone on the disk. OpenSSH answers one request at a time, and waits in that one until somebody
+  writes to the pipe, while it goes on answering keepalives. The driver has asked what the name is by then, so the call fails as
+  unsupported and no open is sent. Nothing else is refused, and nothing more is asked. Opening one to write isn't looked at, since that
+  would cost every upload a request, so it still holds up the disk until somebody reads from the pipe.
+- The test of both ways of reading at once went by time, and allowed more than the fault it was for would take. It now goes by how many
+  requests each has on the way at once, which is one when both are held to 32 KiB.
+
+The fifth review of tier 3 found one fault in the code, and two in what's documented:
+
+- rclone's SFTP server answers a read of a file that's open to write as well with the status OK and no data. The driver took that for a
+  part and asked again without end. A larger read was worse: `pkg/sftp` takes such an answer for a whole part, so one read of 1 MiB gave 1
+  MiB of zeros and no error. Each part of a buffer that's filled by several requests is now marked first, and one that still has its mark
+  is asked for by itself. A read that gets neither data nor an error fails, saying so, after what came before it. It's neither an end nor
+  a loss, and the connection stays. A file with the same bytes as the mark costs a request more, and is read right.
+- What's asked for a part at a time now gets further with each answer or returns, so nothing in the driver goes on without progress. Two
+  loops outside it can. `pkg/sftp` asks again when a server answers a read with data of no length, or a listing with no names, which no
+  server tried does. A copy to a file goes on for as long as its source gives nothing and no error, as `io.Copy` does.
+- `Driver`'s godoc said that no call is sent twice, which the third review's change had made untrue of a refused create. It says what was
+  meant, that none is sent again after a loss.
+- `docs/filesystem.md` said more of links than the code does. What's described as a directory is read as a link first, and what's inside a
+  directory goes by its listing.
+- The README passes on what `pkg/sftp` says of AWS Transfer, which wasn't tried: that it doesn't open a file to read and write at once, as
+  `Create` and `TempFile` ask.
+
+The sixth review of tier 3 found four small things. Each in the code has a test that failed before its fix:
+
+- `MkdirAll` said that something was there when a parent is a link that leads nowhere, which the third review's change had brought in.
+  Whoever stores a file once, and makes its parents first, would have taken the file for stored. It's `ENOTDIR` now, as for a parent
+  that's a file. The local driver says the same of the link itself. For a name under it, it makes the directory that the link names, which
+  an SFTP server can't be asked for.
+- `Sync` of a lost file was unsupported on a server without the extension, where `pkg/sftp` sends nothing, and the loss went unsaid. So
+  did whatever else was refused before it was sent: reading a file opened to write, an offset before the start, listing a file, and all
+  that a directory refuses. A call that sends nothing now looks first whether the file is closed or lost, and a test has every method do
+  so, with the extension and without.
+- `os.O_SYNC` was left out without a word, as `pkg/sftp` does with a flag it doesn't know, and a write returned before it was on disk. The
+  protocol has nothing for it, so opening fails as unsupported, and nothing is sent. Syncing after each write instead would cost a round
+  trip more for each, and would only work on servers with the extension.
+- The time that `Chtimes` leaves alone is sent back in whole seconds, so it loses its fraction. The README and the godoc say so.
+
+The seventh review of tier 3 found four faults in the code, each with a test that failed before its fix, and three gaps in the texts:
+
+- Reading ahead ended healthy connections on a slow link. What's on the way comes before a keepalive's answer, and with an interval of 1s
+  a download failed within 5s at 200 and at 500 KiB/s, each time it was tried. Each part that's read ahead is now timed. A file asks for
+  twice as much only when the last part came within a quarter of the interval, and for half as much otherwise, down to 32 KiB. What other
+  files put on the link shows in that time as well. The same downloads now run at 94% of the link's rate or better, one file and four, and
+  over 20ms nothing changed.
+- A read into the caller's own buffer isn't held back, `ReadFile`'s included, since that would cost one on a quick link several round
+  trips. The README says what link needs a longer interval for it.
+- A root that's a symbolic link, as a path to the current release often is, was described as a link, so `Walk` visited that and nothing
+  else, without an error. The root is the directory it leads to now. The suite's second server has its root behind a link, and nothing
+  else took it for one.
+- A refusal had each parent of the name looked at in turn, and a name could have 16,000 of them, one round trip each on the connection
+  that everyone shares. Whatever a directory is in is one, so the first parent that isn't is found by halves, in 11 requests at most.
+  `MkdirAll` looked at them the same way, and does as much now.
+- `Mkdir` of the root made it again once it had gone, and opening it with `O_CREATE` put a file there. Both fail as the local driver's do,
+  and send nothing.
+- The README says which calls wait for two attempts against a silent server, and which ways of opening a named pipe aren't caught.
+  `docs/filesystem.md` no longer counts the suite's drivers.
+
+Two more were fixed before the archive, each with tests that failed before:
+
+- `RemoveAll` stopped at the first thing it couldn't remove, and left what was listed after it. The local driver removes all it can. This
+  one does now as well, at every depth, and returns the first error there was. A directory that still holds something isn't asked for
+  again. A lost connection ends it at once, and is the error, whatever was refused before.
+- A server that answered OK where attributes or a handle were due made the driver panic, and at startup in a goroutine that an app can't
+  recover from. `pkg/sftp` returns no error for such an answer, and nothing that can be used. Its client and its file now each have a type
+  of the driver's around them, whose methods check what comes back, so no call can go without. The error says what was missing. It's no
+  loss, no end and not "nothing is there", and the connection stays. A link whose target is missing from the answer is neither a link nor
+  a directory, so the call fails. `pkg/sftp`'s own `Remove` looks at such an answer unchecked and panics, which is caught there.
+- A listing that's answered with OK can't be told from one that has ended, because `pkg/sftp` returns the same for both. The directory
+  then looks empty to whoever lists it. Removing it fails, since the server won't remove what holds something, and nothing in it is lost.
+  One that's opened with OK and no handle fails, since the server has nothing to list.
+
+The suite also ran by hand over ProFTPD 1.3.9g and asyncssh 2.21.1, and passed 36 and 34 of its 37 cases. What's left is theirs. ProFTPD
+reports a directory made over something as done. asyncssh opens a file to write only when it's asked to read one it creates exclusively,
+answers a refused change of owner with a bare failure, and takes the two names of a new link in the other order, which only tests send. The
+module's own tests run the suite over a server that describes links as ProFTPD does, lacks OpenSSH's rename and answers 1,000 bytes at most.

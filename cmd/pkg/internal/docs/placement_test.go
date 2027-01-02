@@ -59,4 +59,8 @@ func TestPlacementOfTheFilesystem(t *testing.T) {
 	assert.Contains(t, text, "filesystem.ProvideLocal()")
 	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
 	assert.Contains(t, text, "a disk's driver")
+
+	driver, ok := docs.Placement("sshfilesystem")
+	assert.True(t, ok)
+	assert.Equal(t, text, driver)
 }

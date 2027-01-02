@@ -59,6 +59,7 @@ use (
 	./schedule
 	./ssh/sshclient
 	./ssh/sshdialer
+	./ssh/sshfilesystem
 	./telemetry
 	./testing/broadcasttest
 	./testing/cachetest

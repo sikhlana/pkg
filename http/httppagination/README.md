@@ -10,6 +10,8 @@ Cursors are signed for the crypt purpose `httppagination`. It's reserved: don't 
 
 Cursors issued before 0.4.0 used another format and httppagination's own keys. During a rolling deploy, a replica on either version rejects cursors issued by the other as a 400 invalid_cursor, so a client mid-scroll can get it more than once until every replica runs 0.4.0; each time it starts again from the first page. Drop the old pagination keys rather than moving them into crypt's list, where they would also sign and encrypt every other crypt value.
 
+Upgrading to 0.6.0: encoding a cursor is a method on the Cursor, and the function is gone: `httppagination.EncodeCursor(ctx, k, scope, c)` is now `c.Encode(ctx, k, scope)`. Cursors issued before the upgrade still decode.
+
 Upgrading to 0.5.0: the 422 for a `per_page` above the cap names the parameter by `path`, as http/httpvalidation 0.5.0's entries do: its one entry is `{"path":["per_page"],"in":"query","rule":"lte","param":"100"}`, in place of `"field":"per_page"`. A client reading `field` reads `path` instead.
 
 ## Exported Members
@@ -66,7 +68,7 @@ Upgrading to 0.5.0: the 422 for a `per_page` above the cap names the parameter b
 | Cursor | A decoded cursor over the endpoint's key type. |
 | Cursor.Key | The boundary row's sort-key values. |
 | Cursor.Backward | Reports whether the page reads the rows before Key. |
-| EncodeCursor | Signs a Cursor for a scope with a *crypt.Keyring. CursorPaginator calls it; call it directly only to issue a cursor outside a paginator. Fails for a key JSON can't encode, or when signing fails. |
+| Cursor.Encode | Signs the cursor for a scope with a *crypt.Keyring. CursorPaginator calls it; call it directly only to issue a cursor outside a paginator. Fails for a key JSON can't encode, or when signing fails. |
 | DecodeCursor | Returns the Cursor a cursor holds, verified with a *crypt.Keyring and checked against a scope. Every failure matches ErrInvalidCursor. |
 | Scope | The listing a cursor for a request URL is bound to: its path and its query parameters other than cursor and per_page, in key order. |
 | HeaderLink | Link, the header's name. |
@@ -276,7 +278,7 @@ func (h *OrdersHandler) list(c *echo.Context) error {
 		}
 	}
 
-	return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, func(o db.Order) orderKey {
+	return h.pages.Cursor(c, req.CursorQuery, fetch, func(o db.Order) orderKey {
 		return orderKey{CreatedAt: o.CreatedAt, ID: o.ID}
 	}, pagination.Map(toOrderResponse))
 }

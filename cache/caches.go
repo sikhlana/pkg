@@ -236,7 +236,7 @@ func buildInstances(
 	for _, d := range instances {
 		entry := entries[d.name]
 
-		r, err := resolveStore(d, entry.store, choices, registered)
+		r, err := d.resolveStore(entry.store, choices, registered)
 		if err != nil {
 			errs = append(errs, err)
 
@@ -262,8 +262,7 @@ func buildInstances(
 
 // resolveStore returns the store the instance d uses: its pinned store, which given must name if set, or the one given
 // resolves to among choices.
-func resolveStore(
-	d instanceDecl,
+func (d instanceDecl) resolveStore(
 	given string,
 	choices []string,
 	registered map[string]fxwiring.Factory[Store],

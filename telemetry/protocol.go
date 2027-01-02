@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -19,24 +18,26 @@ const (
 	ProtocolGRPC = "grpc"
 )
 
-// CheckProtocol fails with ErrUnsupportedProtocol when OTEL_EXPORTER_OTLP_<signal>_PROTOCOL, or failing that
-// OTEL_EXPORTER_OTLP_PROTOCOL, names a protocol outside protocols, compared trimmed and case-insensitively. signal is
-// the signal's name as the variables spell it, such as TRACES or METRICS. Neither being set passes.
+// Protocol returns the protocol the environment names for signal, as the variables spell it, such as TRACES or METRICS:
+// OTEL_EXPORTER_OTLP_<signal>_PROTOCOL, or OTEL_EXPORTER_OTLP_PROTOCOL when that's blank, trimmed and lowercased, so it
+// compares with the constants above. It's empty when neither is set. The SDK matches the exact spelling alone, so an
+// exporter that speaks several protocols should be told which one by this.
+func Protocol(signal string) string {
+	_, v := otlpVariable(signal, "PROTOCOL")
+
+	return strings.ToLower(v)
+}
+
+// CheckProtocol fails with ErrUnsupportedProtocol when the protocol the environment names for signal, as [Protocol]
+// reads it, is outside protocols. None being named passes.
 func CheckProtocol(signal string, protocols []string) error {
-	for _, name := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_PROTOCOL", "OTEL_EXPORTER_OTLP_PROTOCOL"} {
-		v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	name, v := otlpVariable(signal, "PROTOCOL")
+	v = strings.ToLower(v)
 
-		if v == "" {
-			continue
-		}
-
-		if slices.Contains(protocols, v) {
-			return nil
-		}
-
-		return fmt.Errorf("%w: %s is %q, and the exporter speaks %s",
-			ErrUnsupportedProtocol, name, v, strings.Join(protocols, ", "))
+	if v == "" || slices.Contains(protocols, v) {
+		return nil
 	}
 
-	return nil
+	return fmt.Errorf("%w: %s is %q, and the exporter speaks %s",
+		ErrUnsupportedProtocol, name, v, strings.Join(protocols, ", "))
 }

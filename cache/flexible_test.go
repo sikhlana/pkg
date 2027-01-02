@@ -32,7 +32,7 @@ func constant(v string) func(context.Context) (string, error) {
 func seedStale(t *testing.T, c *cache.Cache) {
 	t.Helper()
 
-	got, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("stale"))
+	got, err := c.Flexible(t.Context(), "k", fresh, lifetime, constant("stale"))
 	require.NoError(t, err)
 	require.Equal(t, "stale", got)
 
@@ -44,7 +44,7 @@ func eventuallyHolds(t *testing.T, c *cache.Cache, want string) {
 	t.Helper()
 
 	assert.EventuallyWithT(t, func(ct *assert.CollectT) {
-		v, _, err := cache.Get[string](t.Context(), c, "k")
+		v, _, err := c.Get[string](t.Context(), "k")
 		assert.NoError(ct, err)
 		assert.Equal(ct, want, v)
 	}, 5*time.Second, time.Millisecond)
@@ -61,7 +61,7 @@ func TestFlexibleInvalidLifetime(t *testing.T) {
 		{time.Minute, time.Minute},
 		{2 * time.Minute, time.Minute},
 	} {
-		_, err := cache.Flexible(t.Context(), c, "k", w[0], w[1], constant("v"))
+		_, err := c.Flexible(t.Context(), "k", w[0], w[1], constant("v"))
 		require.ErrorIs(t, err, cache.ErrInvalidLifetime)
 	}
 }
@@ -71,10 +71,10 @@ func TestFlexibleFreshValueIsReturned(t *testing.T) {
 
 	c := startCache(t)
 
-	_, err := cache.Flexible(t.Context(), c, "k", time.Minute, 2*time.Minute, constant("first"))
+	_, err := c.Flexible(t.Context(), "k", time.Minute, 2*time.Minute, constant("first"))
 	require.NoError(t, err)
 
-	v, err := cache.Flexible(t.Context(), c, "k", time.Minute, 2*time.Minute, func(context.Context) (string, error) {
+	v, err := c.Flexible(t.Context(), "k", time.Minute, 2*time.Minute, func(context.Context) (string, error) {
 		assert.Fail(t, "the loader runs on a fresh value")
 
 		return "", nil
@@ -93,7 +93,7 @@ func TestFlexibleStaleValueIsServedWhileItRefreshes(t *testing.T) {
 	release := make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
 
-	v, err := cache.Flexible(ctx, c, "k", fresh, lifetime, func(ctx context.Context) (string, error) {
+	v, err := c.Flexible(ctx, "k", fresh, lifetime, func(ctx context.Context) (string, error) {
 		<-release
 
 		return "refreshed", ctx.Err()
@@ -107,7 +107,7 @@ func TestFlexibleStaleValueIsServedWhileItRefreshes(t *testing.T) {
 
 	eventuallyHolds(t, c, "refreshed")
 
-	v, err = cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("unused"))
+	v, err = c.Flexible(t.Context(), "k", fresh, lifetime, constant("unused"))
 	require.NoError(t, err)
 	assert.Equal(t, "refreshed", v, "the refreshed value is fresh")
 }
@@ -129,7 +129,7 @@ func TestFlexibleStartsOneRefresh(t *testing.T) {
 
 	for range 10 {
 		wg.Go(func() {
-			v, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, func(context.Context) (string, error) {
+			v, err := c.Flexible(t.Context(), "k", fresh, lifetime, func(context.Context) (string, error) {
 				calls.Add(1)
 				<-release
 
@@ -159,7 +159,7 @@ func TestFlexibleFailedRefreshKeepsTheStaleValue(t *testing.T) {
 
 	seedStale(t, c)
 
-	v, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, func(context.Context) (string, error) {
+	v, err := c.Flexible(t.Context(), "k", fresh, lifetime, func(context.Context) (string, error) {
 		return "", errLoad
 	})
 	require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestFlexibleFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	assert.Eventually(t, func() bool { return strings.Contains(out.String(), "refreshing cache value") },
 		5*time.Second, time.Millisecond)
 
-	v, err = cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("unused"))
+	v, err = c.Flexible(t.Context(), "k", fresh, lifetime, constant("unused"))
 	require.NoError(t, err)
 	assert.Equal(t, "stale", v, "the stale value stays")
 }
@@ -178,12 +178,12 @@ func TestFlexibleExpiredValueReadsThrough(t *testing.T) {
 
 	c := startCache(t)
 
-	_, err := cache.Flexible(t.Context(), c, "k", 10*time.Millisecond, 50*time.Millisecond, constant("first"))
+	_, err := c.Flexible(t.Context(), "k", 10*time.Millisecond, 50*time.Millisecond, constant("first"))
 	require.NoError(t, err)
 
 	time.Sleep(100 * time.Millisecond)
 
-	v, err := cache.Flexible(t.Context(), c, "k", 10*time.Millisecond, 50*time.Millisecond, constant("second"))
+	v, err := c.Flexible(t.Context(), "k", 10*time.Millisecond, 50*time.Millisecond, constant("second"))
 	require.NoError(t, err)
 	assert.Equal(t, "second", v)
 }
@@ -198,7 +198,7 @@ func TestFlexibleReadThroughJoinsTheRefresh(t *testing.T) {
 	release := make(chan struct{})
 	loaderCtx := make(chan context.Context, 1)
 
-	_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, func(ctx context.Context) (string, error) {
+	_, err := c.Flexible(t.Context(), "k", fresh, lifetime, func(ctx context.Context) (string, error) {
 		loaderCtx <- ctx
 
 		<-release
@@ -216,7 +216,7 @@ func TestFlexibleReadThroughJoinsTheRefresh(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		_, rerr := cache.Flexible(ctx, c, "k", fresh, lifetime, constant("unused"))
+		_, rerr := c.Flexible(ctx, "k", fresh, lifetime, constant("unused"))
 
 		done <- rerr
 	}()
@@ -247,7 +247,7 @@ func TestStoppingTheAppWaitsForARefresh(t *testing.T) {
 
 	var ended atomic.Bool
 
-	_, err = cache.Flexible(t.Context(), c, "k", fresh, lifetime, func(ctx context.Context) (string, error) {
+	_, err = c.Flexible(t.Context(), "k", fresh, lifetime, func(ctx context.Context) (string, error) {
 		close(started)
 		<-ctx.Done()
 		time.Sleep(20 * time.Millisecond)
@@ -272,7 +272,7 @@ func TestFlexibleRefreshPanicKeepsTheStaleValue(t *testing.T) {
 
 	seedStale(t, c)
 
-	v, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, func(context.Context) (string, error) {
+	v, err := c.Flexible(t.Context(), "k", fresh, lifetime, func(context.Context) (string, error) {
 		panic("boom")
 	})
 	require.NoError(t, err)
@@ -298,11 +298,11 @@ func TestFlexibleFailedRefreshGivesUpItsClaim(t *testing.T) {
 		return "", errLoad
 	}
 
-	_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, failing)
+	_, err := c.Flexible(t.Context(), "k", fresh, lifetime, failing)
 	require.NoError(t, err)
 
 	assert.Eventually(t, func() bool {
-		_, rerr := cache.Flexible(t.Context(), c, "k", fresh, lifetime, failing)
+		_, rerr := c.Flexible(t.Context(), "k", fresh, lifetime, failing)
 
 		return rerr == nil && calls.Load() >= 2
 	}, 5*time.Second, 5*time.Millisecond, "the next stale read refreshes again")
@@ -333,14 +333,14 @@ func TestFlexibleClaimDoesNotOutliveItsValue(t *testing.T) {
 		return n, nil
 	}
 
-	_, err := cache.Flexible(t.Context(), c, "k", shortFresh, shortTTL, load)
+	_, err := c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
 	require.NoError(t, err)
 
 	time.Sleep(1500 * time.Millisecond)
 	fail.Store(true)
 
 	// A stale read whose refresh fails.
-	v, err := cache.Flexible(t.Context(), c, "k", shortFresh, shortTTL, load)
+	v, err := c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
 	require.NoError(t, err)
 	require.Equal(t, int32(1), v, "the first value is stale, not expired")
 	require.Eventually(t, func() bool { return calls.Load() == 2 }, 5*time.Second, time.Millisecond)
@@ -354,7 +354,7 @@ func TestFlexibleClaimDoesNotOutliveItsValue(t *testing.T) {
 	fail.Store(false)
 
 	// The value has expired: a read-through stores a new one.
-	v, err = cache.Flexible(t.Context(), c, "k", shortFresh, shortTTL, load)
+	v, err = c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
 	require.NoError(t, err)
 	require.Equal(t, int32(3), v)
 
@@ -363,7 +363,7 @@ func TestFlexibleClaimDoesNotOutliveItsValue(t *testing.T) {
 	before := calls.Load()
 
 	// The new value is stale: its read starts a refresh.
-	v, err = cache.Flexible(t.Context(), c, "k", shortFresh, shortTTL, load)
+	v, err = c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
 	require.NoError(t, err)
 	require.Equal(t, int32(3), v)
 
@@ -429,7 +429,7 @@ func TestFlexibleReadThatLeavesItsClaimBehind(t *testing.T) {
 				s := &lossy{Memory: cache.NewMemory(cache.MemoryConfig{}), late: tt.late, applied: true}
 				c, other := startOn(t, s), startOn(t, s)
 
-				_, err := cache.Flexible(t.Context(), c, "k", minute, hour, constant("stale"))
+				_, err := c.Flexible(t.Context(), "k", minute, hour, constant("stale"))
 				require.NoError(t, err)
 
 				time.Sleep(minute + time.Second)
@@ -439,7 +439,7 @@ func TestFlexibleReadThatLeavesItsClaimBehind(t *testing.T) {
 				defer cancel()
 
 				began := time.Now()
-				_, err = cache.Flexible(ctx, c, "k", minute, hour, constant("refreshed"))
+				_, err = c.Flexible(ctx, "k", minute, hour, constant("refreshed"))
 
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, time.Second, time.Since(began), "the read returns when its own context ends")
@@ -448,11 +448,11 @@ func TestFlexibleReadThatLeavesItsClaimBehind(t *testing.T) {
 				synctest.Wait()
 
 				// Another replica's read is served the refreshed value, or starts the refresh itself.
-				_, err = cache.Flexible(t.Context(), other, "k", minute, hour, constant("refreshed"))
+				_, err = other.Flexible(t.Context(), "k", minute, hour, constant("refreshed"))
 				require.NoError(t, err)
 				synctest.Wait()
 
-				v, _, err := cache.Get[string](t.Context(), other, "k")
+				v, _, err := other.Get[string](t.Context(), "k")
 				require.NoError(t, err)
 				assert.Equal(t, "refreshed", v)
 			})
@@ -467,7 +467,7 @@ func TestFlexibleFailedClaimLeavesAnothersAlone(t *testing.T) {
 		s := &lossy{Memory: cache.NewMemory(cache.MemoryConfig{}), late: time.Hour}
 		c, other := startOn(t, s), startOn(t, s)
 
-		_, err := cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, constant("stale"))
+		_, err := c.Flexible(t.Context(), "k", time.Minute, time.Hour, constant("stale"))
 		require.NoError(t, err)
 
 		time.Sleep(time.Minute + time.Second)
@@ -485,16 +485,16 @@ func TestFlexibleFailedClaimLeavesAnothersAlone(t *testing.T) {
 		}
 
 		// The other replica's refresh is under way when this one's claim gets no answer.
-		_, err = cache.Flexible(t.Context(), other, "k", time.Minute, time.Hour, load)
+		_, err = other.Flexible(t.Context(), "k", time.Minute, time.Hour, load)
 		require.NoError(t, err)
 
 		s.lose.Store(true)
 
-		_, err = cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, load)
+		_, err = c.Flexible(t.Context(), "k", time.Minute, time.Hour, load)
 		require.ErrorIs(t, err, context.DeadlineExceeded, "a claim is bounded whatever the read's context")
 		synctest.Wait()
 
-		v, err := cache.Flexible(t.Context(), c, "k", time.Minute, time.Hour, load)
+		v, err := c.Flexible(t.Context(), "k", time.Minute, time.Hour, load)
 		require.NoError(t, err)
 		synctest.Wait()
 
@@ -521,7 +521,7 @@ func TestFlexibleFailingRefreshesLogOncePerRun(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, failing)
+		_, err := c.Flexible(t.Context(), "k", fresh, lifetime, failing)
 
 		return err == nil && calls.Load() >= 20
 	}, 5*time.Second, time.Millisecond)
@@ -530,8 +530,8 @@ func TestFlexibleFailingRefreshesLogOncePerRun(t *testing.T) {
 
 	// A refresh that succeeds ends the run, so the next failure is logged again.
 	require.Eventually(t, func() bool {
-		_, ferr := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("refreshed"))
-		v, _, gerr := cache.Get[string](t.Context(), c, "k")
+		_, ferr := c.Flexible(t.Context(), "k", fresh, lifetime, constant("refreshed"))
+		v, _, gerr := c.Get[string](t.Context(), "k")
 
 		return ferr == nil && gerr == nil && v == "refreshed"
 	}, 5*time.Second, time.Millisecond)
@@ -541,7 +541,7 @@ func TestFlexibleFailingRefreshesLogOncePerRun(t *testing.T) {
 	before := calls.Load()
 
 	require.Eventually(t, func() bool {
-		_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, failing)
+		_, err := c.Flexible(t.Context(), "k", fresh, lifetime, failing)
 
 		return err == nil && calls.Load() > before
 	}, 5*time.Second, time.Millisecond)
@@ -558,7 +558,7 @@ func TestFlexibleValueWithNoLifetimeLeftIsNotClaimed(t *testing.T) {
 	store.EXPECT().Get(gomock.Any(), "k#fresh").Return(nil, time.Duration(0), nil)
 
 	// No CompareAndSwap is expected: a claim can't be given a lifetime of zero.
-	v, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("unused"))
+	v, err := c.Flexible(t.Context(), "k", fresh, lifetime, constant("unused"))
 	require.NoError(t, err)
 	assert.Equal(t, "stale", v)
 }
@@ -596,7 +596,7 @@ func TestFlexibleSuccessfulRefreshGivesUpItsClaimOnce(t *testing.T) {
 
 	before := s.count("k#refreshing")
 
-	_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("refreshed"))
+	_, err := c.Flexible(t.Context(), "k", fresh, lifetime, constant("refreshed"))
 	require.NoError(t, err)
 
 	eventuallyHolds(t, c, "refreshed")
@@ -630,7 +630,7 @@ func TestFlexibleRefreshWithAFailedWriteGivesUpItsClaim(t *testing.T) {
 	seedStale(t, c)
 	s.fail.Store(true)
 
-	_, err := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("refreshed"))
+	_, err := c.Flexible(t.Context(), "k", fresh, lifetime, constant("refreshed"))
 	require.NoError(t, err)
 
 	assert.Eventually(t, func() bool {
@@ -642,8 +642,8 @@ func TestFlexibleRefreshWithAFailedWriteGivesUpItsClaim(t *testing.T) {
 	s.fail.Store(false)
 
 	require.Eventually(t, func() bool {
-		_, ferr := cache.Flexible(t.Context(), c, "k", fresh, lifetime, constant("refreshed"))
-		v, _, gerr := cache.Get[string](t.Context(), c, "k")
+		_, ferr := c.Flexible(t.Context(), "k", fresh, lifetime, constant("refreshed"))
+		v, _, gerr := c.Get[string](t.Context(), "k")
 
 		return ferr == nil && gerr == nil && v == "refreshed"
 	}, 5*time.Second, time.Millisecond, "the next stale read refreshes")

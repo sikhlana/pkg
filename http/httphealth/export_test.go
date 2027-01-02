@@ -8,5 +8,5 @@ const BuiltServer = builtServer
 
 // ConfigTimeout exposes the timeout health-go is handed for c.
 func ConfigTimeout(c Check) time.Duration {
-	return config(c).Timeout
+	return c.config().Timeout
 }

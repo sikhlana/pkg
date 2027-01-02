@@ -108,26 +108,26 @@ func (e *RuleError) Error() string {
 	return "fails " + e.Tag + "=" + e.Param
 }
 
-// prefix returns the violations in err, each keyed beneath at. A top-level *Error becomes a new *Error with at joined
-// to its own key, and a nil one is no violation. An Errors, or what errors.Join returns, is split and each part handled
-// the same way. Anything else, nil aside, becomes an *Error at at. err is never modified.
+// prefix returns the violations in err, each keyed beneath p. A top-level *Error becomes a new *Error with p joined to
+// its own key, and a nil one is no violation. An Errors, or what errors.Join returns, is split and each part handled
+// the same way. Anything else, nil aside, becomes an *Error at p. err is never modified.
 //
 // A keyed error wrapped by fmt.Errorf is in the last group, even when the wrapper joins several errors with %w: its
 // text is kept, and any key inside it is part of that text rather than the result's Key.
-func prefix(at path, err error) Errors {
+func (p path) prefix(err error) Errors {
 	if violation, ok := err.(*Error); ok { //nolint:errorlint // Only a top-level *Error composes; one wrapped is opaque.
 		if violation == nil {
 			return nil
 		}
 
-		return Errors{newError(at.join(violation.path()), violation.Err)}
+		return Errors{newError(p.join(violation.path()), violation.Err)}
 	}
 
 	if parts, ok := split(err); ok {
 		var violations Errors
 
 		for _, part := range parts {
-			violations = append(violations, prefix(at, part)...)
+			violations = append(violations, p.prefix(part)...)
 		}
 
 		return violations
@@ -137,7 +137,7 @@ func prefix(at path, err error) Errors {
 		return nil
 	}
 
-	return Errors{newError(at, err)}
+	return Errors{newError(p, err)}
 }
 
 // split returns the errors err joins, and false when err isn't a join to split: an Errors, even an empty one, or what

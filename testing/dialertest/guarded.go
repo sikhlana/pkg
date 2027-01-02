@@ -44,14 +44,14 @@ func (g *guarded) Close() error {
 
 // LocalAddr returns the connection's local address, and nil once the suite has given up on it.
 func (g *guarded) LocalAddr() net.Addr {
-	addr, _ := guardedCall(g, g.conn.LocalAddr)
+	addr, _ := g.call(g.conn.LocalAddr)
 
 	return addr
 }
 
 // RemoteAddr returns the connection's remote address, and nil once the suite has given up on it.
 func (g *guarded) RemoteAddr() net.Addr {
-	addr, _ := guardedCall(g, g.conn.RemoteAddr)
+	addr, _ := g.call(g.conn.RemoteAddr)
 
 	return addr
 }
@@ -73,7 +73,7 @@ func (g *guarded) SetWriteDeadline(at time.Time) error {
 
 // transfer makes a read or a write.
 func (g *guarded) transfer(do func() (int, error)) (int, error) {
-	r, returned := guardedCall(g, func() called {
+	r, returned := g.call(func() called {
 		n, err := do()
 
 		return called{n: n, err: err}
@@ -88,7 +88,7 @@ func (g *guarded) transfer(do func() (int, error)) (int, error) {
 
 // change makes a call that returns an error alone.
 func (g *guarded) change(do func() error) error {
-	err, returned := guardedCall(g, do)
+	err, returned := g.call(do)
 
 	if !returned {
 		return errGaveUp()
@@ -102,9 +102,9 @@ func errGaveUp() error {
 	return fmt.Errorf("the suite gave up on the connection after %s", stuckAfter)
 }
 
-// guardedCall makes a call to g's connection in a goroutine of its own and returns what it does, and false once the suite
-// has given up on it, leaving it running.
-func guardedCall[T any](g *guarded, do func() T) (T, bool) {
+// call makes a call to g's connection in a goroutine of its own and returns what it does, and false once the suite has
+// given up on it, leaving it running.
+func (g *guarded) call[T any](do func() T) (T, bool) {
 	returned := make(chan T, 1)
 
 	go func() { returned <- do() }()

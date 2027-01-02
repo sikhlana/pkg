@@ -1,6 +1,6 @@
 // The frame a queue message travels in on a broker with no properties of its own, or too few for its metadata.
-// Backends that need it call queue.MarshalFrame and queue.UnmarshalFrame. go generate in the framepb package compiles
-// it into frame.pb.go.
+// Backends that need it call queue.Message.MarshalFrame and queue.UnmarshalFrame. go generate in the framepb package
+// compiles it into frame.pb.go.
 syntax = "proto3";
 
 package saifmahmud.pkg.queue.v1;

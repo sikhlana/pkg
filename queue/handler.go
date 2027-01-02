@@ -260,7 +260,7 @@ func checkHandled(p handledParams) error {
 		return err
 	}
 
-	if err := checkEntries(p.Config, names); err != nil {
+	if err := p.Config.checkEntries(names); err != nil {
 		return err
 	}
 
@@ -291,7 +291,7 @@ func (d *directQueues) attach(p *Producer) {
 // as permanent, dead-letters; any other failure, a panic or a timeout of an attempt Stop cut off is released, without
 // counting it, whatever form the handler's client reports the cancellation in; and of any other attempt retries after
 // the backoff. A retry on the last attempt dead-letters, or drops when the policy says so.
-func decide(p Policy, attempt int, r result) outcome {
+func (p Policy) decide(attempt int, r result) outcome {
 	switch {
 	case r.leaseLost:
 		return outcome{settlement: settleNone}
@@ -304,7 +304,7 @@ func decide(p Policy, attempt int, r result) outcome {
 	}
 
 	if re, ok := errors.AsType[*retryError](r.err); ok {
-		return retry(p, attempt, re.after)
+		return p.retry(attempt, re.after)
 	}
 
 	if r.undecodable || errors.Is(r.err, ErrNoDecoder) || errors.Is(r.err, ErrInvalidJSON) {
@@ -319,11 +319,11 @@ func decide(p Policy, attempt int, r result) outcome {
 		return outcome{settlement: settleRelease}
 	}
 
-	return retry(p, attempt, backoff(p, attempt))
+	return p.retry(attempt, p.backoff(attempt))
 }
 
 // retry returns a retry after the delay, or, on the policy's last attempt, a dead letter or a drop.
-func retry(p Policy, attempt int, after time.Duration) outcome {
+func (p Policy) retry(attempt int, after time.Duration) outcome {
 	if attempt < p.MaxAttempts {
 		return outcome{settlement: settleRetry, after: after}
 	}
@@ -337,7 +337,7 @@ func retry(p Policy, attempt int, after time.Duration) outcome {
 
 // backoff returns the delay before the attempt after attempt: the policy's retry delay doubled for each attempt
 // before it, capped at its max delay.
-func backoff(p Policy, attempt int) time.Duration {
+func (p Policy) backoff(attempt int) time.Duration {
 	d := p.RetryDelay
 
 	for range attempt - 1 {

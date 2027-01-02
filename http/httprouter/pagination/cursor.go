@@ -14,9 +14,8 @@ import (
 // tells whether another page follows, and return a backward page's rows in reverse sort order, as its reversed query
 // reads them. Every error, from resolving, fetch, building the cursors or responding, is returned unchanged; one
 // before responding writes no headers. It panics on a nil keyring or unusable sizes in p, as Pages says.
-func Cursor[Row, K any](
+func (p Pages) Cursor[Row, K any](
 	c *echo.Context,
-	p Pages,
 	q httppagination.CursorQuery,
 	fetch func(context.Context, httppagination.CursorPage[K]) ([]Row, error),
 	key func(Row) K,

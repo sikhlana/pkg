@@ -43,7 +43,7 @@ func TestLive(t *testing.T) {
 	assert.Equal(t, llmclient.StopEnd, resp.Stop)
 	assert.Positive(t, resp.Usage.InputTokens)
 
-	got, usage, err := llmclient.Structured[capital](t.Context(), c, ask("What is the capital of France?"))
+	got, usage, err := c.Structured[capital](t.Context(), ask("What is the capital of France?"))
 	require.NoError(t, err)
 
 	assert.Contains(t, got.City, "Paris")

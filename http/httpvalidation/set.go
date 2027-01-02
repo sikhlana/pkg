@@ -66,7 +66,7 @@ func (s *Set) Validate(ctx context.Context, v any) error {
 
 	slices.SortStableFunc(fields, func(a, b FieldError) int {
 		return cmp.Or(
-			slices.CompareFunc(a.Path, b.Path, compareSegments),
+			slices.CompareFunc(a.Path, b.Path, Segment.compare),
 			strings.Compare(a.Rule, b.Rule),
 			strings.Compare(a.In, b.In),
 			strings.Compare(a.Param, b.Param),

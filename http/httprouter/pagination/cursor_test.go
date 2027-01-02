@@ -63,7 +63,7 @@ func cursorRouter(t *testing.T, p pagination.Pages, s *cursorStore) *echo.Echo {
 			return err
 		}
 
-		return pagination.Cursor(c, p, req.CursorQuery, s.fetch, keyOf)
+		return p.Cursor(c, req.CursorQuery, s.fetch, keyOf)
 	})
 }
 
@@ -134,7 +134,7 @@ func TestCursorPanicsOnUnusableSettings(t *testing.T) {
 			c := echo.New().NewContext(r, httptest.NewRecorder())
 
 			assert.PanicsWithValue(t, tt.want, func() {
-				_ = pagination.Cursor(c, tt.pages, httppagination.CursorQuery{}, s.fetch, keyOf)
+				_ = tt.pages.Cursor(c, httppagination.CursorQuery{}, s.fetch, keyOf)
 			})
 
 			requireProblem(t, get(t, cursorRouter(t, tt.pages, s), "/orders", ""), http.StatusInternalServerError)

@@ -15,7 +15,7 @@ import (
 const schemeBearer = "Bearer"
 
 // Authenticator checks bearer tokens of one kind, such as access keys or one issuer's JWTs, and returns the consumer's
-// value of type T for each token it accepts. [Keys] and the jwt subpackage's verifiers are authenticators; a
+// value of type T for each token it accepts. [KeyFormat.Keys] and the jwt subpackage's verifiers are authenticators; a
 // consumer's own, such as token introspection, implements the same interface.
 type Authenticator[T any] interface {
 	// Matches reports whether token has the shape this authenticator takes, so a guard hands it the token. It's

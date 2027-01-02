@@ -34,7 +34,7 @@ func TestIssuerUnavailableUntilItsKeysAreFirstFetched(t *testing.T) {
 	transport := &counting{}
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(),
 		&http.Client{Transport: transport, Timeout: time.Second})
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	started := time.Now()
 
@@ -79,7 +79,7 @@ func TestFetchedIssuerSurvivesFailedRefreshes(t *testing.T) {
 	p.publish(t, cached.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -111,7 +111,7 @@ func TestFailedScheduledRefreshKeepsTheKeys(t *testing.T) {
 	ti.MaxInterval = time.Second
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, ti, nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -146,7 +146,7 @@ func TestRemovedKeyStopsVerifyingAtTheNextScheduledRefresh(t *testing.T) {
 	ti.MaxInterval = 2 * time.Second
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, ti, nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -169,7 +169,7 @@ func TestRotatedKeyIsFetchedOnce(t *testing.T) {
 	p.publish(t, old.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -199,7 +199,7 @@ func TestFailedRefreshAnswers503ForTheRestOfTheWindow(t *testing.T) {
 	p.publish(t, key.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -229,7 +229,7 @@ func TestCancelledRequestDoesNotRecordAFailure(t *testing.T) {
 	p.publish(t, old.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	auth := jwt.Claims[principal](a.verifier(t, "auth"))
+	auth := a.verifier(t, "auth").Claims[principal]()
 	s := newServer(httpauth.Required(auth).Middleware())
 
 	a.start(t)
@@ -350,7 +350,7 @@ func TestHungFetchDoesNotStopTheRefreshes(t *testing.T) {
 			h.serve(t, removed, kept)
 
 			a := newApp(t, issuers, jwt.DefaultTimings(), &http.Client{Transport: h})
-			auth := jwt.Claims[principal](a.verifier(t, "auth"))
+			auth := a.verifier(t, "auth").Claims[principal]()
 			a.start(t)
 			synctest.Wait()
 
@@ -383,7 +383,7 @@ func TestHungFetchDoesNotStopTheRefreshes(t *testing.T) {
 
 				client := &http.Client{Transport: h, Timeout: timeouts.client}
 				a := newApp(t, issuers, jwt.DefaultTimings(), client)
-				auth := jwt.Claims[principal](a.verifier(t, "auth"))
+				auth := a.verifier(t, "auth").Claims[principal]()
 				a.start(t)
 				synctest.Wait()
 
@@ -420,7 +420,7 @@ func TestConcurrentUnknownKeyIDsShareOneFetch(t *testing.T) {
 	p.publish(t, old.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	s := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "auth"))).Middleware())
+	s := newServer(httpauth.Required(a.verifier(t, "auth").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -469,8 +469,8 @@ func TestIssuersSharingAJWKSFetchItOnce(t *testing.T) {
 		"google-legacy": issuer(p, "https://accounts.google.com"),
 	}, fast(), nil)
 	s := newServer(httpauth.Required(
-		jwt.Claims[principal](a.verifier(t, "google")),
-		jwt.Claims[principal](a.verifier(t, "google-legacy")),
+		a.verifier(t, "google").Claims[principal](),
+		a.verifier(t, "google-legacy").Claims[principal](),
 	).Middleware())
 
 	a.start(t)
@@ -492,7 +492,7 @@ func TestStoppedVerifiersFetchNothing(t *testing.T) {
 	p.publish(t, key.key)
 
 	a := newApp(t, map[string]jwt.IssuerConfig{"auth": issuer(p, iss)}, fast(), nil)
-	auth := jwt.Claims[principal](a.verifier(t, "auth"))
+	auth := a.verifier(t, "auth").Claims[principal]()
 
 	a.lc.RequireStart()
 	a.ready(t)

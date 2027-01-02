@@ -39,17 +39,17 @@ type cursorPayload[K any] struct {
 	Scope     []byte `json:"s"`
 }
 
-// EncodeCursor returns c as an opaque cursor for the listing scope names, as Scope builds it: a token k signs for the
+// Encode returns c as an opaque cursor for the listing scope names, as Scope builds it: a token k signs for the
 // purpose httppagination, never expiring, whose payload holds the key, the direction and the scope's SHA-256 as JSON.
 // The scope is bound but not sent. It fails for a key JSON can't encode, or when k fails to sign.
-func EncodeCursor[K any](ctx context.Context, k *crypt.Keyring, scope string, c Cursor[K]) (string, error) {
+func (c Cursor[K]) Encode(ctx context.Context, k *crypt.Keyring, scope string) (string, error) {
 	direction := directionNext
 
 	if c.Backward {
 		direction = directionPrev
 	}
 
-	payload, err := encodePayload(cursorPayload[K]{Key: c.Key, Direction: direction, Scope: scopeSum(scope)})
+	payload, err := cursorPayload[K]{Key: c.Key, Direction: direction, Scope: scopeSum(scope)}.encode()
 	if err != nil {
 		return "", fmt.Errorf("encoding cursor key: %w", err)
 	}
@@ -79,7 +79,7 @@ func DecodeCursor[K any](ctx context.Context, k *crypt.Keyring, scope, text stri
 
 	// A column the payload lacks, as after a deploy adds one to K, decodes as zero, which could restart the scroll. The
 	// key it decoded into then encodes to something else.
-	if payload, encodeErr := encodePayload(p); encodeErr != nil || !bytes.Equal(payload, opened.Value) {
+	if payload, encodeErr := p.encode(); encodeErr != nil || !bytes.Equal(payload, opened.Value) {
 		return Cursor[K]{}, fmt.Errorf("%w: another key type", ErrInvalidCursor)
 	}
 
@@ -91,8 +91,8 @@ func DecodeCursor[K any](ctx context.Context, k *crypt.Keyring, scope, text stri
 	return Cursor[K]{Key: p.Key, Backward: p.Direction == directionPrev}, nil
 }
 
-// encodePayload returns p as JSON, the same bytes each time.
-func encodePayload[K any](p cursorPayload[K]) ([]byte, error) {
+// encode returns p as JSON, the same bytes each time.
+func (p cursorPayload[K]) encode() ([]byte, error) {
 	return json.Marshal(p, json.Deterministic(true))
 }
 

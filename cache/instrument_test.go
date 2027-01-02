@@ -138,19 +138,19 @@ func TestTelemetryOutcomesCounted(t *testing.T) {
 
 	require.NoError(t, c.Put(ctx, "k", 1, time.Minute))
 
-	_, _, err := cache.Get[int](ctx, c, "k")
+	_, _, err := c.Get[int](ctx, "k")
 	require.NoError(t, err)
 
-	_, _, err = cache.Get[int](ctx, c, "missing")
+	_, _, err = c.Get[int](ctx, "missing")
 	require.NoError(t, err)
 
 	_, err = c.Add(ctx, "k", 2, time.Minute)
 	require.NoError(t, err)
 
-	_, err = cache.Remember(ctx, c, "loaded", time.Minute, func(context.Context) (int, error) { return 3, nil })
+	_, err = c.Remember(ctx, "loaded", time.Minute, func(context.Context) (int, error) { return 3, nil })
 	require.NoError(t, err)
 
-	_, err = cache.Remember(ctx, c, "loaded", time.Minute, func(context.Context) (int, error) { return 3, nil })
+	_, err = c.Remember(ctx, "loaded", time.Minute, func(context.Context) (int, error) { return 3, nil })
 	require.NoError(t, err)
 
 	_, _, err = c.Increment(ctx, "k", 1)
@@ -179,12 +179,12 @@ func TestTelemetryLoadSpanCarriesTheKey(t *testing.T) {
 		MeterProvider:  tel.meter,
 	})
 
-	_, err := cache.Remember(t.Context(), c, "report:42", time.Minute, func(context.Context) (int, error) {
+	_, err := c.Remember(t.Context(), "report:42", time.Minute, func(context.Context) (int, error) {
 		return 1, nil
 	})
 	require.NoError(t, err)
 
-	_, err = cache.Remember(t.Context(), c, "failing", time.Minute, func(context.Context) (int, error) {
+	_, err = c.Remember(t.Context(), "failing", time.Minute, func(context.Context) (int, error) {
 		return 0, errLoad
 	})
 	require.ErrorIs(t, err, errLoad)
@@ -213,7 +213,7 @@ func TestTelemetryFailedWriteAfterLoadCounted(t *testing.T) {
 
 	c := startWith(t, cache.Params{Store: store, MeterProvider: tel.meter})
 
-	v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
+	v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
 	require.NoError(t, err)
 	assert.Equal(t, 1, v)
 
@@ -229,10 +229,10 @@ func TestTelemetryManyCountsOnePerCall(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "a", 1, time.Minute))
 
-	_, err := cache.Many[int](t.Context(), c, []string{"a", "b", "c"})
+	_, err := c.Many[int](t.Context(), []string{"a", "b", "c"})
 	require.NoError(t, err)
 
-	_, err = cache.Many[int](t.Context(), c, []string{"b", "c"})
+	_, err = c.Many[int](t.Context(), []string{"b", "c"})
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]int64{"put/stored": 1, "many/hit": 1, "many/miss": 1}, tel.operations(t))
@@ -298,11 +298,11 @@ func TestTelemetryCountsAndLogsCarryTheInstanceName(t *testing.T) {
 	defer lc.RequireStop()
 
 	for _, c := range []*cache.Cache{app, limiter} {
-		_, _, err = cache.Get[int](t.Context(), c, "k")
+		_, _, err = c.Get[int](t.Context(), "k")
 		require.NoError(t, err)
 	}
 
-	_, err = cache.Remember(t.Context(), flaky, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
+	_, err = flaky.Remember(t.Context(), "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]map[string]int64{
@@ -318,7 +318,7 @@ func TestTelemetryStandaloneCacheCarriesNoInstanceName(t *testing.T) {
 	tel := newTelemetry(t)
 	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
 
-	_, _, err := cache.Get[int](t.Context(), c, "k")
+	_, _, err := c.Get[int](t.Context(), "k")
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]map[string]int64{"cache.operations": {"": 1}}, tel.instances(t))

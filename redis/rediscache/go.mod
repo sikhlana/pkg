@@ -7,13 +7,13 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
-	go.saifmahmud.name/pkg/cache v0.6.0
+	go.saifmahmud.name/pkg/cache v0.8.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
+	go.saifmahmud.name/pkg/fx/fxwiring v0.2.0
 	go.saifmahmud.name/pkg/redis/redisclient v0.3.0
 	go.saifmahmud.name/pkg/redis/redislock v0.3.0
-	go.saifmahmud.name/pkg/testing/cachetest v0.4.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.7.0
 	go.uber.org/fx v1.24.0
 )
 

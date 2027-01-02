@@ -60,7 +60,7 @@ type ReceiveOptions struct {
 }
 
 // Message is a queue message as it travels: a backend maps its fields onto its broker's own properties, or carries
-// it in a frame through MarshalFrame when the broker has none.
+// it in a frame through [Message.MarshalFrame] when the broker has none.
 type Message struct {
 	// ID identifies the message, the same on every attempt.
 	ID string

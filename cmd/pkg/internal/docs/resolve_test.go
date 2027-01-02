@@ -201,7 +201,7 @@ func resolve(t *testing.T, dir string) docs.Source {
 func readUsage(t *testing.T, s docs.Source) string {
 	t.Helper()
 
-	data, err := docs.ReadReadme(s)
+	data, err := s.ReadReadme()
 	require.NoError(t, err)
 
 	return string(data)

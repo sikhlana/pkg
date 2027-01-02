@@ -39,10 +39,12 @@ cache:
 
 Names, of instances and stores alike, are lowercase letters, digits, - and _, matched exactly; any other fails startup with ErrInvalidName. An instance declared twice fails startup with ErrDuplicateInstance, and a store registered twice with ErrDuplicateStore. memory is cache's own store's name, which ProvideMemory registers; ProvideStore or ProvidePinnedStore under it fails startup with ErrInvalidBuild. Each field of the app's store sections must be keyed by a registered store's name, matched ignoring case as configloader decodes it, so an untagged field named Redis is the redis store's section, and the fields of a struct squashed into it count as its own, or startup fails with ErrUndeclared, naming the field and the registered stores, and typed as that store's section, or it fails with ErrInvalidBuild, naming both types; a listed store with no field builds its instances from zero sections. Every declared instance's store is built at startup, from its entry's section for that store, opening nothing, so a check across a store's instances, such as rediscache's unique key prefixes, fails startup before anything opens. The default cache's instance is the developer's Settings.Default, not operator config.
 
+Upgrading to 0.8.0: the typed calls are methods on the Cache, and the functions are gone. Take the cache out of the arguments and call the method on it: `cache.Get[T](ctx, c, key)` is now `c.Get[T](ctx, key)`, and `cache.Many`, `cache.Pull`, `cache.Update`, `cache.Remember` and `cache.Flexible` change the same way. An app that uses http/httpratelimit upgrades it to 0.4.0 at the same time, since earlier ones call `cache.Update`.
+
 Upgrading to 0.6.0: the operator's cache config is keyed by instance, and instances are declared in code.
 
 1. Declare each instance with `cache.ProvideInstance(name)`, and list `cache.ProvideMemory()` or `cache.ProvideDiscard()` where the built-in memory or discard instance was used: Module no longer registers them, and an app with no store listed fails startup with ErrNothingDeclared.
-2. Move each `cache.<driver>.<name>` section to `cache.<name>.<driver>`, `cache.memory.<name>.max_size` to `cache.<name>.memory.max_size`, and set `cache.<name>.store` wherever more than one store is listed. A tiered instance is declared through cachetiered's own declaration, with under and max_ttl in its settings.
+2. Move each `cache.<driver>.<name>` section to `cache.<name>.<driver>`, `cache.memory.<name>.max_size` to `cache.<name>.memory.max_size`, and set `cache.<name>.store` wherever more than one store is listed. A tiered instance is declared through tieredcache's own declaration, with under and max_ttl in its settings.
 3. Move `cache.default` into `cache.Settings.Default`, through `cache.WithSettings`; unset, it's the only declared instance. A leftover `default` key fails at load; remove it from the environment too, such as `MY_SVC_CACHE_DEFAULT`.
 4. Change the app's cache section to `cache.Config[S]` over a struct of store sections, and hand it over with `cache.ProvideConfig`.
 5. Rename any instance whose name holds a capital or a dot. Match ErrUndeclared where code matched ErrUnknownName, and ErrDuplicateInstance where it matched ErrDuplicateStore for an instance name. Dashboards and alerts that filter on cache.store filter on cache.instance.
@@ -66,7 +68,7 @@ An app whose commands build different graphs from one shared config file declare
 | ProvideInstance | Declares a cache instance by name, so operator config may configure it and Caches hands out a cache over it. Fails startup with ErrInvalidName for a name breaking the rule, and ErrDuplicateInstance for a name declared twice. |
 | InstanceOption | Sets how ProvideInstance declares an instance. |
 | PinStore | Pins an instance to a store, which it then uses whatever else is listed, with no store key needed; another store in its entry fails startup with ErrPinnedStore, an unregistered pinned store with ErrUndeclared, and an invalid store name, an empty one included, with ErrInvalidName. |
-| ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, or a Config whose store sections aren't a struct, fails startup with ErrInvalidBuild. Without it, every entry is empty. |
+| ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, or a Config whose store sections aren't a struct, fails startup with ErrInvalidBuild, and so does one whose inputs the app doesn't provide, with fx's error. Without it, every entry is empty. |
 | DefaultInstance | The resolved default, which the default Cache is built over: the default's Name, and a nil Store, meaning the declared instance's own. A test double may decorate it, building a new value or changing the one it's given: a non-nil Store makes the default cache a replacement on that store, labelled with Name, which needn't be declared, while named caches and the default's resolution stay as they were; a Name alone, Store nil, makes that declared instance the default. |
 | DefaultInstance.Name | The default instance's name. |
 | DefaultInstance.Store | A replacement's store, or nil for the declared instance Name names. |
@@ -78,12 +80,12 @@ An app whose commands build different graphs from one shared config file declare
 | Cache | Keeps values by key on one store, opened and closed by Caches or by New's lifecycle hook. Safe for concurrent use. |
 | New | Returns a standalone Cache that opens the store, over the one beneath it when the store is Layered, when the app starts, and closes them when the app stops. |
 | Params | New's input, a plain struct filled by hand rather than an fx parameter object: Lifecycle, the Store, the Under store beneath a Layered one, and optional Logger, TracerProvider and MeterProvider. |
-| Get | Returns a key's value decoded as a type, reporting false with a nil error when the key holds none. A value that doesn't decode is an error, not a miss. |
-| Many | Returns the values of several keys decoded as a type, by key, missing keys left out; in one call when the store is a ManyStore. Counts one outcome per call: hit when any key held a value. |
-| Pull | Returns a key's value decoded as a type and removes it in one compare-and-swap. Fails with ErrContended when concurrent writes keep winning. |
-| Update | Changes a key's value from its current value, its remaining lifetime and whether it holds one, in one compare-and-swap, writing only when the function asks, and reports whether it wrote. Reads beneath a Layered store. Fails with ErrContended when concurrent writes keep winning. |
-| Remember | Returns a key's value, or calls a loader and stores its result for a lifetime. Concurrent misses in the process share one load, on a context detached from every caller and cancelled once all have left. |
-| Flexible | Returns a key's value, serving it stale after a fresh window while one replica refreshes it in the background, and reading through once its lifetime ends. Fails with ErrInvalidLifetime unless the fresh window is above zero and below the lifetime. |
+| Cache.Get | Returns a key's value decoded as a type, reporting false with a nil error when the key holds none. A value that doesn't decode is an error, not a miss. |
+| Cache.Many | Returns the values of several keys decoded as a type, by key, missing keys left out; in one call when the store is a ManyStore. Counts one outcome per call: hit when any key held a value. |
+| Cache.Pull | Returns a key's value decoded as a type and removes it in one compare-and-swap. Fails with ErrContended when concurrent writes keep winning. |
+| Cache.Update | Changes a key's value from its current value, its remaining lifetime and whether it holds one, in one compare-and-swap, writing only when the function asks, and reports whether it wrote. Reads beneath a Layered store. Fails with ErrContended when concurrent writes keep winning. |
+| Cache.Remember | Returns a key's value, or calls a loader and stores its result for a lifetime. Concurrent misses in the process share one load, on a context detached from every caller and cancelled once all have left. |
+| Cache.Flexible | Returns a key's value, serving it stale after a fresh window while one replica refreshes it in the background, and reading through once its lifetime ends. Fails with ErrInvalidLifetime unless the fresh window is above zero and below the lifetime. |
 | Cache.Has | Reports whether a key holds a value. |
 | Cache.Put | Stores a value under a key for a lifetime; a lifetime of zero or less removes the key. |
 | Cache.PutMany | Stores several values for one lifetime, as Put does, in one call when the store is a ManyStore. |
@@ -166,7 +168,7 @@ if err := lc.Start(ctx); err != nil {
 	return err
 }
 
-r, err := cache.Remember(ctx, c, "report:monthly:v1", 10*time.Minute, buildReport)
+r, err := c.Remember(ctx, "report:monthly:v1", 10*time.Minute, buildReport)
 if err == nil {
 	fmt.Println(r.Total)
 }
@@ -214,11 +216,11 @@ fx.Options(
 
 With one instance declared, Settings.Default can stay unset; with only the memory store listed, the instances need no config, and ProvideConfig can go.
 
-Inject the Cache. Typed reads and read-through are package functions, since Go methods can't take type parameters:
+Inject the Cache and call its methods. Get, Many and Pull take the type to decode as, and Remember, Flexible and Update infer it from the function they're given:
 
 ```go
 func (s *Reports) Monthly(ctx context.Context, tenant string) (Report, error) {
-	return cache.Remember(ctx, s.cache, "report:monthly:v1:"+tenant, 10*time.Minute, func(ctx context.Context) (Report, error) {
+	return s.cache.Remember(ctx, "report:monthly:v1:"+tenant, 10*time.Minute, func(ctx context.Context) (Report, error) {
 		return s.build(ctx, tenant)
 	})
 }
@@ -264,7 +266,7 @@ Update hands its function the key's current value, the lifetime it has left and 
 ```go
 var allowed bool
 
-_, err := cache.Update(ctx, c, "quota:"+tenant, func(used int, ttl time.Duration, found bool) (int, time.Duration, bool) {
+_, err := c.Update(ctx, "quota:"+tenant, func(used int, ttl time.Duration, found bool) (int, time.Duration, bool) {
 	allowed = used < limit
 	if !found {
 		ttl = time.Hour
@@ -314,7 +316,7 @@ The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted
 
 | Laravel Go | here |
 |------------|------|
-| cache.Get with the app found through the context | cache.Get with an injected Cache, since there's no global state |
+| cache.Get with the app found through the context | Cache.Get on an injected Cache, since there's no global state |
 | Store with lock methods | Store without them: locks live in [lock](../lock/README.md) |
 | concurrent Remember misses each load | one load per key per process |
 | a debug log line per key read or written | a counter per operation and outcome, and no per-key logs |

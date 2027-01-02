@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,16 +84,24 @@ func startBroker(t *testing.T, port string, opts ...testcontainers.ContainerCust
 	return broker{ctr: ctr, addr: net.JoinHostPort(host, strconv.Itoa(int(mapped.Num()))), api: api}
 }
 
-// rabbitmqctl runs rabbitmqctl with args in the container, failing the test on a non-zero exit.
+// execAttempt bounds one run of a command in a container. Rarely a run never ends, which without a bound holds the test
+// until the whole suite times out.
+const execAttempt = 30 * time.Second
+
+// rabbitmqctl runs rabbitmqctl with args in the container, failing the test on a non-zero exit or a run that outlasts
+// execAttempt, naming the command either way.
 func (b broker) rabbitmqctl(t *testing.T, args ...string) {
 	t.Helper()
 
-	code, out, err := b.ctr.Exec(t.Context(), append([]string{"rabbitmqctl"}, args...))
-	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), execAttempt)
+	defer cancel()
+
+	code, out, err := b.ctr.Exec(ctx, append([]string{"rabbitmqctl"}, args...))
+	require.NoError(t, err, "running rabbitmqctl %v", args)
 
 	text, err := io.ReadAll(out)
-	require.NoError(t, err)
-	require.Zero(t, code, string(text))
+	require.NoError(t, err, "reading rabbitmqctl %v", args)
+	require.Zero(t, code, "rabbitmqctl %v: %s", args, text)
 }
 
 // addUser adds a user with password and every permission on the default virtual host.
@@ -211,7 +220,13 @@ func TestRabbitMQ(t *testing.T) {
 
 		b.addUser(t, "defaults", "defaults-s3cret")
 
-		conn := build(t, amqpclient.ProviderParams{}, amqpclient.Spec{Config: amqpclient.Config{
+		var logs syncBuffer
+
+		p := amqpclient.ProviderParams{
+			Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
+
+		conn := build(t, p, amqpclient.Spec{Config: amqpclient.Config{
 			Addrs:    []string{b.addr},
 			User:     "defaults",
 			Password: configvalue.Literal("defaults-s3cret"),
@@ -222,6 +237,18 @@ func TestRabbitMQ(t *testing.T) {
 		assert.False(t, conn.IsClosed())
 		assert.Equal(t, "/", c.Vhost)
 		assert.Equal(t, 10, c.Timeout, "the heartbeat")
+
+		b.forceClose(t, "defaults")
+		b.connected(t, "defaults", c)
+
+		// go-rabbitmq says how long it's about to wait, which a busy machine doesn't change.
+		waits := regexp.MustCompile(`waiting (\S+) to attempt to reconnect`).FindStringSubmatch(logs.String())
+		require.Len(t, waits, 2, "the wait before the first attempt:\n%s", logs.String())
+
+		wait, err := time.ParseDuration(waits[1])
+		require.NoError(t, err)
+		assert.LessOrEqual(t, wait, time.Second)
+		assert.GreaterOrEqual(t, wait, 750*time.Millisecond, "a second, less up to a quarter of jitter")
 	})
 
 	t.Run("reconnects after a forced close", func(t *testing.T) {

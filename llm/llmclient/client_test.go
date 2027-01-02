@@ -1248,9 +1248,9 @@ func TestCallDurationIsTheProvidersTime(t *testing.T) {
 		}}
 		rec := &spyRecorder{}
 
-		_, _, err := llmclient.Structured[struct {
+		_, _, err := newClient(t, m, config("local"), rec).Structured[struct {
 			Summary string `json:"summary"`
-		}](t.Context(), newClient(t, m, config("local"), rec), ask("hi"))
+		}](t.Context(), ask("hi"))
 		require.ErrorIs(t, err, llmclient.ErrInvalidAnswer)
 
 		for _, call := range rec.Calls() {

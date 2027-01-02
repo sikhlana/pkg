@@ -108,7 +108,7 @@ func TestToolsReadsTheMergeBase(t *testing.T) {
 	repo, err := git.Open(t.Context(), f.Root)
 	require.NoError(t, err)
 
-	tools, err := plan.Tools(t.Context(), repo, change)
+	tools, err := change.Tools(t.Context(), repo)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"govulncheck", "mockgen"}, tools)
@@ -123,7 +123,7 @@ func TestToolsWithoutMiseFile(t *testing.T) {
 	repo, err := git.Open(t.Context(), f.Root)
 	require.NoError(t, err)
 
-	tools, err := plan.Tools(t.Context(), repo, change)
+	tools, err := change.Tools(t.Context(), repo)
 	require.NoError(t, err)
 
 	assert.Empty(t, tools)

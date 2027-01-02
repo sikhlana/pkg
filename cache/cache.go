@@ -1,7 +1,6 @@
 // Package cache keeps values by key for a lifetime, encoded as JSON, in instances the developer declares by name, each
 // on a store the operator chooses among those the developer lists. [Caches] hands out a [*Cache] per instance name,
-// and [Module] provides the one [Settings.Default] names. Typed reads, updates and read-through are package functions
-// over a [*Cache] ([Get], [Many], [Pull], [Update], [Remember], [Flexible]); untyped calls are its methods.
+// and [Module] provides the one [Settings.Default] names. Every operation, typed or not, is a method on the [*Cache].
 package cache
 
 import (
@@ -29,8 +28,8 @@ const maxKeyLength = 1024
 // ended: storing a loaded value, and giving up a refresh claim.
 const detachedTimeout = 5 * time.Second
 
-// swapRetries bounds how many times [Cache.Touch], [Pull], [Update] and [Cache.IncrementOrAdd] retry after losing a
-// race to a concurrent write, before failing with [ErrContended].
+// swapRetries bounds how many times [Cache.Touch], [Cache.Pull], [Cache.Update] and [Cache.IncrementOrAdd] retry after
+// losing a race to a concurrent write, before failing with [ErrContended].
 const swapRetries = 3
 
 // Params is [New]'s input, for a standalone [Cache] over a store the caller picks, filled by hand: it's a plain struct,
@@ -313,7 +312,7 @@ func checkKey(key string) error {
 // Get returns key's value decoded as T, reporting false with a nil error when key holds none. A value that doesn't
 // decode as T is an error, not a miss, as is a store failure. It fails with [ErrInvalidKey] or [ErrNotStarted] without
 // calling the store.
-func Get[T any](ctx context.Context, c *Cache, key string) (T, bool, error) {
+func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	var zero T
 
 	s, err := c.begin(key)
@@ -350,7 +349,7 @@ func Get[T any](ctx context.Context, c *Cache, key string) (T, bool, error) {
 // them in one call when the store is a [ManyStore], and counts one outcome for the call: hit when any key held a
 // value. A value that doesn't decode as T fails the call. It fails with
 // [ErrInvalidKey] or [ErrNotStarted] without calling the store.
-func Many[T any](ctx context.Context, c *Cache, keys []string) (map[string]T, error) {
+func (c *Cache) Many[T any](ctx context.Context, keys []string) (map[string]T, error) {
 	for _, key := range keys {
 		if err := checkKey(key); err != nil {
 			return nil, err
@@ -399,7 +398,7 @@ func Many[T any](ctx context.Context, c *Cache, keys []string) (map[string]T, er
 // the value. It reports false with a nil error when key holds none, and leaves a value that doesn't decode as T in
 // place, returning an error. It fails with [ErrContended] when concurrent writes keep changing the value between its
 // read and its removal, and with [ErrInvalidKey] or [ErrNotStarted] without calling the store.
-func Pull[T any](ctx context.Context, c *Cache, key string) (T, bool, error) {
+func (c *Cache) Pull[T any](ctx context.Context, key string) (T, bool, error) {
 	var (
 		zero T
 		v    T

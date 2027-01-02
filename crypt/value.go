@@ -9,7 +9,7 @@ import (
 
 // EncryptValue returns v encoded as JSON and encrypted with [Keyring.Encrypt] for purpose. It fails with
 // [ErrInvalidPurpose] for an empty purpose, and with the encoder's error for a value that can't be encoded.
-func EncryptValue[T any](ctx context.Context, k *Keyring, purpose string, v T) ([]byte, error) {
+func (k *Keyring) EncryptValue[T any](ctx context.Context, purpose string, v T) ([]byte, error) {
 	if err := checkPurpose(purpose); err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func EncryptValue[T any](ctx context.Context, k *Keyring, purpose string, v T) (
 // DecryptValue returns value decrypted with [Keyring.Decrypt] for purpose and decoded from JSON as T, ignoring
 // unknown fields and leaving missing ones zero; a JSON null decodes to T's zero value. It fails as Decrypt does, and
 // with [ErrDecode] for a plaintext that doesn't decode as T.
-func DecryptValue[T any](ctx context.Context, k *Keyring, purpose string, value []byte) (Opened[T], error) {
+func (k *Keyring) DecryptValue[T any](ctx context.Context, purpose string, value []byte) (Opened[T], error) {
 	opened, err := k.Decrypt(ctx, purpose, value)
 	if err != nil {
 		return Opened[T]{}, err
@@ -37,7 +37,7 @@ func DecryptValue[T any](ctx context.Context, k *Keyring, purpose string, value 
 // SignValue returns v encoded as JSON and signed with [Keyring.Sign] for purpose and ttl. It fails with
 // [ErrInvalidPurpose] for an empty purpose, with [ErrNegativeLifetime] for a ttl below zero, and with the encoder's
 // error for a value that can't be encoded.
-func SignValue[T any](ctx context.Context, k *Keyring, purpose string, v T, ttl time.Duration) (string, error) {
+func (k *Keyring) SignValue[T any](ctx context.Context, purpose string, v T, ttl time.Duration) (string, error) {
 	if err := checkPurpose(purpose); err != nil {
 		return "", err
 	}
@@ -57,7 +57,7 @@ func SignValue[T any](ctx context.Context, k *Keyring, purpose string, v T, ttl 
 // VerifyValue returns token's payload verified with [Keyring.Verify] for purpose and decoded from JSON as T, ignoring
 // unknown fields and leaving missing ones zero; a JSON null decodes to T's zero value. It fails as Verify does, and
 // with [ErrDecode] for a payload that doesn't decode as T.
-func VerifyValue[T any](ctx context.Context, k *Keyring, purpose, token string) (Opened[T], error) {
+func (k *Keyring) VerifyValue[T any](ctx context.Context, purpose, token string) (Opened[T], error) {
 	opened, err := k.Verify(ctx, purpose, token)
 	if err != nil {
 		return Opened[T]{}, err

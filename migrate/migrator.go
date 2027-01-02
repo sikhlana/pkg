@@ -151,31 +151,31 @@ func (m *Migrator) apply(ctx context.Context, h handle, set checkedSet, locker L
 
 	past := history{db: h.db, store: set.store}
 
-	err = createTable(ctx, provider, past)
+	err = past.createTable(ctx, provider)
 	if err != nil {
-		return failed(ctx, set, files, err)
+		return set.failed(ctx, files, err)
 	}
 
-	res, err := upResult(ctx, provider, set, files)
+	res, err := set.upResult(ctx, provider, files)
 
 	switch {
 	case len(res.Applied) > 0:
-		return confirm(ctx, logger, provider, past, set, res, err)
+		return past.confirm(ctx, logger, provider, set, res, err)
 	case err == nil:
-		logUpToDate(ctx, logger, h.idle, past)
+		past.logUpToDate(ctx, logger, h.idle)
 	}
 
 	return res, err
 }
 
-// upResult runs provider and returns what goose says it did.
-func upResult(ctx context.Context, provider *goose.Provider, set checkedSet, files *progress) (Result, error) {
+// upResult runs provider, over s's files, and returns what goose says it did.
+func (s checkedSet) upResult(ctx context.Context, provider *goose.Provider, files *progress) (Result, error) {
 	results, err := provider.Up(ctx)
 
 	// goose returns results beside an error only when every file is applied and it then fails to close the connection,
 	// which it does on finding it closed: a connection lost as the lock was released, which the locker has logged.
 	if err != nil && (len(results) == 0 || !errors.Is(err, sql.ErrConnDone)) {
-		return failed(ctx, set, files, err)
+		return s.failed(ctx, files, err)
 	}
 
 	return Result{Applied: versions(results)}, nil
@@ -184,11 +184,10 @@ func upResult(ctx context.Context, provider *goose.Provider, set checkedSet, fil
 // confirm returns res and err, a run's result and error as goose tells them, corrected by what the database has kept.
 // goose records a file's version inside a transaction the file began and never committed, which is rolled back when the
 // run ends, so it reports files as applied that aren't. The first of them is then the run's error, before any other.
-func confirm(
+func (h history) confirm(
 	ctx context.Context,
 	logger *slog.Logger,
 	provider *goose.Provider,
-	h history,
 	set checkedSet,
 	res Result,
 	err error,
@@ -227,11 +226,11 @@ func confirm(
 	return Result{Applied: kept}, failure
 }
 
-// createTable creates the set's version table under the lock when the database has none. Left to [goose.Provider.Up],
+// createTable creates h's version table under the lock when the database has none. Left to [goose.Provider.Up],
 // goose creates it before it locks, so a run that gives up waiting would leave a table behind, and on MySQL, which commits
 // the table before its first row, a second run could find it without one. On a dialect goose can't look tables up for,
 // creating it is left to goose, which retries.
-func createTable(ctx context.Context, provider *goose.Provider, h history) error {
+func (h history) createTable(ctx context.Context, provider *goose.Provider) error {
 	exists, err := h.exists(ctx)
 
 	switch {
@@ -249,18 +248,18 @@ func createTable(ctx context.Context, provider *goose.Provider, h history) error
 	return err
 }
 
-// failed returns the result and error of a run of set on ctx that goose failed with err. goose reports the files
+// failed returns the result and error of a run of s on ctx that goose failed with err. goose reports the files
 // applied before a failed one, but none when it fails after the last, as when the context ends before it reads the
 // version it reached, so those are the ones files saw complete.
-func failed(ctx context.Context, set checkedSet, files *progress, err error) (Result, error) {
+func (s checkedSet) failed(ctx context.Context, files *progress, err error) (Result, error) {
 	partial, ok := errors.AsType[*goose.PartialError](err)
 
 	if !ok {
-		return Result{Applied: files.applied}, fmt.Errorf("migrating set %q: %w", set.name, stoppedError(ctx, err))
+		return Result{Applied: files.applied}, fmt.Errorf("migrating set %q: %w", s.name, stoppedError(ctx, err))
 	}
 
 	return Result{Applied: versions(partial.Applied)}, &MigrationError{
-		Set:     set.name,
+		Set:     s.name,
 		File:    path.Base(partial.Failed.Source.Path),
 		Version: partial.Failed.Source.Version,
 		Err:     stoppedError(ctx, partial.Err),
@@ -279,7 +278,7 @@ func stoppedError(ctx context.Context, err error) error {
 
 // logUpToDate says at level that a run had nothing to apply, and the version its database is at. The run has succeeded
 // by then, so failing to read the version only leaves it out.
-func logUpToDate(ctx context.Context, logger *slog.Logger, level slog.Level, h history) {
+func (h history) logUpToDate(ctx context.Context, logger *slog.Logger, level slog.Level) {
 	if !logger.Enabled(ctx, level) {
 		return
 	}

@@ -199,7 +199,7 @@ func TestPrintEveryLintedReadme(t *testing.T) {
 
 		doc := readme.Parse(source)
 
-		if len(readme.Lint(doc, place)) > 0 {
+		if len(doc.Lint(place)) > 0 {
 			continue
 		}
 

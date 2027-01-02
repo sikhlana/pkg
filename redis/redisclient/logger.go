@@ -61,17 +61,17 @@ func InstallLogger(logger *slog.Logger) func() {
 	var once sync.Once
 
 	return func() {
-		once.Do(func() { uninstall(entry) })
+		once.Do(entry.uninstall)
 	}
 }
 
-// uninstall removes entry from installs and makes the last remaining one current, or puts go-redis's default logger
+// uninstall removes i from installs and makes the last remaining one current, or puts go-redis's default logger
 // back when none remains.
-func uninstall(entry *install) {
+func (i *install) uninstall() {
 	installsMu.Lock()
 	defer installsMu.Unlock()
 
-	installs = slices.DeleteFunc(installs, func(e *install) bool { return e == entry })
+	installs = slices.DeleteFunc(installs, func(e *install) bool { return e == i })
 
 	if len(installs) == 0 {
 		current.Store(nil)

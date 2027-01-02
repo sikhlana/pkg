@@ -10,7 +10,7 @@ import (
 
 // MarshalFrame encodes m as a framepb.Frame, for a backend whose broker has no properties of its own to carry the
 // message's ID, content type and metadata, or too few.
-func MarshalFrame(m Message) ([]byte, error) {
+func (m Message) MarshalFrame() ([]byte, error) {
 	b, err := proto.Marshal(&framepb.Frame{
 		Id:          m.ID,
 		ContentType: m.ContentType,
@@ -24,7 +24,7 @@ func MarshalFrame(m Message) ([]byte, error) {
 	return b, nil
 }
 
-// UnmarshalFrame decodes b, written by MarshalFrame, back into the message.
+// UnmarshalFrame decodes b, written by [Message.MarshalFrame], back into the message.
 func UnmarshalFrame(b []byte) (Message, error) {
 	var f framepb.Frame
 

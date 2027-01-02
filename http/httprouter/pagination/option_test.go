@@ -97,7 +97,7 @@ func TestBodyNegotiatesProtobuf(t *testing.T) {
 			return err
 		}
 
-		return pagination.Simple(c, offsetPages(), req.OffsetQuery, list, pagination.Body(toListValue))
+		return offsetPages().Simple(c, req.OffsetQuery, list, pagination.Body(toListValue))
 	})
 
 	w := get(t, e, "/orders?per_page=3", "application/x-protobuf")

@@ -14,6 +14,8 @@ queue's own keys sit in the app's queue section, beside one section per backend 
 
 A negative value fails validation under its key (queues.orders.concurrency for an entry).
 
+Upgrading to 0.5.0: encoding a frame is a method on the Message, and the function is gone: `queue.MarshalFrame(m)` is now `m.MarshalFrame()`. The bytes are the same.
+
 Upgrading to 0.4.0:
 
 - `handler_timeout`, `max_attempts`, `retry_delay`, `retry_max_delay` and `on_exhausted` are no longer operator config, globally or under `queues.<name>`. Set the global ones in `queue.Settings` through `queue.WithSettings`, and a handler's own in a `queue.Policy` given with `queue.WithPolicy`, which replaces `queue.WithTimeout`. on_exhausted is the typed `queue.OnExhaustedDeadLetter` or `queue.OnExhaustedDrop`. Remove the keys from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_QUEUE_MAX_ATTEMPTS`: a stale variable is ignored without a word. A `queues.<name>` entry keeps only `concurrency`, as a `queue.Limits`.
@@ -161,8 +163,8 @@ fx.Options(
 | Memory.OpenReceiver | Opens a queue, creating it on the first receiver, and returns a receiving half for it. A queue keeps its messages while no receiver has it open, but sends to it fail with ErrNoRoute. |
 | Local | The backend ProvideLocal registers as local, over a Memory of its own. |
 | Local.Memory | The Memory Local runs over. |
-| MarshalFrame | Encodes a Message as a framepb.Frame, for a backend whose broker has no properties of its own. |
-| UnmarshalFrame | Decodes a frame MarshalFrame wrote back into the Message. |
+| Message.MarshalFrame | Encodes the message as a framepb.Frame, for a backend whose broker has no properties of its own. |
+| UnmarshalFrame | Decodes a frame Message.MarshalFrame wrote back into the Message. |
 | framepb.Frame | The protobuf frame, at saifmahmud/pkg/queue/v1/frame.proto: id, content_type, metadata and body. |
 | ErrInvalidName | A backend name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's, re-exported. |
 | ErrUndeclared | A mode naming no registered backend, or a queues entry naming no queue with a handler, failing startup with the key and the declared names; or a send to a queue the app doesn't declare, naming the queue. fxwiring's, re-exported. |
@@ -376,7 +378,7 @@ Every registered backend is built, so its constructor only keeps its inputs; Ope
 
 - OpenReceiver fails with an error wrapping ErrPolicyUnsupported when the broker can't carry out ReceiveOptions: hold a message for HandlerTimeout, which already includes the SettleTimeout the worker renews a winding-down attempt for (SQS beyond 12 hours), or reach MaxAttempts before its own delivery limit dead-letters natively (Service Bus' MaxDeliveryCount, an SQS redrive's maxReceiveCount). It may refuse a queue name its broker can't take with ErrInvalidQueue.
 - Receive is called from Concurrency goroutines at once; fetch no more than Concurrency messages ahead, since a fetched message's lock runs while it waits. A push client adapts through a channel.
-- Map Message onto the broker's own properties where it has them, so a dead letter reads in the broker's console. A broker with none, or too few, carries MarshalFrame's bytes.
+- Map Message onto the broker's own properties where it has them, so a dead letter reads in the broker's console. A broker with none, or too few, carries Message.MarshalFrame's bytes.
 - Retry delivers the message again no sooner than its delay, counting an attempt; a backend that republishes to retry carries the count itself. Release hands it back at once without counting. DeadLetter moves it aside with the reason.
 - A delivery whose broker locks it implements Lease: the worker renews it at two-thirds of the time left, giving each Renew until the lock lapses, and cancels the attempt when Renew fails with ErrLeaseLost or the lock lapses first. Renew should honour its context, which ends when the attempt settles or Stop gives up. Settling a delivery that's no longer this consumer's fails with an error wrapping ErrLeaseLost.
 - Send fails with an error wrapping ErrNoRoute when the broker has nowhere for the queue and the backend can tell; a backend that can't says so in its README.

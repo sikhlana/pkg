@@ -180,7 +180,7 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 		return nil, err
 	}
 
-	if err := checkEntries(p.Config, names); err != nil {
+	if err := p.Config.checkEntries(names); err != nil {
 		return nil, err
 	}
 
@@ -339,12 +339,12 @@ func (w *Worker) prepare() {
 	}
 }
 
-// checkEntries returns ErrUndeclared, joined, for each key under cfg.Queues, in sorted order, that names none of the
+// checkEntries returns ErrUndeclared, joined, for each key under c.Queues, in sorted order, that names none of the
 // queues with a handler.
-func checkEntries(cfg Config, handled []string) error {
+func (c Config) checkEntries(handled []string) error {
 	var errs []error
 
-	for _, name := range slices.Sorted(maps.Keys(cfg.Queues)) {
+	for _, name := range slices.Sorted(maps.Keys(c.Queues)) {
 		if !slices.Contains(handled, name) {
 			errs = append(errs, fmt.Errorf("%w: queues.%s names no queue with a handler; %s", ErrUndeclared, name,
 				nameList("handled", slices.Sorted(slices.Values(handled)))))
@@ -571,7 +571,7 @@ func (w *Worker) attempt(c *consumer, d Delivery) {
 			err = fmt.Errorf("%w: %w", ErrHandlerTimeout, err)
 		}
 
-		out := decide(c.policy, n, result{
+		out := c.policy.decide(n, result{
 			err:         err,
 			leaseLost:   lost.Load(),
 			stopped:     parent.Err() != nil,

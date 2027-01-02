@@ -52,7 +52,7 @@ func ValidateField[P, F any](parent *P, field *F) error {
 		panic(fmt.Sprintf("configvalidator: ValidateField: %T isn't a field beneath %T", field, parent))
 	}
 
-	return prefix(at, validate(target.Elem())).orNil()
+	return at.prefix(validate(target.Elem())).orNil()
 }
 
 // validate runs both passes over root and returns every violation, keyed beneath root.

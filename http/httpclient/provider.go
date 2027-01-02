@@ -78,7 +78,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("building tls config: %w", err)
 		}
 
-		rt, err := withProxy(transport(s, tlsConfig, d), cfg.Proxy, logger, s.ReloadInterval)
+		rt, err := cfg.Proxy.wrap(s.transport(tlsConfig, d), logger, s.ReloadInterval)
 		if err != nil {
 			return nil, fmt.Errorf("building proxy: %w", err)
 		}
@@ -92,7 +92,7 @@ func NewProvider(p ProviderParams) Provider {
 
 // transport returns baseTransport with s applied over it, dialling through d unless it's nil. Proxy is always cleared,
 // so the clone's http.ProxyFromEnvironment never survives.
-func transport(s Settings, tlsConfig *tls.Config, d *dialer.Dialer) *http.Transport {
+func (s Settings) transport(tlsConfig *tls.Config, d *dialer.Dialer) *http.Transport {
 	t := baseTransport()
 
 	t.DialContext = (&net.Dialer{Timeout: s.dialTimeout(), KeepAlive: s.keepAlive()}).DialContext

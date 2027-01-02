@@ -192,10 +192,10 @@ func (s Settings) contextTimeout() time.Duration {
 	return cmp.Or(s.ContextTimeout, DefaultContextTimeout)
 }
 
-// corsConfig returns cfg and s as Echo's CORS middleware takes them.
-func corsConfig(cfg CORSConfig, s CORSSettings) middleware.CORSConfig {
+// echoConfig returns c and s as Echo's CORS middleware takes them.
+func (c CORSConfig) echoConfig(s CORSSettings) middleware.CORSConfig {
 	return middleware.CORSConfig{
-		AllowOrigins:     cfg.AllowOrigins,
+		AllowOrigins:     c.AllowOrigins,
 		AllowMethods:     s.AllowMethods,
 		AllowHeaders:     s.AllowHeaders,
 		AllowCredentials: s.AllowCredentials,
@@ -204,9 +204,9 @@ func corsConfig(cfg CORSConfig, s CORSSettings) middleware.CORSConfig {
 	}
 }
 
-// csrfConfig returns cfg and s as Echo's CSRF middleware takes them. An unknown SameSite mode, which the Provider
+// echoConfig returns c and s as Echo's CSRF middleware takes them. An unknown SameSite mode, which the Provider
 // reports, maps to the default mode.
-func csrfConfig(cfg CSRFConfig, s CSRFSettings) middleware.CSRFConfig {
+func (c CSRFConfig) echoConfig(s CSRFSettings) middleware.CSRFConfig {
 	sameSite, _ := sameSiteMode(s.CookieSameSite)
 
 	return middleware.CSRFConfig{
@@ -214,13 +214,13 @@ func csrfConfig(cfg CSRFConfig, s CSRFSettings) middleware.CSRFConfig {
 		TokenLookup:    s.TokenLookup,
 		ContextKey:     s.ContextKey,
 		CookieName:     s.CookieName,
-		CookieDomain:   cfg.CookieDomain,
+		CookieDomain:   c.CookieDomain,
 		CookiePath:     s.CookiePath,
 		CookieMaxAge:   s.CookieMaxAge,
-		CookieSecure:   cfg.CookieSecure,
+		CookieSecure:   c.CookieSecure,
 		CookieHTTPOnly: s.CookieHTTPOnly,
 		CookieSameSite: sameSite,
-		TrustedOrigins: cfg.TrustedOrigins,
+		TrustedOrigins: c.TrustedOrigins,
 	}
 }
 

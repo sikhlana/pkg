@@ -144,20 +144,20 @@ func kindOf(t reflect.Type) kind {
 	}
 }
 
-// applyRules puts the keywords rs maps to on schema, a value of type t, and the element and key rules on its items,
-// additional properties and property names, reporting whether it put any on schema itself. A rule without a
-// counterpart for t is skipped.
-func applyRules(schema *openapi3.Schema, t reflect.Type, rs ruleSet) bool {
+// apply puts the keywords rs maps to on schema, a value of type t, and the element and key rules on its items,
+// additional properties and property names, reporting whether it put any on schema itself. A rule without a counterpart
+// for t is skipped.
+func (rs ruleSet) apply(schema *openapi3.Schema, t reflect.Type) bool {
 	k := kindOf(t)
 	constrained := false
 
 	for _, r := range rs.rules {
-		constrained = applyRule(schema, k, r) || constrained
+		constrained = r.apply(schema, k) || constrained
 	}
 
 	if k == kindMap && rs.keys != nil {
 		keys := &openapi3.Schema{Type: &openapi3.Types{openapi3.TypeString}}
-		applyRules(keys, deref(t).Key(), *rs.keys)
+		rs.keys.apply(keys, deref(t).Key())
 		schema.PropertyNames = openapi3.NewSchemaRef("", keys)
 	}
 
@@ -175,14 +175,14 @@ func applyRules(schema *openapi3.Schema, t reflect.Type, rs ruleSet) bool {
 	}
 
 	if elem != nil && !isComponent(elem) && elem.Value != nil {
-		applyRules(elem.Value, deref(t).Elem(), *rs.elem)
+		rs.elem.apply(elem.Value, deref(t).Elem())
 	}
 
 	return constrained
 }
 
-// applyRule puts the keyword r maps to for a value of kind k on schema, reporting whether it put one.
-func applyRule(schema *openapi3.Schema, k kind, r rule) bool {
+// apply puts the keyword r maps to for a value of kind k on schema, reporting whether it put one.
+func (r rule) apply(schema *openapi3.Schema, k kind) bool {
 	switch r.name {
 	case "min", "gte":
 		return bound(schema, k, r.param, 0, lower)

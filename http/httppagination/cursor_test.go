@@ -20,7 +20,7 @@ func TestCursorRoundTrip(t *testing.T) {
 	for _, backward := range []bool{false, true} {
 		want := httppagination.Cursor[orderKey]{Key: at(7), Backward: backward}
 
-		text, err := httppagination.EncodeCursor(t.Context(), k, scope, want)
+		text, err := want.Encode(t.Context(), k, scope)
 		require.NoError(t, err)
 
 		assert.NotContains(t, text, "=")
@@ -55,7 +55,7 @@ func TestCursorKeepsAnyKeyItEncodes(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[columns]{Key: want})
+			text, err := httppagination.Cursor[columns]{Key: want}.Encode(t.Context(), k, scope)
 			require.NoError(t, err)
 
 			got, err := httppagination.DecodeCursor[columns](t.Context(), k, scope, text)
@@ -144,7 +144,7 @@ func encodeAs[K any](key K) func(t *testing.T, k *crypt.Keyring) string {
 	return func(t *testing.T, k *crypt.Keyring) string {
 		t.Helper()
 
-		text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[K]{Key: key})
+		text, err := httppagination.Cursor[K]{Key: key}.Encode(t.Context(), k, scope)
 		require.NoError(t, err)
 
 		return text
@@ -152,8 +152,7 @@ func encodeAs[K any](key K) func(t *testing.T, k *crypt.Keyring) string {
 }
 
 func TestCursorUnencodableKey(t *testing.T) {
-	_, err := httppagination.EncodeCursor(t.Context(), newKeyring(t, key("a")), scope,
-		httppagination.Cursor[chan int]{Key: make(chan int)})
+	_, err := httppagination.Cursor[chan int]{Key: make(chan int)}.Encode(t.Context(), newKeyring(t, key("a")), scope)
 
 	require.Error(t, err)
 }
@@ -201,7 +200,7 @@ func TestCursorAcrossReorderedRequests(t *testing.T) {
 	issued := httppagination.Scope(mustURL(t, "/orders?status=open&sort=created&per_page=20"))
 	sent := httppagination.Scope(mustURL(t, "/orders?sort=created&status=open&per_page=50"))
 
-	text, err := httppagination.EncodeCursor(t.Context(), k, issued, httppagination.Cursor[orderKey]{Key: at(7)})
+	text, err := httppagination.Cursor[orderKey]{Key: at(7)}.Encode(t.Context(), k, issued)
 	require.NoError(t, err)
 
 	got, err := httppagination.DecodeCursor[orderKey](t.Context(), k, sent, text)

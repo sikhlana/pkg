@@ -189,7 +189,7 @@ func TestLintLibrary(t *testing.T) {
 			place, err := readme.Locate(dir)
 			require.NoError(t, err)
 
-			assertProblems(t, tt.want, readme.Lint(readme.Parse([]byte(tt.readme)), place))
+			assertProblems(t, tt.want, readme.Parse([]byte(tt.readme)).Lint(place))
 		})
 	}
 }
@@ -230,7 +230,7 @@ func TestLintCommand(t *testing.T) {
 			place, err := readme.Locate(dir)
 			require.NoError(t, err)
 
-			assertProblems(t, tt.want, readme.Lint(readme.Parse([]byte(tt.readme)), place))
+			assertProblems(t, tt.want, readme.Parse([]byte(tt.readme)).Lint(place))
 		})
 	}
 }
@@ -241,7 +241,7 @@ func TestLintTool(t *testing.T) {
 	place, err := readme.Locate(dir)
 	require.NoError(t, err)
 
-	assert.Empty(t, readme.Lint(readme.Parse([]byte("Anything at all.\n")), place))
+	assert.Empty(t, readme.Parse([]byte("Anything at all.\n")).Lint(place))
 }
 
 // configTable is conforming's Configuration table.

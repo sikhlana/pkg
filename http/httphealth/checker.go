@@ -68,7 +68,7 @@ func New(p Params) (*Checker, error) {
 			continue
 		}
 
-		opts = append(opts, health.WithChecks(config(c)))
+		opts = append(opts, health.WithChecks(c.config()))
 	}
 
 	h, err := health.New(opts...)
@@ -85,10 +85,10 @@ func New(p Params) (*Checker, error) {
 // serving probes. It returns health-go's error for a server name already followed.
 func (c *Checker) Follow(running ...httpserver.Running) error {
 	for _, r := range running {
-		err := c.health.Register(config(Check{
+		err := c.health.Register(Check{
 			Name:      "httpserver:" + r.Name,
 			CheckFunc: func(context.Context) error { return r.Server.Ready() },
-		}))
+		}.config())
 		if err != nil {
 			return fmt.Errorf("following server %q: %w", r.Name, err)
 		}
@@ -122,7 +122,7 @@ func (c *Checker) readiness() http.Handler {
 
 // config returns the health-go check that runs c under a context ending at its timeout. health-go abandons a check
 // that runs out of time without cancelling it, so the context is what stops one that honours it.
-func config(c Check) health.Config {
+func (c Check) config() health.Config {
 	timeout := c.timeout()
 
 	return health.Config{

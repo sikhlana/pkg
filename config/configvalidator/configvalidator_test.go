@@ -226,6 +226,131 @@ func TestValidateFieldChecksTagsOfASliceField(t *testing.T) {
 	)
 }
 
+func TestUnderKey(t *testing.T) {
+	type client struct {
+		Addrs []string `mapstructure:"addrs" validate:"min=1,dive,hostname_port"`
+	}
+
+	type section struct {
+		Client    client `mapstructure:"client"`
+		KeyPrefix string `mapstructure:"key_prefix" validate:"required"`
+	}
+
+	badAddr := configvalidator.Validate(&section{Client: client{Addrs: []string{"a:6379", "b"}}, KeyPrefix: "app"})
+
+	tests := []struct {
+		name string
+		err  error
+		path []string
+		want []string
+	}{
+		{
+			name: "violations found in a section",
+			err:  configvalidator.Validate(&section{}),
+			path: []string{"lock", "redis"},
+			want: []string{"lock.redis.client.addrs: fails min=1", "lock.redis.key_prefix: fails required"},
+		},
+		{
+			name: "a key that holds an index",
+			err:  badAddr,
+			path: []string{"queue", "main", "redis"},
+			want: []string{"queue.main.redis.client.addrs[1]: fails hostname_port"},
+		},
+		{
+			name: "a key that starts with an index",
+			err:  configvalidator.Validate(&[]Server{{}}),
+			path: []string{"dialers", "private"},
+			want: []string{"dialers.private[0].host: fails required"},
+		},
+		{
+			name: "a key a Validator wrote, starting with an index",
+			err:  &configvalidator.Error{Key: "[2].host", Err: errNoCert},
+			path: []string{"hosts"},
+			want: []string{"hosts[2].host: missing cert"},
+		},
+		{
+			name: "a sentinel with no key",
+			err:  errNoCert,
+			path: []string{"queue", "main", "amqp"},
+			want: []string{"queue.main.amqp: missing cert"},
+		},
+		{
+			name: "several problems joined",
+			err: errors.Join(
+				badAddr,
+				&configvalidator.Error{Key: "tls.cert_file", Err: errNoCert},
+				nil,
+				errors.Join(errTooSmall),
+			),
+			path: []string{"lock", "redis"},
+			want: []string{
+				"lock.redis.client.addrs[1]: fails hostname_port",
+				"lock.redis.tls.cert_file: missing cert",
+				"lock.redis: too small",
+			},
+		},
+		{
+			name: "a wrapped violation",
+			err:  fmt.Errorf("checking tls: %w", &configvalidator.Error{Key: "cert_file", Err: errNoCert}),
+			path: []string{"lock", "redis"},
+			want: []string{"lock.redis: checking tls: cert_file: missing cert"},
+		},
+		{
+			name: "a segment that holds a dot",
+			err:  errNoCert,
+			path: []string{"tenants", "acme.eu"},
+			want: []string{"tenants.acme.eu: missing cert"},
+		},
+		{
+			name: "no path",
+			err:  errors.Join(&configvalidator.Error{Key: "url", Err: errNoCert}, errTooSmall),
+			want: []string{"url: missing cert", "too small"},
+		},
+		{
+			name: "problems already under a key",
+			err:  configvalidator.UnderKey(badAddr, "redis"),
+			path: []string{"lock"},
+			want: []string{"lock.redis.client.addrs[1]: fails hostname_port"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, messages(t, configvalidator.UnderKey(tt.err, tt.path...)))
+		})
+	}
+}
+
+func TestUnderKeyStillMatches(t *testing.T) {
+	err := configvalidator.UnderKey(
+		errors.Join(errNoCert, configvalidator.Validate(&Server{})),
+		"queue",
+		"main",
+		"amqp",
+	)
+
+	require.ErrorIs(t, err, errNoCert)
+
+	rule, ok := errors.AsType[*configvalidator.RuleError](err)
+	require.True(t, ok)
+	assert.Equal(t, "required", rule.Tag)
+}
+
+func TestUnderKeyOfNoProblem(t *testing.T) {
+	var violation *configvalidator.Error
+
+	require.NoError(t, configvalidator.UnderKey(nil, "lock", "redis"))
+	require.NoError(t, configvalidator.UnderKey(configvalidator.Errors{}, "lock", "redis"))
+	require.NoError(t, configvalidator.UnderKey(violation, "lock", "redis"))
+}
+
+func TestUnderKeyLeavesItsErrorAlone(t *testing.T) {
+	err := configvalidator.Validate(&Server{})
+
+	require.Error(t, configvalidator.UnderKey(err, "http"))
+	assert.Equal(t, []string{"host: fails required"}, messages(t, err))
+}
+
 func TestKeysOfUnusualRoots(t *testing.T) {
 	type config struct {
 		Internal Check `mapstructure:"-"`

@@ -101,14 +101,14 @@ The body of `ProvideConfig` is the same in cache, filesystem and dialer: check t
 ```go
 func (w Wiring) ProvideConfig[C any](
 	constructor any,
-	types func(C) (config, sections reflect.Type),
+	sections func(C) reflect.Type,
 	anns ...fx.Annotation,
 ) fx.Option
 ```
 
-`C` is the module's own unexported interface, which its `Config[S]` implements, and `types` a method expression on it, `configSource.types`, which gives the `Config[S]` and the `S` it was made with. So no exported method joins a module's `Config`, and fxwiring needn't know the config's shape.
+`C` is the module's own unexported interface, which its `Config[S]` implements, and `sections` a method expression on it, `configSource.sectionsType`, which gives the `S` the config was made with. The method is unexported, so none joins a module's `Config`, and fxwiring needn't know the config's shape.
 
-The constructor has to return exactly the `config` type. Implementing `C` isn't enough: a struct that embeds a `Config[S]` implements it by promotion, which is how an app declares its lock, broadcast and queue sections today. Its own `Redis` field beside the embedded config would be ignored, and startup would fail on a key its file does set. Where a config is a map, the kind check the three modules have catches that; where it's a struct, only the exact type does. The result is tagged `name:"<module>:config::provided"`, as the three have it. A pointer to a `Config` is refused whatever the config's kind, since its method set holds the value's methods too. Each module keeps its own exported `ProvideConfig`, which consumers call.
+The constructor has to return the module's own `Config[S]` and nothing else. Implementing `C` isn't enough: a struct that embeds a `Config[S]` implements it by promotion, which is how an app declares its lock, broadcast and queue sections today. Its own `Redis` field beside the embedded config would be ignored, and startup would fail on a key its file does set. The kind check the three modules have catches that only where the config is a map. So fxwiring refuses outright, whatever the config's kind, a pointer, whose method set holds the value's methods too, an interface, and a struct with an embedded field that implements `C`. Those are the only ways a type of the app's can have the interface's unexported method, so what's left is the module's own `Config`. The result is tagged `name:"<module>:config::provided"`, as the three have it. Each module keeps its own exported `ProvideConfig`, which consumers call.
 
 `underKey`, with its `sectionProblem` type, is the same in filesystem and dialer, and lock, broadcast and queue need it too. It moves to configvalidator, which owns keys:
 
@@ -279,3 +279,18 @@ In the rule on validate tags, "A mode-dispatching Config marks each mode-specifi
 3. Rollback is pinning the previous minor of every touched module together. No data or wire format changes: lock keys, frames, messages and cached values are as they were.
 
 Durable rationale to roll into docs at archive, each into its topic's file: an entry, the two shapes, what settles between them, and the noun rule (docs/config.md); brokers, a worker per broker, and why an unreachable one stops startup (docs/queue.md); why there's no default cache (docs/cache.md); why lock and broadcast have one (docs/lock.md, docs/broadcast.md); the shared `ProvideConfig` and unnamed factories (docs/wiring.md).
+
+## Review fixes
+
+Round 1 of tier 1's implementation review, 2027-01-02.
+
+1. **`ProvideConfig` panicked for a struct that embeds the config twice**, once inside a wrapper by value and once as a pointer (Decision 3). It looked for a nil pointer behind the first embedded field that had the module's methods, while Go promotes the shallowest, here the nil pointer's. It now refuses any struct with an embedded field that has them, without looking further down or asking the value for its types: a module's own config declares them itself. Test: the row "a struct embedding a wrapper and a pointer" in `TestConfigConstructorReturningAnotherTypeFailsStartup`, which panicked before.
+2. **`Choose`'s tests gave the same word as the kind and the key**, so they'd have passed with the two swapped in its errors. The key is now `broadcast.backend`. No behaviour changed.
+3. **`UnderKey`'s godoc named symbols without linking them.** It now links `Validate`, `Validator` and `Errors`.
+4. **`ProvideConfig` no longer asks a module for its config's type** (Decision 3, which said the constructor's type was compared with it). Once fix 1 refused an embedded config outright, no app's type could reach the comparison, and no test did. Its second parameter is now `sections func(C) reflect.Type` in place of `types func(C) (config, sections reflect.Type)`, which also spares each module half its method. Changed now because it would break callers once 0.3.0 is out. Every type the tests refuse is still refused, with the same error.
+
+Round 2, 2027-01-02.
+
+5. **`docs/wiring.md` said that `ProvideConfig` stays in each module**, which this tier makes false. It now says that fxwiring checks and provides the config, and that each module keeps a thin `ProvideConfig` over it. The rest of task 8.3, and the rationale the Migration Plan lists, stay where they were.
+
+Noted and left: an unnamed factory of type `func(string) T` is read as taking a string section, which an app could really have, and a constructor that returns a nil factory panics in `Build`, as it did before.

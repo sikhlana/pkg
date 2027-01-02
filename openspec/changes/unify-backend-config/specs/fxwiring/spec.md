@@ -45,7 +45,7 @@ startup, rather than count as an app that gave no config.
 
 A module an app has one of SHALL be able to register what it runs on through factories that take a section and no name. Each
 SHALL be checked against the app's sections as any other is, and get the section under the name it's registered under, or a zero
-one. A constructor whose factory takes a name SHALL fail startup with `ErrInvalidBuild`.
+one. A constructor whose factory takes a name and a section SHALL fail startup with `ErrInvalidBuild`.
 
 #### Scenario: A factory that takes its section alone
 

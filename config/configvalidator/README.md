@@ -12,6 +12,7 @@ None. `configvalidator` checks other modules' Configs, and the loader's, and has
 |------|-------------|
 | Validate | Checks a config, through a pointer, and returns every violation as an Errors, or nil. A nil config returns ErrNilConfig. |
 | ValidateField | Validates a field beneath a parent, both through pointers, and returns each violation under the field's key within the parent, as an Errors, or nil. A nil field returns ErrNilConfig. Panics when the parent is nil or the field isn't beneath it. |
+| UnderKey | Puts the problems a caller found in a part of a config under the key that holds the part, given as its segments, each followed by the key it names itself. Returns an Errors, or nil when there's no problem. An error that names no key is reported whole under the key given, and still matches what it did. |
 | Validator | A config type with its own checks, beyond what its tags can say. |
 | Validator.Validate | Returns what's wrong with the value, or nil. Validate calls it on the outermost Validator in each branch. |
 | Errors | Every violation Validate found, each an Error: failed tags in the order of their keys, then what Validate methods returned. A slice, so it ranges directly. |
@@ -141,6 +142,34 @@ With mode `amqp` and no URL, that reports `messaging.amqp.url: fails required`. 
 Return `ValidateField`'s result directly, or combine several with `errors.Join`, which drops the nil ones. Keys compose through `*Error` values, `Errors` and `errors.Join` only. Any other error, including `fmt.Errorf` with several `%w` verbs, keeps its text and is reported whole at the method's key. A nil `*Error` is no violation. `ValidateField` panics when the field isn't beneath the receiver: that's a bug in the method, found by the first test of that mode.
 
 An optional section can be a pointer, nil when it's missing. Passing it as it is, `ValidateField(&c, c.AMQP)`, reports `messaging.amqp: config is nil` for a missing one, as long as the receiver holds no other nil `*AMQPConfig`. `ValidateField` also finds a field behind a map of pointers, so `ValidateField(&c, c.Databases[c.Active])` reports keys such as `databases.main.url`.
+
+#### Parts checked on their own
+
+A section that isn't checked with the rest of its config, such as one of several a module may build from, is checked later and apart from the field that holds it, so its keys start at the section. `UnderKey` puts them back under the key the operator wrote, one argument per segment:
+
+```go
+type RedisConfig struct {
+	Addrs     []string `mapstructure:"addrs"      validate:"min=1,dive,hostname_port"`
+	KeyPrefix string   `mapstructure:"key_prefix" validate:"required"`
+}
+
+func newStore(cfg RedisConfig) (*Store, error) {
+	if err := configvalidator.Validate(&cfg); err != nil {
+		return nil, configvalidator.UnderKey(err, "lock", "redis")
+	}
+
+	// ...
+}
+```
+
+An empty section reports both of its keys in full:
+
+```text
+lock.redis.addrs: fails min=1
+lock.redis.key_prefix: fails required
+```
+
+It reads an error as it does one from a `Validate` method: keys compose through `*Error` values, `Errors` and `errors.Join` only, so pass the error on unwrapped. Anything else, such as a module's own sentinel, is reported whole at `lock.redis`, and `errors.Is` still matches it.
 
 #### Slices and maps
 

@@ -4,19 +4,19 @@
 
 ## 1. Tier 1: fx/fxwiring
 
-- [ ] 1.1 Add `Wiring.ProvideConfig`, moving the body cache, filesystem and dialer share, and refusing any type but the module's own config, a pointer to it and a struct that embeds it included (design.md Decision 3); verify with tests for the delta spec's "An app's config is taken in one call" scenarios, over a config that's a struct and one that's a map
-- [ ] 1.2 Add `Factories.Unnamed`, whose factories take a section and no name (Decision 4); verify with tests for its two scenarios, and that a factory of the wrong shape for either kind fails with ErrInvalidBuild
-- [ ] 1.3 Reword Choose's godoc, README and tests from `mode` to `backend`; verify `git grep -n -i -w mode -- fx/fxwiring` finds nothing
-- [ ] 1.4 Update README.md (Exported Members, Usage); verify with its lint and `make check-readmes`
-- [ ] 1.5 Bump VERSION minor, 0.2.1 to 0.3.0
-- [ ] 1.6 Verify fx/fxwiring
+- [x] 1.1 Add `Wiring.ProvideConfig`, moving the body cache, filesystem and dialer share, and refusing any type but the module's own config, a pointer to it and a struct that embeds it included (design.md Decision 3); verify with tests for the delta spec's "An app's config is taken in one call" scenarios, over a config that's a struct and one that's a map
+- [x] 1.2 Add `Factories.Unnamed`, whose factories take a section and no name (Decision 4); verify with tests for its two scenarios, and that a factory of the wrong shape for either kind fails with ErrInvalidBuild
+- [x] 1.3 Reword Choose's godoc, README and tests from `mode` to `backend`; verify `git grep -n -i -w mode -- fx/fxwiring` finds nothing
+- [x] 1.4 Update README.md (Exported Members, Usage); verify with its lint and `make check-readmes`
+- [x] 1.5 Bump VERSION minor, 0.2.1 to 0.3.0
+- [x] 1.6 Verify fx/fxwiring
 
 ## 2. Tier 1: config/configvalidator
 
-- [ ] 2.1 Add `UnderKey(err, path...)`, giving what filesystem's and dialer's `underKey` give today, a path of any length, and nil for nil (Decision 3); verify with tests for the delta spec's scenarios, a problem whose own key holds an index, and several problems joined
-- [ ] 2.2 Update README.md (Exported Members, Usage); verify with its lint
-- [ ] 2.3 Bump VERSION minor, 0.4.3 to 0.5.0
-- [ ] 2.4 Verify config/configvalidator, then run `make sweep` and verify every module passes
+- [x] 2.1 Add `UnderKey(err, path...)`, giving what filesystem's and dialer's `underKey` give today, a path of any length, and nil for nil (Decision 3); verify with tests for the delta spec's scenarios, a problem whose own key holds an index, and several problems joined
+- [x] 2.2 Update README.md (Exported Members, Usage); verify with its lint
+- [x] 2.3 Bump VERSION minor, 0.4.3 to 0.5.0
+- [x] 2.4 Verify config/configvalidator, then run `make sweep` and verify every module passes
 
 ## 3. Tier 2: lock
 
@@ -116,6 +116,18 @@ Needs tier 3's releases.
 - [ ] 12.1 Run one app, built in scratch against the branch, with lock and broadcast on Redis, two caches, two disks, a dialer and two RabbitMQ brokers that both have an `orders` queue, from one config file; verify each part picks its backend, that changing only the picking keys to the in-process ones starts the same app with no server running, and that stopping one broker leaves the other's messages flowing
 - [ ] 12.2 Run `make sweep`, `make check-readmes` and `make check-generated`; verify all pass, every module included
 - [ ] 12.3 Search the repo outside the archive for the old names (`mode:` as a choice, `ProvideLocal` in lock and queue, `Settings.Default`, `DefaultInstance`, `StoreGroup`, `BackendGroup`); verify nothing is left
+
+## 13. Tier 1: review rounds 1 and 2
+
+design.md, "Review fixes", says what changed and why.
+
+- [x] 13.1 Refuse, in `Wiring.ProvideConfig`, every struct with an embedded field that has the module's own methods; verify with the test row "a struct embedding a wrapper and a pointer", which panicked before
+- [x] 13.2 Give `Choose`'s tests a key that differs from the kind; verify they fail with the two swapped in its errors
+- [x] 13.3 Link the symbols `UnderKey`'s godoc names
+- [x] 13.4 Verify fx/fxwiring and config/configvalidator again, then run `make sweep`, `make check-readmes` and `make check-generated`; verify all pass
+- [x] 13.5 Take only the sections' type in `Wiring.ProvideConfig`, as `sections func(C) reflect.Type`, and drop the comparison with the config's; verify every row of `TestConfigConstructorReturningAnotherTypeFailsStartup` passes with the error it had, and that README.md's example compiles
+- [x] 13.6 Verify fx/fxwiring again, then run `make sweep`, `make check-readmes`, `make check-generated` and `openspec validate --strict`; verify all pass
+- [x] 13.7 Correct docs/wiring.md's sentence on where `ProvideConfig` lives; verify with `make check-readmes`, `make check-generated` and `openspec validate --strict`
 
 ## Workflow follow-up
 

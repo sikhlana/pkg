@@ -2,6 +2,8 @@ package fxwiring_test
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -67,6 +69,18 @@ type entry[S any] struct {
 // built is what the test module provides: each instance's store.
 type built map[string]store
 
+// singleStores registers what the test module runs on when it's one an app has one instance of.
+var singleStores = stores.Unnamed()
+
+// newSingleRedis returns redis's factory for a module with one instance.
+func newSingleRedis(d *dep) func(redisSection) *redisStore {
+	return func(section redisSection) *redisStore { return &redisStore{section: section, dep: d} }
+}
+
+func newSingleDisk() func(diskSection) (store, error) {
+	return func(section diskSection) (store, error) { return &diskStore{section: section}, nil }
+}
+
 type storesParams struct {
 	fx.In
 
@@ -98,6 +112,47 @@ func storesOver[S any](config map[string]entry[S]) fx.Option {
 		}),
 		fx.Invoke(func(built) {}),
 	)
+}
+
+type singleParams struct {
+	fx.In
+
+	Stores storesParams
+	Config configParams
+}
+
+// singleStore wires the test module as the Module of one an app has one instance of would be: it provides the store the
+// app's singleConfig[S] picks, or an empty one's when the app gives none.
+func singleStore[S any]() fx.Option {
+	return wiring.Module(fx.Provide(func(p singleParams) (store, error) {
+		config, _ := p.Config.Config.(singleConfig[S])
+		sections := fxwiring.SectionsOf(config.Stores, keyOf)
+
+		registered, err := singleStores.Index(p.Stores.Registered, sections)
+		if err != nil {
+			return nil, err
+		}
+
+		name, err := wiring.Choose("store", "test.store", config.Store, slices.Collect(maps.Keys(registered)))
+		if err != nil {
+			return nil, err
+		}
+
+		return registered[name].Build("", sections)
+	}))
+}
+
+// storeBuilt returns the store an app built from opts provides.
+func storeBuilt(t *testing.T, opts ...fx.Option) store {
+	t.Helper()
+
+	var got store
+
+	app := fxtest.New(t, append(opts, fx.Populate(&got))...)
+	app.RequireStart()
+	app.RequireStop()
+
+	return got
 }
 
 // keyOf reads a field's key from its mapstructure tag, as configvalidator.KeySegment does.
@@ -278,6 +333,106 @@ func TestFactoryConstructorOfAnotherShapeFailsStartup(t *testing.T) {
 			assert.EqualError(t, app.Err(), `invalid build: test: store "disk": constructor is `+tc.got+", not a func "+
 				"returning a factory, optionally followed by an error, that takes an instance's name and section and "+
 				"returns a fxwiring_test.store, optionally followed by an error")
+		})
+	}
+}
+
+func TestUnnamedFactoryTakesItsSectionAlone(t *testing.T) {
+	t.Parallel()
+
+	type sections struct {
+		Redis redisSection `mapstructure:"redis"`
+		Disk  diskSection  `mapstructure:"disk"`
+	}
+
+	d := &dep{id: "shared"}
+	given := sections{Redis: redisSection{"a:6379"}, Disk: diskSection{"/a"}}
+
+	for picked, want := range map[string]store{
+		"redis": &redisStore{section: given.Redis, dep: d},
+		"disk":  &diskStore{section: given.Disk},
+	} {
+		t.Run(picked, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, storeBuilt(t,
+				fx.Supply(d),
+				singleStores.Provide("redis", newSingleRedis),
+				singleStores.Provide("disk", newSingleDisk),
+				singleStore[sections](),
+				provideConfig(func() singleConfig[sections] {
+					return singleConfig[sections]{Store: picked, Stores: given}
+				}),
+			))
+		})
+	}
+}
+
+func TestUnnamedFactoryWithNoSectionGetsAZeroOne(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, &diskStore{}, storeBuilt(t,
+		singleStores.Provide("disk", newSingleDisk),
+		singleStore[noSections](),
+		provideConfig(func() singleConfig[noSections] { return singleConfig[noSections]{Store: "disk"} }),
+	))
+}
+
+func TestUnnamedFactorysErrorComesBackUnwrapped(t *testing.T) {
+	t.Parallel()
+
+	registered := collected(t, singleStores.Provide("disk", func() func(diskSection) (store, error) {
+		return func(diskSection) (store, error) { return &diskStore{}, assert.AnError }
+	}))
+	require.Len(t, registered, 1)
+
+	s, err := registered[0].Build("", nil)
+
+	assert.Same(t, assert.AnError, err)
+	assert.Nil(t, s)
+}
+
+func TestUnnamedFactoriesCheckTheAppsSections(t *testing.T) {
+	t.Parallel()
+
+	type sections struct {
+		Redis redisSection `mapstructure:"redis"`
+		Disk  redisSection `mapstructure:"disk"`
+	}
+
+	registered := collected(t, singleStores.Provide("disk", newSingleDisk))
+
+	_, err := singleStores.Index(registered, fxwiring.SectionsOf(sections{}, keyOf))
+
+	require.ErrorIs(t, err, fxwiring.ErrUndeclared)
+	require.ErrorIs(t, err, fxwiring.ErrInvalidBuild)
+	assert.EqualError(t, err, "undeclared name: test: store section redis, field Redis, names no registered store; "+
+		"registered: disk\ninvalid build: test: store section disk, field Disk, is fxwiring_test.redisSection, but "+
+		"store disk takes fxwiring_test.diskSection")
+}
+
+func TestUnnamedFactoryConstructorOfAnotherShapeFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	for name, constructor := range map[string]any{
+		"nil":                      nil,
+		"the instance, no factory": func() store { return nil },
+		"a name and a section":     newDisk,
+		"a factory of no inputs":   func() func() store { return nil },
+		"a section and another":    func() func(diskSection, *dep) store { return nil },
+		"a variadic factory":       func() func(...diskSection) store { return nil },
+		"a factory of another":     func() func(diskSection) *dep { return nil },
+		"a factory of an error":    func() func(diskSection) error { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := failing(singleStores.Provide("disk", constructor)).Err()
+
+			require.ErrorIs(t, err, fxwiring.ErrInvalidBuild)
+			assert.EqualError(t, err, fmt.Sprintf(`invalid build: test: store "disk": constructor is %v, not a func `+
+				"returning a factory, optionally followed by an error, that takes a section and no name and returns a "+
+				"fxwiring_test.store, optionally followed by an error", reflect.TypeOf(constructor)))
 		})
 	}
 }

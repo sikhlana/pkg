@@ -292,6 +292,24 @@ Round 3, 2027-01-02:
 
 Fixes 1 and 2 were checked as round 1's were, by running the step and the script, and have no committed test either.
 
+## What happened
+
+Implemented as designed, apart from the review fixes above, which change Decision 6's order and its git rule. Settled along
+the way:
+
+- The active-Go check is `versions.sh`'s third command, beside the two that came from the Makefile, so shellcheck reads it.
+- `publish`'s `Run` returns a report rather than a list of outcomes, so that the one line about versions not being announced
+  has somewhere to live.
+- Beyond the tasks: the rule that adding a module bumps `cmd/pkg` now exempts commands, which its baked index leaves out,
+  and `docs/skills.md` no longer names a `tools/` directory.
+
+Left open:
+
+- The Migration Plan's checks after merge. The pull request's own CI is `mise-tools`' first run on GitHub, and nothing
+  there uses `private-modules`.
+- An action's steps have no test harness, so a change to `mise-tools` is checked by hand and by this repository's CI.
+- Sharing whole workflows, once actionlint accepts `$/` references.
+
 ## Open Questions
 
 - Whether Dependabot can move a caller's SHA pin of `mise-tools`, since this repository's tags name modules, not the

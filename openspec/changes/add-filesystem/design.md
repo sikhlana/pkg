@@ -104,6 +104,8 @@ other two can be called from afero with the disk.
 - a file's `Name` is the name it was opened by, and what `Stat` or a listing returns doesn't change afterwards;
 - errors match `fs.ErrNotExist`, `fs.ErrExist` and `fs.ErrPermission` where they apply, and `errors.ErrUnsupported` for what the storage
   can't do. Nothing returns no error for what it didn't do;
+- renaming over a file leaves no moment without one, or fails as unsupported and changes nothing. `Remove` of a directory that holds
+  something fails and leaves it. Of several callers that create one name exclusively, one succeeds;
 - `Close` ends every call still waiting. What becomes of a file still open is the driver's to say.
 
 ### 2. Config and drivers work as cache's do
@@ -265,11 +267,25 @@ again after it closed. Sharing it now would settle its shape from one finished u
 - renaming uses OpenSSH's extension. Without it, renaming over a file fails as unsupported. Removing the target first would work, and
   leave a moment, or after a loss for ever, with neither.
 
-**Files.** The driver's file type wraps `pkg/sftp`'s and translates each method's error. It has `WriteTo`, which is what makes downloads
-quick, with the option to look the size up by handle, so a file that's replaced or removed while it's open still copies. It has a
-`ReadFrom` of its own, which fills 32 KiB before each write. `pkg/sftp`'s can't be used, because it takes a failed send for the end of
-the source. Leaving it out would have `io.Copy` send whatever size the source gives: 1 MiB from a reader of 4 KiB parts took 256 writes,
-each a round trip, in place of 32.
+**Files.** The driver's file type wraps `pkg/sftp`'s and translates each method's error. It has `WriteTo`, which `io.Copy` is quickest
+with, with the option to look the size up by handle, so a file that's replaced or removed while it's open still copies. It has a
+`ReadFrom` of its own, which fills 32 KiB before each write. `pkg/sftp`'s can't be used, because it takes a failed send for the end of the
+source. Leaving it out would have `io.Copy` send whatever size the source gives: 1 MiB from a reader of 4 KiB parts took 256 writes, each
+a round trip, in place of 32.
+
+**Reading ahead.** Only `io.Copy` of the file itself finds `WriteTo`. `io.CopyN`, `io.TeeReader` and `io.SectionReader` put a reader of
+their own around the file, `http.ServeContent` uses the first, and `io.ReadAll`, `bufio.Scanner` and `json.Decoder` read for themselves.
+Each read then waits for its own round trip: 1 MiB at 20ms took 0.35s to 0.75s, and 5.9s with a scanner, against 0.07s. So the file reads
+ahead. The first read asks for 32 KiB, and each that finds nothing held asks for twice the last, up to 1 MiB, which `pkg/sftp` splits and
+asks for together. All of those took 0.15s with a prototype, in 6 requests one after another.
+
+`Read` and `ReadAt` each have what they hold, since `io.SectionReader` uses the second. `ReadAt` reads ahead only when it goes on from
+where the last one ended, so one that jumps about costs what it asks for, and one that comes while another is waiting goes straight to the
+server, as `io.ReaderAt` allows several at once. Anything else that moves or changes the file through the same handle, a seek, a write or
+a truncation, drops what's held and starts small again. An error that ends a request comes once what arrived before it has been read. What
+another client writes meanwhile can be missed by up to what's held, as on a network mount. The cost is up to 1 MiB for each file being
+read, freed at its end and when it's closed. A `bufio.Reader` around the file does as much, and was turned down: a caller would have to
+know, and it can't seek.
 
 A file opened for appending looks its size up before each write and writes there, and still asks the server to append. That's one more
 round trip a write. Where the server does as asked, the offset is ignored and nobody's write is lost. Where it doesn't, two clients
@@ -278,9 +294,8 @@ appending at once can still overwrite each other, which the README says.
 Opening a name for reading asks what it is first, one round trip, because not every server lets a directory be opened as a file. A
 directory gets a file type that lists.
 
-**Copying.** A file copied out with `io.Copy` is asked for ahead by `pkg/sftp`. Writes aren't: an upload sends 32 KiB and waits, so 8 MiB
-took about 6s at 20ms. Its option to send them together can leave a hole in the file when one fails, which looks like a file of the right
-length. So it stays off.
+**Copying.** Writes aren't sent ahead: an upload sends 32 KiB and waits, so 8 MiB took about 6s at 20ms. Its option to send them together
+can leave a hole in the file when one fails, which looks like a file of the right length. So it stays off.
 
 **Modes.** `pkg/sftp` sends none when it creates a file, and the server's umask decides. Setting it afterwards is a second request, which
 servers that only take drops often refuse, and a refusal would have to fail the write or be hidden. So the mode isn't sent, the README
@@ -300,8 +315,9 @@ func New(t *testing.T) *filesystem.FS
 
 `Conformance` builds a disk over the driver through `filesystem.New`, so a driver is tested as an app uses it, and runs a case for each
 promise, each on a driver of its own. Files go through `testing/iotest.TestReader`, which checks reading, seeking and reading at offsets
-together. Each call runs within 5s and a case fails when one doesn't return. What `errors.ErrUnsupported` may excuse is the list in the
-spec and no more, so a store without offsets can pass and one that pretends can't.
+together, and through every function and wrapper of `io` that takes a reader or a writer, since any of them should work on a disk's file
+as it is, and `io.Copy` alone would show only the quick way. Each call to the driver has 5s, and a case fails when one doesn't return. What
+`errors.ErrUnsupported` may excuse is the list in the spec and no more, so a store without offsets can pass and one that pretends can't.
 
 What's said of symbolic links needs one to be made, which `FS` has no method for. The suite keeps the filesystem `Open` returned, makes
 links through afero's `Linker` when it has that, and says that links weren't checked when it doesn't. Whether closing ends a waiting call
@@ -333,10 +349,8 @@ its two drivers from the workspace before that tier is merged, and its own tests
   server that answers keepalives and never the request holds its caller until the app stops. Documented.
 - [An upload over SFTP goes at 32 KiB a round trip] → Documented, with the reason. `ReadFromWithConcurrency` with a check of the length
   afterwards is a follow-up if someone needs it.
-- [A download over SFTP is quick only when `io.Copy` has the file itself. `http.ServeContent` copies through a limit, which hides the quick
-  way, so each 32 KiB is a round trip: nothing much within a data centre, and 5s for 8 MiB at 20ms] → Documented, with what to do: copy the
-  file with `io.Copy`, or read it through a buffer of 1 MiB, which `pkg/sftp` splits and asks for together. Reading ahead in the driver is
-  a follow-up.
+- [A file being read over SFTP holds up to 1 MiB, so a hundred downloads at once hold 100 MiB] → It grows only while a file is read in
+  order, and goes when the reading ends. Documented. A setting for it is a follow-up, if someone needs one.
 - [While an SFTP server can't be reached, each call waits for the attempt: up to the connect timeout for every address, 10s by default,
   and once more for the session] → Calls share one attempt, and a server that refuses connections fails at once. Documented, with the
   setting.
@@ -366,7 +380,7 @@ At archive, the rationale of Decisions 1, 3, 4, 5, 6, 7 and 8 moves to `docs/fil
 
 - a `dialer` key for sshclient, which this driver would then have too;
 - the connection code sshdialer and this driver each have;
-- reading ahead on an SFTP file, for `http.ServeContent`;
+- a setting for how far an SFTP file reads ahead;
 - reporting `WriteReader` and `SafeWriteReader` to afero.
 
 ## Decided during implementation
@@ -456,3 +470,127 @@ The fourth review found three gaps in what's documented, and nothing in the code
 - The godoc's contract and the README's each had promises that the other lacked. Both now have all of them: that no name leads outside the
   root, which afero's `BasePathFs` doesn't keep, what a file, an appended write and a directory opened as a file do, and that a link is
   removed rather than what it leads to.
+
+Writing the suite settled what Decision 8 leaves open:
+
+- Each function and wrapper of `io` is used twice, on a disk's file and on the same bytes in memory, and the two have to give the same bytes,
+  number and error, and leave the same to read. Errors are compared with `==`, as callers of `io` do, so a driver that wraps `io.EOF` fails.
+  Only an error of the suite's own reader or writer may be wrapped. Each is used from the file's start and from further in, past its end, and
+  with a reader or a writer that fails.
+- A broken driver is one of ours with a call changed, and each case has one that fails it and at most two others. The suite runs over them
+  in a process of its own, as dialertest's does over broken backends, and the test reads there which cases failed, and that each driver was
+  closed as often as it was opened.
+- One fault of afero's own SFTP driver got past the suite at first: it sets a file's mode each time it opens one. Opening a file that's there
+  now has to leave its mode, and both contracts say so. They also say that whoever has a file open that's replaced goes on reading it, which
+  the spec has and the suite checked already.
+- Whether an owner was changed is read from what `Sys` returns, by the field names `syscall.Stat_t` and `pkg/sftp` have. A user who may not
+  change owners, and a driver that doesn't tell them, leave it unchecked, and the output says so.
+
+The first review of tier 2 found six broken drivers the suite passed, and four good ones it failed. Each is now one of the suite's own tests.
+What it let through:
+
+- A file that's there was opened with `O_TRUNC` or without `O_CREATE`, and never with `O_CREATE` alone, which has to leave what it holds.
+- A listing read in parts was put together and compared, whatever the size of its parts. None may hold more than it was asked for.
+- A driver that removes a file before it renames another over it was seen only when it slept in between. One goroutine now reads the file
+  and two ask whether it's there. It's replaced 20 times with each of them looking in between, and then for half a second as fast as it
+  goes, in files that are quickly written. That caught it 20 times in 20 on two processors or more, with and without `-race`. On one
+  processor it's seen by chance, as only the scheduler can show what's between two calls that don't wait.
+- An offset write to a file opened for appending may fail, and one that reports success has to be there. A write to a file opened to read
+  has to fail, in each of the three ways to write.
+- `Chmod` was checked with permissions alone. A directory is now given the sticky bit too, which a driver may say isn't supported. It's a
+  directory since a system can keep the bit on a file for its administrator.
+
+What it failed wrongly:
+
+- The 5s were a step's, such as reading a file to its end, and a driver that takes a millisecond a call needs thousands of calls for some. Now
+  the suite watches each call to the driver, its filesystem and its files, and a step has a minute, which is there for a step that never
+  ends though each call returns. Files that are read a byte at a time are 300 bytes. A driver that takes 10ms a call passes, in about two
+  minutes. Past the end of its patience the suite refuses every later call but the ones that close, so what it left behind ends.
+- A filesystem can have `SymlinkIfPossible` and be unable to link, as several of afero's own have over one that can't. An error matching
+  `afero.ErrNoSymlink` or `errors.ErrUnsupported` skips the case, and says so.
+- A file was read by name before the one it was written through was closed, and an open file's `Stat` had to follow a write. Neither is in
+  the contract, and storage that stores a file when it's closed has neither. The suite closes before it reads by name.
+- Cutting a file short and extending one are supported apart, and so are writing within a file and past its end.
+
+It also found that the contracts said nothing of the renames the suite refuses, which both now name, and that a pipe's writer was left
+waiting when what it's copied to failed.
+
+The second review of tier 2 found five more broken drivers the suite passed, a good one it crashed on, and three faults of its own:
+
+- `New` handed out a disk under the suite's watch, so an app's test that read more than its limit got "the file never ends". It now builds its
+  own, and the two share only what builds a disk.
+- A file that a case had closed was closed again at the end, which `io.Closer` leaves undefined. The watch now passes on the first `Close`
+  alone.
+- Once a call hung, it was held against closing the disk too. Giving up now forgets what's under way, so closing has 5s and a message of its
+  own.
+- Only `Read` counted towards a file that never ends. `ReadAt`, `WriteTo` and each way of listing do as well, by what they give, and by giving
+  nothing 100 times in a row, which is as often as `bufio` takes it. `WriteTo` writes to the suite's own writer, which fails past the limit.
+- A file's own `ReadDir` is read in parts as the other two are. The checks of a rename to its own name and to under a file are as the review
+  asked.
+- The flags are checked as a table and no longer one by one: each mix that says what happens to a file, and `Open` and `Create`, on a free
+  name and on a file that's there, against what a few lines of arithmetic say it should hold. A mix where POSIX leaves it open, `O_TRUNC` or
+  `O_APPEND` on a file opened only to read, isn't asked.
+
+Going through the flags, both of afero's interfaces and the contract then gave these, each with a broken driver of its own:
+
+- Reading: `ReadAt` called from several goroutines at once on one file, as `io` allows, one that moves the position, one before the start, a
+  megabyte in one call, and a file opened only to write that reads as an empty one.
+- Writing: `WriteAt` called at once, before the start, or on a file opened only to write, a megabyte in one call, the position counting what
+  was written, seeking past the end to write there, and a copy to a file opened only to read.
+- Cutting: to nothing, to less, of a file opened only to write, the position after it, and what was cut staying gone once it's extended.
+- Names: with spaces, a line break, and bytes that aren't UTF-8, which a system may refuse and a driver may not change, and the name that
+  `Stat` gives.
+- Modes: `MkdirAll` and `O_TRUNC` leave that of what's there, a renamed file keeps its own, and a directory's mode, times and owners change
+  too. A file's two times are now different, since a driver that mixed them up passed.
+- Trees: 1,100 files in one directory, as S3 lists and removes a thousand at a time, `Remove` of a link to a directory, a write to a
+  directory, and `MkdirAll` from ten callers at once.
+- Listings: asked for no number of entries, one that `Stat` differs from, a file listed as an empty directory, and a link that leads nowhere.
+- Errors: what's refused for a directory that's there doesn't match `fs.ErrNotExist`.
+- Opening: a driver closed on a context that has ended opens again.
+
+Not checked, and why: two appends at the very same moment, since Decision 7 has servers that can't keep them apart, and the README leaves it
+to the driver's tests; a second `Close` and any use after the first, which `io` leaves open; and an owner of -1 or a zero time, which mean
+"leave it" to the os package and aren't in the contract.
+
+Three of the broken drivers need two calls to meet: reads and writes at offsets, and `MkdirAll`. Each was caught 10 times in 10 on 12, 4 and 2
+processors, with and without `-race`. In the module's own tests they give way in between, as a driver that waits for a server does, because
+about a hundred broken drivers run side by side there.
+
+The third review of tier 2 found six more broken drivers the suite passed or crashed on, and three places where it failed a good one:
+
+- A listing that holds `.`, as one straight from an SFTP server does, had a walk go down for ever and ended the test process with its stack.
+  A walk now fails its case once it has visited twice as many names as the largest directory has.
+- Directories whose names would match another as a pattern, with `_`, `%`, `*` or `[`, are listed, renamed and removed beside that one, which
+  has to stay as it is.
+- The directory of 1,100 files is renamed too, and has all of them after.
+- Ten callers at one name hardly ever met in a storage that takes no time, so one that looks and then creates passed each time. Three now go
+  from name to name together, for 50ms each with `O_EXCL`, `Mkdir` and `SafeWriteReader`, and wait for each other before each name. Each way
+  was caught 40 times in 40 on 12, 4 and 2 processors, with and without `-race`. In the module's own tests the two broken drivers for it give
+  way too, for the same reason as the three above.
+- A file opened with `O_TRUNC`, `Create` or `WriteFile` with no data, and closed without a write, is empty.
+- What's in a renamed directory keeps its modes.
+- A directory made on Linux in one with the setgid bit gets that bit from the system, so the suite leaves it out of what a new one may have.
+  Changing owners gives `EINVAL` in a user namespace that has no such IDs, which leaves them unchecked, and the output says so.
+- Removing 1,100 files is one call, and had 5s. What's done to that directory now has as long as a step, a minute.
+
+The review had the case over `testing/fstest` taken out, since conforming to `io/fs` is a non-goal here. What only it checked moved to the
+case on what's known of a file: `Stat` and a listing are compared for a file and a directory, before and after their modes and times change.
+
+The spec now has what the contracts had gained, and the contracts say what it does. A file that's opened only to write refuses a read, where
+the suite took one that read truly. The name that `Stat` gives the root is no longer asked for: the spec has nothing of it.
+
+The fourth review of tier 2 found two good drivers the suite failed, one leak, and three places where the documents said more or less than
+what holds:
+
+- A driver that serves one call at a time, at 10ms each, ran out of the minute in a step of 5,700 calls. No step now asks more than about 800
+  of it, which take 8s: reading one file ten times at once has 30 bytes to read, the 1,100 files are written a hundred at a time, and three
+  goroutines share one open file for 20ms, or for 20 calls each, where ten made 200 each. A driver whose calls at offsets take turns is still
+  caught: 40 times in 40 with `-race`, and on four processors without it, and at least 98 in 100 on two.
+- A driver that stores what's appended once the file is closed failed, though what's found before closing isn't asked for. The two files that
+  append are still opened together, and the first is now closed before the second writes, which still catches an offset taken at opening.
+- What opened once the suite had given up on it, a driver or a file, stayed open. It's closed as it opens, by the call nobody waits for.
+- No contract said that a part of a listing is never empty without an error, which the suite asks for and `os.File` keeps. Both do now.
+- Both contracts had `O_TRUNC` empty any file that's there. It's one that's opened to write: on others the memory driver ignores it, as POSIX
+  lets it.
+- The suite's README and godoc had it try each mix of flags. They now say which: `O_EXCL` beside `O_CREATE`, and `O_TRUNC` and `O_APPEND` on
+  files opened to write.

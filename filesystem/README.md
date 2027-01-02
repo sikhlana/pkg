@@ -212,7 +212,7 @@ Errors match fs.ErrNotExist, fs.ErrExist and fs.ErrPermission, whichever driver 
 
 #### Copying
 
-A file is a reader, a writer and a seeker, so io.Copy takes it as it is, between two disks or from a request to one:
+A file is a reader, a writer and a seeker, at offsets too, so any function of io works on it as it is, and so does whatever else takes one: io.ReadAll, io.CopyN, io.TeeReader, io.NewSectionReader, bufio.Scanner, json.Decoder. io.Copy takes it between two disks, or from a request to one:
 
 ```go
 file, err := uploads.Create("photo.jpg")
@@ -307,15 +307,21 @@ Code written against one disk runs on another only when both keep the whole cont
 
 - **Building one opens nothing.** Open proves that the files can be reached, within its context, which ends as soon as the disks are open. A driver that needs a context for longer makes one in Open, and ends it in Close. An Open that fails releases all it acquired, since Close isn't called after it. Open may be called again after Close.
 - **Close releases everything**, even when its context has ended, and ends every call still waiting. What becomes of a file still open is the driver's to say.
-- **Names arrive settled**: relative to the root, without a leading slash and cleaned, `.` being the root, which never comes to be removed or renamed. Any other byte comes as it is, and a name may not be UTF-8. The mode of a new file or directory arrives with its permission bits alone, and the one Chmod is given whole; a driver that can't keep them says so.
+- **Names arrive settled**: relative to the root, without a leading slash and cleaned, `.` being the root, which never comes to be removed or renamed. Any other byte comes as it is, and a name may not be UTF-8. The mode of a new file or directory arrives with its permission bits alone, and the one Chmod is given whole; a driver that can't keep them says so. Opening a file that's there leaves its mode, and MkdirAll that of a directory.
 - **No name leads outside the root**, through a symbolic link included, wherever the driver can prevent it. afero's own BasePathFs doesn't: it compares names, and follows a link out.
-- **Nothing is made without being asked for.** Creating or renaming something fails when its parent isn't there, and when that's a file. MkdirAll makes what's missing, and its error for a file where a directory should be doesn't match fs.ErrExist, which tells whoever makes a file's parents that the file is there already.
-- **Nothing is under a file.** Opening, describing, changing or renaming a name there, and Remove, fail with an error matching fs.ErrNotExist, as for any other name where nothing is, though many systems have an error of their own for it. Creating something there fails too, with any error but one matching fs.ErrExist.
+- **Nothing is made without being asked for.** Creating or renaming something fails when its parent isn't there, and when that's a file. MkdirAll makes what's missing, without failing because another caller made it first, and its error for a file where a directory should be doesn't match fs.ErrExist, which tells whoever makes a file's parents that the file is there already.
+- **One caller creates a name exclusively**, with O_EXCL or Mkdir, however many try at once. The others fail with an error matching fs.ErrExist.
+- **Renaming a file over another replaces it** with no moment at which neither is there, or fails as unsupported and changes nothing. Whoever has the replaced file open goes on reading it.
+- **Renaming never loses what it isn't asked to replace.** A file over a directory, or a directory over a file, over one that holds something or into itself, fails and changes nothing. Unless it's into itself, the error doesn't match fs.ErrNotExist, since both names are there. A directory over an empty one may replace it or fail, as the driver has it. What's renamed to its own name stays as it was, whether that fails or not. What's renamed to another keeps its mode, and so does all that's in it, where the driver keeps modes.
+- **Remove refuses a directory that holds something**, and leaves it as it was.
+- **Nothing is under a file.** Opening, describing, changing or renaming a name there, and Remove, fail with an error matching fs.ErrNotExist, as for any other name where nothing is, though many systems have an error of their own for it. Creating something there fails too, and so does renaming something to there, with any error but one matching fs.ErrExist.
 - **RemoveAll returns no error when nothing is at the name.** It may fail for a name under a file, as the os package's does: an FS looks at the parents then, and returns none.
-- **A file is what io says it is**, at offsets too. Reading a directory as one fails, and so does opening one to write. A file's Name is the name it was opened by. An appended write goes to the end of what the file holds by then.
-- **What's told stays as it was.** What Stat or a listing returns doesn't change when the file does. A listing read in parts gives each entry once, and then io.EOF by itself, never beside the last of them: a caller that stops at io.EOF would miss those.
-- **Errors match** fs.ErrNotExist, fs.ErrExist and fs.ErrPermission where they apply, and errors.ErrUnsupported for what the storage can't do. Nothing returns no error for what it didn't do.
-- **Storage with symbolic links** implements afero.Lstater, so that walking a tree doesn't follow them, and removes a link rather than what it leads to.
+- **A file is what io says it is**, at offsets too, where calls may come at once, so any function of io works on it. One opened only to read refuses a write, and one opened only to write a read. Reading a directory as a file fails, and so do opening one to write and listing a file. A file's Name is the name it was opened by.
+- **The os package's flags mean what they do there**, and so do a file's position and its length. O_TRUNC empties a file that's there and is opened to write, with O_CREATE or without and though nothing is written, and O_CREATE alone doesn't. A write to one opened with O_APPEND, to read too or not, goes to the end of what the file holds by then.
+- **What's told is the same from Stat and from a listing**, of anything but a symbolic link, which a listing describes as itself, and stays as it was when the file changes.
+- **A listing read in parts gives each entry once**, never more than it's asked for and never none without an error, and then io.EOF by itself, never beside the last of them: a caller that stops at io.EOF would miss those. One asked for no number of entries, 0 or less, gives all that are left, and no error.
+- **Errors match** fs.ErrNotExist, fs.ErrExist and fs.ErrPermission where they apply and nowhere else, and errors.ErrUnsupported for what the storage can't do. Nothing returns no error for what it didn't do.
+- **Storage with symbolic links** implements afero.Lstater, so that walking a tree doesn't follow them, lists one that leads nowhere too, and removes a link rather than what it leads to.
 - **Calls come from many goroutines at once.**
 
 #### An fs.FS
@@ -324,4 +330,20 @@ Something that takes an fs.FS, such as html/template or http.FS, gets a disk thr
 
 ```go
 pages, err := template.ParseFS(afero.NewIOFS(templates), "pages/*.html")
+```
+
+## Test Helpers
+
+[testing/filesystemtest](../testing/filesystemtest/README.md) gives a test a disk of its own, open and empty, for the code that keeps files:
+
+```go
+disk := filesystemtest.New(t)
+```
+
+It also proves that a driver keeps the contract above, for a driver's own tests. Give it a function that returns a new driver, not opened, over an empty root that no other uses:
+
+```go
+filesystemtest.Conformance(t, func(t *testing.T) filesystem.Driver {
+	return &bucket{client: client, name: newBucket(t, client)}
+})
 ```

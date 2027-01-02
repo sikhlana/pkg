@@ -84,23 +84,56 @@ and each runs and fails before the code it covers. "The scenarios of X" means th
 
 ## 4. Tier 2: testing/filesystemtest (waits for filesystem 0.1.0 to be published)
 
-- [ ] 4.1 Create the module at 0.1.0, as 1.1 does. Done when `make -C testing/filesystemtest lint` runs
-- [ ] 4.2 `conformance.go`: `Conformance`, as design.md Decision 8 describes, from the suite task 2.6 wrote. Test the scenarios of the
-  filesystemtest spec but the last, leaving the sftp driver to 5.6. Run it over the local and memory drivers, and over one broken driver
-  for each case, among them: a removal that does nothing, a write at an offset that does nothing, a listing that never ends, one
-  whose last entries come with `io.EOF`, a missing parent created, an appended part that overwrites, a file named by its full path, a
-  context kept from opening, a file's information that follows it, from a listing alone too, an open file that's lost when its name is
-  replaced, and a call that never returns. Done when the first two pass, memory's output saying that links weren't checked, and each of
-  the others fails on the case it breaks, within the stated limit
-- [ ] 4.3 Run it over a driver that answers `errors.ErrUnsupported` to everything the spec lets it, and over one that answers it to
+- [x] 4.1 Create the module at 0.1.0, as 1.1 does. Done when `make -C testing/filesystemtest lint` runs
+- [x] 4.2 `conformance.go`: `Conformance`, as design.md Decision 8 describes, from the suite task 2.6 wrote. Test the scenarios of the
+  filesystemtest spec but the last, leaving the sftp driver to 5.6. Add a case for every function and wrapper of `io`, and the scenario
+  "Every function of io". Run it over the local and memory drivers, and over one broken driver for each case, among them: a removal that
+  does nothing, a write at an offset that does nothing, a listing that never ends, one whose last entries come with `io.EOF`, a missing
+  parent created, an appended part that overwrites, a file named by its full path, a context kept from opening, a file's information that
+  follows it, from a listing alone too, an open file that's lost when its name is replaced, and a call that never returns. Done when the
+  first two pass, memory's output saying that links weren't checked, and each of the others fails on the case it breaks, within the stated
+  limit
+- [x] 4.3 Run it over a driver that answers `errors.ErrUnsupported` to everything the spec lets it, and over one that answers it to
   something else. Done when the first passes with each named in the output, and the second fails
-- [ ] 4.4 `disk.go`: `New`. Test the scenario of "A test can have a disk in one line", from parallel tests. Done when it passes
-- [ ] 4.5 `testing/filesystemtest/README.md`, which says what a driver's own tests still have to show, and a `## Test Helpers` section in
-  `filesystem/README.md` with a bump of `filesystem/VERSION` to 0.1.1 (patch: docs). Done when `make check-readmes` passes
-- [ ] 4.6 Verify `testing/filesystemtest` and `filesystem`
-- [ ] 4.7 The root README's row, `make gowork`, and a patch bump of `cmd/pkg/VERSION` (baked values). Done when `make check-generated`
+- [x] 4.4 `disk.go`: `New`. Test the scenario of "A test can have a disk in one line", from parallel tests. Done when it passes
+- [x] 4.5 `testing/filesystemtest/README.md`, which says what a driver's own tests still have to show, and a `## Test Helpers` section in
+  `filesystem/README.md` with a bump of `filesystem/VERSION` to 0.1.1 (patch: docs). In the same file, "Copying" says that any function of
+  `io` works, with `io.Copy` as the example, and both contracts, this README's and `Driver`'s godoc, gain what the suite checks and they
+  leave out: renaming over a file leaves no gap or fails as unsupported, `Remove` refuses a directory that holds something, and one caller
+  wins an exclusive create. Done when `make check-readmes` passes
+- [x] 4.6 Verify `testing/filesystemtest` and `filesystem`
+- [x] 4.7 The root README's row, `make gowork`, and a patch bump of `cmd/pkg/VERSION` (baked values). Done when `make check-generated`
   passes and `cmd/pkg` verifies
-- [ ] 4.8 Run `make sweep`. If it fails, fix, and repeat 4.6, 4.7 and the sweep until it passes
+- [x] 4.8 Run `make sweep`. If it fails, fix, and repeat 4.6, 4.7 and the sweep until it passes
+- [x] 4.9 First review: fail a driver that empties a file it opens with `O_CREATE` alone, gives a listing whole for a part, removes before
+  it renames, drops a write to a file opened to read or an offset write to one opened for appending, or drops a mode's special bits. Each
+  is one of the broken drivers, and is caught by its case
+- [x] 4.10 First review: pass a driver that takes a millisecond for each call, one that's a `Linker` and can't link, one whose open files
+  are as they were when opened, and one that cuts a file and can't extend it. The limit is each driver call's. Each is run by a test
+- [x] 4.11 First review: both contracts, the suite's README and `Conformance`'s godoc name the renames that are refused, and no goroutine
+  is left when a write fails. Done when `make check-readmes` and a test of the second pass
+- [x] 4.12 Repeat 4.6, 4.7 and the sweep after the first review
+- [x] 4.13 Second review: fail a driver that loses a file renamed to its own name, whose `ReadDir` gives everything for a part, that ignores
+  `O_APPEND` beside `O_RDWR`, that empties a file for `O_TRUNC` only beside `O_CREATE`, or that says something is there for a rename to under
+  a file. Each is one of the broken drivers. Pass one whose files may be closed once alone
+- [x] 4.14 Second review: `New`'s disk has none of the suite's limits, a file that never ends through `ReadAt` or `WriteTo` fails its case
+  at once, and closing the disk has 5s of its own. Test each
+- [x] 4.15 Second review: go through `OpenFile`'s flags, the methods of `afero.Fs` and `afero.File` and each line of `Driver`'s contract, and
+  add a check, with a broken driver, for what could still be wrong and pass. Both contracts, the README and the godoc say what's checked
+- [x] 4.16 Repeat 4.6, 4.7 and the sweep after the second review
+- [x] 4.17 Third review: fail a driver whose listing holds `.`, that removes what a name matches as a pattern, that loses what's past a
+  thousand when it renames a directory, that looks before it creates, that empties a file only once something is written, that gives what's in
+  a renamed directory new modes, or whose listing makes up a mode or a time. Each is one of the broken drivers
+- [x] 4.18 Third review: pass a driver that takes 5ms for each file it removes, one whose root has the setgid bit, and one on a system without
+  the IDs the suite uses, the last two checked on Linux too. Each is one of the good drivers
+- [x] 4.19 Third review: take out the case over `testing/fstest`, with what's said of it, and have both contracts say what the spec does
+- [x] 4.20 Repeat 4.6, 4.7 and the sweep after the third review
+- [x] 4.21 Fourth review: pass a driver that reads one call at a time at 10ms each, with room to spare, and one that stores what's appended
+  once the file is closed. Both are among the good drivers, the first skipped under `-short`
+- [x] 4.22 Fourth review: close a driver or a file that opens once the suite has given up. Test both
+- [x] 4.23 Fourth review: both contracts say that a part of a listing is never empty without an error, and that `O_TRUNC` empties a file
+  that's opened to write. The suite's README and godoc say which flags it tries
+- [x] 4.24 Repeat 4.6, 4.7 and the sweep after the fourth review
 
 ## 5. Tier 3: ssh/sshfilesystem (waits for filesystem 0.1.1 and filesystemtest 0.1.0 to be published)
 
@@ -120,18 +153,21 @@ and each runs and fails before the code it covers. "The scenarios of X" means th
   new file's mode", a loss during each way of reading and writing a file, one that a send meets first with the socket's own error, one
   right after a real end of file, a reader and a writer that fail with errors of their own, one of them wrapping `io.EOF`, each error
   `pkg/sftp` makes itself leaving the connection up, a file copied after it was removed, an upload from a reader of small parts counted in
-  writes, a name under a file on a server that only says it failed, and an error that never holds the root's path. Done when they pass
-- [ ] 5.5 Test the scenario of "Downloads aren't held to one request at a time" with a delay of 10ms each way. Done when it passes three
-  times in three under `-race`
+  writes, the scenarios of "Reading ahead is never seen", reads at offsets from many goroutines at once and at scattered ones counted in
+  bytes asked for, `iotest.TestReader`, that nothing is held once a file is closed, a name under a file on a server that only says it
+  failed, and an error that never holds the root's path. Done when they pass
+- [ ] 5.5 Test the scenarios of "Reading in order isn't held to one request at a time" with a delay of 10ms each way. Done when it passes
+  three times in three under `-race`
 - [ ] 5.6 `driver.go` and `module.go`: `Driver`, `New`, `Params` and `Module`, tested under fxtest with the real modules, and
   `filesystemtest.Conformance` over the in-process server. Done when both pass
 - [ ] 5.7 Integration tests against OpenSSH in a container, skipped under `-short`: the suite, a root given relative to the user's
   directory, a user confined with a chroot, a server restarted between two calls and during a download, a file whose name isn't UTF-8
   listed and then opened, and a file the user may not read. Done when they pass
-- [ ] 5.8 `ssh/sshfilesystem/README.md`: the section, wiring beside `sshclient.Module` and `filesystem.Module`, who decides a file's
-  mode, that links are the server's to confine and how, what a lost server looks like and for how long, how long a call waits while the
-  server can't be reached, sharing one connection, appending from two clients, why an upload is slower than a download, and serving a file
-  over HTTP. Done when `make lint` passes and every export has a row
+- [ ] 5.8 `ssh/sshfilesystem/README.md`: the section, wiring beside `sshclient.Module` and `filesystem.Module`, who decides a file's mode,
+  that links are the server's to confine and how, what a lost server looks like and for how long, how long a call waits while the server
+  can't be reached, sharing one connection, appending from two clients, how far a file reads ahead and what it holds, that what another
+  client writes can be missed by as much, and why an upload is slower than a download. Done when `make lint` passes and every export has a
+  row
 - [ ] 5.9 Verify `ssh/sshfilesystem`
 
 ## 6. Tier 3: the whole of it

@@ -138,16 +138,40 @@ Calls and open files SHALL share one connection, and a name or a file the server
 - **WHEN** the directory `a.txt` is created with all its parents
 - **THEN** that call fails with an error that doesn't match `ErrConnectionLost`, and the download completes
 
-### Requirement: Downloads aren't held to one request at a time
+### Requirement: Reading in order isn't held to one request at a time
 
-Copying a file from the disk with `io.Copy` SHALL ask for its next parts before the earlier ones have arrived, so a long round trip
-doesn't set the speed.
+Reading a file in order SHALL ask the server for more at a time as it goes on, whichever function does the reading, so a long round trip
+doesn't set the speed. What's held SHALL stay within 1 MiB for an open file, and reading at scattered offsets SHALL ask for no more than
+it was asked.
 
 #### Scenario: A download over a slow link
 
 - **GIVEN** a server 20ms away and a file of 8 MiB
-- **WHEN** it's copied to a writer that takes 32 KiB at a time
+- **WHEN** it's copied with `io.Copy` to a writer that takes 32 KiB at a time
 - **THEN** it takes less than a second, where one 32 KiB request at a time would take five
+
+#### Scenario: Any way of reading
+
+- **GIVEN** a server 20ms away and a file of 1 MiB, in lines of 1 KiB
+- **WHEN** it's read to its end with `io.ReadAll`, `io.CopyN`, `io.TeeReader`, `io.SectionReader`, `bufio.Scanner` and `http.ServeContent`,
+  each on its own
+- **THEN** each gets all of it in less than half a second, where a scanner would otherwise take five
+
+### Requirement: Reading ahead is never seen
+
+What a file gives SHALL be what it would give without reading ahead: a write, a truncation or a seek through the same open file SHALL be
+seen by the next read, and an error SHALL come only once everything that arrived before it has been read.
+
+#### Scenario: A write between two reads
+
+- **GIVEN** a file open to read and write, of which the first ten bytes have been read
+- **WHEN** the next ten are written, and read after seeking back to them
+- **THEN** the read gives what was written
+
+#### Scenario: A loss while reading ahead
+
+- **WHEN** the connection is lost after part of what a read asked for has arrived
+- **THEN** reads give that part first, and then an error matching `ErrConnectionLost`
 
 ### Requirement: The server decides a new file's mode
 

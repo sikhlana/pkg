@@ -63,6 +63,7 @@ use (
 	./testing/broadcasttest
 	./testing/cachetest
 	./testing/dialertest
+	./testing/filesystemtest
 	./testing/httpclienttest
 	./testing/httproutertest
 	./testing/llmclienttest

@@ -213,3 +213,12 @@ For the real change, beside each module's own gates:
 2. Once `cache` 0.8.0 is tagged, raise it in the four modules of the second and merge that.
 
 Nothing is deployed from here. A consumer changes its calls by the proposal's table when it upgrades.
+
+## Review fixes
+
+Round 1 of the implementation review of groups 1 to 5, 2027-01-02. Both are wording, and neither changed behaviour.
+
+1. **`queue/README.md` lost the blank line under "Upgrading to 0.4.0:"** when the 0.5.0 paragraph went in above it. It's back, so
+   that block reads as it did.
+2. **Comments in `httprouter/pagination` still called Pages' methods helpers** (Decision 4). `Option`'s and `paginator`'s comments
+   now say a `Pages` method, as the README does, and `Pages.check` names its parameter `method`. The panic text is the same.

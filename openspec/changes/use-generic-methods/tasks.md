@@ -14,104 +14,104 @@ that changed, before and after. A module's earlier one stays if it has one.
 
 ## 1. The rule
 
-- [ ] 1.1 `openspec/config.yaml`: add the rule after Receivers and reword item 4 of "Choosing how to expose a type", both as
+- [x] 1.1 `openspec/config.yaml`: add the rule after Receivers and reword item 4 of "Choosing how to expose a type", both as
   worded in design decision 1. Done when `openspec instructions tasks --change use-generic-methods` gives the new wording in its
   context.
-- [ ] 1.2 `docs/layout.md`: a section on why a function on a type is its method, with decision 1's reasons and the exceptions
+- [x] 1.2 `docs/layout.md`: a section on why a function on a type is its method, with decision 1's reasons and the exceptions
   that need one. Done when the constitution's pointer to it leads to that section.
-- [ ] 1.3 `fx/fxwiring`: move `settingsType`, and give decision 2's reason in the godoc of `Settings`, `AsSettings` and
+- [x] 1.3 `fx/fxwiring`: move `settingsType`, and give decision 2's reason in the godoc of `Settings`, `AsSettings` and
   `FactoriesOf` and in the README's rows, and in `docs/wiring.md`. Done when `git grep -n "can't take type parameters"` finds
   nothing outside `openspec/changes` and the files that 2.3 names.
-- [ ] 1.4 Bump `fx/fxwiring`'s VERSION as a patch, 0.2.0 to 0.2.1.
-- [ ] 1.5 Verify `fx/fxwiring`.
+- [x] 1.4 Bump `fx/fxwiring`'s VERSION as a patch, 0.2.0 to 0.2.1.
+- [x] 1.5 Verify `fx/fxwiring`.
 
 ## 2. The seven modules whose API changes
 
-- [ ] 2.1 `cache`: convert the tests to the six methods first and see them fail to compile, then move `Get`, `Many`, `Pull`,
+- [x] 2.1 `cache`: convert the tests to the six methods first and see them fail to compile, then move `Get`, `Many`, `Pull`,
   `Remember`, `Flexible`, `Update`, `readThrough` and `resolveStore`. The package doc's sentence that typed calls are functions
   and untyped ones methods goes: all of them are the Cache's methods. Done when `make -C cache test` passes.
-- [ ] 2.2 `cache/README.md`: the rows become Cache.Get, Cache.Many and so on, beside Cache.Put's. The examples, the sentence
+- [x] 2.2 `cache/README.md`: the rows become Cache.Get, Cache.Many and so on, beside Cache.Put's. The examples, the sentence
   introducing them and the comparison with Laravel Go follow. Done when `make -C cache lint` accepts the README and its examples
   call the methods.
-- [ ] 2.3 `docs/cache.md` and `docs/rate-limiting.md`: say `Cache.Update` and its like, and drop the reason about type
+- [x] 2.3 `docs/cache.md` and `docs/rate-limiting.md`: say `Cache.Update` and its like, and drop the reason about type
   parameters from the first and from `cache/README.md`. The root README's line on `docs/rate-limiting.md` follows. Done when
   `git grep -nwE "can't take type parameters|cache\.(Get|Many|Pull|Remember|Flexible|Update)" -- '*.md' ':!openspec'` finds only
   httpauth's README, which 2.8 changes, and in `cache/README.md` the calls its upgrade paragraph names as before and Laravel
   Go's own `cache.Get`.
-- [ ] 2.4 Bump `cache`'s VERSION as a minor, 0.7.2 to 0.8.0.
-- [ ] 2.5 `crypt`: the tests, then `EncryptValue`, `DecryptValue`, `SignValue` and `VerifyValue` onto `*Keyring`, and the
+- [x] 2.4 Bump `cache`'s VERSION as a minor, 0.7.2 to 0.8.0.
+- [x] 2.5 `crypt`: the tests, then `EncryptValue`, `DecryptValue`, `SignValue` and `VerifyValue` onto `*Keyring`, and the
   README's rows, examples and sizes paragraph. Bump VERSION as a minor, 0.1.1 to 0.2.0. Done when `make -C crypt test` passes
   and lint accepts the README.
-- [ ] 2.6 `llm/llmclient`: the tests, then `Structured`, `httpClient` and `check`, and the README's row and example. Bump
+- [x] 2.6 `llm/llmclient`: the tests, then `Structured`, `httpClient` and `check`, and the README's row and example. Bump
   VERSION as a minor, 0.4.3 to 0.5.0. Done when `make -C llm/llmclient test` passes and lint accepts the README.
-- [ ] 2.7 `http/httpauth`: the tests, then `Keys`, `jwt`'s `Claims` and `Resolve`, and `verifySignature`. Done when
+- [x] 2.7 `http/httpauth`: the tests, then `Keys`, `jwt`'s `Claims` and `Resolve`, and `verifySignature`. Done when
   `make -C http/httpauth test` passes.
-- [ ] 2.8 `http/httpauth/README.md`: the three rows and every example, the one that caches a lookup with `Remember` included.
+- [x] 2.8 `http/httpauth/README.md`: the three rows and every example, the one that caches a lookup with `Remember` included.
   Done when `make -C http/httpauth lint` accepts it.
-- [ ] 2.9 Bump `http/httpauth`'s VERSION as a minor, 0.2.3 to 0.3.0.
-- [ ] 2.10 `http/httppagination`: the tests, then `EncodeCursor` as `Cursor.Encode`, `encodePayload`, `encodeIf` and
+- [x] 2.9 Bump `http/httpauth`'s VERSION as a minor, 0.2.3 to 0.3.0.
+- [x] 2.10 `http/httppagination`: the tests, then `EncodeCursor` as `Cursor.Encode`, `encodePayload`, `encodeIf` and
   `normalise`, and the README's row and its example that calls the router's `Cursor`. Bump VERSION as a minor, 0.5.1 to 0.6.0.
   Done when `make -C http/httppagination test` passes and lint accepts the README.
-- [ ] 2.11 `http/httprouter`: the tests, then `pagination`'s `Offset`, `Simple` and `Cursor` onto `Pages`, `install`,
+- [x] 2.11 `http/httprouter`: the tests, then `pagination`'s `Offset`, `Simple` and `Cursor` onto `Pages`, `install`,
   `corsConfig` and `csrfConfig`. `Pages`' godoc no longer says to pass it to every call. Panic messages keep their text. Done
   when `make -C http/httprouter test` passes.
-- [ ] 2.12 `http/httprouter/README.md`: the three rows, the Pages row and the three examples. Bump VERSION as a minor, 0.19.0 to
+- [x] 2.12 `http/httprouter/README.md`: the three rows, the Pages row and the three examples. Bump VERSION as a minor, 0.19.0 to
   0.20.0. Done when `make -C http/httprouter lint` accepts the README.
-- [ ] 2.13 `queue`: the tests, then `MarshalFrame`, `decide`, `retry`, `backoff`, `cloneMessage` and `checkEntries`, and the
+- [x] 2.13 `queue`: the tests, then `MarshalFrame`, `decide`, `retry`, `backoff`, `cloneMessage` and `checkEntries`, and the
   README's rows and its note on writing a backend. Done when `make -C queue test` passes and lint accepts the README.
-- [ ] 2.14 `queue/framepb`: name `queue.Message.MarshalFrame` in the package's godoc and in `frame.proto`'s comment, then
+- [x] 2.14 `queue/framepb`: name `queue.Message.MarshalFrame` in the package's godoc and in `frame.proto`'s comment, then
   `make -C queue generate`. Done when `make check-generated` passes and the generated file changed in that comment alone.
-- [ ] 2.15 Bump `queue`'s VERSION as a minor, 0.4.4 to 0.5.0.
-- [ ] 2.16 Verify `cache`, `crypt`, `llm/llmclient`, `http/httpauth`, `http/httppagination`, `http/httprouter` and `queue`.
+- [x] 2.15 Bump `queue`'s VERSION as a minor, 0.4.4 to 0.5.0.
+- [x] 2.16 Verify `cache`, `crypt`, `llm/llmclient`, `http/httpauth`, `http/httppagination`, `http/httprouter` and `queue`.
 
 ## 3. The commands
 
-- [ ] 3.1 `cmd/pkg`: `ReadReadme`, and `internal/readme`'s twelve functions and `isMembersTable`. Done when
+- [x] 3.1 `cmd/pkg`: `ReadReadme`, and `internal/readme`'s twelve functions and `isMembersTable`. Done when
   `make -C cmd/pkg test` passes and `make check-readmes` reports what it does on `origin/main`.
-- [ ] 3.2 Bump `cmd/pkg`'s VERSION as a patch, 0.1.15 to 0.1.16.
-- [ ] 3.3 `tools/release`: the eleven functions in `check`, `licence`, `plan`, `publish` and `vulncheck`. Done when
+- [x] 3.2 Bump `cmd/pkg`'s VERSION as a patch, 0.1.15 to 0.1.16.
+- [x] 3.3 `tools/release`: the eleven functions in `check`, `licence`, `plan`, `publish` and `vulncheck`. Done when
   `make -C tools/release test` passes with gorelease installed, so its comparisons run.
-- [ ] 3.4 Verify `cmd/pkg` and `tools/release`.
+- [x] 3.4 Verify `cmd/pkg` and `tools/release`.
 
 ## 4. Modules whose internals change
 
 Each task is done when the module's tests pass, no exported symbol changed (`go doc -all` reads as on `origin/main`), and
 VERSION is bumped as a patch to the one given.
 
-- [ ] 4.1 `amqp/amqpclient`: `checkConfig`, `connectionSettings`. 0.4.1.
-- [ ] 4.2 `amqp/amqpqueue`: `validate`. 0.3.6.
-- [ ] 4.3 `broadcast`: `frame`. 0.5.6.
-- [ ] 4.4 `cli`: `resolveBuildInfo`, and the test export of it as a method expression. 0.6.2.
-- [ ] 4.5 `config/configvalidator`: `prefix`, `comparePaths`. 0.4.3.
-- [ ] 4.6 `http/httpbroadcast`: `problems`, `validate`. 0.4.3.
-- [ ] 4.7 `http/httpclient`: `transport`, `withProxy`. 0.6.1.
-- [ ] 4.8 `http/httphealth`: `config`. 0.4.2.
-- [ ] 4.9 `http/httpopenapi`: `applyRules`, `applyRule`. 0.4.2.
-- [ ] 4.10 `http/httpvalidation`: `compareSegments`. 0.5.4.
-- [ ] 4.11 `migrate`: `upResult`, `confirm`, `createTable`, `failed`, `logUpToDate`. 0.1.2.
-- [ ] 4.12 `mysql/mysqlclient`: `checkConfig`, `driverConfig`. 0.4.1.
-- [ ] 4.13 `postgres/postgresclient`: `checkConfig`, `poolConfig`. 0.4.1.
-- [ ] 4.14 `redis/redisbroadcast`: `validate`. 0.3.2.
-- [ ] 4.15 `redis/redisclient`: `checkConfig`, `uninstall`, `universalOptions`, `credentials`. 0.4.1.
-- [ ] 4.16 `redis/redislock`: `validate`. 0.3.1.
-- [ ] 4.17 `schedule`: `apply`, `lateRunLock`, `stopped`, `entryLevel`. 0.1.3.
-- [ ] 4.18 `ssh/sshclient`: `readKey`. 0.1.3.
-- [ ] 4.19 `telemetry`: `uninstall`. 0.11.1.
-- [ ] 4.20 `testing/dialertest`: `guardedCall`. 0.1.1.
-- [ ] 4.21 `testing/llmclienttest`: `openAIUsageOf`, `writeAnthropicStart`, `writeData`, `writeEvent`. 0.1.2.
-- [ ] 4.22 Verify each of the 21.
+- [x] 4.1 `amqp/amqpclient`: `checkConfig`, `connectionSettings`. 0.4.1.
+- [x] 4.2 `amqp/amqpqueue`: `validate`. 0.3.6.
+- [x] 4.3 `broadcast`: `frame`. 0.5.6.
+- [x] 4.4 `cli`: `resolveBuildInfo`, and the test export of it as a method expression. 0.6.2.
+- [x] 4.5 `config/configvalidator`: `prefix`, `comparePaths`. 0.4.3.
+- [x] 4.6 `http/httpbroadcast`: `problems`, `validate`. 0.4.3.
+- [x] 4.7 `http/httpclient`: `transport`, `withProxy`. 0.6.1.
+- [x] 4.8 `http/httphealth`: `config`. 0.4.2.
+- [x] 4.9 `http/httpopenapi`: `applyRules`, `applyRule`. 0.4.2.
+- [x] 4.10 `http/httpvalidation`: `compareSegments`. 0.5.4.
+- [x] 4.11 `migrate`: `upResult`, `confirm`, `createTable`, `failed`, `logUpToDate`. 0.1.2.
+- [x] 4.12 `mysql/mysqlclient`: `checkConfig`, `driverConfig`. 0.4.1.
+- [x] 4.13 `postgres/postgresclient`: `checkConfig`, `poolConfig`. 0.4.1.
+- [x] 4.14 `redis/redisbroadcast`: `validate`. 0.3.2.
+- [x] 4.15 `redis/redisclient`: `checkConfig`, `uninstall`, `universalOptions`, `credentials`. 0.4.1.
+- [x] 4.16 `redis/redislock`: `validate`. 0.3.1.
+- [x] 4.17 `schedule`: `apply`, `lateRunLock`, `stopped`, `entryLevel`. 0.1.3.
+- [x] 4.18 `ssh/sshclient`: `readKey`. 0.1.3.
+- [x] 4.19 `telemetry`: `uninstall`. 0.11.1.
+- [x] 4.20 `testing/dialertest`: `guardedCall`. 0.1.1.
+- [x] 4.21 `testing/llmclienttest`: `openAIUsageOf`, `writeAnthropicStart`, `writeData`, `writeEvent`. 0.1.2.
+- [x] 4.22 Verify each of the 21.
 
 ## 5. Verification of the first pull request
 
-- [ ] 5.1 Parse every module's non-test, hand-written code for package functions taking a value of a concrete type their package
+- [x] 5.1 Parse every module's non-test, hand-written code for package functions taking a value of a concrete type their package
   declares, and read the list against design decision 1. Done when everything on it fits an exception, but for
   `redis/rediscache`'s `validate` and `http/httpratelimit`'s `setHeaders`, which group 6 moves.
-- [ ] 5.2 Compare each moved body with `origin/main`'s. Done when the only differences are the receiver's name, calls that
+- [x] 5.2 Compare each moved body with `origin/main`'s. Done when the only differences are the receiver's name, calls that
   moved, and the `&c` of the data clients' `check`.
-- [ ] 5.3 `make sweep` from the root. It's expected to fail in `cache/tieredcache`, `redis/rediscache`, `testing/cachetest` and
+- [x] 5.3 `make sweep` from the root. It's expected to fail in `cache/tieredcache`, `redis/rediscache`, `testing/cachetest` and
   `http/httpratelimit` alone, each naming a function `cache` lost. If it fails anywhere else, fix it and repeat the module's
   Verify.
-- [ ] 5.4 `make check-generated` and `make check-readmes` pass, and `openspec validate use-generic-methods --strict` does.
+- [x] 5.4 `make check-generated` and `make check-readmes` pass, and `openspec validate use-generic-methods --strict` does.
 
 ## 6. The modules that call cache
 

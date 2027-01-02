@@ -573,7 +573,7 @@ store the app's cache config names no section for SHALL build its instances from
 
 #### Scenario: A section of the wrong type fails startup
 
-- **GIVEN** an app listing rediscache's Module whose cache config names a `redis` section of cachetiered's section type
+- **GIVEN** an app listing rediscache's Module whose cache config names a `redis` section of tieredcache's section type
 - **WHEN** the app starts
 - **THEN** startup fails with `ErrInvalidBuild`, naming both types
 

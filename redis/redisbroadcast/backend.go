@@ -99,7 +99,7 @@ func (b *Backend) OpenSubscriber(ctx context.Context, topics []string) (broadcas
 
 // client validates the Config and builds a client named name, at redisclient's default developer settings.
 func (b *Backend) client(name string) (redis.UniversalClient, error) {
-	if err := validate(b.cfg); err != nil {
+	if err := b.cfg.validateSection(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 

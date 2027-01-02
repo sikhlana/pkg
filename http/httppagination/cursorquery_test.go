@@ -34,8 +34,9 @@ func TestCursorQueryResolvesItsCursor(t *testing.T) {
 	k := newKeyring(t, key("a"))
 	r := newRequest(t, "/orders?status=open")
 
-	text, err := httppagination.EncodeCursor(t.Context(), k, httppagination.Scope(r.URL),
-		httppagination.Cursor[orderKey]{Key: at(7), Backward: true})
+	sent := httppagination.Cursor[orderKey]{Key: at(7), Backward: true}
+
+	text, err := sent.Encode(t.Context(), k, httppagination.Scope(r.URL))
 	require.NoError(t, err)
 
 	page, err := httppagination.CursorQuery{Cursor: text, PerPage: new(5)}.Resolve[orderKey](r, k, 20, 100)
@@ -131,8 +132,7 @@ func TestCursorQueryInvalidCursor(t *testing.T) {
 func encodeWith(t *testing.T, k *crypt.Keyring, r *http.Request) string {
 	t.Helper()
 
-	text, err := httppagination.EncodeCursor(t.Context(), k, httppagination.Scope(r.URL),
-		httppagination.Cursor[orderKey]{Key: at(7)})
+	text, err := httppagination.Cursor[orderKey]{Key: at(7)}.Encode(t.Context(), k, httppagination.Scope(r.URL))
 	require.NoError(t, err)
 
 	return text

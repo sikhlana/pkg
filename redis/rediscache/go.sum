@@ -162,8 +162,8 @@ go.opentelemetry.io/otel/sdk/metric v1.48.0 h1:zu7cDV8E+M/ZMSHuG4xXp+mJerzJZ9Gvd
 go.opentelemetry.io/otel/sdk/metric v1.48.0/go.mod h1:QuH0bjjuGpdityXBrF3+JmVRvyvKRJeCk3NxBgiQzCo=
 go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
-go.saifmahmud.name/pkg/cache v0.6.0 h1:wBytCbDuLg3esYkVYuCxQafPyqNh+j/igVscf7ZbzT4=
-go.saifmahmud.name/pkg/cache v0.6.0/go.mod h1:WWQVgnnFduSqM/4TKNWZrBRPCxMbECPEAe4+iwOQ0mM=
+go.saifmahmud.name/pkg/cache v0.8.0 h1:B2JpvUvacOklDCLThRs/OwDedZMSdRoQMPwVok8GLPU=
+go.saifmahmud.name/pkg/cache v0.8.0/go.mod h1:vXz6P5Ht7tJtHcdv5bxEt9jUrPEo8NHj0moQa9ybMbw=
 go.saifmahmud.name/pkg/config/configloader v0.5.0 h1:Zt0lT3/uE+iz9LVVDuv7EZ2w1+QdAMfQ9qzI0IzZjRQ=
 go.saifmahmud.name/pkg/config/configloader v0.5.0/go.mod h1:33NkxmdnUGhaY7pg3DcEjduhJHfVMI2+ekuZRWDSMjk=
 go.saifmahmud.name/pkg/config/configsize v0.1.0 h1:kL9HVkbR+RBdYWs7n2HQze8pj36vVoMlVl0yl4Vc0YI=
@@ -174,8 +174,8 @@ go.saifmahmud.name/pkg/config/configvalue v0.2.0 h1:aBRnaaXeBTVhWFzzHHyrjH1qfCQP
 go.saifmahmud.name/pkg/config/configvalue v0.2.0/go.mod h1:bjPlqXO8EzVPtIjnaflhGdiTy2Mah8aw3fRjAzY88IE=
 go.saifmahmud.name/pkg/faults v0.1.0 h1:D5grJeaAe6VIPeeVGHNM9VZm2YR9EqO7nA+PPnUAbg8=
 go.saifmahmud.name/pkg/faults v0.1.0/go.mod h1:x8aJBE77viInpibKrBBwqWAgqD0HqSy5oKr/VgLUS/w=
-go.saifmahmud.name/pkg/fx/fxwiring v0.1.0 h1:3aKhoZafvs8Dkm/U3eibQwb0fw4XF+Hni3eh57zMk+8=
-go.saifmahmud.name/pkg/fx/fxwiring v0.1.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
+go.saifmahmud.name/pkg/fx/fxwiring v0.2.0 h1:t7Y55oc91BDRUyElY8rn2adkIKrJxIeNLFQTnF/LQNQ=
+go.saifmahmud.name/pkg/fx/fxwiring v0.2.0/go.mod h1:7FDfsuDjLruM5zk5xdNoFR2ChjqAdhpOsZArambFQ+E=
 go.saifmahmud.name/pkg/lock v0.4.0 h1:Mpebmz4xhYFX2I1CFgxrE+YAYLoW4aOPQXHbuvBK7Fg=
 go.saifmahmud.name/pkg/lock v0.4.0/go.mod h1:lkctkWgCxSYO/Fs8UfrPNlaMkfBp1pXWLy6y6Tqpnjo=
 go.saifmahmud.name/pkg/redis/redisclient v0.3.0 h1:uigkMJH2zZJsW+KN3mJCFuONqKfJMha14SRe+iwbpCA=
@@ -184,8 +184,8 @@ go.saifmahmud.name/pkg/redis/redisfaults v0.1.0 h1:AWDqJ0syy0k/TDaW90QpiB/Z6pxSr
 go.saifmahmud.name/pkg/redis/redisfaults v0.1.0/go.mod h1:+AdisfZRDjTOsOaY5nA5YjxEwoKnNICagooHjzd9/sE=
 go.saifmahmud.name/pkg/redis/redislock v0.3.0 h1:3Z09JAduw/6j4GcBqn19ZMRBmFVTTE/BIL/DVTPisAI=
 go.saifmahmud.name/pkg/redis/redislock v0.3.0/go.mod h1:3yw+m8pJUxR37Kc7te8LUHyl0P2hMM6kE09SriBu9t8=
-go.saifmahmud.name/pkg/testing/cachetest v0.4.0 h1:AITOj9vh6tgzhEIH7POxMIAeIQ8LWucwWeCipJaZ6gs=
-go.saifmahmud.name/pkg/testing/cachetest v0.4.0/go.mod h1:yIBhgDIuNh14FXxgHdq3HVY/UKEFuGiG4Z1/oUAO39c=
+go.saifmahmud.name/pkg/testing/cachetest v0.7.0 h1:qw5askBolwN6WGk0CIvvCARnG6DCaUE403xfT/FKs2U=
+go.saifmahmud.name/pkg/testing/cachetest v0.7.0/go.mod h1:VBlZFcC/k/WcGqRcMIb0qxKoCuFe44QFRib1p9D1xko=
 go.saifmahmud.name/pkg/testing/locktest v0.2.0 h1:bX4MNoY3cO6u8TM/uZm/7CGiorCi5V245ziL5AjpUNs=
 go.saifmahmud.name/pkg/testing/locktest v0.2.0/go.mod h1:Q/+h/rtQPGgmHQjJbH+/WCLrLBa7eIDtL4OGiYk/8AA=
 go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 h1:MCi5WKvKV11IS/l9nKnfi8o0HpK2LJgw+YDV8AsG75U=

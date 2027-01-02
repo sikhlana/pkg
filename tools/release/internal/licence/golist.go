@@ -141,7 +141,7 @@ func (l listing) add(pkgs []pkg, b build) {
 			continue
 		}
 
-		for _, f := range packageFailures(p) {
+		for _, f := range p.failures() {
 			l.failures[f] = append(l.failures[f], b.String())
 		}
 
@@ -216,9 +216,9 @@ func (g GoList) run(ctx context.Context, dir string, b build) ([]pkg, error) {
 	}
 }
 
-// packageFailures describes what's wrong with a package outside the standard library: its own error, its dependency
-// errors, or its lack of a module. Errors are keyed on their text alone, so the copy every importer carries merges.
-func packageFailures(p pkg) []string {
+// failures describes what's wrong with p, a package outside the standard library: its own error, its dependency errors,
+// or its lack of a module. Errors are keyed on their text alone, so the copy every importer carries merges.
+func (p pkg) failures() []string {
 	var failures []string
 
 	if p.Error != nil {

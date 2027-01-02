@@ -27,6 +27,8 @@ openssl rand -base64 32 > crypt-key-1
 
 The file's contents, base64 text and trailing newline included, are the key.
 
+Upgrading to 0.2.0: the typed calls are methods on the Keyring, and the functions are gone. Take the keyring out of the arguments and call the method on it: `crypt.SignValue(ctx, k, purpose, v, ttl)` is now `k.SignValue(ctx, purpose, v, ttl)`, and `crypt.VerifyValue`, `crypt.EncryptValue` and `crypt.DecryptValue` change the same way. Values and tokens made before the upgrade still open.
+
 ### Rotating keys
 
 Each replica loads the keys list once, at startup, and re-reads only the contents of key files, at most every 30 seconds, after the platform's own secret sync delay. A refresh reads the files one after another, and the platform syncs each secret separately, so a change spanning two files can be read half-done: swapping two slot files' contents to reorder keys can load the same key twice and drop the other until the next refresh. So rotate by editing the list, each change a full rolling restart, finished on every replica before the next change starts:
@@ -55,10 +57,10 @@ Moving the new key first in one change would have replicas still on the old keys
 | Keyring.Decrypt | Decrypts a value made for a purpose under any listed key. Fails with ErrInvalid for a value that was changed, was made for another purpose, names a key not in the list, or carries a header or algorithm Encrypt doesn't make. |
 | Keyring.Sign | Signs a payload for a purpose under the first key, expiring after a ttl rounded up to the whole second, or never for a ttl of zero. Fails with ErrNegativeLifetime for a ttl below zero, signing nothing. |
 | Keyring.Verify | Verifies a token made for a purpose under any listed key and returns its payload. Fails with ErrInvalid for a token that was changed, was made for another purpose, names a key not in the list, or carries a header or algorithm Sign doesn't make, and only then with ErrExpired for an expired one. |
-| EncryptValue | Encodes a value as JSON and encrypts it, as Keyring.Encrypt does. |
-| DecryptValue | Decrypts a value, as Keyring.Decrypt does, and decodes it from JSON into the type asked for, ignoring unknown fields and leaving missing ones zero; a JSON null decodes to the zero value. Fails with ErrDecode for a value that doesn't decode. |
-| SignValue | Encodes a value as JSON and signs it, as Keyring.Sign does, failing with ErrNegativeLifetime for a ttl below zero. |
-| VerifyValue | Verifies a token, as Keyring.Verify does, and decodes its payload from JSON into the type asked for, ignoring unknown fields and leaving missing ones zero; a JSON null decodes to the zero value. Fails with ErrDecode for a payload that doesn't decode. |
+| Keyring.EncryptValue | Encodes a value as JSON and encrypts it, as Keyring.Encrypt does. |
+| Keyring.DecryptValue | Decrypts a value, as Keyring.Decrypt does, and decodes it from JSON into the type asked for, ignoring unknown fields and leaving missing ones zero; a JSON null decodes to the zero value. Fails with ErrDecode for a value that doesn't decode. |
+| Keyring.SignValue | Encodes a value as JSON and signs it, as Keyring.Sign does, failing with ErrNegativeLifetime for a ttl below zero. |
+| Keyring.VerifyValue | Verifies a token, as Keyring.Verify does, and decodes its payload from JSON into the type asked for, ignoring unknown fields and leaving missing ones zero; a JSON null decodes to the zero value. Fails with ErrDecode for a payload that doesn't decode. |
 | ErrNoKeys | Building a Keyring from a Config without keys. |
 | ErrShortKey | A key shorter than 32 bytes, carrying its index in the list, counting from 0. |
 | ErrInvalid | A value or token that is malformed, changed, made for another purpose, under a key not in the list, or with a header or algorithm the Keyring doesn't make. It never says which. |
@@ -73,7 +75,7 @@ Every call names a purpose, such as github-token or password-reset, and a value 
 
 A signed token is signed, not encrypted: anyone holding it can read its payload, and only the keyring can change it. Put nothing secret in a token; encrypt it instead.
 
-Sizes: an encrypted value is about 240 bytes plus 4/3 of its plaintext, of which the wrapped content key is about 40 bytes (54 characters). A token from SignValue is about 180 bytes, plus 4/3 of the purpose's length, plus about 22 bytes when it expires, plus about 1.8 times the value's JSON, which is base64 in the claim, then base64url in the token: for password-reset with a ttl, about 220 bytes plus 1.8 times the JSON.
+Sizes: an encrypted value is about 240 bytes plus 4/3 of its plaintext, of which the wrapped content key is about 40 bytes (54 characters). A token from Keyring.SignValue is about 180 bytes, plus 4/3 of the purpose's length, plus about 22 bytes when it expires, plus about 1.8 times the value's JSON, which is base64 in the claim, then base64url in the token: for password-reset with a ttl, about 220 bytes plus 1.8 times the JSON.
 
 ### Standalone
 
@@ -118,7 +120,7 @@ type reset struct {
 }
 
 func (h *Handler) sendReset(ctx context.Context, userID int64) error {
-	token, err := crypt.SignValue(ctx, h.keyring, "password-reset", reset{UserID: userID}, time.Hour)
+	token, err := h.keyring.SignValue(ctx, "password-reset", reset{UserID: userID}, time.Hour)
 	if err != nil {
 		return err
 	}
@@ -127,7 +129,7 @@ func (h *Handler) sendReset(ctx context.Context, userID int64) error {
 }
 
 func (h *Handler) reset(ctx context.Context, token string) (int64, error) {
-	opened, err := crypt.VerifyValue[reset](ctx, h.keyring, "password-reset", token)
+	opened, err := h.keyring.VerifyValue[reset](ctx, "password-reset", token)
 
 	switch {
 	case errors.Is(err, crypt.ErrExpired):

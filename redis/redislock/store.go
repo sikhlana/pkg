@@ -98,7 +98,7 @@ func New(p Params) *Store {
 // an acquire abandoned when its context is cancelled before any deadline can land after lock's own release, leaving the
 // name held until its TTL ends, with no handle believing it holds it, but never lets two owners hold it.
 func (s *Store) Open(ctx context.Context) error {
-	if err := validate(s.cfg); err != nil {
+	if err := s.cfg.validateSection(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
 

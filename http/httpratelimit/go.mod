@@ -8,12 +8,12 @@ require (
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
-	go.saifmahmud.name/pkg/cache v0.6.0
+	go.saifmahmud.name/pkg/cache v0.8.0
 	go.saifmahmud.name/pkg/config/configvalidator v0.4.0
-	go.saifmahmud.name/pkg/fx/fxwiring v0.1.1
+	go.saifmahmud.name/pkg/fx/fxwiring v0.2.0
 	go.saifmahmud.name/pkg/http/httpproblem v0.4.0
 	go.saifmahmud.name/pkg/http/httpserver v0.11.0
-	go.saifmahmud.name/pkg/testing/cachetest v0.4.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.7.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/time v0.16.0
 )

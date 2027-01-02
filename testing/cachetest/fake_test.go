@@ -76,7 +76,7 @@ func TestFakeLeavesCachesAskedForByNameReal(t *testing.T) {
 
 	require.NoError(t, sessions.Put(t.Context(), "report", "monthly", time.Minute))
 
-	value, found, err := cache.Get[string](t.Context(), sessions, "report")
+	value, found, err := sessions.Get[string](t.Context(), "report")
 	require.NoError(t, err)
 	assert.True(t, found, "the cache named sessions keeps its values in its own store")
 	assert.Equal(t, "monthly", value)
@@ -109,7 +109,7 @@ func TestFakeLeavesOtherInstancesChoicesAlone(t *testing.T) {
 		require.NoError(t, sessions.Put(t.Context(), keys[i], value, time.Minute))
 	}
 
-	kept, err := cache.Many[string](t.Context(), sessions, keys)
+	kept, err := sessions.Many[string](t.Context(), keys)
 	require.NoError(t, err)
 	assert.Less(t, len(kept), 100, "sessions, with no store set, resolved to memory and its 1KiB budget")
 }
@@ -123,7 +123,7 @@ func TestFakeFail(t *testing.T) {
 
 	fake.Fail(errDown)
 
-	_, _, err := cache.Get[string](t.Context(), c, "report")
+	_, _, err := c.Get[string](t.Context(), "report")
 	require.ErrorIs(t, err, errDown, "a read while the store fails")
 
 	err = c.Put(t.Context(), "report", "weekly", time.Minute)
@@ -140,7 +140,7 @@ func TestFakeFail(t *testing.T) {
 
 	fake.Fail(nil)
 
-	value, found, err := cache.Get[string](t.Context(), c, "report")
+	value, found, err := c.Get[string](t.Context(), "report")
 	require.NoError(t, err)
 	assert.True(t, found, "a value kept while the store failed")
 	assert.Equal(t, "monthly", value, "a failed write changed nothing")

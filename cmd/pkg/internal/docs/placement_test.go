@@ -26,3 +26,41 @@ func TestPlacementOfTheDialer(t *testing.T) {
 	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
 	assert.Contains(t, text, "every command's graph declares what the one config file names")
 }
+
+func TestPlacementOfACachesStores(t *testing.T) {
+	want, ok := docs.Placement("cache")
+	assert.True(t, ok)
+
+	for _, store := range []string{"rediscache", "tieredcache"} {
+		text, found := docs.Placement(store)
+
+		assert.True(t, found, store)
+		assert.Equal(t, want, text, store)
+	}
+}
+
+func TestPlacementOfADialersBackends(t *testing.T) {
+	want, ok := docs.Placement("dialer")
+	assert.True(t, ok)
+
+	for _, backend := range []string{"sshdialer", "socks5dialer"} {
+		text, found := docs.Placement(backend)
+
+		assert.True(t, found, backend)
+		assert.Equal(t, want, text, backend)
+	}
+}
+
+func TestPlacementOfTheFilesystem(t *testing.T) {
+	text, ok := docs.Placement("filesystem")
+
+	assert.True(t, ok)
+	assert.Contains(t, text, "filesystem.ProvideDisk")
+	assert.Contains(t, text, "filesystem.ProvideLocal()")
+	assert.Contains(t, text, "in the shared tiers of internal/app/app.go")
+	assert.Contains(t, text, "a disk's driver")
+
+	driver, ok := docs.Placement("sshfilesystem")
+	assert.True(t, ok)
+	assert.Equal(t, text, driver)
+}

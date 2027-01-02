@@ -111,7 +111,7 @@ func (w *walker) call(validator Validator, at path) {
 		}
 	}
 
-	w.violations = append(w.violations, prefix(at, validator.Validate())...)
+	w.violations = append(w.violations, at.prefix(validator.Validate())...)
 }
 
 // embedsNilValidator reports whether v, a struct or a pointer to one, embeds a nil pointer or interface whose type has

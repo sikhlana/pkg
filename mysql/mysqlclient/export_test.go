@@ -14,5 +14,5 @@ func Checked(conn net.Conn) net.Conn {
 
 // DriverConfig exposes the driver config spec maps to, which the built pool's connector hides.
 func DriverConfig(spec Spec) (*mysql.Config, error) {
-	return driverConfig(spec, nil, slog.New(slog.DiscardHandler))
+	return spec.driverConfig(nil, slog.New(slog.DiscardHandler))
 }

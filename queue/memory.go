@@ -83,7 +83,7 @@ func (m *Memory) DeadLetters(name string) []Message {
 	dead := make([]Message, 0, len(m.dead[name]))
 
 	for _, msg := range m.dead[name] {
-		dead = append(dead, cloneMessage(msg))
+		dead = append(dead, msg.clone())
 	}
 
 	return dead
@@ -190,7 +190,7 @@ func (s memSender) Send(_ context.Context, name string, msg Message) error {
 		return fmt.Errorf("%w: %q", ErrNoRoute, name)
 	}
 
-	q.push(memItem{msg: cloneMessage(msg), attempt: 1})
+	q.push(memItem{msg: msg.clone(), attempt: 1})
 
 	return nil
 }
@@ -204,7 +204,7 @@ func (memSender) Close(context.Context) error {
 func (r *memReceiver) Receive(ctx context.Context) (Delivery, error) {
 	for {
 		if it, ok := r.q.pop(); ok {
-			return &memDelivery{m: r.m, name: r.name, q: r.q, item: it, msg: cloneMessage(it.msg)}, nil
+			return &memDelivery{m: r.m, name: r.name, q: r.q, item: it, msg: it.msg.clone()}, nil
 		}
 
 		select {
@@ -265,13 +265,13 @@ func (d *memDelivery) DeadLetter(context.Context, string) error {
 	return nil
 }
 
-// cloneMessage returns a copy of msg sharing no metadata map or body with it, so what a handler does to one delivery
-// never reaches the next, as with a real broker.
-func cloneMessage(msg Message) Message {
+// clone returns a copy of m sharing no metadata map or body with it, so what a handler does to one delivery never
+// reaches the next, as with a real broker.
+func (m Message) clone() Message {
 	return Message{
-		ID:          msg.ID,
-		ContentType: msg.ContentType,
-		Metadata:    maps.Clone(msg.Metadata),
-		Body:        bytes.Clone(msg.Body),
+		ID:          m.ID,
+		ContentType: m.ContentType,
+		Metadata:    maps.Clone(m.Metadata),
+		Body:        bytes.Clone(m.Body),
 	}
 }

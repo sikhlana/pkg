@@ -52,7 +52,7 @@ func newAPIHandler(p apiHandlerParams) (*apiHandler, error) {
 	}
 
 	return &apiHandler{
-		guard: httpauth.Required(httpauth.Keys(p.Format, p.Keys.byKeyHash), jwt.Claims[principal](v)),
+		guard: httpauth.Required(p.Format.Keys(p.Keys.byKeyHash), v.Claims[principal]()),
 	}, nil
 }
 
@@ -271,7 +271,7 @@ func TestModuleDeclaredLeewayReachesTheVerifier(t *testing.T) {
 	require.Eventually(t, func() bool { return verifiers.Ready(t.Context()) == nil }, 5*time.Second,
 		5*time.Millisecond)
 
-	s := newServer(httpauth.Required(jwt.Claims[principal](v)).Middleware())
+	s := newServer(httpauth.Required(v.Claims[principal]()).Middleware())
 
 	assert.Equal(t, http.StatusNoContent, s.get(t, signing.sign(t, claims(iss, "sites-api", -10*time.Second))).Code,
 		"expired within the leeway")

@@ -91,7 +91,7 @@ func newDryRunRunner(p DryRunRunnerParams) kernelrun.Func {
 // runner returns the run both registrations share; a nil tracker leaves the issue alone.
 func runner(req Request, logger *slog.Logger, tracker Tracker, runURL string) kernelrun.Func {
 	return func(ctx context.Context) error {
-		err := execute(ctx, req, tracker, runURL)
+		err := req.execute(ctx, tracker, runURL)
 
 		// A panic in a worker reaches the runner as an error, whose message leaves the stack out.
 		parallel.LogPanics(ctx, logger, slog.LevelError, err)
@@ -100,7 +100,7 @@ func runner(req Request, logger *slog.Logger, tracker Tracker, runURL string) ke
 	}
 }
 
-func execute(ctx context.Context, req Request, tracker Tracker, runURL string) error {
+func (req Request) execute(ctx context.Context, tracker Tracker, runURL string) error {
 	repo, err := git.Open(ctx, ".")
 	if err != nil {
 		return err

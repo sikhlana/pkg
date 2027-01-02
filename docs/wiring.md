@@ -8,7 +8,7 @@ Every module that builds named instances used to hand-write the same wiring: its
 
 ## One value per module
 
-A module keeps `var wiring = fxwiring.For("<module>")` and calls its methods, so the module name is written once and every tag and error carries it. Passing the name to every call was the alternative, with a chance of a typo at each call site. A module name or kind that breaks the rules panics in `For`, since both are constants and a bad one is a programming error, as with `regexp.MustCompile`. The settings helpers are the exception to "everything is a method": they're generic over the module's Settings type, and Go methods can't take type parameters.
+A module keeps `var wiring = fxwiring.For("<module>")` and calls its methods, so the module name is written once and every tag and error carries it. Passing the name to every call was the alternative, with a chance of a typo at each call site. A module name or kind that breaks the rules panics in `For`, since both are constants and a bad one is a programming error, as with `regexp.MustCompile`. `Settings`, `AsSettings` and `FactoriesOf` are the exception to "everything is a method". They work on a `Wiring` too, so by the repository's rule ([docs/layout.md](./layout.md#functions-on-a-type-are-its-methods)) they would be its methods. They stay functions because every released module built on fxwiring calls them, and an app gets one fxwiring for all its modules: a release without the functions would stop the older modules in that app compiling. Consumers never call them, so nobody would gain from the move.
 
 ## One name rule, matched exactly
 
@@ -41,6 +41,12 @@ dig keys a value by its type and tag, and a singleton's Settings input is option
 An optional input hides one more mistake: dig also gives it the zero value when its constructor can't be called because one of its own dependencies isn't provided. A value group's members don't have that exception, so `AsSettings` provides a constructor's Settings into a group as well as under the tag, and the singleton's build asks for both and uses the tagged one. A missing dependency then fails startup in every command that uses the module, and a command that doesn't use it never runs the constructor. The tag stays because dig refuses a second provider of it whether or not the module is used, which a group can't. The price is the adapter's again: fx's messages name the constructor `reflect.makeFuncStub`.
 
 One gap stays, because fx can't tell an unused value under a tag from one never given: a constructor wrapped in `fx.Supply` instead of `fx.Provide` supplies the function itself, so the pairing is a stated rule.
+
+## Factories for what an instance runs on
+
+cache's stores and dialer's backends are registered alike. A constructor, called once with anything fx can supply, returns a factory, and the factory builds one store or backend for each instance from the instance's name and its own section of the operator's config. Matching the two takes reflection: the constructor's shape has to be checked, the factory registered in a group under its name, the app's struct of sections read, each section matched to a factory of its type, and the factory called. That's about 160 lines of the least obvious code in the repository, and nothing in it is about caches or dialers, so `FactoriesOf` holds it once rather than each module a copy of it.
+
+What's left to each module is what differs. It collects what's registered with a struct tag of its own, and gives `SectionsOf` the function that names a field's key, so that fxwiring doesn't come to depend on the validator whose rule that is. `Build` returns a factory's error as it is, because configvalidator can put a problem under the operator's key only when nothing has wrapped it: the module adds its own words around that. And `ProvideConfig` stays in each module, since what it checks is the module's own generic type.
 
 ## Declare, then check
 

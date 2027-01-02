@@ -47,7 +47,7 @@ func newDocsCommand() *cobra.Command {
 				return err
 			}
 
-			text, err := docs.ReadReadme(source)
+			text, err := source.ReadReadme()
 			if err != nil {
 				return err
 			}

@@ -27,7 +27,7 @@ func UniversalOptions(spec Spec) (*redis.UniversalOptions, error) {
 
 // UniversalOptionsThrough exposes the go-redis options spec maps to for a client that connects through d.
 func UniversalOptionsThrough(spec Spec, d *dialer.Dialer) (*redis.UniversalOptions, error) {
-	return universalOptions(spec, d, slog.New(slog.DiscardHandler))
+	return spec.universalOptions(d, slog.New(slog.DiscardHandler))
 }
 
 // Logf logs through the logger InstallLogger sets for go-redis, as go-redis does.

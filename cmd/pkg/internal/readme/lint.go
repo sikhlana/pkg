@@ -41,21 +41,21 @@ type Problem struct {
 	Message string
 }
 
-// Lint returns every way doc departs from the outline p picks, sorted by line and column. A directory with no outline
+// Lint returns every way d departs from the outline p picks, sorted by line and column. A directory with no outline
 // has no problems.
-func Lint(doc *Document, p Place) []Problem {
+func (d *Document) Lint(p Place) []Problem {
 	var problems []Problem
 
 	switch p.Outline {
 	case None:
 		return nil
 	case Library:
-		problems = lintLibrary(doc, p)
+		problems = d.lintLibrary(p)
 	case Command:
-		problems = lintCommand(doc)
+		problems = d.lintCommand()
 	}
 
-	problems = append(problems, lintTables(doc)...)
+	problems = append(problems, d.lintTables()...)
 
 	slices.SortStableFunc(problems, func(a, b Problem) int {
 		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
@@ -64,16 +64,16 @@ func Lint(doc *Document, p Place) []Problem {
 	return problems
 }
 
-func lintLibrary(doc *Document, p Place) []Problem {
+func (d *Document) lintLibrary(p Place) []Problem {
 	required := []string{Configuration, ExportedMembers, Usage}
 
 	if p.TestHelpers {
 		required = append(required, TestHelpers)
 	}
 
-	problems := append(lintTitle(doc), lintSections(doc, librarySections, required)...)
+	problems := append(d.lintTitle(), d.lintSections(librarySections, required)...)
 
-	if h, ok := doc.Section(TestHelpers); ok && !p.TestHelpers {
+	if h, ok := d.Section(TestHelpers); ok && !p.TestHelpers {
 		problems = append(problems, Problem{
 			Line:    h.Line,
 			Column:  1,
@@ -81,11 +81,11 @@ func lintLibrary(doc *Document, p Place) []Problem {
 		})
 	}
 
-	if h, ok := doc.Section(Configuration); ok {
-		problems = append(problems, lintConfiguration(doc, h)...)
+	if h, ok := d.Section(Configuration); ok {
+		problems = append(problems, d.lintConfiguration(h)...)
 	}
 
-	if h, ok := doc.Section(ExportedMembers); ok && !slices.ContainsFunc(doc.TablesIn(h), isMembersTable) {
+	if h, ok := d.Section(ExportedMembers); ok && !slices.ContainsFunc(d.TablesIn(h), Table.isMembers) {
 		problems = append(problems, Problem{
 			Line:    h.Line,
 			Column:  1,
@@ -93,19 +93,19 @@ func lintLibrary(doc *Document, p Place) []Problem {
 		})
 	}
 
-	if h, ok := doc.Section(Usage); ok {
-		problems = append(problems, lintUsage(doc, h)...)
+	if h, ok := d.Section(Usage); ok {
+		problems = append(problems, d.lintUsage(h)...)
 	}
 
 	return problems
 }
 
-func lintCommand(doc *Document) []Problem {
-	problems := append(lintTitle(doc), lintSections(doc, commandSections, commandSections)...)
+func (d *Document) lintCommand() []Problem {
+	problems := append(d.lintTitle(), d.lintSections(commandSections, commandSections)...)
 
-	if h, ok := doc.Section(Running); ok {
+	if h, ok := d.Section(Running); ok {
 		for _, line := range []string{"go run", "go install"} {
-			if !strings.Contains(doc.Text(h), line+" ") {
+			if !strings.Contains(d.Text(h), line+" ") {
 				problems = append(problems, Problem{
 					Line:    h.Line,
 					Column:  1,
@@ -115,7 +115,7 @@ func lintCommand(doc *Document) []Problem {
 		}
 	}
 
-	if h, ok := doc.Section(Commands); ok && !slices.ContainsFunc(doc.Under(h), isLevel(3)) {
+	if h, ok := d.Section(Commands); ok && !slices.ContainsFunc(d.Under(h), isLevel(3)) {
 		problems = append(problems, Problem{
 			Line:    h.Line,
 			Column:  1,
@@ -128,8 +128,8 @@ func lintCommand(doc *Document) []Problem {
 
 // lintTitle reports a README that doesn't open with a level-1 title followed by an overview paragraph, and any other
 // level-1 heading.
-func lintTitle(doc *Document) []Problem {
-	title, ok := doc.Title()
+func (d *Document) lintTitle() []Problem {
+	title, ok := d.Title()
 
 	if !ok {
 		return []Problem{{Line: 1, Column: 1, Message: "the README doesn't open with a level-1 title"}}
@@ -137,14 +137,14 @@ func lintTitle(doc *Document) []Problem {
 
 	var problems []Problem
 
-	if !doc.overview {
+	if !d.overview {
 		problems = append(
 			problems,
 			Problem{Line: title.Line, Column: 1, Message: "no overview paragraph after the title"},
 		)
 	}
 
-	for _, h := range doc.Headings[1:] {
+	for _, h := range d.Headings[1:] {
 		if h.Level == 1 {
 			problems = append(problems, Problem{
 				Line:    h.Line,
@@ -159,13 +159,13 @@ func lintTitle(doc *Document) []Problem {
 
 // lintSections reports each level-2 section that isn't in want, comes out of want's order or repeats one, and each of
 // required that's missing, against the title's line.
-func lintSections(doc *Document, want, required []string) []Problem {
+func (d *Document) lintSections(want, required []string) []Problem {
 	var problems []Problem
 
 	first := map[string]int{}
 	last := -1
 
-	for _, h := range doc.Headings {
+	for _, h := range d.Headings {
 		if h.Level != 2 {
 			continue
 		}
@@ -203,7 +203,7 @@ func lintSections(doc *Document, want, required []string) []Problem {
 
 	anchor := 1
 
-	if title, ok := doc.Title(); ok {
+	if title, ok := d.Title(); ok {
 		anchor = title.Line
 	}
 
@@ -221,10 +221,10 @@ func lintSections(doc *Document, want, required []string) []Problem {
 
 // lintConfiguration reports a Configuration table starting with Field whose next column isn't Type or whose last isn't
 // Description, against its header's line.
-func lintConfiguration(doc *Document, section Heading) []Problem {
+func (d *Document) lintConfiguration(section Heading) []Problem {
 	var problems []Problem
 
-	for _, t := range doc.TablesIn(section) {
+	for _, t := range d.TablesIn(section) {
 		if len(t.Header) == 0 || t.Header[0] != fieldColumn {
 			continue
 		}
@@ -252,7 +252,7 @@ func lintConfiguration(doc *Document, section Heading) []Problem {
 
 // lintUsage reports a Usage section without Standalone before With fx, both level 3, against its heading's line, and
 // a heading under it naming a topic an earlier one already names.
-func lintUsage(doc *Document, usage Heading) []Problem {
+func (d *Document) lintUsage(usage Heading) []Problem {
 	var (
 		problems           []Problem
 		standalone, withFx Heading
@@ -260,7 +260,7 @@ func lintUsage(doc *Document, usage Heading) []Problem {
 
 	topics := map[string]Heading{}
 
-	for _, h := range doc.Under(usage) {
+	for _, h := range d.Under(usage) {
 		if h.Level == 3 && h.Text == Standalone && standalone.Line == 0 {
 			standalone = h
 		}
@@ -310,10 +310,10 @@ func lintUsage(doc *Document, usage Heading) []Problem {
 }
 
 // lintTables reports every table row whose column count differs from its header's, and every backtick in a cell.
-func lintTables(doc *Document) []Problem {
+func (d *Document) lintTables() []Problem {
 	var problems []Problem
 
-	for _, t := range doc.Tables {
+	for _, t := range d.Tables {
 		want := t.Rows[0].Columns
 
 		for _, row := range t.Rows {
@@ -338,7 +338,7 @@ func lintTables(doc *Document) []Problem {
 	return problems
 }
 
-func isMembersTable(t Table) bool {
+func (t Table) isMembers() bool {
 	return slices.Equal(t.Header, []string{nameColumn, descriptionColumn})
 }
 

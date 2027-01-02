@@ -17,7 +17,7 @@ require (
 	go.saifmahmud.name/pkg/config/configvalue v0.2.0
 	go.saifmahmud.name/pkg/crypt v0.1.0
 	go.saifmahmud.name/pkg/fx/fxwiring v0.1.0
-	go.saifmahmud.name/pkg/http/httpnegotiation v0.3.0
+	go.saifmahmud.name/pkg/http/httpnegotiation v0.5.1
 	go.saifmahmud.name/pkg/http/httppagination v0.5.0
 	go.saifmahmud.name/pkg/http/httpproblem v0.4.0
 	go.saifmahmud.name/pkg/http/httpserver v0.12.0
@@ -63,6 +63,7 @@ require (
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
+	go.saifmahmud.name/pkg/codec v0.2.0 // indirect
 	go.saifmahmud.name/pkg/tls/tlsconfig v0.3.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect

@@ -95,24 +95,24 @@ func NewCursorPaginator[T, K any](
 
 	var err error
 
-	if p.next, err = encodeIf(ctx, page, next); err != nil {
+	if p.next, err = page.encode(ctx, next); err != nil {
 		return nil, err
 	}
 
-	if p.prev, err = encodeIf(ctx, page, prev); err != nil {
+	if p.prev, err = page.encode(ctx, prev); err != nil {
 		return nil, err
 	}
 
 	return p, nil
 }
 
-// encodeIf returns c encoded for page's scope, or the empty string when c is nil.
-func encodeIf[K any](ctx context.Context, page CursorPage[K], c *Cursor[K]) (string, error) {
+// encode returns c encoded for p's scope, or the empty string when c is nil.
+func (p CursorPage[K]) encode(ctx context.Context, c *Cursor[K]) (string, error) {
 	if c == nil {
 		return "", nil
 	}
 
-	return EncodeCursor(ctx, page.keyring, page.scope, *c)
+	return c.Encode(ctx, p.keyring, p.scope)
 }
 
 // Items returns the page's items in forward sort order, an empty slice rather than nil for an empty page, so it

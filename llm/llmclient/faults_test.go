@@ -89,7 +89,7 @@ func TestAnInvalidAnswerIsInputAndKeepsItsViolations(t *testing.T) {
 
 	m := &fakeModel{complete: answers(once, `{}`, `{}`)}
 
-	_, _, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	_, _, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), ask("hi"))
 
 	require.Error(t, err)
 
@@ -114,7 +114,7 @@ func TestATruncatedAnswerIsInput(t *testing.T) {
 		return llmclient.Response{Text: `{"summ`, Stop: llmclient.StopLength}, nil
 	}}
 
-	_, _, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	_, _, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), ask("hi"))
 
 	assertFault(t, err, llmclient.ErrTruncated, faults.Input, "TRUNCATED", llmclient.ErrTruncated.Error())
 }
@@ -162,7 +162,7 @@ func TestCallTimeRefusalsAreInvalidRequests(t *testing.T) {
 		},
 		"tools in a structured request": {
 			call: func(c *llmclient.Client) error {
-				_, _, err := llmclient.Structured[summary](t.Context(), c, tooled)
+				_, _, err := c.Structured[summary](t.Context(), tooled)
 
 				return err
 			},
@@ -223,7 +223,7 @@ func TestCallTimeSchemaFailuresAreInvalidRequests(t *testing.T) {
 		},
 		"building in Structured": {
 			call: func(c *llmclient.Client) error {
-				_, _, err := llmclient.Structured[labelled](t.Context(), c, ask("hi"))
+				_, _, err := c.Structured[labelled](t.Context(), ask("hi"))
 
 				return err
 			},
@@ -233,7 +233,7 @@ func TestCallTimeSchemaFailuresAreInvalidRequests(t *testing.T) {
 			call: func(c *llmclient.Client) error {
 				req := ask("hi")
 				req.Schema = &llmclient.Schema{Name: "summary", Schema: uncompilable}
-				_, _, err := llmclient.Structured[summary](t.Context(), c, req)
+				_, _, err := c.Structured[summary](t.Context(), req)
 
 				return err
 			},

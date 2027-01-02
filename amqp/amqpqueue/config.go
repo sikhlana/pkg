@@ -19,7 +19,7 @@ type section struct {
 	AMQP Config `mapstructure:"amqp"`
 }
 
-// validate returns every problem with cfg, each under amqp.
-func validate(cfg Config) error {
-	return configvalidator.Validate(&section{AMQP: cfg})
+// validateSection returns every problem with c, each under amqp.
+func (c Config) validateSection() error {
+	return configvalidator.Validate(&section{AMQP: c})
 }

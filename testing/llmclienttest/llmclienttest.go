@@ -119,13 +119,13 @@ func OpenAIStream(pieces []string, opts ...Option) httpclienttest.Answer {
 	var b strings.Builder
 
 	for _, p := range pieces {
-		writeData(&b, chunk([]openAIChunkChoice{{Delta: openAIDelta{Content: p}}}, nil))
+		chunk([]openAIChunkChoice{{Delta: openAIDelta{Content: p}}}, nil).write(&b)
 	}
 
 	stop := "stop"
 
-	writeData(&b, chunk([]openAIChunkChoice{{FinishReason: &stop}}, nil))
-	writeData(&b, chunk([]openAIChunkChoice{}, openAIUsageOf(o)))
+	chunk([]openAIChunkChoice{{FinishReason: &stop}}, nil).write(&b)
+	chunk([]openAIChunkChoice{}, o.openAIUsage()).write(&b)
 	b.WriteString("data: [DONE]\n\n")
 
 	return httpclienttest.Body(http.StatusOK, contentSSE, []byte(b.String()))
@@ -208,28 +208,28 @@ func AnthropicStream(pieces []string, opts ...Option) httpclienttest.Answer {
 	first, empty := 0, ""
 	endTurn := "end_turn"
 
-	writeAnthropicStart(&b, o)
-	writeEvent(&b, anthropicEvent{
+	o.writeAnthropicStart(&b)
+	anthropicEvent{
 		Type:         "content_block_start",
 		Index:        &first,
 		ContentBlock: &anthropicBlock{Type: typeText, Text: &empty},
-	})
+	}.write(&b)
 
 	for _, p := range pieces {
-		writeEvent(&b, anthropicEvent{
+		anthropicEvent{
 			Type:  "content_block_delta",
 			Index: &first,
 			Delta: &anthropicDelta{Type: "text_delta", Text: p},
-		})
+		}.write(&b)
 	}
 
-	writeEvent(&b, anthropicEvent{Type: "content_block_stop", Index: &first})
-	writeEvent(&b, anthropicEvent{
+	anthropicEvent{Type: "content_block_stop", Index: &first}.write(&b)
+	anthropicEvent{
 		Type:  "message_delta",
 		Delta: &anthropicDelta{StopReason: &endTurn},
 		Usage: &anthropicDeltaUsage{OutputTokens: o.output},
-	})
-	writeEvent(&b, anthropicEvent{Type: "message_stop"})
+	}.write(&b)
+	anthropicEvent{Type: "message_stop"}.write(&b)
 
 	return httpclienttest.Body(http.StatusOK, contentSSE, []byte(b.String()))
 }
@@ -239,8 +239,8 @@ func AnthropicStream(pieces []string, opts ...Option) httpclienttest.Answer {
 func AnthropicStreamError(errorType string) httpclienttest.Answer {
 	var b strings.Builder
 
-	writeAnthropicStart(&b, options{})
-	writeEvent(&b, anthropicErrorOf(errorType))
+	options{}.writeAnthropicStart(&b)
+	anthropicErrorOf(errorType).write(&b)
 
 	return httpclienttest.Body(http.StatusOK, contentSSE, []byte(b.String())).WithHeader(shouldRetry, "false")
 }
@@ -389,7 +389,7 @@ func openAICompletion(msg openAIMessage, finish string, o options) httpclienttes
 		Created: 1,
 		Model:   openAIModel,
 		Choices: []openAIChoice{{Message: msg, FinishReason: finish}},
-		Usage:   *openAIUsageOf(o),
+		Usage:   *o.openAIUsage(),
 	})
 }
 
@@ -405,8 +405,8 @@ func chunk(choices []openAIChunkChoice, usage *openAIUsage) openAIChunk {
 	}
 }
 
-// openAIUsageOf returns o's usage in OpenAI's shape.
-func openAIUsageOf(o options) *openAIUsage {
+// openAIUsage returns o's usage in OpenAI's shape.
+func (o options) openAIUsage() *openAIUsage {
 	return &openAIUsage{PromptTokens: o.input, CompletionTokens: o.output, TotalTokens: o.input + o.output}
 }
 
@@ -483,10 +483,10 @@ func anthropicBody(blocks []anthropicBlock, stopReason *string, o options) anthr
 }
 
 // writeAnthropicStart writes a stream's message_start, with no content and o's input tokens.
-func writeAnthropicStart(b *strings.Builder, o options) {
+func (o options) writeAnthropicStart(b *strings.Builder) {
 	start := anthropicBody([]anthropicBlock{}, nil, options{input: o.input})
 
-	writeEvent(b, anthropicEvent{Type: "message_start", Message: &start})
+	anthropicEvent{Type: "message_start", Message: &start}.write(b)
 }
 
 // anthropicErrorOf returns Anthropic's error body of errorType.
@@ -499,15 +499,15 @@ func jsonBody(status int, v any) httpclienttest.Response {
 	return httpclienttest.Body(status, contentJSON, encode(v))
 }
 
-// writeData writes c as a server-sent event with data only, as OpenAI streams.
-func writeData(b *strings.Builder, c openAIChunk) {
+// write writes c as a server-sent event with data only, as OpenAI streams.
+func (c openAIChunk) write(b *strings.Builder) {
 	b.WriteString("data: ")
 	b.Write(encode(c))
 	b.WriteString("\n\n")
 }
 
-// writeEvent writes e as a server-sent event named by its type, as Anthropic streams.
-func writeEvent(b *strings.Builder, e anthropicEvent) {
+// write writes e as a server-sent event named by its type, as Anthropic streams.
+func (e anthropicEvent) write(b *strings.Builder) {
 	b.WriteString("event: ")
 	b.WriteString(e.Type)
 	b.WriteString("\ndata: ")

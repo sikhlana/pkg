@@ -77,7 +77,7 @@ func New(s Settings, p Params) (*Backend, error) {
 
 // OpenSender validates the Config, builds the queue-send connection and a publisher in confirm mode on it.
 func (b *Backend) OpenSender(context.Context) (queue.SendCloser, error) {
-	if err := validate(b.cfg); err != nil {
+	if err := b.cfg.validateSection(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
@@ -131,7 +131,7 @@ func closeHalf(ctx context.Context, closing func() error) error {
 // a minute, returning once it consumes. It fails with ErrSendNotOpen while the send half isn't open, and with the
 // broker's error, naming the queue, when the queue doesn't exist.
 func (b *Backend) OpenReceiver(ctx context.Context, name string, opts queue.ReceiveOptions) (queue.Receiver, error) {
-	if err := validate(b.cfg); err != nil {
+	if err := b.cfg.validateSection(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 

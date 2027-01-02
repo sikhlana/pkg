@@ -70,7 +70,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, err
 	}
 
-	modules := plan.Changed(opts.Workspace, change)
+	modules := change.Modules(opts.Workspace)
 	results := parallel.Map(ctx, opts.Jobs, modules, c.check)
 	r := Report{Base: opts.Base, Problems: opts.Workspace.Check(paths)}
 

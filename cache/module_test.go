@@ -81,7 +81,7 @@ func TestModuleTwoInstancesOverOneStoreKeepApart(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](t.Context(), limiter, "k")
+	_, found, err := limiter.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the cache over limiter doesn't read sessions' values")
 }
@@ -143,7 +143,7 @@ func TestModuleInstanceWithNoEntryUsesItsStoresDefaults(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	v, found, err := cache.Get[string](t.Context(), c, "k")
+	v, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -514,6 +514,20 @@ func TestModuleMemoryIsReservedForCachesOwnStore(t *testing.T) {
 	}
 }
 
+func TestModuleConfigWithItsInputMissingFailsStartup(t *testing.T) {
+	t.Parallel()
+
+	type app struct{ Cache cache.Config[noStores] }
+
+	// The Config is optional to Module, and fx takes an optional input whose constructor can't be called for one that
+	// was never given, which would leave every instance on an empty entry and no word of it.
+	err := appErr(cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		cache.ProvideConfig(func(a app) cache.Config[noStores] { return a.Cache }))
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "missing type: cache_test.app")
+}
+
 func TestModuleConfigConstructorOfAnotherShape(t *testing.T) {
 	t.Parallel()
 
@@ -622,7 +636,7 @@ func TestModuleNamedCacheKeepsItsOwnValues(t *testing.T) {
 
 	require.NoError(t, got.limiter.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](t.Context(), c, "k")
+	_, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the default cache doesn't read the limiter's values")
 }
@@ -793,7 +807,7 @@ func TestModuleReplacedDefaultKeepsNamedCachesReal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `"v"`, string(value), "the default cache keeps the value in fake's store")
 
-	_, found, err := cache.Get[string](t.Context(), sessions, "k")
+	_, found, err := sessions.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the cache named sessions doesn't read it")
 }

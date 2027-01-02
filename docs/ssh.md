@@ -34,7 +34,7 @@ A client that runs through another has why that one ended inside its own error, 
 
 What `DialContext` returns is x/crypto's connection behind a wrapper, because `net.Conn` promises things x/crypto's doesn't keep. Several writes at once are allowed, and x/crypto would mix their data up, so writes take turns. Several reads at once are too, and only one would be woken at the end, so reads take turns as well. A write after the other side has closed fails with `syscall.EPIPE` rather than `io.EOF`, which `io.Copy` takes for success. Closing never waits for the link, since a connection without deadlines is cancelled by closing it, and a write that's blocked returns at the same moment. That last promise means handing each packet over in a copy, by a goroutine, which costs a few microseconds.
 
-Deadlines are left out. They need a wrapper with buffers and timers of its own, which a command runner has no use for.
+Deadlines are left out. They need a wrapper with buffers and timers of its own, which a command runner has no use for. [ssh/sshdialer](../ssh/sshdialer/README.md) has that wrapper, for the database drivers, brokers and HTTP clients that do, and [docs/dialer.md](./dialer.md#what-comes-through-ssh-is-wrapped) says how it works.
 
 ## What would end everyone's connection is refused
 
@@ -58,6 +58,6 @@ When a command is given up, the end of its input is held back until the signal h
 
 ## Nothing over x/crypto, and no SFTP
 
-[goph](https://github.com/melbahja/goph) wraps x/crypto's client as well, but its handshake isn't bounded, its commands aren't quoted, and a cancelled one is left running. Without those, what's left of it is SFTP, which is pkg/sftp underneath. An app that never copies a file shouldn't carry either, so the module has neither. pkg/sftp takes the client `SSH()` returns, so an app that does copy files adds it by itself.
+[goph](https://github.com/melbahja/goph) wraps x/crypto's client as well, but its handshake isn't bounded, its commands aren't quoted, and a cancelled one is left running. Without those, what's left of it is SFTP, which is pkg/sftp underneath. An app that never copies a file shouldn't carry either, so the module has neither. pkg/sftp takes the client `SSH()` returns, and [ssh/sshfilesystem](../ssh/sshfilesystem/README.md) is that, as a module of its own: a disk on an SFTP server, whose connection is made again when it's lost. [docs/filesystem.md](./filesystem.md#sftp-says-what-the-server-didnt) says what it adds to pkg/sftp.
 
 The client has `SSH()` rather than embedding x/crypto's: `NewSession` and `Dial` would sit beside `Run` and `DialContext`, one autocompletion away, with none of their promises.

@@ -55,7 +55,7 @@ type handler struct {
 // certificates alone and subscribe.peer_name is empty. Every frame arrives whatever its topic; the core discards those
 // nothing subscribes to.
 func (b *Backend) OpenSubscriber(ctx context.Context, _ []string) (broadcast.Subscription, error) {
-	if err := validate(b.cfg); err != nil {
+	if err := b.cfg.validateSection(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 

@@ -65,11 +65,11 @@ var (
 	// ErrStreamOnly is returned by [Client.Complete] on a client built stream-only.
 	ErrStreamOnly = errors.New("client is stream-only")
 
-	// ErrInvalidAnswer is returned by [Structured] when the retried answer still violates its schema or doesn't decode.
-	// It wraps the *llmschema.ValidationError or the decode error, so errors.AsType reaches the violations.
+	// ErrInvalidAnswer is returned by [Client.Structured] when the retried answer still violates its schema or doesn't
+	// decode. It wraps the *llmschema.ValidationError or the decode error, so errors.AsType reaches the violations.
 	ErrInvalidAnswer = errors.New("answer doesn't match its schema")
 
-	// ErrTruncated is returned by [Structured], without a retry, when the answer stopped at the output cap.
+	// ErrTruncated is returned by [Client.Structured], without a retry, when the answer stopped at the output cap.
 	ErrTruncated = errors.New("answer cut off at the output cap")
 
 	// ErrEmptyAPIKey fails [New] and [NewEmbedder] for a file-backed API key that's empty when the client is built,

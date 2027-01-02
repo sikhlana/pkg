@@ -194,7 +194,7 @@ const scope = "/orders?status=open"
 func encode(t *testing.T, k *crypt.Keyring, id int) string {
 	t.Helper()
 
-	text, err := httppagination.EncodeCursor(t.Context(), k, scope, httppagination.Cursor[orderKey]{Key: at(id)})
+	text, err := httppagination.Cursor[orderKey]{Key: at(id)}.Encode(t.Context(), k, scope)
 	require.NoError(t, err)
 
 	return text

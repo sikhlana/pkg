@@ -13,8 +13,9 @@ const (
 	// DefaultHeartbeat is the heartbeat interval a connection asks the broker for when Settings.Heartbeat is zero.
 	DefaultHeartbeat = 10 * time.Second
 
-	// DefaultReconnectInterval is the wait before the first reconnect attempt when Settings.ReconnectInterval is zero.
-	DefaultReconnectInterval = 5 * time.Second
+	// DefaultReconnectInterval is the wait before the first reconnect attempt when Settings.ReconnectInterval is zero. It's
+	// short because everything sent meanwhile fails, and backing off up to 16 times it spares a broker that's down.
+	DefaultReconnectInterval = time.Second
 )
 
 // Spec is what a connection is built from: the operator's [Config] and the developer's [Settings]. [ProvideClient]'s

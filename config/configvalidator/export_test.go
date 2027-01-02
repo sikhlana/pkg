@@ -9,5 +9,5 @@ func Prefix(key string, err error) Errors {
 		at = path{{kind: rawKind, name: key}}
 	}
 
-	return prefix(at, err)
+	return at.prefix(err)
 }

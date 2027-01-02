@@ -109,7 +109,7 @@ func TestConfigValidateKeepsHeaderValuesOut(t *testing.T) {
 	assert.Contains(t, err.Error(), `"authorization"`)
 }
 
-func TestConfigEndpointTag(t *testing.T) {
+func TestConfigEndpoint(t *testing.T) {
 	t.Parallel()
 
 	type app struct {
@@ -127,6 +127,8 @@ func TestConfigEndpointTag(t *testing.T) {
 		{name: "no scheme", endpoint: "collector:4318"},
 		{name: "another scheme", endpoint: "grpc://collector:4317"},
 		{name: "no host", endpoint: "http:///v1"},
+		{name: "a port alone", endpoint: "http://:4318"},
+		{name: "a port alone, with credentials", endpoint: "https://user:s3cret@:4318"},
 		{name: "relative", endpoint: "/v1/traces"},
 	}
 
@@ -145,10 +147,8 @@ func TestConfigEndpointTag(t *testing.T) {
 			violation, ok := errors.AsType[*configvalidator.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, "telemetry.endpoint", violation.Key)
-
-			rule, ok := errors.AsType[*configvalidator.RuleError](err)
-			require.True(t, ok)
-			assert.Equal(t, "http_url", rule.Tag)
+			require.ErrorIs(t, err, telemetry.ErrInvalidEndpoint)
+			assert.NotContains(t, err.Error(), "s3cret")
 		})
 	}
 }
@@ -261,6 +261,37 @@ func TestConfigEnabled(t *testing.T) {
 			name: "an endpoint variable without a scheme",
 			env:  map[string]string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "collector:4318"},
 			err:  telemetry.ErrInvalidEndpointVariable,
+		},
+		{
+			name: "an endpoint variable with a port alone",
+			env:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://:4318"},
+			err:  telemetry.ErrInvalidEndpointVariable,
+		},
+		{
+			name: "an endpoint variable ending in a newline",
+			env:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318\n"},
+			want: true,
+		},
+		{
+			name: "a blank signal variable beside a valid generic one",
+			env: map[string]string{
+				"OTEL_EXPORTER_OTLP_ENDPOINT":        "http://c:4318",
+				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": " ",
+			},
+			want: true,
+		},
+		{
+			name: "a blank signal variable beside a malformed generic one",
+			env: map[string]string{
+				"OTEL_EXPORTER_OTLP_ENDPOINT":        "collector :4318",
+				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": " ",
+			},
+			err: telemetry.ErrInvalidEndpointVariable,
+		},
+		{
+			name: "a blank endpoint variable",
+			env:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": " "},
+			want: false,
 		},
 		{
 			name: "a malformed endpoint variable while the exporter is none",

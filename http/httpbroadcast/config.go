@@ -29,13 +29,13 @@ func (c Config) Validate() error {
 	return errors.Join(append([]error{
 		configvalidator.ValidateField(&c, &c.Publish),
 		configvalidator.ValidateField(&c, &c.Subscribe),
-	}, problems(c)...)...)
+	}, c.problems()...)...)
 }
 
 // problems returns the backend's own problems with c, keyed from the section: the checks no library's validate tag
 // or Validate method makes. They're kept out of validate tags, since a failed tag would stop the walk reaching
 // Validate and hide the rest.
-func problems(c Config) []error {
+func (c Config) problems() []error {
 	var errs []error
 
 	add := func(key string, err error) {
@@ -114,10 +114,11 @@ type section struct {
 	HTTP Config `mapstructure:"http"`
 }
 
-// validate returns every problem with cfg, each under http. A failed validate tag in a library's config stops the walk
-// reaching Config.Validate, so the backend's own problems are added here too, each once, and one report lists them all.
-func validate(cfg Config) error {
-	err := configvalidator.Validate(&section{HTTP: cfg})
+// validateSection returns every problem with c, each under http. A failed validate tag in a library's config stops
+// the walk reaching Config.Validate, so the backend's own problems are added here too, each once, and one report lists
+// them all.
+func (c Config) validateSection() error {
+	err := configvalidator.Validate(&section{HTTP: c})
 	reported := map[string]bool{}
 
 	for _, e := range leaves(err) {
@@ -126,7 +127,7 @@ func validate(cfg Config) error {
 
 	errs := []error{err}
 
-	for _, p := range problems(cfg) {
+	for _, p := range c.problems() {
 		for _, e := range leaves(p) {
 			keyed := &configvalidator.Error{Key: "http." + e.Key, Err: e.Err}
 

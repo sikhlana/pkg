@@ -37,7 +37,7 @@ func (l *Limiter) Middleware(key KeyFunc) echo.MiddlewareFunc {
 				return next(c)
 			}
 
-			setHeaders(c.Response().Header(), d)
+			d.setHeaders(c.Response().Header())
 
 			if !d.Allowed {
 				return &LimitedError{RetryAfter: d.RetryAfter}
@@ -48,8 +48,8 @@ func (l *Limiter) Middleware(key KeyFunc) echo.MiddlewareFunc {
 	}
 }
 
-// setHeaders sets the X-RateLimit headers of a decision a bucket made.
-func setHeaders(h http.Header, d Decision) {
+// setHeaders sets on h the X-RateLimit headers of d, a decision a bucket made.
+func (d Decision) setHeaders(h http.Header) {
 	h.Set(headerLimit, strconv.Itoa(d.Limit))
 	h.Set(headerRemaining, strconv.Itoa(d.Remaining))
 }

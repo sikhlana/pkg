@@ -122,7 +122,7 @@ func New(p Params) (*Store, error) {
 // none. An error reply Redis sent comes back as it is. A write abandoned on cancellation may still reach Redis
 // afterwards. The same holds for ctx and the ping.
 func (s *Store) Open(ctx context.Context) error {
-	if err := validate(s.name, s.cfg); err != nil {
+	if err := s.cfg.validateSection(s.name); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
 

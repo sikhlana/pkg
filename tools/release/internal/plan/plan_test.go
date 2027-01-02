@@ -62,8 +62,8 @@ func TestOneModuleChanged(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger"}, dirs(plan.Select(ws, change)))
-	assert.Equal(t, []string{"logger"}, dirs(plan.Changed(ws, change)))
+	assert.Equal(t, []string{"logger"}, dirs(change.Select(ws)))
+	assert.Equal(t, []string{"logger"}, dirs(change.Modules(ws)))
 }
 
 func TestRootConfigurationChanged(t *testing.T) {
@@ -72,8 +72,8 @@ func TestRootConfigurationChanged(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"http", "http/server", "logger", "metrics"}, dirs(plan.Select(ws, change)))
-	assert.Empty(t, plan.Changed(ws, change), "root configuration needs no VERSION bump")
+	assert.Equal(t, []string{"http", "http/server", "logger", "metrics"}, dirs(change.Select(ws)))
+	assert.Empty(t, change.Modules(ws), "root configuration needs no VERSION bump")
 }
 
 func TestRootConfigurationAndModuleChanged(t *testing.T) {
@@ -83,8 +83,8 @@ func TestRootConfigurationAndModuleChanged(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Len(t, plan.Select(ws, change), 4)
-	assert.Equal(t, []string{"metrics"}, dirs(plan.Changed(ws, change)))
+	assert.Len(t, change.Select(ws), 4)
+	assert.Equal(t, []string{"metrics"}, dirs(change.Modules(ws)))
 }
 
 func TestMiseConfigurationChanged(t *testing.T) {
@@ -95,8 +95,8 @@ func TestMiseConfigurationChanged(t *testing.T) {
 
 			ws, change := diff(t, f)
 
-			assert.Len(t, plan.Select(ws, change), 4)
-			assert.Empty(t, plan.Changed(ws, change), "root configuration needs no VERSION bump")
+			assert.Len(t, change.Select(ws), 4)
+			assert.Empty(t, change.Modules(ws), "root configuration needs no VERSION bump")
 		})
 	}
 }
@@ -107,8 +107,8 @@ func TestOnlyAModuleMakefileChanged(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger"}, dirs(plan.Select(ws, change)))
-	assert.Empty(t, plan.Changed(ws, change), "a module's root Makefile needs no VERSION bump")
+	assert.Equal(t, []string{"logger"}, dirs(change.Select(ws)))
+	assert.Empty(t, change.Modules(ws), "a module's root Makefile needs no VERSION bump")
 }
 
 func TestNestedMakefileIsNotExempt(t *testing.T) {
@@ -117,8 +117,8 @@ func TestNestedMakefileIsNotExempt(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger"}, dirs(plan.Select(ws, change)))
-	assert.Equal(t, []string{"logger"}, dirs(plan.Changed(ws, change)))
+	assert.Equal(t, []string{"logger"}, dirs(change.Select(ws)))
+	assert.Equal(t, []string{"logger"}, dirs(change.Modules(ws)))
 }
 
 func TestNestedModuleMakefileSelectsOnlyIt(t *testing.T) {
@@ -127,8 +127,8 @@ func TestNestedModuleMakefileSelectsOnlyIt(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"http/server"}, dirs(plan.Select(ws, change)))
-	assert.Empty(t, plan.Changed(ws, change))
+	assert.Equal(t, []string{"http/server"}, dirs(change.Select(ws)))
+	assert.Empty(t, change.Modules(ws))
 }
 
 func TestNoModuleChanged(t *testing.T) {
@@ -138,8 +138,8 @@ func TestNoModuleChanged(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Empty(t, plan.Select(ws, change))
-	assert.Empty(t, plan.Changed(ws, change))
+	assert.Empty(t, change.Select(ws))
+	assert.Empty(t, change.Modules(ws))
 }
 
 func TestNestedModuleOwnsItsFiles(t *testing.T) {
@@ -148,7 +148,7 @@ func TestNestedModuleOwnsItsFiles(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"http/server"}, dirs(plan.Changed(ws, change)))
+	assert.Equal(t, []string{"http/server"}, dirs(change.Modules(ws)))
 }
 
 func TestMovedFileChangesBothModules(t *testing.T) {
@@ -157,7 +157,7 @@ func TestMovedFileChangesBothModules(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger", "metrics"}, dirs(plan.Changed(ws, change)))
+	assert.Equal(t, []string{"logger", "metrics"}, dirs(change.Modules(ws)))
 }
 
 func TestCarvedOutNestedModuleChangesItsParent(t *testing.T) {
@@ -174,7 +174,7 @@ func TestCarvedOutNestedModuleChangesItsParent(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger", "logger/sub"}, dirs(plan.Changed(ws, change)),
+	assert.Equal(t, []string{"logger", "logger/sub"}, dirs(change.Modules(ws)),
 		"logger loses package sub, so it changes too")
 }
 
@@ -185,8 +185,8 @@ func TestDeletedNestedModuleLeavesItsParent(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Empty(t, plan.Changed(ws, change))
-	assert.Len(t, plan.Select(ws, change), 3, "go.work changed, so every module is linted and tested")
+	assert.Empty(t, change.Modules(ws))
+	assert.Len(t, change.Select(ws), 3, "go.work changed, so every module is linted and tested")
 }
 
 func TestFoldedBackNestedModuleChangesItsParent(t *testing.T) {
@@ -198,7 +198,7 @@ func TestFoldedBackNestedModuleChangesItsParent(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"http"}, dirs(plan.Changed(ws, change)),
+	assert.Equal(t, []string{"http"}, dirs(change.Modules(ws)),
 		"http gains package server, so it changes")
 }
 
@@ -213,7 +213,7 @@ func TestDiffUsesMergeBase(t *testing.T) {
 
 	ws, change := diff(t, f)
 
-	assert.Equal(t, []string{"logger"}, dirs(plan.Changed(ws, change)))
+	assert.Equal(t, []string{"logger"}, dirs(change.Modules(ws)))
 }
 
 func TestMatrix(t *testing.T) {

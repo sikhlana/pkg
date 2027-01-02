@@ -53,7 +53,7 @@ func offsetRouter(t *testing.T, p pagination.Pages, s *offsetStore) *echo.Echo {
 			return err
 		}
 
-		return pagination.Offset(c, p, req.OffsetQuery, s.count, s.list)
+		return p.Offset(c, req.OffsetQuery, s.count, s.list)
 	})
 }
 
@@ -130,7 +130,7 @@ func TestOffsetPanicsOnUnsetSizesBeforeCounting(t *testing.T) {
 		NewContext(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/orders", nil), httptest.NewRecorder())
 
 	assert.PanicsWithValue(t, "pagination: Offset: default page size 0 below 1", func() {
-		_ = pagination.Offset(c, pagination.Pages{}, httppagination.OffsetQuery{}, s.count, s.list)
+		_ = pagination.Pages{}.Offset(c, httppagination.OffsetQuery{}, s.count, s.list)
 	})
 
 	requireProblem(t, get(t, offsetRouter(t, pagination.Pages{}, s), "/orders", ""), http.StatusInternalServerError)

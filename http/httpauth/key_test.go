@@ -143,7 +143,7 @@ func TestKeyWithABadChecksumIsRefusedWithoutALookup(t *testing.T) {
 	tb := newTable()
 	tb.store(key.Hash, principal{UserID: 42})
 
-	s := newServer(httpauth.Required(httpauth.Keys(f, tb.byKeyHash)).Middleware())
+	s := newServer(httpauth.Required(f.Keys(tb.byKeyHash)).Middleware())
 
 	// One character of the random part changed to another base62 character.
 	i := len("acme_pat_") + 3
@@ -166,7 +166,7 @@ func TestMalformedAndUnknownKeysLookAlike(t *testing.T) {
 	tb := newTable()
 	tb.store(known.Hash, principal{UserID: 42})
 
-	s := newServer(httpauth.Required(httpauth.Keys(f, tb.byKeyHash)).Middleware())
+	s := newServer(httpauth.Required(f.Keys(tb.byKeyHash)).Middleware())
 
 	malformed := known.Token[:len(known.Token)-1] + "?"
 	badChecksum := unknown.Token[:len(unknown.Token)-6] + "000000"
@@ -207,7 +207,7 @@ func TestKeysAreLookedUpByTheirHash(t *testing.T) {
 		return tb.byKeyHash(ctx, h)
 	}
 
-	s := newServer(httpauth.Required(httpauth.Keys(f, lookup)).Middleware())
+	s := newServer(httpauth.Required(f.Keys(lookup)).Middleware())
 
 	require.Equal(t, http.StatusNoContent, s.get(t, "Bearer "+key.Token).Code)
 
@@ -225,7 +225,7 @@ func TestKeyLookupFailureIsNotARefusal(t *testing.T) {
 	f := keyFormat(t, "acme_pat")
 	errDown := errors.New("dial tcp 127.0.0.1:5432: connection refused")
 
-	s := newServer(httpauth.Required(httpauth.Keys(f, func(context.Context, httpauth.KeyHash) (principal, error) {
+	s := newServer(httpauth.Required(f.Keys(func(context.Context, httpauth.KeyHash) (principal, error) {
 		return principal{}, errDown
 	})).Middleware())
 
@@ -245,8 +245,8 @@ func TestOverlappingPrefixes(t *testing.T) {
 	patKeys.store(key.Hash, principal{UserID: 42})
 
 	s := newServer(httpauth.Required(
-		httpauth.Keys(acme, acmeKeys.byKeyHash),
-		httpauth.Keys(pat, patKeys.byKeyHash),
+		acme.Keys(acmeKeys.byKeyHash),
+		pat.Keys(patKeys.byKeyHash),
 	).Middleware())
 
 	require.Equal(t, http.StatusNoContent, s.get(t, "Bearer "+key.Token).Code)
@@ -261,7 +261,7 @@ func TestKeyAuthenticatorRefusesATokenItDoesNotMatch(t *testing.T) {
 	t.Parallel()
 
 	tb := newTable()
-	auth := httpauth.Keys(keyFormat(t, "acme_pat"), tb.byKeyHash)
+	auth := keyFormat(t, "acme_pat").Keys(tb.byKeyHash)
 
 	assert.False(t, auth.Matches("acme_pat_short"))
 
@@ -275,7 +275,7 @@ func TestKeyAuthenticatorSaysAChecksumIsWrong(t *testing.T) {
 	t.Parallel()
 
 	tb := newTable()
-	auth := httpauth.Keys(keyFormat(t, "acme_pat"), tb.byKeyHash)
+	auth := keyFormat(t, "acme_pat").Keys(tb.byKeyHash)
 	mistyped := "acme_pat_" + strings.Repeat("0", 36)
 
 	_, err := auth.Authenticate(t.Context(), mistyped)
@@ -288,7 +288,7 @@ func TestKeyAuthenticatorSaysAChecksumIsWrong(t *testing.T) {
 func TestKeyGuardDescribesItsSecurityScheme(t *testing.T) {
 	t.Parallel()
 
-	g := httpauth.Required(httpauth.Keys(keyFormat(t, "acme_pat"), newTable().byKeyHash))
+	g := httpauth.Required(keyFormat(t, "acme_pat").Keys(newTable().byKeyHash))
 
 	schemes := g.SecuritySchemes()
 

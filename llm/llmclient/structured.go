@@ -40,7 +40,7 @@ const defaultSchemaName = "answer"
 // request carrying tools or a schema name outside OpenAI's pattern, which fail with [ErrUnsupportedSetting]. The
 // returned [Usage] sums every attempt, and each is recorded with its own outcome: an answer that fails its schema or
 // decoding, or stops at the output cap, is recorded as that attempt's error.
-func Structured[T any](ctx context.Context, c *Client, req Request) (T, Usage, error) {
+func (c *Client) Structured[T any](ctx context.Context, req Request) (T, Usage, error) {
 	var zero T
 
 	if len(req.Tools) > 0 {
@@ -63,7 +63,7 @@ func Structured[T any](ctx context.Context, c *Client, req Request) (T, Usage, e
 	judge := func(resp Response) error {
 		var fatal error
 
-		out, problem, fatal = check[T](resp, schema.Schema)
+		out, problem, fatal = resp.check[T](schema.Schema)
 
 		switch {
 		case fatal != nil:
@@ -105,8 +105,8 @@ func Structured[T any](ctx context.Context, c *Client, req Request) (T, Usage, e
 	return out, total, nil
 }
 
-// structuredSchema returns the schema [Structured] sends for T: given's when set, otherwise T's own, under given's name
-// or one derived from T.
+// structuredSchema returns the schema [Client.Structured] sends for T: given's when set, otherwise T's own, under
+// given's name or one derived from T.
 func structuredSchema[T any](given *Schema) (*Schema, error) {
 	var (
 		name string
@@ -197,16 +197,16 @@ func sanitise(s string) string {
 	}, s)
 }
 
-// check validates resp's answer against schema and decodes it. A problem worth one retry, its violations or a decode
+// check validates r's answer against schema and decodes it. A problem worth one retry, its violations or a decode
 // error, is returned as problem; err is one that ends the call.
-func check[T any](resp Response, schema any) (T, error, error) {
+func (r Response) check[T any](schema any) (T, error, error) {
 	var zero T
 
-	if resp.Stop == StopLength {
+	if r.Stop == StopLength {
 		return zero, nil, ErrTruncated
 	}
 
-	answer := []byte(resp.Text)
+	answer := []byte(r.Text)
 
 	if err := llmschema.Validate(schema, answer); err != nil {
 		if _, ok := errors.AsType[*llmschema.ValidationError](err); ok {

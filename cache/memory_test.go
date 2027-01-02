@@ -438,11 +438,11 @@ func TestMemoryInstancesKeepTheirOwnBudgets(t *testing.T) {
 		require.NoError(t, big.Put(t.Context(), keys[i], value, time.Minute))
 	}
 
-	inSmall, err := cache.Many[string](t.Context(), small, keys)
+	inSmall, err := small.Many[string](t.Context(), keys)
 	require.NoError(t, err)
 	assert.Less(t, len(inSmall), 100)
 
-	inBig, err := cache.Many[string](t.Context(), big, keys)
+	inBig, err := big.Many[string](t.Context(), keys)
 	require.NoError(t, err)
 	assert.Len(t, inBig, 100)
 }
@@ -468,7 +468,7 @@ func TestMemoryInstanceBudgetIsASize(t *testing.T) {
 		require.NoError(t, c.Put(t.Context(), keys[i], value, time.Minute))
 	}
 
-	remaining, err := cache.Many[string](t.Context(), c, keys)
+	remaining, err := c.Many[string](t.Context(), keys)
 	require.NoError(t, err)
 	assert.Less(t, len(remaining), 100)
 
@@ -512,7 +512,7 @@ func TestMemoryInstanceNeedsNoSection(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	v, found, err := cache.Get[string](t.Context(), c, "k")
+	v, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)

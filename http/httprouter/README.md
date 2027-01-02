@@ -40,6 +40,8 @@ Config problems are reported as httpserver reports them: every validate tag's to
 
 **Keep ContextTimeout below WriteTimeout.** The 2.5s default sits below httpserver's 10s write timeout, so a slow handler gives up and renders a 503 before net/http cuts the connection. Raising ContextTimeout past WriteTimeout lets net/http cut a response the handler is still writing; the check doesn't couple the two, since streaming handlers extend their own deadlines.
 
+Upgrading to 0.20.0: the pagination helpers are methods on Pages, and the functions are gone. Take the Pages out of the arguments and call the method on it: `pagination.Cursor(c, p, q, fetch, key)` is now `p.Cursor(c, q, fetch, key)`, and `pagination.Offset` and `pagination.Simple` change the same way.
+
 Upgrading to 0.17.0: the router logs a new Error record, `http request failed`, for each error that renders as a 5xx, a 503 a handler answers on purpose included, so an app that alerts on Error records can see new alerts. The `http handler panicked` record gains `method` and `route`. There's nothing to change in code or config; see [Logging](#logging).
 
 Upgrading to 0.16.0: the router requires http/httpvalidation 0.5.0 and http/httppagination 0.5.0, so every 422 validation problem's entries, the page-size cap's included, name their field by `path`, an array of segments (`["items", 1, "qty"]`), in place of `field`, carry no `message`, and merge in path order. A frontend reading `field` or `message`, and a handler test asserting on `FieldError.Field`, change as [httpvalidation's 0.5.0 note](../httpvalidation/README.md#configuration) says. The new precognition package changes nothing for a route that doesn't use For.
@@ -98,18 +100,18 @@ Upgrading to 0.15.0: `body_limit`, `context_timeout`, `cors.allow_methods`, `cor
 
 | Name | Description |
 |------|-------------|
-| Pages | One endpoint's paging settings, built once in the handler's constructor: Keyring, DefaultSize and MaxSize. Every helper panics, naming itself, before resolving the page when DefaultSize is below 1 or MaxSize is below DefaultSize, and Cursor when Keyring is nil; the router renders the panic as a 500. |
+| Pages | One endpoint's paging settings, built once in the handler's constructor: Keyring, DefaultSize and MaxSize. Its methods answer the endpoint's requests. Each panics, naming itself, before resolving the page when DefaultSize is below 1 or MaxSize is below DefaultSize, and Cursor when Keyring is nil; the router renders the panic as a 500. |
 | Pages.Keyring | The app's *crypt.Keyring, which signs and verifies the cursors, read only by Cursor. Offset endpoints leave it unset. |
 | Pages.DefaultSize | The page size of a request that sends no per_page. |
 | Pages.MaxSize | The largest per_page a request may send; a larger one is httppagination's 422 validation_failed problem. |
-| Offset | Answers an offset request with a total: resolves the bound OffsetQuery, runs the count, then the list for the page, skipping the list when the page starts at or past the count, and responds 200 with the page's body and headers through httpnegotiation.Respond. |
-| Simple | Answers an offset request without a total: resolves the bound OffsetQuery and runs the list, which binds Page.FetchSize as its limit, reporting a next page when the extra row comes back. Responds as Offset does. |
-| Cursor | Answers a keyset request: resolves the bound CursorQuery with Pages.Keyring, runs the fetch, which binds CursorPage.FetchSize and returns a backward page in reverse sort order, builds the neighbouring cursors with the key function, and responds as Offset does, the rows in forward order. |
-| Option | Sets the response body a helper builds from the page's rows. Without one the body is the rows; given several, the last applies. |
+| Pages.Offset | Answers an offset request with a total: resolves the bound OffsetQuery, runs the count, then the list for the page, skipping the list when the page starts at or past the count, and responds 200 with the page's body and headers through httpnegotiation.Respond. |
+| Pages.Simple | Answers an offset request without a total: resolves the bound OffsetQuery and runs the list, which binds Page.FetchSize as its limit, reporting a next page when the extra row comes back. Responds as Offset does. |
+| Pages.Cursor | Answers a keyset request: resolves the bound CursorQuery with Pages.Keyring, runs the fetch, which binds CursorPage.FetchSize and returns a backward page in reverse sort order, builds the neighbouring cursors with the key function, and responds as Offset does, the rows in forward order. |
+| Option | Sets the response body a Pages method builds from the page's rows. Without one the body is the rows; given several, the last applies. |
 | Body | An Option whose body is what a function builds from the page's rows, such as a proto list message. |
 | Map | An Option whose body is the page's rows, each mapped by a function, in order; an empty page encodes as an empty list. |
 
-Every helper returns the errors it meets unchanged: resolving the page (a per_page above the cap, an invalid cursor), the handler's queries, building the cursors and responding. One before responding writes no pagination headers; a failure in Respond, such as a 406, keeps them.
+Every Pages method returns the errors it meets unchanged: resolving the page (a per_page above the cap, an invalid cursor), the handler's queries, building the cursors and responding. One before responding writes no pagination headers; a failure in Respond, such as a 406, keeps them.
 
 ### httprouter/precognition
 
@@ -192,9 +194,9 @@ A tag no rule registers panics when a struct carrying it is validated, which Rec
 
 ### Pagination
 
-The pagination package cuts a list handler to its bind, its validate, its queries and one call. Embed [http/httppagination](../httppagination/README.md)'s OffsetQuery or CursorQuery in the request struct, bind and validate it as any request, then call Offset, Simple or Cursor last with the endpoint's Pages. The helper resolves the page, runs the queries, writes the Link and Pagination-* headers and responds 200 through httpnegotiation.Respond; errors return unchanged and render as problems. List the pagination headers in the router's Settings.CORS.ExposeHeaders for browsers on another origin.
+The pagination package cuts a list handler to its bind, its validate, its queries and one call. Embed [http/httppagination](../httppagination/README.md)'s OffsetQuery or CursorQuery in the request struct, bind and validate it as any request, then call Offset, Simple or Cursor last on the endpoint's Pages. The method resolves the page, runs the queries, writes the Link and Pagination-* headers and responds 200 through httpnegotiation.Respond; errors return unchanged and render as problems. List the pagination headers in the router's Settings.CORS.ExposeHeaders for browsers on another origin.
 
-A Simple list and a Cursor fetch bind FetchSize, one more than the page size, as their limit, not Limit: the extra row is how the helper knows another page follows, and binding Limit never shows a next page. An Offset list binds Limit and Offset.
+A Simple list and a Cursor fetch bind FetchSize, one more than the page size, as their limit, not Limit: the extra row is how the method knows another page follows, and binding Limit never shows a next page. An Offset list binds Limit and Offset.
 
 A cursor handler takes the app's [crypt](../../crypt/README.md) keyring in its constructor, and switches on the page's key and direction to pick the first, after or before query:
 
@@ -243,7 +245,7 @@ func (h *OrdersHandler) list(c *echo.Context) error {
 		}
 	}
 
-	return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, orderKeyOf, pagination.Map(toOrderResponse))
+	return h.pages.Cursor(c, req.CursorQuery, fetch, orderKeyOf, pagination.Map(toOrderResponse))
 }
 
 func orderKeyOf(o db.Order) orderKey {
@@ -278,14 +280,14 @@ func (h *CustomersHandler) list(c *echo.Context) error {
 		return h.q.ListCustomers(ctx, db.ListCustomersParams{Lim: int32(page.Limit()), Off: int64(page.Offset())})
 	}
 
-	return pagination.Offset(c, pagination.Pages{DefaultSize: 20, MaxSize: 100}, req.OffsetQuery, count, list)
+	return pagination.Pages{DefaultSize: 20, MaxSize: 100}.Offset(c, req.OffsetQuery, count, list)
 }
 ```
 
 A proto body's top level must be a message, so a proto endpoint builds its list message from the whole page with Body rather than mapping rows one by one with Map:
 
 ```go
-return pagination.Cursor(c, h.pages, req.CursorQuery, fetch, orderKeyOf,
+return h.pages.Cursor(c, req.CursorQuery, fetch, orderKeyOf,
 	pagination.Body(func(rows []db.Order) *pb.ListOrdersResponse {
 		return &pb.ListOrdersResponse{Orders: toOrderMessages(rows)}
 	}),

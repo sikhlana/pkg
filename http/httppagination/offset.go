@@ -28,7 +28,7 @@ type Paginator[T any] struct {
 // NewPaginator returns the paginator for page holding items, out of total matching rows. Pass at most page.Limit()
 // items.
 func NewPaginator[T any](items []T, total int, page Page) *Paginator[T] {
-	return &Paginator[T]{items: nonNil(items), total: max(total, 0), page: normalise(page)}
+	return &Paginator[T]{items: nonNil(items), total: max(total, 0), page: page.normalise()}
 }
 
 // Items returns the page's items, an empty slice rather than nil for an empty page, so it encodes as an empty list.
@@ -92,7 +92,7 @@ type SimplePaginator[T any] struct {
 // NewSimplePaginator returns the paginator for page from up to page.FetchSize() rows. It reports a next page exactly
 // when the rows hold more than page.Size, and keeps only the first page.Size.
 func NewSimplePaginator[T any](rows []T, page Page) *SimplePaginator[T] {
-	page = normalise(page)
+	page = page.normalise()
 	hasMore := len(rows) > page.Size
 
 	if hasMore {
@@ -141,9 +141,9 @@ func (p *SimplePaginator[T]) NextPage() (int, bool) {
 	return p.page.Number + 1, true
 }
 
-// normalise returns page with its number and size within range, as Page.Offset reads them.
-func normalise(page Page) Page {
-	return Page{Number: min(max(page.Number, 1), maxPage), Size: max(page.Size, 1)}
+// normalise returns p with its number and size within range, as Page.Offset reads them.
+func (p Page) normalise() Page {
+	return Page{Number: min(max(p.Number, 1), maxPage), Size: max(p.Size, 1)}
 }
 
 // nonNil returns items, or an empty slice for nil.

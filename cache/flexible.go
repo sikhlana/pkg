@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The suffixes of the keys [Flexible] derives from a key: "#" is refused in callers' keys, so these never collide
+// The suffixes of the keys [Cache.Flexible] derives from a key: "#" is refused in callers' keys, so these never collide
 // with one.
 const (
 	freshSuffix      = "#fresh"
@@ -27,11 +27,11 @@ const marker = "1"
 // failures, not when its own window ended it. The claim is given up when the refresh ends, however it ends, and when a
 // read-through stores a new value, so the next stale read of that value can refresh it. The refresh holds a waiter on
 // key's flight, so callers joining it and leaving never cancel it; the app stopping does, and waits for it. With no
-// value, or one that doesn't decode as T, it reads through as [Remember] does. Read a key with Flexible or [Remember],
-// never both: they share its load, so whichever starts it decides the lifetime and whether the marker is written. It
-// fails with [ErrInvalidLifetime] unless 0 < fresh < ttl, and with [ErrInvalidKey] or [ErrNotStarted], without calling
-// the store.
-func Flexible[T any](ctx context.Context, c *Cache, key string, fresh, ttl time.Duration,
+// value, or one that doesn't decode as T, it reads through as [Cache.Remember] does. Read a key with Flexible or
+// [Cache.Remember], never both: they share its load, so whichever starts it decides the lifetime and whether the marker
+// is written. It fails with [ErrInvalidLifetime] unless 0 < fresh < ttl, and with [ErrInvalidKey] or [ErrNotStarted],
+// without calling the store.
+func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, ttl time.Duration,
 	fn func(context.Context) (T, error),
 ) (T, error) {
 	var zero T
@@ -68,7 +68,7 @@ func Flexible[T any](ctx context.Context, c *Cache, key string, fresh, ttl time.
 	v, ok := decodeHit[T](key, entries[0].Value)
 
 	if !ok {
-		return readThrough[T](ctx, c, opFlexible, key, load)
+		return c.readThrough[T](ctx, opFlexible, key, load)
 	}
 
 	// A value in its last instant may report no lifetime left (a Redis PTTL of 0), which a claim can't be given.

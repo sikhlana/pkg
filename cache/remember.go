@@ -29,11 +29,11 @@ type flight struct {
 // caller arriving once the call has finished starts a new one on its own context. fn's error reaches every
 // caller, with nothing stored, and a panic in fn fails every caller with [ErrLoaderPanic]. A store failure is returned
 // too, except a failure to store fn's result: the caller then gets the result with a nil error, and the failure is
-// counted on cache.write_failures and logged. Read a key with Remember or [Flexible], never both: they share its
+// counted on cache.write_failures and logged. Read a key with Remember or [Cache.Flexible], never both: they share its
 // load, so whichever starts it decides the lifetime and whether Flexible's marker is written. A ttl of zero or less
 // stores nothing. It fails with [ErrInvalidKey] or
 // [ErrNotStarted] without calling the store.
-func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duration, fn func(context.Context) (T, error),
+func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(context.Context) (T, error),
 ) (T, error) {
 	var zero T
 
@@ -55,7 +55,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 		return v, nil
 	}
 
-	return readThrough[T](ctx, c, opRemember, key, func(ctx context.Context) (loaded, error) {
+	return c.readThrough[T](ctx, opRemember, key, func(ctx context.Context) (loaded, error) {
 		return c.loadAndStore(ctx, opRemember, key, encoded(key, fn), func(ctx context.Context, b []byte) error {
 			return put(ctx, s, key, b, ttl)
 		})
@@ -63,7 +63,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 }
 
 // readThrough runs load as key's shared flight and decodes what it returns as T, counting op's outcome.
-func readThrough[T any](ctx context.Context, c *Cache, op operation, key string,
+func (c *Cache) readThrough[T any](ctx context.Context, op operation, key string,
 	load func(context.Context) (loaded, error),
 ) (T, error) {
 	var zero T

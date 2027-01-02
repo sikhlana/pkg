@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"go.saifmahmud.name/pkg/http/httppagination"
-	"go.saifmahmud.name/pkg/http/httprouter/pagination"
 )
 
 // simpleStore is a simple endpoint's query returning fixed rows, recording the pages it ran for.
@@ -44,7 +43,7 @@ func TestSimple(t *testing.T) {
 					return err
 				}
 
-				return pagination.Simple(c, offsetPages(), req.OffsetQuery, s.list)
+				return offsetPages().Simple(c, req.OffsetQuery, s.list)
 			})
 
 			w := get(t, e, "/orders?per_page=20", "")

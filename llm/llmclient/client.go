@@ -136,7 +136,7 @@ func build(p Params, mode buildMode) (*core, Model, error) {
 		return nil, nil, fmt.Errorf("opening api key of client %q: %w", p.Name, err)
 	}
 
-	hc, err := httpClient(p, spec)
+	hc, err := p.untimedClient(spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("building the http client of client %q: %w", p.Name, err)
 	}
@@ -170,11 +170,11 @@ func build(p Params, mode buildMode) (*core, Model, error) {
 	return c, model, nil
 }
 
-// httpClient returns a copy of p.HTTPClient with Timeout zero, or with none given, one built from spec's HTTP config
+// untimedClient returns a copy of p.HTTPClient with Timeout zero, or with none given, one built from spec's HTTP config
 // and settings through httpclient's Provider under the client's name, instrumented through p's providers, so a client
 // built without fx still takes its TLS and proxy from config, its pool settings from its Settings, and nothing from
 // the environment.
-func httpClient(p Params, spec Spec) (*http.Client, error) {
+func (p Params) untimedClient(spec Spec) (*http.Client, error) {
 	given := p.HTTPClient
 
 	if given == nil {
@@ -425,8 +425,8 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 	return c.complete(ctx, req, 1, nil)
 }
 
-// complete is [Client.Complete] as one attempt of a [Structured] call, recorded under attempt. judge, when set, checks
-// an answer the model gave, and its error is recorded as the attempt's and returned.
+// complete is [Client.Complete] as one attempt of a [Client.Structured] call, recorded under attempt. judge, when set,
+// checks an answer the model gave, and its error is recorded as the attempt's and returned.
 func (c *Client) complete(ctx context.Context, req Request, attempt int, judge func(Response) error) (Response, error) {
 	if c.streamOnly {
 		return Response{}, classify(ErrStreamOnly)

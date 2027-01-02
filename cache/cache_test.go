@@ -32,7 +32,7 @@ func TestValueExpires(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	_, found, err := cache.Get[string](t.Context(), c, "k")
+	_, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 }
@@ -62,7 +62,7 @@ func TestNonPositiveLifetimeStoresNothing(t *testing.T) {
 
 	require.NoError(t, c.PutMany(ctx, map[string]any{"a": 1, "b": 2}, 0))
 
-	values, err := cache.Many[int](ctx, c, []string{"a", "b"})
+	values, err := c.Many[int](ctx, []string{"a", "b"})
 	require.NoError(t, err)
 	assert.Empty(t, values)
 }
@@ -98,19 +98,19 @@ func TestKeysAreCheckedBeforeAnyStoreCall(t *testing.T) {
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 			require.ErrorIs(t, c.Forget(ctx, key), cache.ErrInvalidKey)
 
-			_, _, err = cache.Get[string](ctx, c, key)
+			_, _, err = c.Get[string](ctx, key)
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 
-			_, err = cache.Many[string](ctx, c, []string{"ok", key})
+			_, err = c.Many[string](ctx, []string{"ok", key})
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 
-			_, _, err = cache.Pull[string](ctx, c, key)
+			_, _, err = c.Pull[string](ctx, key)
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 
-			_, err = cache.Remember(ctx, c, key, time.Minute, func(context.Context) (string, error) { return "", nil })
+			_, err = c.Remember(ctx, key, time.Minute, func(context.Context) (string, error) { return "", nil })
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 
-			_, err = cache.Flexible(ctx, c, key, time.Second, time.Minute,
+			_, err = c.Flexible(ctx, key, time.Second, time.Minute,
 				func(context.Context) (string, error) { return "", nil })
 			require.ErrorIs(t, err, cache.ErrInvalidKey)
 		})
@@ -125,7 +125,7 @@ func TestKeyAtTheLengthLimit(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), key, "v", time.Minute))
 
-	v, found, err := cache.Get[string](t.Context(), c, key)
+	v, found, err := c.Get[string](t.Context(), key)
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -139,7 +139,7 @@ func TestStructRoundTrips(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", want, time.Minute))
 
-	got, found, err := cache.Get[report](t.Context(), c, "k")
+	got, found, err := c.Get[report](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, want, got)
@@ -152,11 +152,11 @@ func TestValueOfAnotherShapeIsAnError(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[int](t.Context(), c, "k")
+	_, found, err := c.Get[int](t.Context(), "k")
 	require.Error(t, err)
 	assert.False(t, found)
 
-	_, err = cache.Many[int](t.Context(), c, []string{"k"})
+	_, err = c.Many[int](t.Context(), []string{"k"})
 	require.Error(t, err)
 }
 
@@ -175,7 +175,7 @@ func TestMany(t *testing.T) {
 
 	require.NoError(t, c.PutMany(t.Context(), map[string]any{"a": 1, "b": 2}, time.Minute))
 
-	values, err := cache.Many[int](t.Context(), c, []string{"a", "missing", "b"})
+	values, err := c.Many[int](t.Context(), []string{"a", "missing", "b"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"a": 1, "b": 2}, values)
 }
@@ -225,7 +225,7 @@ func TestManyStoreIsUsed(t *testing.T) {
 
 	require.NoError(t, c.PutMany(t.Context(), map[string]any{"a": 1, "b": 2}, time.Minute))
 
-	values, err := cache.Many[int](t.Context(), c, []string{"a", "b"})
+	values, err := c.Many[int](t.Context(), []string{"a", "b"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"a": 1, "b": 2}, values)
 	assert.Equal(t, int32(1), s.puts.Load())
@@ -263,7 +263,7 @@ func TestRacingAddsGiveOneWinner(t *testing.T) {
 
 	assert.Equal(t, int32(1), winners.Load())
 
-	v, found, err := cache.Get[int32](t.Context(), c, "k")
+	v, found, err := c.Get[int32](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, winner.Load(), v)
@@ -293,7 +293,7 @@ func TestConcurrentIncrementsLoseNothing(t *testing.T) {
 	wg.Wait()
 	requireNoErrors(t, errs)
 
-	n, found, err := cache.Get[int64](t.Context(), c, "n")
+	n, found, err := c.Get[int64](t.Context(), "n")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, int64(100), n)
@@ -312,7 +312,7 @@ func TestIncrementingAStringFails(t *testing.T) {
 	_, err = c.IncrementOrAdd(t.Context(), "k", 1, time.Minute)
 	require.ErrorIs(t, err, cache.ErrNotInteger)
 
-	v, _, err := cache.Get[string](t.Context(), c, "k")
+	v, _, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.Equal(t, "v", v)
 }
@@ -363,7 +363,7 @@ func TestIncrementOrAdd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), n)
 
-	v, found, err := cache.Get[int64](t.Context(), c, "n")
+	v, found, err := c.Get[int64](t.Context(), "n")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, int64(3), v)
@@ -398,7 +398,7 @@ func TestTouchedValueOutlivesItsFirstLifetime(t *testing.T) {
 
 	time.Sleep(time.Second)
 
-	v, found, err := cache.Get[string](t.Context(), c, "k")
+	v, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -428,16 +428,16 @@ func TestPulledValueIsGone(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	v, found, err := cache.Pull[string](t.Context(), c, "k")
+	v, found, err := c.Pull[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
 
-	_, found, err = cache.Get[string](t.Context(), c, "k")
+	_, found, err = c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 
-	_, found, err = cache.Pull[string](t.Context(), c, "k")
+	_, found, err = c.Pull[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 }
@@ -449,7 +449,7 @@ func TestPullLeavesAnUndecodableValue(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	_, _, err := cache.Pull[int](t.Context(), c, "k")
+	_, _, err := c.Pull[int](t.Context(), "k")
 	require.Error(t, err)
 
 	found, err := c.Has(t.Context(), "k")
@@ -484,23 +484,23 @@ func TestFailingStoreFailsTheRead(t *testing.T) {
 
 	store.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), errStore).AnyTimes()
 
-	_, found, err := cache.Get[string](t.Context(), c, "k")
+	_, found, err := c.Get[string](t.Context(), "k")
 	require.ErrorIs(t, err, errStore)
 	assert.False(t, found)
 
 	_, err = c.Has(t.Context(), "k")
 	require.ErrorIs(t, err, errStore)
 
-	_, err = cache.Many[string](t.Context(), c, []string{"k"})
+	_, err = c.Many[string](t.Context(), []string{"k"})
 	require.ErrorIs(t, err, errStore)
 
-	_, _, err = cache.Pull[string](t.Context(), c, "k")
+	_, _, err = c.Pull[string](t.Context(), "k")
 	require.ErrorIs(t, err, errStore)
 
 	_, err = c.Touch(t.Context(), "k", time.Minute)
 	require.ErrorIs(t, err, errStore)
 
-	_, err = cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+	_, err = c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 		return "loaded", nil
 	})
 	require.ErrorIs(t, err, errStore)
@@ -545,10 +545,10 @@ func TestNotStarted(t *testing.T) {
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 	lc.RequireStop()
 
-	_, _, err = cache.Get[string](t.Context(), c, "k")
+	_, _, err = c.Get[string](t.Context(), "k")
 	require.ErrorIs(t, err, cache.ErrNotStarted)
 
-	_, err = cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+	_, err = c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 		return "loaded", nil
 	})
 	require.ErrorIs(t, err, cache.ErrNotStarted)

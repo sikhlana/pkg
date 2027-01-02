@@ -37,7 +37,7 @@ func TestRememberHitDoesNotCallTheLoader(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "stored", time.Minute))
 
-	v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+	v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 		assert.Fail(t, "the loader runs on a hit")
 
 		return "loaded", nil
@@ -52,7 +52,7 @@ func TestRememberMissStoresTheLoadedValue(t *testing.T) {
 	c := startCache(t)
 	ctx := context.WithValue(t.Context(), ctxKey{}, "caller")
 
-	v, err := cache.Remember(ctx, c, "k", time.Minute, func(ctx context.Context) (report, error) {
+	v, err := c.Remember(ctx, "k", time.Minute, func(ctx context.Context) (report, error) {
 		assert.Equal(t, "caller", ctx.Value(ctxKey{}), "the load keeps the caller's values")
 
 		return report{Name: "loaded"}, nil
@@ -60,7 +60,7 @@ func TestRememberMissStoresTheLoadedValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, report{Name: "loaded"}, v)
 
-	got, found, err := cache.Get[report](t.Context(), c, "k")
+	got, found, err := c.Get[report](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, v, got)
@@ -71,7 +71,7 @@ func TestRememberLoaderErrorStoresNothing(t *testing.T) {
 
 	c := startCache(t)
 
-	_, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+	_, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 		return "", errLoad
 	})
 	require.ErrorIs(t, err, errLoad)
@@ -88,13 +88,13 @@ func TestRememberUndecodableValueCountsAsMissing(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "not a number", time.Minute))
 
-	v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (int, error) {
+	v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (int, error) {
 		return 7, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 7, v)
 
-	got, _, err := cache.Get[int](t.Context(), c, "k")
+	got, _, err := c.Get[int](t.Context(), "k")
 	require.NoError(t, err)
 	assert.Equal(t, 7, got)
 }
@@ -115,7 +115,7 @@ func TestRememberFailedWriteStillReturnsTheValue(t *testing.T) {
 	c := startWith(t, cache.Params{Store: store, Logger: out.logger()})
 
 	for range 2 {
-		v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+		v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 			return "loaded", nil
 		})
 		require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestConcurrentMissesShareOneLoad(t *testing.T) {
 
 	for range 10 {
 		wg.Go(func() {
-			v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+			v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 				calls.Add(1)
 				<-release
 
@@ -177,7 +177,7 @@ func TestConcurrentMissesDecodeForThemselves(t *testing.T) {
 	errs := make(chan error, 2)
 
 	wg.Go(func() {
-		v, err := cache.Remember(t.Context(), c, "k", time.Minute, load)
+		v, err := c.Remember(t.Context(), "k", time.Minute, load)
 
 		errs <- err
 
@@ -187,7 +187,7 @@ func TestConcurrentMissesDecodeForThemselves(t *testing.T) {
 	waitForWaiters(t, c, 1)
 
 	wg.Go(func() {
-		v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (map[string]any, error) {
+		v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (map[string]any, error) {
 			assert.Fail(t, "the second caller's loader runs")
 
 			return nil, errLoad
@@ -223,14 +223,14 @@ func TestCancelledCallerDoesNotFailTheOthers(t *testing.T) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		_, err := cache.Remember(first, c, "k", time.Minute, load)
+		_, err := c.Remember(first, "k", time.Minute, load)
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 
 	errs := make(chan error, 1)
 
 	wg.Go(func() {
-		v, err := cache.Remember(t.Context(), c, "k", time.Minute, load)
+		v, err := c.Remember(t.Context(), "k", time.Minute, load)
 
 		errs <- err
 
@@ -263,7 +263,7 @@ func TestLoadNobodyWaitsForIsCancelled(t *testing.T) {
 
 	for range 2 {
 		wg.Go(func() {
-			_, err := cache.Remember(ctx, c, "k", time.Minute, load)
+			_, err := c.Remember(ctx, "k", time.Minute, load)
 			assert.ErrorIs(t, err, context.Canceled)
 		})
 	}
@@ -278,7 +278,7 @@ func TestLoadNobodyWaitsForIsCancelled(t *testing.T) {
 		assert.Fail(t, "the load's context isn't cancelled")
 	}
 
-	v, err := cache.Remember(t.Context(), c, "k", time.Minute, func(context.Context) (string, error) {
+	v, err := c.Remember(t.Context(), "k", time.Minute, func(context.Context) (string, error) {
 		return "fresh load", nil
 	})
 	require.NoError(t, err)
@@ -302,7 +302,7 @@ func TestRememberLoaderPanicFailsEveryCaller(t *testing.T) {
 
 	for range 2 {
 		wg.Go(func() {
-			_, err := cache.Remember(t.Context(), c, "k", time.Minute, load)
+			_, err := c.Remember(t.Context(), "k", time.Minute, load)
 
 			errs <- err
 		})
@@ -354,7 +354,7 @@ func TestEachLoadRunsOnItsStartersContext(t *testing.T) {
 				ctx := context.WithValue(t.Context(), idKey{}, me)
 
 				// A lifetime of zero stores nothing, so every call misses and loads, sharing with concurrent callers.
-				_, _ = cache.Remember(ctx, c, "k", 0, func(ctx context.Context) (int, error) {
+				_, _ = c.Remember(ctx, "k", 0, func(ctx context.Context) (int, error) {
 					loads.Add(1)
 					time.Sleep(50 * time.Microsecond)
 
@@ -399,7 +399,7 @@ func TestStoreAfterLoadOutlivesTheLastCaller(t *testing.T) {
 
 	c := startWith(t, cache.Params{Store: store, MeterProvider: tel.meter})
 
-	_, _ = cache.Remember(ctx, c, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
+	_, _ = c.Remember(ctx, "k", time.Minute, func(context.Context) (int, error) { return 1, nil })
 
 	require.NoError(t, <-stored, "the write's context isn't the flight's")
 	assert.Empty(t, tel.writeFailures(t))

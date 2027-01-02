@@ -13,10 +13,10 @@ import (
 // effects. It reports whether it wrote: false when fn declined, leaving key untouched, or asked to remove a key that
 // holds nothing. When the store is [Layered], it reads from the store beneath and still writes through the layer, so a
 // copy the layer keeps, which may be stale until its drop arrives, never decides what fn sees, and a stale copy can't
-// make every swap lose. A value that doesn't decode as T is an error, as in [Get], and so is a next
+// make every swap lose. A value that doesn't decode as T is an error, as in [Cache.Get], and so is a next
 // encoding/json can't encode; both change nothing. It fails with [ErrContended] when concurrent writes keep winning,
 // storing nothing, and with [ErrInvalidKey] or [ErrNotStarted] without calling the store.
-func Update[T any](ctx context.Context, c *Cache, key string,
+func (c *Cache) Update[T any](ctx context.Context, key string,
 	fn func(current T, ttl time.Duration, found bool) (next T, nextTTL time.Duration, write bool),
 ) (bool, error) {
 	s, err := c.begin(key)

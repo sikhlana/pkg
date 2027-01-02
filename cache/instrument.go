@@ -16,7 +16,7 @@ import (
 // instrumentationName is the scope of the module's tracer and meter.
 const instrumentationName = "go.saifmahmud.name/pkg/cache"
 
-// spanLoad wraps each loader call in [Remember] and [Flexible].
+// spanLoad wraps each loader call in [Cache.Remember] and [Cache.Flexible].
 const spanLoad = "cache.load"
 
 // The module's attributes: the key, on spans only, an operation and its outcome, on the counter, and the instance

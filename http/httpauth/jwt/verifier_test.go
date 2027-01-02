@@ -111,7 +111,7 @@ func TestJWTVerifiesOnlyAgainstAnAsymmetricKeyFromItsIssuer(t *testing.T) {
 	}
 
 	v := started(t, p, 0)
-	s := newServer(httpauth.Required(jwt.Claims[principal](v)).Middleware())
+	s := newServer(httpauth.Required(v.Claims[principal]()).Middleware())
 	valid := claims(iss, "sites-api", time.Hour)
 
 	require.Equal(t, http.StatusNoContent, s.get(t, es256.sign(t, valid)).Code, "a valid ES256 token")
@@ -153,7 +153,7 @@ func TestRegisteredClaimsAreCheckedBeforeConsumerCode(t *testing.T) {
 
 	var resolved atomic.Int32
 
-	s := newServer(httpauth.Required(jwt.Resolve(v, func(_ context.Context, c principal) (principal, error) {
+	s := newServer(httpauth.Required(v.Resolve(func(_ context.Context, c principal) (principal, error) {
 		resolved.Add(1)
 
 		return c, nil
@@ -232,7 +232,7 @@ func TestClaimsReachTheConsumersType(t *testing.T) {
 	t.Run("claims decode into the principal", func(t *testing.T) {
 		t.Parallel()
 
-		s := newServer(httpauth.Required(jwt.Claims[principal](v)).Middleware())
+		s := newServer(httpauth.Required(v.Claims[principal]()).Middleware())
 
 		c := claims(iss, "sites-api", time.Hour)
 		c["role"] = "admin"
@@ -244,7 +244,7 @@ func TestClaimsReachTheConsumersType(t *testing.T) {
 	t.Run("a resolver loads the account", func(t *testing.T) {
 		t.Parallel()
 
-		s := newServer(httpauth.Required(jwt.Resolve(v, (&accounts{}).FromClaims)).Middleware())
+		s := newServer(httpauth.Required(v.Resolve((&accounts{}).FromClaims)).Middleware())
 
 		require.Equal(t, http.StatusNoContent, s.get(t, key.sign(t, claims(iss, "sites-api", time.Hour))).Code)
 		assert.Equal(t, &principal{Subject: "account-42"}, s.seen.Load())
@@ -253,7 +253,7 @@ func TestClaimsReachTheConsumersType(t *testing.T) {
 	t.Run("the resolver's own status", func(t *testing.T) {
 		t.Parallel()
 
-		s := newServer(httpauth.Required(jwt.Resolve(v, (&accounts{suspended: "user-42"}).FromClaims)).Middleware())
+		s := newServer(httpauth.Required(v.Resolve((&accounts{suspended: "user-42"}).FromClaims)).Middleware())
 
 		assert.Equal(t, http.StatusForbidden, s.get(t, key.sign(t, claims(iss, "sites-api", time.Hour))).Code)
 	})
@@ -261,7 +261,7 @@ func TestClaimsReachTheConsumersType(t *testing.T) {
 	t.Run("the resolver refuses", func(t *testing.T) {
 		t.Parallel()
 
-		s := newServer(httpauth.Required(jwt.Resolve(v, (&accounts{}).FromClaims)).Middleware())
+		s := newServer(httpauth.Required(v.Resolve((&accounts{}).FromClaims)).Middleware())
 
 		c := claims(iss, "sites-api", time.Hour)
 		c["sub"] = "user-7"
@@ -291,10 +291,10 @@ func TestTwoIssuersOnOneGuard(t *testing.T) {
 	}
 
 	s := newServer(httpauth.Required(
-		jwt.Resolve(a.verifier(t, "users"), byIssuer("users")),
-		jwt.Resolve(a.verifier(t, "services"), byIssuer("services")),
+		a.verifier(t, "users").Resolve(byIssuer("users")),
+		a.verifier(t, "services").Resolve(byIssuer("services")),
 	).Middleware())
-	usersOnly := newServer(httpauth.Required(jwt.Claims[principal](a.verifier(t, "users"))).Middleware())
+	usersOnly := newServer(httpauth.Required(a.verifier(t, "users").Claims[principal]()).Middleware())
 
 	a.start(t)
 	a.ready(t)
@@ -346,7 +346,7 @@ func TestRefusalNamesTheCheckThatFailed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := jwt.Claims[principal](v).Authenticate(t.Context(), tc.token)
+			_, err := v.Claims[principal]().Authenticate(t.Context(), tc.token)
 
 			require.ErrorIs(t, err, httpauth.ErrInvalidToken)
 			require.ErrorContains(t, err, tc.want)
@@ -358,7 +358,7 @@ func TestRefusalNamesTheCheckThatFailed(t *testing.T) {
 		})
 	}
 
-	_, err := jwt.Claims[numericSubject](v).Authenticate(t.Context(), key.sign(t, valid))
+	_, err := v.Claims[numericSubject]().Authenticate(t.Context(), key.sign(t, valid))
 
 	require.ErrorIs(t, err, httpauth.ErrInvalidToken)
 	require.ErrorContains(t, err, "decoding claims: ")
@@ -373,14 +373,14 @@ func TestGuardDescribesItsJWTSecurityScheme(t *testing.T) {
 	format, err := httpauth.NewKeyFormat("acme_pat")
 	require.NoError(t, err)
 
-	keys := httpauth.Keys(format, func(context.Context, httpauth.KeyHash) (principal, error) {
+	keys := format.Keys(func(context.Context, httpauth.KeyHash) (principal, error) {
 		return principal{}, httpauth.ErrInvalidToken
 	})
 
 	first, second := a.verifier(t, "auth"), a.verifier(t, "auth")
 	assert.Same(t, first, second, "one verifier per issuer")
 
-	g := httpauth.Required(keys, jwt.Claims[principal](first))
+	g := httpauth.Required(keys, first.Claims[principal]())
 	schemes := g.SecuritySchemes()
 
 	require.Len(t, schemes, 2)
@@ -388,7 +388,7 @@ func TestGuardDescribesItsJWTSecurityScheme(t *testing.T) {
 	assert.JSONEq(t, `{"type":"http","scheme":"bearer","bearerFormat":"JWT"}`, string(schemes["jwt.auth"]))
 	assert.False(t, g.Optional())
 
-	both := httpauth.Optional(jwt.Claims[principal](first), jwt.Claims[principal](second)).SecuritySchemes()
+	both := httpauth.Optional(first.Claims[principal](), second.Claims[principal]()).SecuritySchemes()
 
 	assert.Len(t, both, 1, "two handlers asking for auth share one scheme")
 	assert.Contains(t, both, "jwt.auth")
@@ -484,7 +484,7 @@ func TestUndecodableClaimsAreRefused(t *testing.T) {
 	c := claims(iss, "sites-api", time.Hour)
 	c["sub"] = 42
 
-	_, err := jwt.Claims[principal](v).Authenticate(t.Context(), key.sign(t, c))
+	_, err := v.Claims[principal]().Authenticate(t.Context(), key.sign(t, c))
 
 	require.ErrorIs(t, err, httpauth.ErrInvalidToken)
 	assert.NotErrorIs(t, err, jwt.ErrUnavailable)

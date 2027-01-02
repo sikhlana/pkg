@@ -306,7 +306,7 @@ func (v *Verifiers) sink(ctx context.Context, err error) {
 }
 
 // Verifier verifies the JWTs of one declared issuer, against the asymmetric keys of its JWKS. Turn it into
-// an httpauth.Authenticator with [Claims] or [Resolve]. It's safe for concurrent use.
+// an httpauth.Authenticator with [Verifier.Claims] or [Verifier.Resolve]. It's safe for concurrent use.
 type Verifier struct {
 	name      string
 	issuer    string
@@ -317,8 +317,8 @@ type Verifier struct {
 
 // Claims returns an authenticator of v's tokens that decodes each verified token's claims straight into T, ignoring
 // unknown members and leaving missing ones zero, so T names the claims it wants with json tags.
-func Claims[T any](v *Verifier) httpauth.Authenticator[T] {
-	return Resolve(v, func(_ context.Context, claims T) (T, error) { return claims, nil })
+func (v *Verifier) Claims[T any]() httpauth.Authenticator[T] {
+	return v.Resolve(func(_ context.Context, claims T) (T, error) { return claims, nil })
 }
 
 // Resolve returns an authenticator of v's tokens that decodes each verified token's claims into C, ignoring unknown
@@ -335,7 +335,7 @@ func Claims[T any](v *Verifier) httpauth.Authenticator[T] {
 // refresh of the JWKS, at most once a minute; while the JWKS has never been fetched, or after that refresh failed for
 // the rest of the minute, it fails with an [*UnavailableError]. Every other failure is a refusal. Its security scheme
 // is jwt.<name>, after the issuer's declared name, an HTTP bearer scheme in the JWT format.
-func Resolve[C, T any](v *Verifier, resolve func(ctx context.Context, claims C) (T, error)) httpauth.Authenticator[T] {
+func (v *Verifier) Resolve[C, T any](resolve func(ctx context.Context, claims C) (T, error)) httpauth.Authenticator[T] {
 	return &authenticator[C, T]{verifier: v, resolve: resolve}
 }
 
@@ -399,7 +399,7 @@ func (v *Verifier) verify(ctx context.Context, token string) ([]byte, error) {
 		return nil, &UnavailableError{Issuer: v.name, RetryAfter: v.keys.untilNextTry()}
 	}
 
-	payload, unknown, err := verifySignature(keys, token)
+	payload, unknown, err := keys.verifySignature(token)
 
 	if unknown {
 		windowEnd, refreshErr := v.keys.refreshUnknown(ctx)
@@ -411,7 +411,7 @@ func (v *Verifier) verify(ctx context.Context, token string) ([]byte, error) {
 			return nil, &UnavailableError{Issuer: v.name, RetryAfter: time.Until(windowEnd)}
 		}
 
-		payload, _, err = verifySignature(v.keys.current.Load(), token)
+		payload, _, err = v.keys.current.Load().verifySignature(token)
 	}
 
 	if err != nil {
@@ -461,10 +461,10 @@ func (v *Verifier) validateAudience(_ context.Context, tok jwxjwt.Token) error {
 	return jwxjwt.InvalidAudienceError()
 }
 
-// verifySignature returns token's payload once a key in keys verifies its signature, or why none does, reporting
-// whether that's because keys hold no key with the token's kid.
-func verifySignature(keys *keySet, token string) ([]byte, bool, error) {
-	kp := &keyProvider{keys: keys}
+// verifySignature returns token's payload once a key in ks verifies its signature, or why none does, reporting whether
+// that's because ks holds no key with the token's kid.
+func (ks *keySet) verifySignature(token string) ([]byte, bool, error) {
+	kp := &keyProvider{keys: ks}
 
 	payload, err := jws.Verify([]byte(token), jws.WithCompact(), jws.WithKeyProvider(kp))
 

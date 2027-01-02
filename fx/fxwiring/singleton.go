@@ -29,9 +29,9 @@ func (w Wiring) Singleton(build any, opts ...fx.Option) fx.Option {
 // Settings supplies s as the Settings of w's module, for [Wiring.Singleton]'s build. S is the module's own Settings
 // type, so a module's WithSettings(s Settings) passes its s straight on. Supplying them twice fails startup with fx's
 // error. Settings panics, naming the module, if S isn't a struct named Settings. It's a function, not a method on
-// [Wiring], because methods can't take type parameters.
+// [Wiring], because released modules call it, and one app builds them all against a single fxwiring.
 func Settings[S any](w Wiring, s S) fx.Option {
-	settingsType[S]("Settings", w)
+	w.settingsType[S]("Settings")
 
 	return fx.Supply(fx.Annotate(s, fx.ResultTags(w.settingsTag())))
 }
@@ -44,9 +44,9 @@ func Settings[S any](w Wiring, s S) fx.Option {
 // An S goes in [fx.Supply], as [Settings] does, and a constructor goes in [fx.Provide]. A constructor whose dependencies
 // aren't all provided fails startup once something uses the module. A constructor passed to fx.Supply supplies the func
 // itself, and the build's Settings stay zero with no error, since fx can't tell an unused value under the tag from one
-// never given.
+// never given. AsSettings is a function for the reason [Settings] is.
 func AsSettings[S any](w Wiring, v any) any {
-	want := settingsType[S]("AsSettings", w)
+	want := w.settingsType[S]("AsSettings")
 	t := reflect.TypeOf(v)
 
 	if t != nil && t.Kind() == reflect.Func && t.NumOut() > 0 {
@@ -100,7 +100,7 @@ func (w Wiring) settingsConstructor(fn reflect.Value) any {
 }
 
 // settingsType returns S, panicking as fn, naming w's module, unless it's a struct named Settings.
-func settingsType[S any](fn string, w Wiring) reflect.Type {
+func (w Wiring) settingsType[S any](fn string) reflect.Type {
 	t := reflect.TypeFor[S]()
 
 	if !isSettings(t) {

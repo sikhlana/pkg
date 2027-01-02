@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -368,51 +369,49 @@ func (s blockingSender) Broadcast(ctx context.Context, _ string, _ any) error {
 func TestAHungBroadcastDoesntHoldUpWrites(t *testing.T) {
 	t.Parallel()
 
-	sender := blockingSender{release: make(chan struct{})}
+	synctest.Test(t, func(t *testing.T) {
+		sender := blockingSender{release: make(chan struct{})}
 
-	s, err := tieredcache.New(
-		tieredcache.Params{
-			Name:     tieredName,
-			Settings: tieredcache.InstanceSettings{Under: backingMode},
-			Sender:   sender,
-		},
-	)
-	require.NoError(t, err)
+		s, err := tieredcache.New(
+			tieredcache.Params{
+				Name:     tieredName,
+				Settings: tieredcache.InstanceSettings{Under: backingMode},
+				Sender:   sender,
+			},
+		)
+		require.NoError(t, err)
 
-	backing := backed()
+		backing := backed()
 
-	require.NoError(t, s.OpenOver(t.Context(), backing))
+		require.NoError(t, s.OpenOver(t.Context(), backing))
 
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
 
-	began := time.Now()
+		began := time.Now()
 
-	require.NoError(t, s.Put(ctx, key, []byte(`"hello"`), time.Minute))
-	assert.Less(t, time.Since(began), time.Second, "the write returns without waiting for its drop")
+		require.NoError(t, s.Put(ctx, key, []byte(`"hello"`), time.Minute))
+		assert.Zero(t, time.Since(began), "the write returns without waiting for its drop")
 
-	got, _, err := backing.Get(t.Context(), key)
-	require.NoError(t, err)
-	assert.JSONEq(t, `"hello"`, string(got))
+		got, _, err := backing.Get(t.Context(), key)
+		require.NoError(t, err)
+		assert.JSONEq(t, `"hello"`, string(got))
 
-	closed := make(chan error, 1)
+		closed := make(chan error, 1)
 
-	go func() { closed <- s.Close(t.Context()) }()
+		go func() { closed <- s.Close(t.Context()) }()
 
-	select {
-	case <-closed:
-		require.FailNow(t, "Close returned while a drop was still in flight")
-	case <-time.After(100 * time.Millisecond):
-	}
+		synctest.Wait()
 
-	close(sender.release)
+		select {
+		case <-closed:
+			require.FailNow(t, "Close returned while a drop was still in flight")
+		default:
+		}
 
-	select {
-	case closeErr := <-closed:
-		require.NoError(t, closeErr)
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "Close didn't return once the drop was sent")
-	}
+		close(sender.release)
+		require.NoError(t, <-closed)
+	})
 }
 
 // duringGet is a store that runs during once, the first time a read of key reaches it, after reading, so a change lands

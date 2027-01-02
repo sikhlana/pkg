@@ -3,6 +3,7 @@ package lock_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -211,26 +212,28 @@ func TestTelemetryStoreErrorsRecorded(t *testing.T) {
 func TestTelemetryLostLeaseCounted(t *testing.T) {
 	t.Parallel()
 
-	tel := newTelemetry(t)
-	store := mockStore(t)
-	l := startWith(t, lock.Params{Store: store, TracerProvider: tel.tracer, MeterProvider: tel.meter})
+	synctest.Test(t, func(t *testing.T) {
+		tel := newTelemetry(t)
+		store := mockStore(t)
+		l := startWith(t, lock.Params{Store: store, TracerProvider: tel.tracer, MeterProvider: tel.meter})
 
-	store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(true, nil)
-	store.EXPECT().Refresh(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(false, nil)
-	store.EXPECT().Release(gomock.Any(), "nightly", gomock.Any()).Return(false, nil)
+		store.EXPECT().Acquire(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(true, nil)
+		store.EXPECT().Refresh(gomock.Any(), "nightly", gomock.Any(), 30*time.Millisecond).Return(false, nil)
+		store.EXPECT().Release(gomock.Any(), "nightly", gomock.Any()).Return(false, nil)
 
-	_, err := l.Lock("nightly", 30*time.Millisecond).Run(t.Context(), func(ctx context.Context) error {
-		<-ctx.Done()
+		_, err := l.Lock("nightly", 30*time.Millisecond).Run(t.Context(), func(ctx context.Context) error {
+			<-ctx.Done()
 
-		return nil
+			return nil
+		})
+		require.ErrorIs(t, err, lock.ErrLeaseLost)
+
+		lost, ok := tel.metrics(t)["lock.lease.lost"].(metricdata.Sum[int64])
+		require.True(t, ok)
+		require.Len(t, lost.DataPoints, 1)
+		assert.Equal(t, int64(1), lost.DataPoints[0].Value)
+		assert.Zero(t, lost.DataPoints[0].Attributes.Len())
 	})
-	require.ErrorIs(t, err, lock.ErrLeaseLost)
-
-	lost, ok := tel.metrics(t)["lock.lease.lost"].(metricdata.Sum[int64])
-	require.True(t, ok)
-	require.Len(t, lost.DataPoints, 1)
-	assert.Equal(t, int64(1), lost.DataPoints[0].Value)
-	assert.Zero(t, lost.DataPoints[0].Attributes.Len())
 }
 
 func TestTelemetryAbsentRecordsNothing(t *testing.T) {

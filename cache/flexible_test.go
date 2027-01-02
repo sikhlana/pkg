@@ -308,67 +308,98 @@ func TestFlexibleFailedRefreshGivesUpItsClaim(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond, "the next stale read refreshes again")
 }
 
+// dying is a Memory as a replica that dies in the middle of a refresh leaves it: the refresh claims taken through it are
+// never given up.
+type dying struct {
+	*cache.Memory
+}
+
+// Forget keeps a refresh claim, and forgets any other key.
+func (s dying) Forget(ctx context.Context, key string) error {
+	if strings.HasSuffix(key, "#refreshing") {
+		return nil
+	}
+
+	return s.Memory.Forget(ctx, key)
+}
+
+// failingLoader returns a loader that fails, counting its calls in calls.
+func failingLoader(calls *atomic.Int32) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) {
+		calls.Add(1)
+
+		return "", errLoad
+	}
+}
+
 func TestFlexibleClaimDoesNotOutliveItsValue(t *testing.T) {
 	t.Parallel()
 
-	c := startCache(t)
+	synctest.Test(t, func(t *testing.T) {
+		c := startOn(t, dying{cache.NewMemory(cache.MemoryConfig{})})
 
-	const (
-		shortFresh = 200 * time.Millisecond
-		shortTTL   = 2 * time.Second
-	)
+		_, err := c.Flexible(t.Context(), "k", time.Minute, time.Hour, constant("old"))
+		require.NoError(t, err)
 
-	var (
-		fail  atomic.Bool
-		calls atomic.Int32
-	)
+		var refreshes atomic.Int32
 
-	load := func(context.Context) (int32, error) {
-		n := calls.Add(1)
+		// read returns k's value, once the refresh it may have started has ended.
+		read := func() string {
+			v, rerr := c.Flexible(t.Context(), "k", time.Minute, time.Hour, failingLoader(&refreshes))
+			require.NoError(t, rerr)
+			synctest.Wait()
 
-		if fail.Load() {
-			return 0, errLoad
+			return v
 		}
 
-		return n, nil
-	}
+		time.Sleep(50 * time.Minute)
+		require.Equal(t, "old", read())
+		require.Equal(t, int32(1), refreshes.Load(), "a stale read claims the refresh")
 
-	_, err := c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
-	require.NoError(t, err)
+		time.Sleep(9 * time.Minute)
+		require.Equal(t, "old", read())
+		require.Equal(t, int32(1), refreshes.Load(), "the claim left behind is held while its value lives")
 
-	time.Sleep(1500 * time.Millisecond)
-	fail.Store(true)
+		// A value stored by Put has no fresh window, so it's stale at once.
+		time.Sleep(time.Minute)
+		require.NoError(t, c.Put(t.Context(), "k", "new", time.Hour))
 
-	// A stale read whose refresh fails.
-	v, err := c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
-	require.NoError(t, err)
-	require.Equal(t, int32(1), v, "the first value is stale, not expired")
-	require.Eventually(t, func() bool { return calls.Load() == 2 }, 5*time.Second, time.Millisecond)
+		assert.Equal(t, "new", read())
+		assert.Equal(t, int32(2), refreshes.Load(), "the claim lapsed with the value it was taken for")
+	})
+}
 
-	require.Eventually(t, func() bool {
-		held, herr := c.Has(t.Context(), "k")
+func TestFlexibleReadThroughClearsAClaimLeftBehind(t *testing.T) {
+	t.Parallel()
 
-		return herr == nil && !held
-	}, 5*time.Second, 10*time.Millisecond, "the first value expires")
+	synctest.Test(t, func(t *testing.T) {
+		m := cache.NewMemory(cache.MemoryConfig{})
+		dead, c := startOn(t, dying{m}), startOn(t, m)
 
-	fail.Store(false)
+		_, err := dead.Flexible(t.Context(), "k", time.Minute, time.Hour, constant("old"))
+		require.NoError(t, err)
 
-	// The value has expired: a read-through stores a new one.
-	v, err = c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
-	require.NoError(t, err)
-	require.Equal(t, int32(3), v)
+		var refreshes atomic.Int32
 
-	time.Sleep(2 * shortFresh)
+		time.Sleep(2 * time.Minute)
 
-	before := calls.Load()
+		_, err = dead.Flexible(t.Context(), "k", time.Minute, time.Hour, failingLoader(&refreshes))
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, int32(1), refreshes.Load(), "a stale read claims the refresh")
 
-	// The new value is stale: its read starts a refresh.
-	v, err = c.Flexible(t.Context(), "k", shortFresh, shortTTL, load)
-	require.NoError(t, err)
-	require.Equal(t, int32(3), v)
+		require.NoError(t, c.Forget(t.Context(), "k"))
 
-	assert.Eventually(t, func() bool { return calls.Load() > before }, 5*time.Second, time.Millisecond,
-		"a stale read of a new value starts a refresh")
+		_, err = c.Flexible(t.Context(), "k", time.Minute, time.Hour, constant("new"))
+		require.NoError(t, err)
+
+		time.Sleep(2 * time.Minute)
+
+		_, err = c.Flexible(t.Context(), "k", time.Minute, time.Hour, failingLoader(&refreshes))
+		require.NoError(t, err)
+		synctest.Wait()
+		assert.Equal(t, int32(2), refreshes.Load(), "the new value's refresh isn't held up by the old one's claim")
+	})
 }
 
 // lossy is a Memory whose next refresh claim, once lose is set, doesn't answer until late has passed or its context

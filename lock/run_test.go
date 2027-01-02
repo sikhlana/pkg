@@ -224,23 +224,25 @@ func TestAcquireRunWaitsForName(t *testing.T) {
 func TestRunKeepsLongFunctionsLock(t *testing.T) {
 	t.Parallel()
 
-	l := startLocker(t)
+	synctest.Test(t, func(t *testing.T) {
+		l := startLocker(t)
 
-	const ttl = 150 * time.Millisecond
+		const ttl = 150 * time.Millisecond
 
-	ran, err := l.Lock("nightly", ttl).Run(t.Context(), func(ctx context.Context) error {
-		for end := time.Now().Add(3 * ttl); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			ok, err := l.Lock("nightly", ttl).TryAcquire(t.Context())
-			require.NoError(t, err)
-			require.False(t, ok, "another owner took the name while the function ran")
-		}
+		ran, err := l.Lock("nightly", ttl).Run(t.Context(), func(ctx context.Context) error {
+			for end := time.Now().Add(3 * ttl); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				ok, err := l.Lock("nightly", ttl).TryAcquire(t.Context())
+				require.NoError(t, err)
+				require.False(t, ok, "another owner took the name while the function ran")
+			}
 
-		return ctx.Err()
+			return ctx.Err()
+		})
+
+		require.NoError(t, err)
+		assert.True(t, ran)
+		assert.True(t, free(t, l))
 	})
-
-	require.NoError(t, err)
-	assert.True(t, ran)
-	assert.True(t, free(t, l))
 }
 
 func TestRunCancelsFunctionWhenLeaseLost(t *testing.T) {
@@ -270,7 +272,8 @@ func TestRunCancelsFunctionWhenLeaseLost(t *testing.T) {
 }
 
 // cancelledAfter runs a function under a lock with a TTL of three seconds on a store whose refreshes refresh does,
-// returning how long after the store acquired the lock the function's context was cancelled, and the run's error.
+// returning how long after the store acquired the lock the function's context was cancelled, and the run's error. Call
+// it in a synctest bubble, where that time is exact.
 func cancelledAfter(
 	t *testing.T,
 	refresh func(ctx context.Context, name, owner string, ttl time.Duration) (bool, error),
@@ -311,39 +314,35 @@ func cancelledAfter(
 func TestRunFailingRefreshesCancelBeforeLeaseEnds(t *testing.T) {
 	t.Parallel()
 
-	if testing.Short() {
-		t.Skip("waits two seconds for the deadline")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cancelled, err := cancelledAfter(t, func(context.Context, string, string, time.Duration) (bool, error) {
+			return false, errStore
+		})
 
-	cancelled, err := cancelledAfter(t, func(context.Context, string, string, time.Duration) (bool, error) {
-		return false, errStore
+		require.ErrorIs(t, err, lock.ErrLeaseLost)
+		assert.Equal(t, 2*time.Second, cancelled, "a third of the TTL before the lease ends")
 	})
-
-	require.ErrorIs(t, err, lock.ErrLeaseLost)
-	assert.InDelta(t, 2*time.Second, cancelled, float64(150*time.Millisecond))
 }
 
 func TestRunHangingRefreshDoesNotDelayCancel(t *testing.T) {
 	t.Parallel()
 
-	if testing.Short() {
-		t.Skip("waits two seconds for the deadline")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var bounded atomic.Bool
 
-	var bounded atomic.Bool
+		cancelled, err := cancelledAfter(t, func(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
+			_, ok := ctx.Deadline()
+			bounded.Store(ok)
 
-	cancelled, err := cancelledAfter(t, func(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
-		_, ok := ctx.Deadline()
-		bounded.Store(ok)
+			<-ctx.Done()
 
-		<-ctx.Done()
+			return false, ctx.Err()
+		})
 
-		return false, ctx.Err()
+		require.ErrorIs(t, err, lock.ErrLeaseLost)
+		assert.Equal(t, 2*time.Second, cancelled, "a third of the TTL before the lease ends")
+		assert.True(t, bounded.Load(), "each refresh runs on a context with a deadline of its own")
 	})
-
-	require.ErrorIs(t, err, lock.ErrLeaseLost)
-	assert.InDelta(t, 2*time.Second, cancelled, float64(150*time.Millisecond))
-	assert.True(t, bounded.Load(), "each refresh runs on a context with a deadline of its own")
 }
 
 func TestRunRetriesAHungRefreshAtOnce(t *testing.T) {
@@ -606,16 +605,18 @@ func TestAcquireRunWaitBoundsStoreCall(t *testing.T) {
 func TestRunSlowAcquireReplyKeepsLease(t *testing.T) {
 	t.Parallel()
 
-	l := startOn(t, &slowStore{delay: 120 * time.Millisecond})
+	synctest.Test(t, func(t *testing.T) {
+		l := startOn(t, &slowStore{delay: 120 * time.Millisecond})
 
-	ran, err := l.Lock("nightly", 300*time.Millisecond).Run(t.Context(), func(context.Context) error {
-		time.Sleep(400 * time.Millisecond)
+		ran, err := l.Lock("nightly", 300*time.Millisecond).Run(t.Context(), func(context.Context) error {
+			time.Sleep(400 * time.Millisecond)
 
-		return nil
+			return nil
+		})
+
+		require.NoError(t, err)
+		assert.True(t, ran)
 	})
-
-	require.NoError(t, err)
-	assert.True(t, ran)
 }
 
 func TestRunRetriesFailedRefreshBeforeDeadline(t *testing.T) {

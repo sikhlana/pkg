@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -180,15 +181,26 @@ func TestOutcome(t *testing.T) {
 	})
 
 	t.Run("the caller's deadline", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
 
-		err := runContext(ctx, kernelrun.Options{},
-			kernelrun.WithRunner("ticker", waitDone),
-			kernelrun.WithRunner("worker", waitDone),
-		)
+			var ran atomic.Int32
 
-		assert.NoError(t, err)
+			runner := func(ctx context.Context) error {
+				ran.Add(1)
+
+				return waitDone(ctx)
+			}
+
+			err := runContext(ctx, kernelrun.Options{},
+				kernelrun.WithRunner("ticker", runner),
+				kernelrun.WithRunner("worker", runner),
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, int32(2), ran.Load(), "it ended the runners, not the start")
+		})
 	})
 
 	t.Run("an early deadline error", func(t *testing.T) {
@@ -274,14 +286,16 @@ func TestOneShotRunner(t *testing.T) {
 	})
 
 	t.Run("the caller's deadline", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
 
-		err := runContext(ctx, kernelrun.Options{}, kernelrun.WithOneShot("publish", waitDone))
+			err := runContext(ctx, kernelrun.Options{}, kernelrun.WithOneShot("publish", waitDone))
 
-		require.ErrorIs(t, err, kernelrun.ErrInterrupted)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.ErrorContains(t, err, "running publish: ")
+			require.ErrorIs(t, err, kernelrun.ErrInterrupted)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorContains(t, err, "running publish: ")
+		})
 	})
 
 	t.Run("interrupted, returning its own error", func(t *testing.T) {

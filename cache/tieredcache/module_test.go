@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -164,18 +165,20 @@ func TestAnUnusedInstanceOpensAndDropsNothing(t *testing.T) {
 func TestACopyOfANearlyExpiredValueExpiresWithIt(t *testing.T) {
 	t.Parallel()
 
-	backing := backed()
-	c := tiered(t, backing, tieredcache.InstanceSettings{Under: backingMode, MaxTTL: 30 * time.Second})
+	synctest.Test(t, func(t *testing.T) {
+		backing := backed()
+		c := tiered(t, backing, tieredcache.InstanceSettings{Under: backingMode, MaxTTL: 30 * time.Second})
 
-	put(t, backing, "hello", 100*time.Millisecond)
+		put(t, backing, "hello", 100*time.Millisecond)
 
-	require.Equal(t, "hello", read(t, c))
+		require.Equal(t, "hello", read(t, c))
 
-	time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 
-	ok, err := c.Has(t.Context(), "greeting")
-	require.NoError(t, err)
-	assert.False(t, ok)
+		ok, err := c.Has(t.Context(), "greeting")
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
 }
 
 func TestCopiesLapseAtTheCap(t *testing.T) {

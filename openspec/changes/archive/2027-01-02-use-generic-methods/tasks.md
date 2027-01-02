@@ -117,21 +117,21 @@ VERSION is bumped as a patch to the one given.
 
 These wait for `cache` 0.8.0. Check its tag before asking the module proxy for it.
 
-- [ ] 6.1 `testing/cachetest`: require `cache` 0.8.0 and call the methods in the tests. Bump VERSION as a minor, 0.6.0 to 0.7.0.
+- [x] 6.1 `testing/cachetest`: require `cache` 0.8.0 and call the methods in the tests. Bump VERSION as a minor, 0.6.0 to 0.7.0.
   Done when `make -C testing/cachetest test` passes.
-- [ ] 6.2 `cache/tieredcache`: the same. Bump VERSION as a minor, 0.1.0 to 0.2.0. Done when `make -C cache/tieredcache test`
+- [x] 6.2 `cache/tieredcache`: the same. Bump VERSION as a minor, 0.1.0 to 0.2.0. Done when `make -C cache/tieredcache test`
   passes.
-- [ ] 6.3 `redis/rediscache`: the same, and move `validate`. Bump VERSION as a minor, 0.4.1 to 0.5.0. Done when
+- [x] 6.3 `redis/rediscache`: the same, and move `validate`. Bump VERSION as a minor, 0.4.1 to 0.5.0. Done when
   `make -C redis/rediscache test` passes with Docker running, so its Redis tests run.
-- [ ] 6.4 `http/httpratelimit`: the same, with the limiter calling `Cache.Update`, and move `setHeaders`. Its README gets an
+- [x] 6.4 `http/httpratelimit`: the same, with the limiter calling `Cache.Update`, and move `setHeaders`. Its README gets an
   "Upgrading to 0.4.0" paragraph: upgrade `cache` with it, and why. Bump VERSION as a minor, 0.3.1 to 0.4.0. Done when
   `make -C http/httpratelimit test` passes and lint accepts the README.
 
 ## 7. Verification of the second pull request
 
-- [ ] 7.1 Verify `testing/cachetest`, `cache/tieredcache`, `redis/rediscache` and `http/httpratelimit`.
-- [ ] 7.2 Run 5.1's parse again. Done when everything on it fits an exception.
-- [ ] 7.3 `make sweep` from the root. If it fails, fix it and repeat 7.1 and 7.3 until it passes.
+- [x] 7.1 Verify `testing/cachetest`, `cache/tieredcache`, `redis/rediscache` and `http/httpratelimit`.
+- [x] 7.2 Run 5.1's parse again. Done when everything on it fits an exception.
+- [x] 7.3 `make sweep` from the root. If it fails, fix it and repeat 7.1 and 7.3 until it passes.
 
 ## Workflow follow-up
 

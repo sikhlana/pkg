@@ -281,7 +281,7 @@ func (l *Limiter) Allow(ctx context.Context, key string) (Decision, error) {
 
 		var d decision
 
-		_, err := cache.Update(ctx, l.cache, cacheKey, func(_ uint64, ttl time.Duration, _ bool) (uint64, time.Duration,
+		_, err := l.cache.Update(ctx, cacheKey, func(_ uint64, ttl time.Duration, _ bool) (uint64, time.Duration,
 			bool,
 		) {
 			d = decide(ttl, l.every, l.burst)

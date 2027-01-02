@@ -4,7 +4,7 @@
 
 ## Why skills/
 
-The [skills CLI](https://github.com/vercel-labs/skills) searches `skills/` first, so `npx skills add sikhlana/pkg --skill create-go-project` finds a skill there with no manifest, for Claude Code and every other agent the CLI installs into. It sits beside `tools/`, `docs/` and `openspec/`, outside `go.work`; release CI reads only directories with a `go.mod`, so it never sees a skill.
+The [skills CLI](https://github.com/vercel-labs/skills) searches `skills/` first, so `npx skills add sikhlana/pkg --skill create-go-project` finds a skill there with no manifest, for Claude Code and every other agent the CLI installs into. It sits beside `docs/` and `openspec/`, outside `go.work`; release CI reads only directories with a `go.mod`, so it never sees a skill.
 
 Two places were rejected. `.claude/skills/` is searched too, but would load the skill into every Claude Code session opened in this repository and reads as Claude-only. A Claude Code plugin manifest adds a file for no install path the CLI doesn't already cover. The repository root is for a repository holding a single skill.
 

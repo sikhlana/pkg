@@ -9,7 +9,7 @@ WORKSPACE := $(REPO_ROOT)/go.work
 
 export GOTOOLCHAIN := local
 
-.PHONY: sweep gowork check-generated check-readmes check-scaffold lint-ci tools-to-scan scan-tools ci-mise-version ci-go-patch
+.PHONY: sweep gowork check-generated check-readmes check-scaffold lint-ci tools-to-scan scan-tools
 
 # make test-short in every go.work module, in workspace mode: the early warning for a sibling that a change
 # breaks before it upgrades.
@@ -34,7 +34,7 @@ sweep:
 # invariant uses, then regenerate cmd/pkg's baked values from it. Run it after adding or removing a module. The release
 # tool owns go.work: release gowork. cmd/pkg's generator owns its baked values; make check-generated checks them.
 gowork:
-	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . gowork
+	@GOWORK=off go run -C $(REPO_ROOT)/cmd/release . gowork
 	@cd $(REPO_ROOT)/cmd/pkg && GOWORK=off go generate -run 'internal/gen' .
 
 check-generated:
@@ -68,7 +68,7 @@ lint-ci:
 # name=path for every tool mise.toml pins whose binary is Go-built (so govulncheck can scan it), named as the release
 # tool's plan names them. The release tool owns the listing: release tools.
 tools-to-scan:
-	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . tools
+	@GOWORK=off go run -C $(REPO_ROOT)/cmd/release . tools
 
 # Scan the binaries of the tools named in TOOLS (space-separated binary names, as release plan prints them). Every
 # name must be in tools-to-scan's list: the plan names only go: tools, so a missing one means the two have drifted. A
@@ -89,26 +89,3 @@ scan-tools:
 	done; \
 	echo "$$scanned tool(s) scanned"; \
 	exit $$status
-
-# CI's tool setup, in every job (GitHub Actions step outputs):
-# - ci-mise-version: mise.toml's min_version, so the mise version is written in one place, not in each workflow.
-# - ci-go-patch: the newest Go release matching .go-version, as mise itself resolves it. mise satisfies "1.27" with any
-#   1.27.x it already has, so a cache of its data directory would keep an old patch forever; the cache is keyed on this
-#   patch and the job installs exactly it, so the key, the installed Go and the go: tools built with it always agree.
-#   A lookup that can't finish after three tries fails the job.
-ci-mise-version:
-	@set -euo pipefail; \
-	version=$$(sed -n 's/^min_version = "\(.*\)"$$/\1/p' mise.toml); \
-	if [[ -z "$$version" ]]; then echo 'no min_version = "<version>" line in mise.toml' >&2; exit 1; fi; \
-	echo "version=$$version"
-
-ci-go-patch:
-	@set -euo pipefail; \
-	want=$$(cat .go-version); \
-	for attempt in 1 2 3; do \
-		if patch=$$(MISE_FETCH_REMOTE_VERSIONS_TIMEOUT=20 mise latest "go@$$want") && [[ -n "$$patch" ]]; then \
-			echo "version=$$patch"; exit 0; \
-		fi; \
-		if (( attempt < 3 )); then sleep $$((attempt * 5)); fi; \
-	done; \
-	echo "mise couldn't resolve go@$$want after 3 tries" >&2; exit 1

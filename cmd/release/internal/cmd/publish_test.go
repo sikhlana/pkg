@@ -64,21 +64,38 @@ func publishFixture(t *testing.T) (fixture.Repo, string) {
 	return f, sha
 }
 
+// GitHub's endpoints publish reaches for the wiring tests' repository.
+const (
+	findRelease    = "GET api.github.com/repos/sikhlana/pkg/releases/tags/logger/v0.1.0"
+	createRelease  = "POST api.github.com/repos/sikhlana/pkg/releases"
+	findRepository = "GET api.github.com/repos/sikhlana/pkg"
+)
+
+// newPublishFake returns a fake GitHub for a repository of the given visibility, where logger has no release yet. It
+// fails the test on any other request, to a module proxy included.
+func newPublishFake(t *testing.T, visibility string) *httpclienttest.Fake {
+	t.Helper()
+
+	fake := httpclienttest.New(t)
+	fake.Handle(
+		findRelease,
+		httpclienttest.Body(http.StatusNotFound, "application/json", []byte(`{"message":"Not Found"}`)),
+	)
+	fake.Handle(createRelease, httpclienttest.Body(http.StatusCreated, "application/json", []byte(`{}`)))
+	fake.Handle(findRepository, httpclienttest.Body(http.StatusOK, "application/json",
+		[]byte(`{"visibility":"`+visibility+`"}`)))
+
+	return fake
+}
+
 // requirePublished runs publish's runner the way CI does, through the settings, the HTTP clients, go-github and the
 // adapters, and checks that logger's release reaches GitHub with the token, and its version the proxy at proxyHost.
 func requirePublished(t *testing.T, sha, proxyHost string) {
 	t.Helper()
 
-	const (
-		lookup = "GET api.github.com/repos/sikhlana/pkg/releases/tags/logger/v0.1.0"
-		create = "POST api.github.com/repos/sikhlana/pkg/releases"
-	)
-
 	announce := "GET " + proxyHost + "/github.com/release-fixture/pkg/logger/@v/v0.1.0.info"
 
-	fake := httpclienttest.New(t)
-	fake.Handle(lookup, httpclienttest.Body(http.StatusNotFound, "application/json", []byte(`{"message":"Not Found"}`)))
-	fake.Handle(create, httpclienttest.Body(http.StatusCreated, "application/json", []byte(`{}`)))
+	fake := newPublishFake(t, "public")
 	fake.Handle(announce, httpclienttest.Status(http.StatusOK))
 
 	var out bytes.Buffer
@@ -87,9 +104,9 @@ func requirePublished(t *testing.T, sha, proxyHost string) {
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "| logger | logger/v0.1.0 | created |")
 
-	require.Len(t, fake.Matched(lookup), 1)
+	require.Len(t, fake.Matched(findRelease), 1)
 
-	created := fake.Matched(create)
+	created := fake.Matched(createRelease)
 	require.Len(t, created, 1)
 	assert.Equal(t, "Bearer t0ken", created[0].Header.Get("Authorization"))
 
@@ -104,6 +121,7 @@ func requirePublished(t *testing.T, sha, proxyHost string) {
 		"make_latest":      "false",
 	}, body)
 
+	assert.Len(t, fake.Matched(findRepository), 1)
 	assert.Len(t, fake.Matched(announce), 1)
 }
 
@@ -124,4 +142,28 @@ func TestPublishReadsTheSharedConfigFile(t *testing.T) {
 	f.Write(".release.yaml", sharedConfig)
 
 	requirePublished(t, sha, "proxy.test")
+}
+
+// TestPublishInAPrivateRepository runs publish as the release workflow of a private repository does: the release is
+// created, and nothing but GitHub hears of it.
+func TestPublishInAPrivateRepository(t *testing.T) {
+	publishFixture(t)
+	t.Setenv("RELEASE_GITHUB_TOKEN", "t0ken")
+	t.Setenv("RELEASE_GITHUB_REPOSITORY", "sikhlana/pkg")
+
+	fake := newPublishFake(t, "private")
+
+	var out bytes.Buffer
+
+	err := runWired(t, fake, cmd.PublishRunners(publish.Request{Jobs: 1, Out: &out, Getenv: noEnv}))
+	require.NoError(t, err)
+
+	assert.Contains(t, out.String(), "| logger | logger/v0.1.0 | created |")
+	assert.Contains(t, out.String(), "the repository isn't public")
+	assert.NotContains(t, out.String(), "warning: ")
+	assert.Len(t, fake.Matched(createRelease), 1)
+
+	for _, r := range fake.Requests() {
+		assert.Equal(t, "api.github.com", r.URL.Host)
+	}
 }

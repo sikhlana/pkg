@@ -12,14 +12,14 @@ import (
 
 func TestToolsEntryInGoWork(t *testing.T) {
 	f := fixture.New(t)
-	f.AddModule("tools/release", "")
+	f.AddModule("tools/gen", "")
 
 	ws := load(t, f)
 
 	assert.Empty(t, ws.Modules)
 	assert.Equal(t, []report.Problem{{
 		File:    "go.work",
-		Message: "go.work lists tools/release, but tools/ holds repo tooling, not library modules",
+		Message: "go.work lists tools/gen, but tools/ holds repo tooling, not library modules",
 	}}, ws.Check(nil))
 }
 

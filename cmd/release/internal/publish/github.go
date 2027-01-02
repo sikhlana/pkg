@@ -61,3 +61,14 @@ func (g GitHub) Create(ctx context.Context, release Release) error {
 
 	return nil
 }
+
+// Public reports whether GitHub gives the repository's visibility as public. Any other value, or none, reports false:
+// the private field can't tell, since go-github reads a missing one as false.
+func (g GitHub) Public(ctx context.Context) (bool, error) {
+	repo, _, err := g.client.Repositories.Get(ctx, g.owner, g.repo)
+	if err != nil {
+		return false, fmt.Errorf("looking up %s/%s's visibility: %w", g.owner, g.repo, err)
+	}
+
+	return repo.GetVisibility() == "public", nil
+}

@@ -1,5 +1,5 @@
-// Command release runs this repository's release CI: plan and check on pull requests, publish on push to main, and
-// vulncheck every week.
+// Command release runs the release CI of a repository of Go modules laid out like this one: plan and check on pull
+// requests, publish on push to the default branch, and vulncheck every week.
 package main
 
 import (

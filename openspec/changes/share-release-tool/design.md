@@ -210,7 +210,9 @@ dependencies and the CI layout this change also corrects.
   short-lived token, with access the job already has, and the publish job doesn't opt in.
 - [Comparing a private module with its last release hasn't run against a real private repository] → gorelease fetches it
   through the go command, and the gorelease tests already do that with the proxy off and git rewritten to a local
-  repository. The first private repository to adopt the command confirms it.
+  repository. The first private repository to adopt the command confirms it. In review, the built command ran in a clone
+  of a real private repository with no copy of the tool: `check` passed a bumped module, comparing its API with its last
+  private release. The same through `mise-tools`, with a job's token, is the Migration Plan's second check.
 - [The tool's dependencies no longer arrive by themselves] → The library modules already work this way.
 - [A binary named `release` on `PATH` is generic] → mise runs it only where it's pinned. The `RELEASE_` settings
   prefix already uses the name.
@@ -235,6 +237,60 @@ After merge:
 Rollback is a revert: nothing here uses the released command, so 0.1.0 would stay published and unused.
 
 A provenance change was planned earlier against `tools/release`. It needs planning again on this layout.
+
+## Review fixes
+
+Round 1 of the implementation review, 2027-01-02. The first three change what Decision 6 says about `private-modules`; the
+spec's scenarios hold as written.
+
+1. **The git rule matched one spelling of the repository's URL.** It used `github.repository`'s case. GitHub ignores case and
+   git's `insteadOf` doesn't, so a repository named `Acme/libs` whose modules are `github.com/acme/libs/...` passed the
+   step's own `ls-remote`, then fetched its modules without the token. The step now adds the rule for the lower-case URL
+   too.
+2. **The tools were installed before private access was set up.** A private repository that pins a command of its own as a
+   `go:` tool sent that path to the public proxy, and the install failed. The action now installs Go, checks the active Go,
+   sets up private modules, and only then installs the tools, which still build with that Go.
+3. **The example pattern left out the repository's own path.** `GOPRIVATE` matches path prefixes, so `example.com/libs/*`
+   covers every module but not `example.com/libs`, which the go command asks for when it looks for the module holding a
+   package. The action's description and the README now give `example.com/libs`, which covers both.
+4. **Tests that run a command through its root wrote into the real job summary** in GitHub Actions, since the command reads
+   the process's environment. The package's `TestMain` unsets `GITHUB_ACTIONS` for all of them, the older ones included. Test:
+   `TestTestsLeaveTheJobSummaryAlone`, which runs one such test as a job would.
+5. **The README didn't say how new a Go the command needs.** mise builds it with the caller's `.go-version`, and
+   `GOTOOLCHAIN: local` stops it fetching a newer one: Go 1.26 fails with "go.mod requires go >= 1.27". The `.go-version`
+   bullet now gives the go.mod's version as the minimum.
+6. **The README and `Run`'s godoc promised a warning for each version an interruption left unannounced.** That holds only once
+   the visibility is known. Interrupted before then, the run has one warning, for the lookup. Both now say so, with no
+   change in behaviour. Test: `TestInterruptionBeforeTheVisibilityLookupIsOneWarning`.
+
+Fixes 1 to 3 have no committed test, because the repository has no harness for an action's steps. They were checked by running
+the steps from `action.yaml`, in its order, against local stand-ins for GitHub and the module proxy.
+
+Round 2, 2027-01-02:
+
+1. **The tool cache's key left out the architecture.** `actions/cache` doesn't tell runners apart by it, so a job on an arm64
+   runner could restore Go and tools built for x64, or the reverse, and the active-Go check would pass, since it compares
+   paths. This repository runs only on x64, but other repositories now call the action. The key has `runner.arch` after
+   `runner.os`, as `release-tool`'s does. It hasn't run on an arm64 runner.
+2. **Two comments in `publish`'s tests sat above the wrong expectation.** Both are about announcements, and now sit directly
+   over them.
+
+Round 3, 2027-01-02:
+
+1. **A space in `private-modules` switched privacy off for the pattern after it.** Go splits `GOPRIVATE` on commas and trims
+   nothing, so with `example.com/a, example.com/b` the modules under `example.com/b` went to the public proxy, while the
+   step's `ls-remote` still passed. The step now fails on any whitespace, before it sets anything. It doesn't strip it, which
+   would join patterns given one per line. A newline never got through, since `go env -w` refuses one, but with a message
+   that doesn't say what to do.
+2. **The active-Go check blamed one setting for every mismatch.** A `go.work` at a patch release, or a `go` entry under
+   `[tools]`, also makes mise run another Go. The message now names both settings Decision 8 lists and the entry. When it
+   fails is unchanged.
+3. **The README didn't say what `make/module.mk` needs.** `check` only looks for the line that includes it, and a copy of this
+   repository's file has to drop the README check in `lint`, which runs `cmd/pkg` from source. It says both now.
+4. **The README pinned govulncheck without saying that nothing there runs the weekly scan.** It now says so and points at this
+   repository's `vulncheck.yaml`, rather than hold a third workflow.
+
+Fixes 1 and 2 were checked as round 1's were, by running the step and the script, and have no committed test either.
 
 ## Open Questions
 

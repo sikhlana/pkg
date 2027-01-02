@@ -48,8 +48,9 @@ type RunnerParams struct {
 
 // ProvideRunner opts a command in to publishing releases with [Run], on HEAD of the repository holding the working
 // directory. The runner refuses a working tree with [ErrDirtyTree], prints the report and a warning for each skipped
-// version and failed announcement, and returns Run's error, which ends the app. It's a one-shot runner, so a run the
-// caller's context interrupts fails with [kernelrun.ErrInterrupted].
+// version and failed announcement, and one when it couldn't learn whether to announce, and returns Run's error, which
+// ends the app. It's a one-shot runner, so a run the caller's context interrupts fails with
+// [kernelrun.ErrInterrupted].
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideOneShot(DefaultRunnerName, newRunner)
 }
@@ -91,7 +92,7 @@ func (p RunnerParams) run(ctx context.Context) error {
 		return err
 	}
 
-	outcomes, err := Run(ctx, Options{
+	published, err := Run(ctx, Options{
 		Repo:      repo,
 		Workspace: ws,
 		SHA:       commit,
@@ -101,9 +102,9 @@ func (p RunnerParams) run(ctx context.Context) error {
 	})
 
 	w := report.New(p.Request.Out, p.Request.Getenv)
-	w.Summary(Markdown(outcomes))
+	w.Summary(published.Markdown())
 
-	for _, o := range outcomes {
+	for _, o := range published.Outcomes {
 		if warning := o.SkippedWarning(); warning != "" {
 			w.Warning(warning)
 		}
@@ -112,6 +113,11 @@ func (p RunnerParams) run(ctx context.Context) error {
 			w.Warning(o.ProxyErr.Error())
 			parallel.LogPanics(ctx, p.Logger, slog.LevelWarn, o.ProxyErr)
 		}
+	}
+
+	// A repository that isn't public is never announced, which is nothing to warn about; one GitHub wouldn't describe is.
+	if published.VisibilityErr != nil {
+		w.Warning(published.Unannounced())
 	}
 
 	return err

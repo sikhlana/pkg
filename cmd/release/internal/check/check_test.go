@@ -59,6 +59,25 @@ func run(t *testing.T, f fixture.Repo) check.Report {
 	return r
 }
 
+// runLicences commits the working tree and checks the branch against main one module at a time, listing dependencies
+// with list, without the API comparison.
+func runLicences(t *testing.T, f fixture.Repo, list licence.Lister) check.Report {
+	t.Helper()
+
+	f.Commit("Change")
+
+	repo, err := git.Open(t.Context(), f.Root)
+	require.NoError(t, err)
+
+	ws, err := workspace.Load(f.Root)
+	require.NoError(t, err)
+
+	r, err := check.Run(t.Context(), check.Options{Repo: repo, Workspace: ws, Base: "main", Licences: list})
+	require.NoError(t, err)
+
+	return r
+}
+
 func messages(r check.Report) []string {
 	var out []string
 
@@ -251,8 +270,8 @@ func TestMarkdownShowsEachProblemsDetail(t *testing.T) {
 		},
 		Problems: []report.Problem{
 			{
-				File:    "tools/release/go.mod",
-				Message: "listing tools/release's dependencies failed",
+				File:    "tools/gen/go.mod",
+				Message: "listing tools/gen's dependencies failed",
 				Detail:  "no such host",
 			},
 			{File: "kernel/go.mod", Module: "kernel", Message: "the comparison failed", Detail: "comparing kernel"},
@@ -268,7 +287,7 @@ func TestMarkdownShowsEachProblemsDetail(t *testing.T) {
 
 	summary := r.Markdown()
 
-	assert.Contains(t, summary, "\n<details><summary>tools/release/go.mod: listing tools/release's dependencies failed"+
+	assert.Contains(t, summary, "\n<details><summary>tools/gen/go.mod: listing tools/gen's dependencies failed"+
 		"</summary>\n\n```text\nno such host\n```\n\n</details>\n")
 	assert.Contains(t, summary, "\n<details><summary>logger/go.mod: listing logger's dependencies failed</summary>\n\n"+
 		"```text\nno go.sum entry\n```\n\n</details>\n")
@@ -391,11 +410,13 @@ func TestEveryModuleThatCantBeCheckedIsReported(t *testing.T) {
 	assert.Equal(t, int64(1), builds.Load(), "gorelease is built once, whichever module needs it first")
 }
 
-func TestLicencesOfChangedModulesAndTheReleaseTool(t *testing.T) {
+func TestLicencesOfChangedModulesAndEveryTool(t *testing.T) {
 	f := fixture.New(t)
 	f.AddModule("logger", "0.3.0")
 	f.AddModule("metrics", "0.1.0")
-	f.Commit("Add modules")
+	f.Write("tools/gen/go.mod", goMod(fixture.ModulePrefix+"/tools/gen"))
+	f.Write("tools/vet/go.mod", goMod(fixture.ModulePrefix+"/tools/vet"))
+	f.Commit("Add modules and tools")
 	f.Git("switch", "--quiet", "--create", "feature")
 	f.Write("logger/VERSION", "0.3.1\n")
 	f.Commit("Change")
@@ -428,7 +449,11 @@ func TestLicencesOfChangedModulesAndTheReleaseTool(t *testing.T) {
 	require.NoError(t, err)
 
 	slices.Sort(listed)
-	assert.Equal(t, []string{filepath.Join(f.Root, "logger"), filepath.Join(f.Root, "tools", "release")}, listed)
+	assert.Equal(t, []string{
+		filepath.Join(f.Root, "logger"),
+		filepath.Join(f.Root, "tools", "gen"),
+		filepath.Join(f.Root, "tools", "vet"),
+	}, listed)
 	assert.Equal(t, []report.Problem{
 		{
 			File:    "logger/go.mod",
@@ -436,8 +461,56 @@ func TestLicencesOfChangedModulesAndTheReleaseTool(t *testing.T) {
 			Message: "listing logger's dependencies failed",
 			Detail:  "no network",
 		},
-		{File: "tools/release/go.mod", Message: "listing tools/release's dependencies failed", Detail: "no network"},
+		{File: "tools/gen/go.mod", Message: "listing tools/gen's dependencies failed", Detail: "no network"},
+		{File: "tools/vet/go.mod", Message: "listing tools/vet's dependencies failed", Detail: "no network"},
 	}, r.Problems)
+}
+
+// A tool's dependency with a licence that isn't accepted fails a pull request that changes only a library module.
+func TestToolWithARejectedLicence(t *testing.T) {
+	gpl, err := os.ReadFile(filepath.Join("..", "licence", "testdata", "GPL-3.0.txt"))
+	require.NoError(t, err)
+
+	dep := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dep, "LICENSE"), gpl, 0o600))
+
+	f := setup(t)
+	f.Write("tools/gen/go.mod", goMod(fixture.ModulePrefix+"/tools/gen"))
+	f.Commit("Add tools/gen")
+	f.Git("branch", "--force", "main")
+	f.Write("logger/VERSION", "0.3.1\n")
+
+	r := runLicences(t, f, func(_ context.Context, dir string) ([]licence.Dependency, error) {
+		if dir != filepath.Join(f.Root, "tools", "gen") {
+			return nil, nil
+		}
+
+		return []licence.Dependency{{Path: "example.com/gpl", Version: "v1.2.0", Dir: dep}}, nil
+	})
+
+	assert.Equal(t, []report.Problem{{
+		File:    "tools/gen/go.mod",
+		Message: "tools/gen builds example.com/gpl v1.2.0, licensed GPL-3.0, which isn't an accepted licence",
+	}}, r.Problems)
+	assert.True(t, r.Failed())
+}
+
+func TestLicencesWithoutATools(t *testing.T) {
+	f := setup(t)
+	f.Write("logger/VERSION", "0.3.1\n")
+
+	require.NoDirExists(t, filepath.Join(f.Root, "tools"))
+
+	var listed []string
+
+	r := runLicences(t, f, func(_ context.Context, dir string) ([]licence.Dependency, error) {
+		listed = append(listed, dir)
+
+		return nil, nil
+	})
+
+	assert.Equal(t, []string{filepath.Join(f.Root, "logger")}, listed)
+	assert.False(t, r.Failed(), messages(r))
 }
 
 func TestLicencesSkippedWhenAModuleCantBeChecked(t *testing.T) {

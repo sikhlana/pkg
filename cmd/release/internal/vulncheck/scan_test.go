@@ -95,25 +95,25 @@ func TestDirsListsModulesThenTools(t *testing.T) {
 	dirs, err := vulncheck.Dirs(ws)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"http/server", "logger", "tools/lint", "tools/release"}, dirs)
+	assert.Equal(t, []string{"http/server", "logger", "tools/lint"}, dirs)
 }
 
 func TestScan(t *testing.T) {
 	results, err := vulncheck.Scan(
 		t.Context(),
 		t.TempDir(),
-		[]string{"logger", "tools/release"},
+		[]string{"logger", "tools/gen"},
 		4,
 		runs(map[string][]byte{
-			"logger":  recorded(t),
-			"release": nil,
+			"logger": recorded(t),
+			"gen":    nil,
 		}),
 	)
 	require.NoError(t, err)
 
 	assert.Equal(t, []vulncheck.Result{
 		{Dir: "logger", Advisories: []vulncheck.Advisory{reachable}},
-		{Dir: "tools/release"},
+		{Dir: "tools/gen"},
 	}, results)
 }
 

@@ -52,7 +52,7 @@ through the public module proxy or checksum database, using the job's own token 
 
 #### Scenario: A private sibling
 
-- **WHEN** a job passes `private-modules: example.com/libs/*`, whose modules live in the calling repository, and a later step builds a module that requires a released sibling
+- **WHEN** a job passes `private-modules: example.com/libs`, whose modules live in the calling repository, and a later step builds a module that requires a released sibling
 - **THEN** the sibling resolves from the calling repository, and no request for it reaches the public proxy or checksum database
 
 #### Scenario: A token that can't read the repository

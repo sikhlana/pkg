@@ -32,7 +32,7 @@ func TestWriteGoWorkListsEveryModuleDirectory(t *testing.T) {
 func TestWriteGoWorkLeavesToolingOut(t *testing.T) {
 	f := fixture.New(t)
 	f.AddModule("logger", "0.1.0")
-	f.Use("tools/release")
+	f.Use("tools/gen")
 
 	_, err := workspace.WriteGoWork(f.Root)
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func TestWriteGoWorkPassesTheInvariants(t *testing.T) {
 	f.Unuse("logger")
 	f.Use("old")
 	f.Write(".go-version", "1.27\n")
-	f.Write("go.work", "go 1.26\n\nuse (\n\t./http/server\n\t./old\n\t./tools/release\n)\n")
+	f.Write("go.work", "go 1.26\n\nuse (\n\t./http/server\n\t./old\n\t./tools/gen\n)\n")
 
 	_, err := workspace.WriteGoWork(f.Root)
 	require.NoError(t, err)

@@ -117,3 +117,42 @@ func (c *MockReleasesExistsCall) DoAndReturn(f func(context.Context, string) (bo
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// Public mocks base method.
+func (m *MockReleases) Public(ctx context.Context) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Public", ctx)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Public indicates an expected call of Public.
+func (mr *MockReleasesMockRecorder) Public(ctx any) *MockReleasesPublicCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Public", reflect.TypeOf((*MockReleases)(nil).Public), ctx)
+	return &MockReleasesPublicCall{Call: call}
+}
+
+// MockReleasesPublicCall wrap *gomock.Call
+type MockReleasesPublicCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockReleasesPublicCall) Return(arg0 bool, arg1 error) *MockReleasesPublicCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockReleasesPublicCall) Do(f func(context.Context) (bool, error)) *MockReleasesPublicCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockReleasesPublicCall) DoAndReturn(f func(context.Context) (bool, error)) *MockReleasesPublicCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

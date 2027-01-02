@@ -108,3 +108,36 @@ func TestGitHubCreateError(t *testing.T) {
 	err := g.Create(t.Context(), publish.Release{Tag: "logger/v0.4.0"})
 	require.ErrorContains(t, err, "creating release logger/v0.4.0")
 }
+
+// Only a repository GitHub calls public is: one whose visibility is missing would pass as not private.
+func TestGitHubPublic(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"public":   {body: `{"private":false,"visibility":"public"}`, want: true},
+		"private":  {body: `{"private":true,"visibility":"private"}`},
+		"internal": {body: `{"private":true,"visibility":"internal"}`},
+		"missing":  {body: `{"private":false}`},
+		"unknown":  {body: `{"private":false,"visibility":"shared"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, fake := newGitHub(t)
+			fake.Handle("GET api.github.com/repos/sikhlana/pkg", jsonBody(http.StatusOK, tc.body))
+
+			public, err := g.Public(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, public)
+		})
+	}
+}
+
+func TestGitHubPublicError(t *testing.T) {
+	g, fake := newGitHub(t)
+	fake.Handle("GET api.github.com/repos/sikhlana/pkg",
+		jsonBody(http.StatusInternalServerError, `{"message":"Server Error"}`))
+
+	public, err := g.Public(t.Context())
+	require.ErrorContains(t, err, "looking up sikhlana/pkg's visibility")
+	assert.False(t, public)
+}

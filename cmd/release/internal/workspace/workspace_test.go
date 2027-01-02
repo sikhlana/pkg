@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.saifmahmud.name/pkg/cmd/release/internal/fixture"
+	"go.saifmahmud.name/pkg/cmd/release/internal/report"
 	"go.saifmahmud.name/pkg/cmd/release/internal/workspace"
 )
 
@@ -45,7 +46,7 @@ func TestLoad(t *testing.T) {
 func TestToolingIsNotALibraryModule(t *testing.T) {
 	f := fixture.New(t)
 	f.AddModule("logger", "0.1.0")
-	f.Write("tools/release/go.mod", "module "+fixture.ModulePrefix+"/tools/release\n\ngo 1.27\n")
+	f.Write("tools/gen/go.mod", "module "+fixture.ModulePrefix+"/tools/gen\n\ngo 1.27\n")
 
 	ws := load(t, f)
 
@@ -100,7 +101,7 @@ func TestOwnerAndNested(t *testing.T) {
 }
 
 func TestParseUses(t *testing.T) {
-	uses, err := workspace.ParseUses([]byte("go 1.27\n\nuse (\n\t./metrics\n\t./tools/release\n\t./http/server\n)\n"))
+	uses, err := workspace.ParseUses([]byte("go 1.27\n\nuse (\n\t./metrics\n\t./tools/gen\n\t./http/server\n)\n"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"http/server", "metrics"}, uses)
 
@@ -122,13 +123,71 @@ func TestLoadErrors(t *testing.T) {
 	require.ErrorContains(t, err, "reading .go-version")
 
 	f.Write(".go-version", "1.27\n")
-	f.Write("tools/release/go.mod", "module example.com/elsewhere\n\ngo 1.27\n")
+	f.Remove(".module-path")
 
 	_, err = workspace.Load(f.Root)
-	require.ErrorIs(t, err, workspace.ErrToolModule)
+	require.ErrorIs(t, err, workspace.ErrModulePath)
+	require.ErrorContains(t, err, ".module-path: no such file or directory")
+}
 
-	f.Remove("tools/release/go.mod")
+// The declared path names the modules, wherever the repository is hosted: nothing here mentions example.com/libs but
+// .module-path and the go.mod files.
+func TestModulesAreNamedUnderTheDeclaredPath(t *testing.T) {
+	f := fixture.New(t)
+	f.AddModule("logger", "0.1.0")
+	f.Write("logger/go.mod", "module example.com/libs/logger\n\ngo 1.27\n")
+	f.Write(".module-path", "example.com/libs\n")
 
-	_, err = workspace.Load(f.Root)
-	require.ErrorContains(t, err, "reading tools/release/go.mod")
+	ws := load(t, f)
+
+	assert.Equal(t, "example.com/libs", ws.RepoPath)
+	assert.Empty(t, ws.Check(nil))
+
+	f.Write("logger/go.mod", "module example.com/other/logger\n\ngo 1.27\n")
+
+	assert.Equal(t, []report.Problem{{
+		File:    "logger/go.mod",
+		Module:  "logger",
+		Message: "logger/go.mod declares module example.com/other/logger, want example.com/libs/logger",
+	}}, load(t, f).Check(nil))
+}
+
+func TestModulePathFileIsTrimmed(t *testing.T) {
+	f := fixture.New(t)
+
+	for name, content := range map[string]string{
+		"no final newline":    "example.com/libs",
+		"blank lines around":  "\n example.com/libs \n\n",
+		"Windows line ending": "example.com/libs\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.Write(".module-path", content)
+
+			assert.Equal(t, "example.com/libs", load(t, f).RepoPath)
+		})
+	}
+}
+
+func TestModulePathFileWithoutAModulePath(t *testing.T) {
+	f := fixture.New(t)
+
+	for name, tc := range map[string]struct {
+		content string
+		holds   string
+	}{
+		"empty":     {content: "", holds: `""`},
+		"blank":     {content: "\n", holds: `""`},
+		"a URL":     {content: "https://example.com/libs\n", holds: `"https://example.com/libs"`},
+		"no domain": {content: "libs\n", holds: `"libs"`},
+		"two lines": {content: "example.com/libs\nexample.com/more\n", holds: `"example.com/libs\nexample.com/more"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.Write(".module-path", tc.content)
+
+			_, err := workspace.Load(f.Root)
+			require.ErrorIs(t, err, workspace.ErrModulePath)
+			require.ErrorContains(t, err, ".module-path")
+			require.ErrorContains(t, err, tc.holds)
+		})
+	}
 }

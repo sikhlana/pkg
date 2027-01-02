@@ -2,6 +2,5 @@ package workspace
 
 import "errors"
 
-// ErrToolModule reports a release tool go.mod whose module path doesn't end in ToolModuleDir, so the repository's path
-// can't be derived from it.
-var ErrToolModule = errors.New("unexpected release tool module path")
+// ErrModulePath reports a repository whose [ModulePathFile] is missing or holds anything but one valid module path.
+var ErrModulePath = errors.New(".module-path must hold the repository's module path")

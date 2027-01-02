@@ -1,5 +1,5 @@
 // Package check verifies a pull request against the release rules: each changed library module's VERSION, its tag and
-// the minimum its API change allows, the licences of the dependencies it and the release tool build, plus the
+// the minimum its API change allows, the licences of the dependencies it and the tools under tools/ build, plus the
 // repository invariants.
 package check
 
@@ -39,7 +39,7 @@ type Options struct {
 	// with Run's context, and every module shares its result. Nil skips the comparison.
 	Gorelease func(context.Context) (gorelease.Runner, error)
 	// Licences lists a module's dependencies for the licence pass, [licence.Check], which classifies those of every
-	// changed module and of the release tool ([workspace.ToolModuleDir]). Nil skips the pass.
+	// changed module and of every tool [workspace.ToolDirs] finds. Nil skips the pass.
 	Licences licence.Lister
 	// Jobs is how many modules Run checks at once. Zero means 1.
 	Jobs int
@@ -49,8 +49,8 @@ type Options struct {
 // Report, not an error; an error means the check couldn't run. Run looks up every module's last release, then checks
 // every changed module, up to opts.Jobs at once, even after one couldn't be checked, and returns every such module's
 // error joined. A failed release lookup stops the run before any module is checked. When [Options.Licences] is set,
-// Run then lists and classifies the dependencies of every changed module and of the release tool, a pass it skips when
-// a module couldn't be checked.
+// Run then lists and classifies the dependencies of every changed module and of every tool, a pass it skips when a
+// module couldn't be checked.
 func Run(ctx context.Context, opts Options) (Report, error) {
 	change, err := plan.Diff(ctx, opts.Repo, opts.Base)
 	if err != nil {
@@ -101,14 +101,20 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	return r, nil
 }
 
-// licences runs the licence pass over modules and the release tool, unless [Options.Licences] is nil.
+// licences runs the licence pass over modules and the repository's tools, unless [Options.Licences] is nil.
 func (c *checker) licences(ctx context.Context, modules []workspace.Module) ([]report.Problem, error) {
 	if c.opts.Licences == nil {
 		return nil, nil
 	}
 
 	root := c.opts.Repo.Root
-	targets := make([]licence.Target, 0, len(modules)+1)
+
+	tools, err := workspace.ToolDirs(root)
+	if err != nil {
+		return nil, err
+	}
+
+	targets := make([]licence.Target, 0, len(modules)+len(tools))
 
 	for _, m := range modules {
 		targets = append(targets, licence.Target{
@@ -118,10 +124,12 @@ func (c *checker) licences(ctx context.Context, modules []workspace.Module) ([]r
 		})
 	}
 
-	targets = append(targets, licence.Target{
-		Dir:  filepath.Join(root, filepath.FromSlash(workspace.ToolModuleDir)),
-		File: path.Join(workspace.ToolModuleDir, workspace.GoModFile),
-	})
+	for _, dir := range tools {
+		targets = append(targets, licence.Target{
+			Dir:  filepath.Join(root, filepath.FromSlash(dir)),
+			File: path.Join(dir, workspace.GoModFile),
+		})
+	}
 
 	var released []string
 

@@ -21,8 +21,8 @@ const ModulePrefix = "github.com/release-fixture/pkg"
 // GoVersion is the fixture's .go-version.
 const GoVersion = "1.27"
 
-// Repo is a temporary git repository with a .go-version, a go.work and the release tool's go.mod (which names the
-// repository's module path), on branch main.
+// Repo is a temporary git repository with a .go-version, a .module-path holding ModulePrefix and an empty go.work, on
+// branch main.
 type Repo struct {
 	// Root is the repository's directory, with symlinks resolved.
 	Root string
@@ -55,8 +55,8 @@ func New(t testing.TB) Repo {
 	r := Repo{Root: root, t: t, dir: dir, gitconfig: gitconfig}
 	r.Git("init", "--quiet", "--initial-branch=main")
 	r.Write(".go-version", GoVersion+"\n")
+	r.Write(".module-path", ModulePrefix+"\n")
 	r.Write("go.work", "go "+GoVersion+"\n")
-	r.Write("tools/release/go.mod", fmt.Sprintf("module %s/tools/release\n\ngo %s\n", ModulePrefix, GoVersion))
 	r.Commit("Initial commit")
 
 	return r

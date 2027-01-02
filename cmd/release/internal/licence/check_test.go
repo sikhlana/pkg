@@ -66,15 +66,15 @@ func TestCheckReportsToolingWithoutAModule(t *testing.T) {
 
 	problems, err := licence.Check(t.Context(), licence.Options{
 		RepoPath: repoPath,
-		List: fakeLister{"/repo/tools/release": {deps: []licence.Dependency{
+		List: fakeLister{"/repo/tools/gen": {deps: []licence.Dependency{
 			{Path: "example.com/gpl", Version: "v1.2.0", Dir: gpl},
 		}}}.list,
-	}, []licence.Target{{Dir: "/repo/tools/release", File: "tools/release/go.mod"}})
+	}, []licence.Target{{Dir: "/repo/tools/gen", File: "tools/gen/go.mod"}})
 	require.NoError(t, err)
 
 	assert.Equal(t, []report.Problem{{
-		File:    "tools/release/go.mod",
-		Message: "tools/release builds example.com/gpl v1.2.0, licensed GPL-3.0, which isn't an accepted licence",
+		File:    "tools/gen/go.mod",
+		Message: "tools/gen builds example.com/gpl v1.2.0, licensed GPL-3.0, which isn't an accepted licence",
 	}}, problems)
 }
 

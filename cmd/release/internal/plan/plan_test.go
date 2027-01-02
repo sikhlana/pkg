@@ -134,7 +134,7 @@ func TestNestedModuleMakefileSelectsOnlyIt(t *testing.T) {
 func TestNoModuleChanged(t *testing.T) {
 	f := setup(t)
 	f.Write("docs/release.md", "# Release\n")
-	f.Write("tools/release/main.go", "package main\n")
+	f.Write("tools/gen/main.go", "package main\n")
 
 	ws, change := diff(t, f)
 

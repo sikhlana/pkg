@@ -13,20 +13,22 @@ import (
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 // Root files the workspace reads.
 const (
-	GoVersionFile = ".go-version"
-	GoWorkFile    = "go.work"
+	GoVersionFile  = ".go-version"
+	GoWorkFile     = "go.work"
+	ModulePathFile = ".module-path"
 )
 
 // Workspace is the repository's module layout.
 type Workspace struct {
 	// Root is the repository root.
 	Root string
-	// RepoPath is the repository's module path prefix, such as go.saifmahmud.name/pkg, taken from the release tool's
-	// go.mod.
+	// RepoPath is the path the library modules are named under, such as go.saifmahmud.name/pkg: the contents of
+	// .module-path.
 	RepoPath string
 	// GoVersion is the contents of .go-version.
 	GoVersion string
@@ -144,21 +146,17 @@ func readGoVersion(root string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// readRepoPath returns .module-path's contents, trimmed, failing with [ErrModulePath] unless they're a module path.
 func readRepoPath(root string) (string, error) {
-	file := path.Join(ToolModuleDir, GoModFile)
-
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+	data, err := os.ReadFile(filepath.Join(root, ModulePathFile))
 	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", file, err)
+		return "", fmt.Errorf("%w: %w", ErrModulePath, err)
 	}
 
-	modPath := modfile.ModulePath(data)
+	repoPath := strings.TrimSpace(string(data))
 
-	repoPath, ok := strings.CutSuffix(modPath, "/"+ToolModuleDir)
-
-	if !ok || repoPath == "" {
-		return "", fmt.Errorf("%w: %s declares module %q, want <repository path>/%s",
-			ErrToolModule, file, modPath, ToolModuleDir)
+	if err = module.CheckPath(repoPath); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrModulePath, err)
 	}
 
 	return repoPath, nil

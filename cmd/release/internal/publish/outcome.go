@@ -35,13 +35,39 @@ type Outcome struct {
 	ProxyErr error
 }
 
-// Markdown renders outcomes for the job summary.
-func Markdown(outcomes []Outcome) string {
+// Report is what Run did.
+type Report struct {
+	// Outcomes holds one Outcome per library module, sorted by directory.
+	Outcomes []Outcome
+	// NotPublic reports that Run created releases in a repository GitHub doesn't call public, so it announced none.
+	NotPublic bool
+	// VisibilityErr is why Run couldn't learn whether the repository is public after creating releases, so it announced
+	// none. It doesn't fail the releases.
+	VisibilityErr error
+}
+
+// Unannounced explains why none of the versions Run created was announced, or returns "" when there's nothing to
+// explain.
+func (r Report) Unannounced() string {
+	const unannounced = "The new versions weren't announced to the module proxy: "
+
+	switch {
+	case r.VisibilityErr != nil:
+		return unannounced + r.VisibilityErr.Error()
+	case r.NotPublic:
+		return unannounced + "the repository isn't public"
+	}
+
+	return ""
+}
+
+// Markdown renders the report for the job summary.
+func (r Report) Markdown() string {
 	var b strings.Builder
 
 	b.WriteString("## Publish\n\n")
 
-	if len(outcomes) == 0 {
+	if len(r.Outcomes) == 0 {
 		b.WriteString("No library modules.\n")
 		return b.String()
 	}
@@ -49,7 +75,7 @@ func Markdown(outcomes []Outcome) string {
 	b.WriteString("| Module | Tag | Result |\n")
 	b.WriteString("|--------|-----|--------|\n")
 
-	for _, o := range outcomes {
+	for _, o := range r.Outcomes {
 		result := string(o.Status)
 
 		if o.Err != nil {
@@ -65,6 +91,10 @@ func Markdown(outcomes []Outcome) string {
 		}
 
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", o.Dir, o.Tag, report.Cell(result))
+	}
+
+	if unannounced := r.Unannounced(); unannounced != "" {
+		fmt.Fprintf(&b, "\n%s\n", unannounced)
 	}
 
 	return b.String()

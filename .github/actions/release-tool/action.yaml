@@ -1,7 +1,10 @@
 name: Release Tool
 description: >-
-  Restore the release tool from the cache, or build it with the Go mise.toml pins and cache it, keyed on the Go patch
-  it's built with. gorelease and govulncheck aren't built here: jobs needing them install them from mise.toml.
+  Restore the release tool from the cache, or build it from cmd/release's source with the Go mise.toml pins and cache
+  it, keyed on the Go patch it's built with, so a pull request that changes the tool is checked by its own change.
+  gorelease and govulncheck aren't built here: jobs needing them install them from mise.toml. Only this repository's
+  workflows can call it: another repository pins the released go.saifmahmud.name/pkg/cmd/release in its mise.toml and
+  installs it with the mise-tools action.
 
 inputs:
   setup-mise:

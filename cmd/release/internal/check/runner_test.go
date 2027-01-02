@@ -52,6 +52,7 @@ func TestGoreleaseRunnerWithoutTheBinary(t *testing.T) {
 // would, and expects the app to fail rather than stop cleanly.
 func TestRunnerFailsWhenInterrupted(t *testing.T) {
 	f := fixture.New(t)
+	f.Write("tools/gen/go.mod", goMod(fixture.ModulePrefix+"/tools/gen"))
 	t.Chdir(f.Root)
 
 	// A stand-in for go that marks the listing as started and then hangs until it's killed.

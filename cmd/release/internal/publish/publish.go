@@ -1,5 +1,5 @@
 // Package publish creates the GitHub release, and with it the tag, for every library module version that has none yet,
-// and announces each new version to the Go module proxy.
+// and, in a public repository, announces each new version to the Go module proxy.
 package publish
 
 import (
@@ -25,9 +25,9 @@ type Options struct {
 	Workspace workspace.Workspace
 	// SHA is the checked-out commit new tags point at.
 	SHA string
-	// Releases looks up and creates releases.
+	// Releases looks up and creates releases, and says whether the repository is public.
 	Releases Releases
-	// Proxy announces new versions.
+	// Proxy announces a public repository's new versions.
 	Proxy Announcer
 	// Jobs is how many modules Run prepares, and how many versions it announces, at once. Zero means 1. Releases are
 	// created one at a time whatever it is.
@@ -39,10 +39,15 @@ type Options struct {
 // release keeps its commit. One module failing doesn't stop the others; the returned error joins every failure.
 //
 // Every GitHub request runs one at a time, in module order, as GitHub asks: first the lookups for an existing release,
-// then the creates. Only the work that doesn't touch GitHub runs up to opts.Jobs at once: the pending versions' release
-// notes, read from git, and, once every release is created, the module proxy announcements. An announcement that
-// failed, or never ran because ctx ended, is only a warning in its Outcome.ProxyErr.
-func Run(ctx context.Context, opts Options) ([]Outcome, error) {
+// then the creates, then, when any release was created, one lookup of the repository's visibility. Only the work that
+// doesn't touch GitHub runs up to opts.Jobs at once: the pending versions' release notes, read from git, and, once
+// every release is created, the module proxy announcements. An announcement that failed, or never ran because ctx
+// ended after the visibility was read, is only a warning in its Outcome.ProxyErr. When ctx ends before then, with a
+// release created, the lookup fails, and [Report.VisibilityErr] stands for every version's missing announcement.
+//
+// An announcement names the module to a public service for good, so Run makes none unless GitHub says the repository is
+// public. [Report.NotPublic] and [Report.VisibilityErr] say when it made none, and neither fails the run.
+func Run(ctx context.Context, opts Options) (Report, error) {
 	jobs := opts.Jobs
 	modules := opts.Workspace.Modules
 	outcomes := make([]Outcome, len(modules))
@@ -82,16 +87,16 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 		created = append(created, i)
 	}
 
-	announced := parallel.Map(ctx, jobs, created, func(ctx context.Context, i int) (struct{}, error) {
-		return struct{}{}, opts.Proxy.Announce(ctx, modules[i].Path, versions[i])
-	})
+	r := Report{Outcomes: outcomes}
 
-	for k, i := range created {
-		outcomes[i].ProxyErr = announced[k].Err
-
-		// Announce names the version in its own errors; one Map made doesn't.
-		if fromMap(announced[k].Err) {
-			outcomes[i].ProxyErr = fmt.Errorf("announcing %s@%s: %w", modules[i].Path, versions[i], announced[k].Err)
+	if len(created) > 0 {
+		switch public, err := opts.Releases.Public(ctx); {
+		case err != nil:
+			r.VisibilityErr = err
+		case !public:
+			r.NotPublic = true
+		default:
+			opts.announce(ctx, created, versions, outcomes)
 		}
 	}
 
@@ -108,7 +113,26 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 		errs = append(errs, fmt.Errorf("publishing interrupted: %w", context.Cause(ctx)))
 	}
 
-	return outcomes, errors.Join(errs...)
+	return r, errors.Join(errs...)
+}
+
+// announce announces the versions of the modules at the indexes in created, up to o.Jobs at once, and records each
+// failure in the module's outcome.
+func (o Options) announce(ctx context.Context, created []int, versions []string, outcomes []Outcome) {
+	modules := o.Workspace.Modules
+
+	announced := parallel.Map(ctx, o.Jobs, created, func(ctx context.Context, i int) (struct{}, error) {
+		return struct{}{}, o.Proxy.Announce(ctx, modules[i].Path, versions[i])
+	})
+
+	for k, i := range created {
+		outcomes[i].ProxyErr = announced[k].Err
+
+		// Announce names the version in its own errors; one Map made doesn't.
+		if fromMap(announced[k].Err) {
+			outcomes[i].ProxyErr = fmt.Errorf("announcing %s@%s: %w", modules[i].Path, versions[i], announced[k].Err)
+		}
+	}
 }
 
 // fromMap reports whether err is one parallel.Map made for an item, because its function never ran, panicked or never

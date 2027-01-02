@@ -66,12 +66,12 @@ runs:
         path: ${{ steps.paths.outputs.dir }}
         # Everything the binary is built from: the Go patch, the tool's dependencies, its non-test sources, and this
         # action, whose Build step says how.
-        key: release-tool-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('.github/actions/release-tool/action.yaml', 'tools/release/go.mod', 'tools/release/go.sum', 'tools/release/**/*.go', '!tools/release/**/*_test.go') }}
+        key: release-tool-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('.github/actions/release-tool/action.yaml', 'cmd/release/go.mod', 'cmd/release/go.sum', 'cmd/release/**/*.go', '!cmd/release/**/*_test.go') }}
 
     - name: Build the Release Tool
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      working-directory: tools/release
+      working-directory: cmd/release
       env:
         GOWORK: "off"
         RELEASE: ${{ steps.paths.outputs.release }}

@@ -34,7 +34,7 @@ sweep:
 # invariant uses, then regenerate cmd/pkg's baked values from it. Run it after adding or removing a module. The release
 # tool owns go.work: release gowork. cmd/pkg's generator owns its baked values; make check-generated checks them.
 gowork:
-	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . gowork
+	@GOWORK=off go run -C $(REPO_ROOT)/cmd/release . gowork
 	@cd $(REPO_ROOT)/cmd/pkg && GOWORK=off go generate -run 'internal/gen' .
 
 check-generated:
@@ -68,7 +68,7 @@ lint-ci:
 # name=path for every tool mise.toml pins whose binary is Go-built (so govulncheck can scan it), named as the release
 # tool's plan names them. The release tool owns the listing: release tools.
 tools-to-scan:
-	@GOWORK=off go run -C $(REPO_ROOT)/tools/release . tools
+	@GOWORK=off go run -C $(REPO_ROOT)/cmd/release . tools
 
 # Scan the binaries of the tools named in TOOLS (space-separated binary names, as release plan prints them). Every
 # name must be in tools-to-scan's list: the plan names only go: tools, so a missing one means the two have drifted. A

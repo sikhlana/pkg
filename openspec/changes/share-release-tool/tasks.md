@@ -5,11 +5,11 @@ reviewed against it. No released module changes, so there's no `VERSION` bump; `
 
 ## 1. Move the tool to cmd/release
 
-- [ ] 1.1 Move `tools/release` to `cmd/release` with `git mv`, and its `cmd/` package to `internal/cmd` (design Decisions 1
+- [x] 1.1 Move `tools/release` to `cmd/release` with `git mv`, and its `cmd/` package to `internal/cmd` (design Decisions 1
   and 2). Change the module path, every import, and the fx.Module names that carry the old path. Add `cmd/release/VERSION`
   holding 0.1.0. Done when `make -C cmd/release test-short` passes and `go list ./...` there shows only the root package
   and packages under `internal/`.
-- [ ] 1.2 Point the root `Makefile`'s `gowork` and `tools-to-scan` and the `release-tool` action's build, working directory
+- [x] 1.2 Point the root `Makefile`'s `gowork` and `tools-to-scan` and the `release-tool` action's build, working directory
   and cache key at `cmd/release`, then run `make gowork`. Done when `go.work` lists `./cmd/release`, `make tools-to-scan`
   prints the pinned tools, and `git status` shows no change under `cmd/pkg`.
 

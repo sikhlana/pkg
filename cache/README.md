@@ -37,18 +37,9 @@ cache:
       max_size: 64MiB
 ```
 
-Names, of instances and stores alike, are lowercase letters, digits, - and _, matched exactly; any other fails startup with ErrInvalidName. An instance declared twice fails startup with ErrDuplicateInstance, and a store registered twice with ErrDuplicateStore. memory is cache's own store's name, which ProvideMemory registers; ProvideStore or ProvidePinnedStore under it fails startup with ErrInvalidBuild. Each field of the app's store sections must be keyed by a registered store's name, matched ignoring case as configloader decodes it, so an untagged field named Redis is the redis store's section, and the fields of a struct squashed into it count as its own, or startup fails with ErrUndeclared, naming the field and the registered stores, and typed as that store's section, or it fails with ErrInvalidBuild, naming both types; a listed store with no field builds its instances from zero sections. Every declared instance's store is built at startup, from its entry's section for that store, opening nothing, so a check across a store's instances, such as rediscache's unique key prefixes, fails startup before anything opens. The default cache's instance is the developer's Settings.Default, not operator config.
+Names, of instances and stores alike, are lowercase letters, digits, - and _, matched exactly; any other fails startup with ErrInvalidName. An instance declared twice fails startup with ErrDuplicateInstance, and a store registered twice with ErrDuplicateStore. memory is cache's own store's name, which ProvideMemory registers; ProvideStore or ProvidePinnedStore under it fails startup with ErrInvalidBuild. Each field of the app's store sections must be keyed by a registered store's name, matched ignoring case as configloader decodes it, so an untagged field named Redis is the redis store's section, and the fields of a struct squashed into it count as its own, or startup fails with ErrUndeclared, naming the field and the registered stores, and typed as that store's section, or it fails with ErrInvalidBuild, naming both types; a listed store with no field builds its instances from zero sections. Every declared instance's store is built at startup, from its entry's section for that store, opening nothing, so a check across a store's instances, such as rediscache's unique key prefixes, fails startup before anything opens.
 
 Upgrading to 0.8.0: the typed calls are methods on the Cache, and the functions are gone. Take the cache out of the arguments and call the method on it: `cache.Get[T](ctx, c, key)` is now `c.Get[T](ctx, key)`, and `cache.Many`, `cache.Pull`, `cache.Update`, `cache.Remember` and `cache.Flexible` change the same way. An app that uses http/httpratelimit upgrades it to 0.4.0 at the same time, since earlier ones call `cache.Update`.
-
-Upgrading to 0.6.0: the operator's cache config is keyed by instance, and instances are declared in code.
-
-1. Declare each instance with `cache.ProvideInstance(name)`, and list `cache.ProvideMemory()` or `cache.ProvideDiscard()` where the built-in memory or discard instance was used: Module no longer registers them, and an app with no store listed fails startup with ErrNothingDeclared.
-2. Move each `cache.<driver>.<name>` section to `cache.<name>.<driver>`, `cache.memory.<name>.max_size` to `cache.<name>.memory.max_size`, and set `cache.<name>.store` wherever more than one store is listed. A tiered instance is declared through tieredcache's own declaration, with under and max_ttl in its settings.
-3. Move `cache.default` into `cache.Settings.Default`, through `cache.WithSettings`; unset, it's the only declared instance. A leftover `default` key fails at load; remove it from the environment too, such as `MY_SVC_CACHE_DEFAULT`.
-4. Change the app's cache section to `cache.Config[S]` over a struct of store sections, and hand it over with `cache.ProvideConfig`.
-5. Rename any instance whose name holds a capital or a dot. Match ErrUndeclared where code matched ErrUnknownName, and ErrDuplicateInstance where it matched ErrDuplicateStore for an instance name. Dashboards and alerts that filter on cache.store filter on cache.instance.
-6. A store module registers a factory with `cache.ProvideStore` or `cache.ProvidePinnedStore`: ProvideStores and StoreGroup are gone. NewCaches still builds Caches without fx, over NamedStores, its names checked by the same rule.
 
 An app whose commands build different graphs from one shared config file declares, in each graph, every instance the shared config names, or a command whose graph lacks one fails startup.
 
@@ -60,20 +51,15 @@ An app whose commands build different graphs from one shared config file declare
 | InstanceConfig | An instance's entry: Store, the store it uses, Memory, its memory section, and Stores, the app's store sections, squashed beside them. |
 | MemoryConfig | An instance's memory section: MaxSize. |
 | DefaultMaxSize | A memory instance's byte budget when max_size is zero: 64 MiB, a configsize.Bytes. |
-| Module | Provides Caches over the declared instances, each on the store its entry resolves to, the DefaultInstance Settings.Default resolves to, and the Cache over it. Registers no store. Checks the cache section's keys, the app's store sections and every instance's store, and builds every instance's store, at startup, opening nothing. |
-| Settings | cache's developer settings: Default, the instance the app's default cache uses, resolved like a mode among the declared instances. |
-| Settings.Default | The default cache's instance: unset, the only declared one; with several, required (ErrChoiceRequired); naming none of them, ErrUndeclared; with none declared, ErrNothingDeclared. Resolved even when nothing uses the default cache. |
-| WithSettings | Supplies the app's Settings to Module. |
-| AsSettings | Annotates a Settings value for fx.Supply, or a constructor returning one first for fx.Provide, to provide the app's Settings. Panics on anything else. |
+| Module | Provides Caches over the declared instances, each on the store its entry resolves to. Registers no store. Checks the cache section's keys, the app's store sections and every instance's store, and builds every instance's store, at startup, opening nothing. |
 | ProvideInstance | Declares a cache instance by name, so operator config may configure it and Caches hands out a cache over it. Fails startup with ErrInvalidName for a name breaking the rule, and ErrDuplicateInstance for a name declared twice. |
 | InstanceOption | Sets how ProvideInstance declares an instance. |
 | PinStore | Pins an instance to a store, which it then uses whatever else is listed, with no store key needed; another store in its entry fails startup with ErrPinnedStore, an unregistered pinned store with ErrUndeclared, and an invalid store name, an empty one included, with ErrInvalidName. |
 | ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, or a Config whose store sections aren't a struct, fails startup with ErrInvalidBuild, and so does one whose inputs the app doesn't provide, with fx's error. Without it, every entry is empty. |
-| DefaultInstance | The resolved default, which the default Cache is built over: the default's Name, and a nil Store, meaning the declared instance's own. A test double may decorate it, building a new value or changing the one it's given: a non-nil Store makes the default cache a replacement on that store, labelled with Name, which needn't be declared, while named caches and the default's resolution stay as they were; a Name alone, Store nil, makes that declared instance the default. |
-| DefaultInstance.Name | The default instance's name. |
-| DefaultInstance.Store | A replacement's store, or nil for the declared instance Name names. |
+| ReplaceStore | Puts a store in place of a declared instance's, for a test's double. The instance's entry then picks nothing, its sections aren't checked and no store is built for it, a pinned one included; the other instances stay as they are. The stores the app's sections name must still be listed, so a test that gives the app's Config and leaves out rediscache.Module, say, fails startup with ErrUndeclared. An instance nobody declares fails startup with ErrUndeclared, and one replaced twice with ErrDuplicateInstance. |
 | Caches | Hands out a Cache per declared instance, by name, and owns the instances: each one in use opens once when the app starts, plain before layered, and closes once when it stops, after every cache over it has stopped. Safe for concurrent use. |
 | Caches.Cache | Returns the cache over the instance of a name, matched exactly, the same one for every call with the name. Fails with ErrInvalidName for a name breaking the rule, before checking its declaration, ErrUndeclared for an undeclared one, ErrLayeredUnder, or ErrStarted for a new name while the app runs. |
+| Caches.CheckName | Fails as Caches.Cache does for a name breaking the rule or an undeclared one, handing out no cache and using nothing, for a module that checks the instance its settings name in every command. |
 | NewCaches | Returns Caches over the given instances, each with its store, opening nothing until the lifecycle starts, for an app without fx; Module builds its own from the declared instances and listed stores. Fails with ErrInvalidName for a name breaking the rule, and ErrDuplicateInstance for a name given twice. |
 | CachesParams | NewCaches' input: the Lifecycle, the Stores as NamedStores, and optional Logger, TracerProvider and MeterProvider. |
 | NamedStore | A declared instance's Name and the Store it's on, built but not opened, for NewCaches. |
@@ -95,7 +81,7 @@ An app whose commands build different graphs from one shared config file declare
 | Cache.IncrementOrAdd | Increments a counter, or creates it at the amount for a lifetime when the key holds none. |
 | Cache.Forget | Removes a key. |
 | Cache.Flush | Removes every value the store keeps for this service, and no one else's. |
-| ProvideStore | Registers a store by name, which an instance not pinned elsewhere may choose. Its constructor, taking anything fx can supply, returns a factory that builds one instance's store from the instance's name and its section, of the store's own section type; the factory runs at startup for every instance resolving to the store. Fails startup with ErrInvalidName, ErrDuplicateStore, or ErrInvalidBuild for a constructor of another shape or the name memory, which ProvideMemory keeps for cache's own store. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
+| ProvideStore | Registers a store by name, which an instance not pinned elsewhere may choose. Its constructor, taking anything fx can supply, returns a factory that builds one instance's store from the instance's name and its section, of the store's own section type; the factory runs at startup for every instance resolving to the store. Fails startup with ErrInvalidName, ErrDuplicateStore, or ErrInvalidBuild for a constructor of another shape or the name memory, which ProvideMemory keeps for cache's own store. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
 | ProvidePinnedStore | Registers a store as ProvideStore does, to serve only the instances pinned to it, such as a layer's; it isn't among a plain instance's choices. |
 | ProvideMemory | Registers the memory store, building each instance on it as a Memory over its memory section. |
 | ProvideDiscard | Registers the discard store, giving each instance on it a Discard. Its section is an empty struct. |
@@ -135,8 +121,8 @@ An app whose commands build different graphs from one shared config file declare
 | Discard.Flush | Does nothing. |
 | Discard.Close | Does nothing. |
 | ErrInvalidName | A store, instance or pinned store name that's empty or holds a character other than a lowercase letter, a digit, - or _, failing startup, or given to Caches.Cache. fxwiring's sentinel, re-exported. |
-| ErrUndeclared | A cache key naming no declared instance, an instance's store naming no store it may choose, a Settings.Default naming no declared instance, a store section naming no registered store, a pinned store nobody registered, or a name no instance is declared under, from Caches.Cache or a Layered instance's Under. Carries the key or name and the declared names, sorted; a standalone Cache from New given a Layered store and no Under returns it at start with the name beneath only. fxwiring's sentinel, re-exported. |
-| ErrChoiceRequired | An unset store with several stores to choose from, or an unset Settings.Default with several instances declared. fxwiring's sentinel, re-exported. |
+| ErrUndeclared | A cache key naming no declared instance, an instance's store naming no store it may choose, a store section naming no registered store, a pinned store nobody registered, a replaced instance nobody declares, or a name no instance is declared under, from Caches.Cache, Caches.CheckName or a Layered instance's Under. Carries the key or name and the declared names, sorted; a standalone Cache from New given a Layered store and no Under returns it at start with the name beneath only. fxwiring's sentinel, re-exported. |
+| ErrChoiceRequired | An unset store with several stores to choose from. fxwiring's sentinel, re-exported. |
 | ErrNothingDeclared | An instance with no store to choose from, or no instance declared. fxwiring's sentinel, re-exported. |
 | ErrInvalidBuild | A store constructor not returning a factory of an instance's store, a ProvideConfig constructor not returning a Config, or a store section of another type than its store's. Names the types. fxwiring's sentinel, re-exported. |
 | ErrDuplicateInstance | An instance declared twice. Carries the name. |
@@ -209,14 +195,28 @@ fx.Options(
 	redisclient.Module,
 	cache.ProvideInstance("sessions"),
 	cache.ProvideInstance("limiter"),
-	cache.WithSettings(cache.Settings{Default: "sessions"}),
 	cache.ProvideConfig(func(c AppConfig) cache.Config[CacheStores] { return c.Cache }),
 )
 ```
 
-With one instance declared, Settings.Default can stay unset; with only the memory store listed, the instances need no config, and ProvideConfig can go.
+With only the memory store listed, the instances need no config, and ProvideConfig can go.
 
-Inject the Cache and call its methods. Get, Many and Pull take the type to decode as, and Remember, Flexible and Update infer it from the function they're given:
+Take Caches in the constructor of what caches, and ask for its cache there, by the name of an instance the code declares, usually beside it. There's no default cache: an app with one instance names it too, so declaring a second changes nothing for the first's consumers.
+
+```go
+func NewReports(caches *cache.Caches) (*Reports, error) {
+	c, err := caches.Cache("sessions")
+	if err != nil {
+		return nil, err
+	}
+
+	return &Reports{cache: c}, nil
+}
+```
+
+Asking while the graph is built means the cache opens when the app starts, before the consumer's own hooks run, so an unreachable store fails startup; asking for a new name while the app runs fails with ErrStarted. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
+
+Get, Many and Pull take the type to decode as, and Remember, Flexible and Update infer it from the function they're given:
 
 ```go
 func (s *Reports) Monthly(ctx context.Context, tenant string) (Report, error) {
@@ -226,24 +226,9 @@ func (s *Reports) Monthly(ctx context.Context, tenant string) (Report, error) {
 }
 ```
 
-The Cache is the one over the instance Settings.Default resolves to, which opens when the app starts, once something injects the Cache, so an unreachable store fails startup. An operation before the app starts, or once it has begun to stop, fails with ErrNotStarted.
+#### Names and sharing
 
-#### Named caches
-
-A consumer that keeps its values apart from the app's, on another instance, asks Caches for the cache over that instance's name in its own constructor. Asking while the graph is built means the cache opens when the app starts, before the consumer's own hooks run; asking for a new name while the app runs fails with ErrStarted. The name is one the code declares with ProvideInstance, usually beside the consumer:
-
-```go
-func NewLimiter(caches *cache.Caches) (*Limiter, error) {
-	c, err := caches.Cache("limiter")
-	if err != nil {
-		return nil, err
-	}
-
-	return &Limiter{cache: c}, nil
-}
-```
-
-Every request for one name returns the same Cache, and the one for the default's name is the app's default cache. A name breaking the name rule fails with ErrInvalidName before its declaration is checked; an undeclared one fails with ErrUndeclared, naming the declared instances. An instance no cache asks for is never opened. An instance shared by several caches, directly or beneath a layer, opens once, before any layer over it, and closes once, after every cache over it has stopped. Two caveats come with sharing: a plain cache over an instance a layer also sits on bypasses the layer, so its writes don't drop the layer's copies and the same key read through both goes stale, so read a key through one cache; and Flush on a shared instance removes every cache's keys in it.
+Every request for one name returns the same Cache. A name breaking the name rule fails with ErrInvalidName before its declaration is checked; an undeclared one fails with ErrUndeclared, naming the declared instances. An instance nothing asks for is never opened, and Caches.CheckName checks a name without asking for its cache, for a module that should fail on a wrong one in every command while opening the instance only where it's used. An instance shared by several caches, directly or beneath a layer, opens once, before any layer over it, and closes once, after every cache over it has stopped. Two caveats come with sharing: a plain cache over an instance a layer also sits on bypasses the layer, so its writes don't drop the layer's copies and the same key read through both goes stale, so read a key through one cache; and Flush on a shared instance removes every cache's keys in it.
 
 #### Keys and values
 
@@ -325,12 +310,12 @@ The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache), adapted
 
 ## Test Helpers
 
-[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a store, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option replaces the DefaultInstance with an undeclared instance of its own on the fake, so it backs the app's default cache, whichever instance that is, while named caches keep their real instances:
+[testing/cachetest](../testing/cachetest/README.md) holds two helpers. Conformance runs the store contract against a store, for store authors. Fake is a store that keeps values within the process until a test makes it fail; its Option puts it in place of the store of the instance a test names, while the other instances keep their real ones:
 
 ```go
 fake := cachetest.New(t)
 
-app := fxtest.New(t, appModules, fake.Option(), fx.Populate(&reports))
+app := fxtest.New(t, appModules, fake.Option("sessions"), fx.Populate(&reports))
 app.RequireStart()
 t.Cleanup(app.RequireStop)
 

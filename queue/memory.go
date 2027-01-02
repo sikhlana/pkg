@@ -7,6 +7,8 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"go.uber.org/fx"
 )
 
 // Memory is an in-memory broker: every backend it hands out sends to and receives from the same queues, so apps
@@ -22,11 +24,18 @@ type Memory struct {
 	dead   map[string][]Message
 }
 
-// Local is the backend [ProvideLocal] registers as local, over a Memory of its own: a process's messages reach only
-// its own handlers, with the same policy as any other backend. A send succeeds only for a queue the process's runner
-// receives, so in a single binary the receiving side starts before the first send.
-type Local struct {
-	Memory
+// memoryName is the name [ProvideMemory] registers the memory backend under.
+const memoryName = "memory"
+
+// ProvideMemory registers the backend memory, which gives each broker on it a [Memory] of its own, for an app that may
+// run its queues within the process: a broker's messages reach only the process's own handlers, with the same policy as
+// on any other backend. A send succeeds only for a queue the broker's runner receives, so in a single binary the
+// receiving side starts before the first send. No backend is registered unless the app lists one. It takes no settings:
+// its section, which an app needn't name, is an empty struct.
+func ProvideMemory() fx.Option {
+	return ProvideBackend(memoryName, func() func(string, struct{}) *Memory {
+		return func(string, struct{}) *Memory { return &Memory{} }
+	})
 }
 
 // memQueue is one of a Memory's queues.
@@ -70,9 +79,15 @@ type memDelivery struct {
 	msg  Message
 }
 
-// Backend returns m, for registering it with ProvideBackend.
+// Backend returns m, for a [Producer] or a [Worker] built without fx.
 func (m *Memory) Backend() Backend {
 	return m
+}
+
+// Factory returns what builds a broker's backend on m, for [ProvideBackend] to register: every broker on it, in every
+// app that registers it, shares m's queues.
+func (m *Memory) Factory() func(name string, section struct{}) Backend {
+	return func(string, struct{}) Backend { return m }
 }
 
 // DeadLetters returns the messages dead-lettered on the queue name so far, oldest first.

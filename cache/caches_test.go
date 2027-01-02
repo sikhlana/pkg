@@ -128,6 +128,29 @@ func TestCachesUnknownName(t *testing.T) {
 	assert.Contains(t, err.Error(), "declared: app, limiter")
 }
 
+func TestCachesCheckName(t *testing.T) {
+	t.Parallel()
+
+	store := NewMockStore(gomock.NewController(t)) // Any call fails the test: checking a name uses nothing.
+	caches, lc := newCaches(t, cache.NamedStore{Name: "sessions", Store: store})
+
+	require.NoError(t, caches.CheckName("sessions"))
+
+	err := caches.CheckName("limiter")
+	require.ErrorIs(t, err, cache.ErrUndeclared)
+	require.ErrorContains(t, err, `"limiter"`)
+	require.ErrorContains(t, err, "declared: sessions")
+
+	err = caches.CheckName("Sessions")
+	require.ErrorIs(t, err, cache.ErrInvalidName)
+	require.NotErrorIs(t, err, cache.ErrUndeclared)
+
+	lc.RequireStart()
+	defer lc.RequireStop()
+
+	require.NoError(t, caches.CheckName("sessions"), "while the app runs too, whether or not anything asked for it")
+}
+
 func TestCachesUnusedInstanceNeverOpened(t *testing.T) {
 	t.Parallel()
 

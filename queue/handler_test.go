@@ -235,7 +235,7 @@ func attemptOne(
 	m := newMeter(t)
 	logs := &recorder{}
 
-	start(t, receiving(f, queue.Config{}, queue.WithSettings(s), m.option(), logs.option(), handle("orders", fn)))
+	start(t, receiving(f, entry{}, queue.WithSettings(s), m.option(), logs.option(), handle("orders", fn)))
 
 	d := newDelivery(msg, n)
 
@@ -388,7 +388,7 @@ func TestHandlerPanicIsRetried(t *testing.T) {
 	logs := &recorder{}
 	calls := make(chan int, 2)
 
-	start(t, receiving(f, queue.Config{}, logs.option(), handle("orders", func(_ context.Context, o order) error {
+	start(t, receiving(f, entry{}, logs.option(), handle("orders", func(_ context.Context, o order) error {
 		calls <- o.ID
 
 		if o.ID == 1 {
@@ -430,7 +430,7 @@ func TestHandlerBackoff(t *testing.T) {
 	f := newFakeBackend()
 	s := queue.Settings{RetryDelay: time.Second, RetryMaxDelay: 5 * time.Second}
 
-	start(t, receiving(f, queue.Config{}, queue.WithSettings(s),
+	start(t, receiving(f, entry{}, queue.WithSettings(s),
 		handle("orders", func(context.Context, order) error { return errBroken })))
 
 	for n, want := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second} {
@@ -504,6 +504,7 @@ func TestHandlerDeliveryFrom(t *testing.T) {
 	assert.Equal(t, settled{kind: "ack"}, got)
 	assert.Equal(t, queue.DeliveryInfo{
 		ID:       "order-42",
+		Broker:   "main",
 		Queue:    "orders",
 		Attempt:  2,
 		Metadata: map[string]string{"tenant": "acme"},
@@ -520,7 +521,7 @@ func TestHandlerProtoMessageFromJSON(t *testing.T) {
 	f := newFakeBackend()
 	got := make(chan string, 1)
 
-	start(t, receiving(f, queue.Config{}, handle("types", func(_ context.Context, m *typepb.Type) error {
+	start(t, receiving(f, entry{}, handle("types", func(_ context.Context, m *typepb.Type) error {
 		got <- m.GetName()
 
 		return nil
@@ -537,11 +538,10 @@ func TestHandlerProtoMessageFromJSON(t *testing.T) {
 func TestHandlerDuplicateQueue(t *testing.T) {
 	t.Parallel()
 
-	noop := func(context.Context, order) error { return nil }
-	err := buildErr(t, on(newFakeBackend(), queue.Config{}, handle("orders", noop), handle("orders", noop)))
+	err := buildErr(t, on(newFakeBackend(), entry{}, handle("orders", noop), handle("orders", noop)))
 
 	require.ErrorIs(t, err, queue.ErrDuplicateHandler)
-	assert.Contains(t, err.Error(), `"orders"`)
+	assert.ErrorContains(t, err, `queue "orders" on broker "main"`)
 }
 
 func TestHandlerDuplicateQueueFailsWithoutBuildingHandlers(t *testing.T) {
@@ -553,9 +553,9 @@ func TestHandlerDuplicateQueueFailsWithoutBuildingHandlers(t *testing.T) {
 
 		return func(context.Context, order) error { return nil }
 	}
-	app := fx.New(fx.NopLogger, on(newFakeBackend(), queue.Config{},
-		queue.ProvideHandler[order]("orders", constructor),
-		queue.ProvideHandler[order]("orders", constructor),
+	app := fx.New(fx.NopLogger, on(newFakeBackend(), entry{},
+		queue.ProvideHandler[order]("main", "orders", constructor),
+		queue.ProvideHandler[order]("main", "orders", constructor),
 	))
 
 	require.ErrorIs(t, app.Err(), queue.ErrDuplicateHandler)
@@ -565,7 +565,7 @@ func TestHandlerDuplicateQueueFailsWithoutBuildingHandlers(t *testing.T) {
 func TestHandlerInvalidQueue(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(newFakeBackend(), queue.Config{}, handle("orders/eu", func(context.Context, order) error {
+	err := buildErr(t, on(newFakeBackend(), entry{}, handle("orders/eu", func(context.Context, order) error {
 		return nil
 	})))
 
@@ -575,29 +575,40 @@ func TestHandlerInvalidQueue(t *testing.T) {
 func TestNewWorkerChecksHandlers(t *testing.T) {
 	t.Parallel()
 
-	noop := func(context.Context, order) error { return nil }
+	for name, tc := range map[string]struct {
+		handlers []queue.Handler
+		want     error
+		message  string
+	}{
+		"two on one queue": {
+			[]queue.Handler{queue.NewHandler("main", "orders", noop), queue.NewHandler("main", "orders", noop)},
+			queue.ErrDuplicateHandler, `queue "orders" on broker "main"`,
+		},
+		"an invalid queue": {
+			[]queue.Handler{queue.NewHandler("main", "", noop)}, queue.ErrInvalidQueue, `""`,
+		},
+		"another broker's": {
+			[]queue.Handler{queue.NewHandler("main", "orders", noop), queue.NewHandler("partner", "invoices", noop)},
+			queue.ErrUndeclared, `the handler of queue "invoices" is on broker "partner", and the worker on "main"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	_, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:   queue.Config{Mode: fakeMode},
-		Backend:  newFakeBackend(),
-		Handlers: []queue.Handler{queue.NewHandler("orders", noop), queue.NewHandler("orders", noop)},
-	})
+			_, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
+				Broker:   "main",
+				Backend:  named(newFakeBackend()),
+				Handlers: tc.handlers,
+			})
 
-	require.ErrorIs(t, err, queue.ErrDuplicateHandler)
-
-	_, err = queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:   queue.Config{Mode: fakeMode},
-		Backend:  newFakeBackend(),
-		Handlers: []queue.Handler{queue.NewHandler("", noop)},
-	})
-
-	require.ErrorIs(t, err, queue.ErrInvalidQueue)
+			require.ErrorIs(t, err, tc.want)
+			assert.ErrorContains(t, err, tc.message)
+		})
+	}
 }
 
 func TestQueueNames(t *testing.T) {
 	t.Parallel()
-
-	noop := func(context.Context, order) error { return nil }
 
 	for _, name := range []string{"OrderEvents", "billing.invoices", "orders/eu", ""} {
 		t.Run("refused "+name, func(t *testing.T) {
@@ -605,11 +616,11 @@ func TestQueueNames(t *testing.T) {
 
 			require.ErrorIs(
 				t,
-				buildErr(t, on(newFakeBackend(), queue.Config{}, handle(name, noop))),
+				buildErr(t, on(newFakeBackend(), entry{}, handle(name, noop))),
 				queue.ErrInvalidQueue,
 			)
 
-			a := start(t, on(newFakeBackend(), queue.Config{}))
+			a := start(t, on(newFakeBackend(), entry{}))
 
 			require.ErrorIs(t, a.Sender.Send(t.Context(), name, order{}), queue.ErrInvalidQueue)
 		})
@@ -620,7 +631,7 @@ func TestQueueNames(t *testing.T) {
 			t.Parallel()
 
 			f := newFakeBackend()
-			a := start(t, receiving(f, queue.Config{}, handle(name, noop)))
+			a := start(t, receiving(f, entry{}, handle(name, noop)))
 
 			require.NoError(t, a.Sender.Send(t.Context(), name, order{}))
 			assert.Contains(t, f.recorded(), "open-receiver:"+name)

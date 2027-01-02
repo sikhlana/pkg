@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/afero"
 	"go.uber.org/fx"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
@@ -165,7 +166,7 @@ func resolveDisks(
 		disks = append(disks, &disk{name: name, build: func() (Driver, error) {
 			built, problem := registered[driver].Build(name, entries[name].sections)
 			if problem != nil {
-				return nil, underKey(name, driver, problem)
+				return nil, configvalidator.UnderKey(problem, filesystemSection, name, driver)
 			}
 
 			return built, nil

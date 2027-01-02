@@ -112,8 +112,8 @@ type Entry struct {
 // factory runs at startup once for every declared instance that resolves to the store, whether or not a cache uses it,
 // given the instance's section from [Config], or the zero section when it has none, so a check across the store's
 // instances fails startup; building a store opens nothing, which [Store.Open] does. anns are applied to constructor
-// after [ProvideStore]'s own, for its inputs: [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that
-// converts or tags the result fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], a
+// after [ProvideStore]'s own, for its inputs: [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that tags the
+// result fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], a
 // name registered twice with [ErrDuplicateStore], and a constructor of another shape, or the name memory, which
 // [ProvideMemory] keeps for cache's own store, with [ErrInvalidBuild].
 func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option {

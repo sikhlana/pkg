@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
 
 	"go.saifmahmud.name/pkg/lock"
 )
@@ -17,10 +16,10 @@ import (
 // shortTTL is a lease short enough for a test to wait out.
 const shortTTL = 50 * time.Millisecond
 
-func TestLocalAcquiresFreeName(t *testing.T) {
+func TestMemoryAcquiresFreeName(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", time.Minute)
 
@@ -28,10 +27,10 @@ func TestLocalAcquiresFreeName(t *testing.T) {
 	assert.True(t, ok)
 }
 
-func TestLocalSameOwnerReacquires(t *testing.T) {
+func TestMemorySameOwnerReacquires(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	const ttl = 600 * time.Millisecond
 
@@ -53,10 +52,10 @@ func TestLocalSameOwnerReacquires(t *testing.T) {
 	assert.False(t, ok, "re-acquiring reset the TTL")
 }
 
-func TestLocalHeldNameRefused(t *testing.T) {
+func TestMemoryHeldNameRefused(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", time.Minute)
 	require.NoError(t, err)
@@ -71,10 +70,10 @@ func TestLocalHeldNameRefused(t *testing.T) {
 	assert.True(t, ok, "names are independent")
 }
 
-func TestLocalExpiredLeaseTaken(t *testing.T) {
+func TestMemoryExpiredLeaseTaken(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", shortTTL)
 	require.NoError(t, err)
@@ -87,10 +86,10 @@ func TestLocalExpiredLeaseTaken(t *testing.T) {
 	assert.True(t, ok)
 }
 
-func TestLocalRefreshAndReleaseCheckOwner(t *testing.T) {
+func TestMemoryRefreshAndReleaseCheckOwner(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", time.Minute)
 	require.NoError(t, err)
@@ -117,10 +116,10 @@ func TestLocalRefreshAndReleaseCheckOwner(t *testing.T) {
 	assert.True(t, ok, "a released name is free")
 }
 
-func TestLocalRefreshNeverRetakesExpiredLease(t *testing.T) {
+func TestMemoryRefreshNeverRetakesExpiredLease(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", shortTTL)
 	require.NoError(t, err)
@@ -137,10 +136,10 @@ func TestLocalRefreshNeverRetakesExpiredLease(t *testing.T) {
 	assert.True(t, ok, "the name stayed free")
 }
 
-func TestLocalStaleReleaseLeavesNewOwner(t *testing.T) {
+func TestMemoryStaleReleaseLeavesNewOwner(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", shortTTL)
 	require.NoError(t, err)
@@ -161,10 +160,10 @@ func TestLocalStaleReleaseLeavesNewOwner(t *testing.T) {
 	assert.False(t, ok, "the new owner still holds the name")
 }
 
-func TestLocalAcquireClearsExpiredNames(t *testing.T) {
+func TestMemoryAcquireClearsExpiredNames(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	for _, name := range []string{"tenant-1", "tenant-2", "tenant-3"} {
 		ok, err := l.Acquire(t.Context(), name, "a", shortTTL)
@@ -185,14 +184,14 @@ func TestLocalAcquireClearsExpiredNames(t *testing.T) {
 	}, 3*time.Second, 50*time.Millisecond)
 }
 
-func TestLocalNonPositiveTTLExpiresAtOnce(t *testing.T) {
+func TestMemoryNonPositiveTTLExpiresAtOnce(t *testing.T) {
 	t.Parallel()
 
 	for _, ttl := range []time.Duration{0, -time.Second} {
 		t.Run(ttl.String(), func(t *testing.T) {
 			t.Parallel()
 
-			var l lock.Local
+			var l lock.Memory
 
 			ok, err := l.Acquire(t.Context(), "job", "a", ttl)
 			require.NoError(t, err)
@@ -214,10 +213,10 @@ func TestLocalNonPositiveTTLExpiresAtOnce(t *testing.T) {
 }
 
 //nolint:paralleltest // Counts the process's goroutines, which parallel tests would disturb.
-func TestLocalLeavesNoGoroutine(t *testing.T) {
+func TestMemoryLeavesNoGoroutine(t *testing.T) {
 	baseline := runtime.NumGoroutine()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", time.Minute)
 	require.NoError(t, err)
@@ -225,15 +224,15 @@ func TestLocalLeavesNoGoroutine(t *testing.T) {
 
 	// Eventually checks the condition in a goroutine of its own, so that one is allowed for.
 	assert.Eventually(t, func() bool { return runtime.NumGoroutine() <= baseline+1 }, time.Second, 10*time.Millisecond,
-		"a Local in use keeps no goroutine running")
+		"a Memory in use keeps no goroutine running")
 
 	runtime.KeepAlive(&l)
 }
 
-func TestLocalLeasesOutliveClose(t *testing.T) {
+func TestMemoryLeasesOutliveClose(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", 300*time.Millisecond)
 	require.NoError(t, err)
@@ -254,10 +253,10 @@ func TestLocalLeasesOutliveClose(t *testing.T) {
 	assert.True(t, ok, "a lease taken before Close still expires")
 }
 
-func TestLocalCancelledContext(t *testing.T) {
+func TestMemoryCancelledContext(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -272,29 +271,19 @@ func TestLocalCancelledContext(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestLocalModeExcludesWithinProcess(t *testing.T) {
+func TestMemoryExcludesWithinProcess(t *testing.T) {
 	t.Parallel()
 
 	var locker *lock.Locker
 
-	app := fxtest.New(t, lock.Module, lock.ProvideLocal(), fx.Supply(lock.Config{Mode: "local"}), fx.Populate(&locker))
-
-	app.RequireStart()
-	defer app.RequireStop()
-
-	ok, err := locker.Lock("nightly", time.Minute).TryAcquire(t.Context())
-	require.NoError(t, err)
-	assert.True(t, ok)
-
-	ok, err = locker.Lock("nightly", time.Minute).TryAcquire(t.Context())
-	require.NoError(t, err)
-	assert.False(t, ok)
+	startApp(t, lock.ProvideMemory(), provideConfig(lock.Config[noStores]{Store: "memory"}), fx.Populate(&locker))
+	requireExclusive(t, locker)
 }
 
-func TestLocalJudgesExpiryAfterWaitingForItsLock(t *testing.T) {
+func TestMemoryJudgesExpiryAfterWaitingForItsLock(t *testing.T) {
 	t.Parallel()
 
-	var l lock.Local
+	var l lock.Memory
 
 	ok, err := l.Acquire(t.Context(), "job", "a", shortTTL)
 	require.NoError(t, err)

@@ -24,13 +24,10 @@ import (
 type ReceiverParams struct {
 	fx.In
 
-	// Config names the backend's mode, which labels the receiver's spans and metrics as it's given: Module resolves an
-	// unset mode first, while a Receiver built by hand with an unset mode labels them with the empty mode. The receiver
-	// needs no heartbeat when Backend is [Local] or the mode is local, as for a Local behind a wrapper.
-	Config Config
-
-	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
-	Backend Backend `name:"broadcast:backend::selected"`
+	// Backend is the backend messages arrive through, whose name labels the receiver's spans and metrics. Under [Module]
+	// it's the one the app's [Config] picks, and the [Broadcaster]'s too. The receiver needs no heartbeat when it's
+	// [Local], or is named local, as a Local behind a wrapper is.
+	Backend NamedBackend `name:"broadcast:backend::picked"`
 
 	// Subscribers are the handlers messages are handed to, by topic.
 	Subscribers []Subscriber `group:"broadcast:subscriber"`
@@ -160,7 +157,7 @@ func NewReceiver(s Settings, p ReceiverParams) (*Receiver, error) {
 		return nil, err
 	}
 
-	instr, err := newInstruments(p.Config.Mode, p.TracerProvider, p.MeterProvider, p.Propagator)
+	instr, err := newInstruments(p.Backend.Name, p.TracerProvider, p.MeterProvider, p.Propagator)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +171,8 @@ func NewReceiver(s Settings, p ReceiverParams) (*Receiver, error) {
 	base := time.Now()
 
 	return &Receiver{
-		backend:  p.Backend,
-		isLocal:  isLocal(p.Backend) || p.Config.Mode == localName,
+		backend:  p.Backend.Backend,
+		isLocal:  p.Backend.isLocal(),
 		chain:    chain,
 		queues:   queues,
 		topics:   append(slices.Sorted(maps.Keys(queues)), heartbeatTopic),
@@ -429,16 +426,4 @@ func (r *Receiver) call(ctx context.Context, topic string, s Subscriber, m messa
 
 		return err
 	})
-}
-
-// isLocal reports whether b is the local backend, whose messages never leave the process, so the receiver needs no
-// heartbeat whatever mode selected it. A Receiver also skips heartbeats under the mode local, for a Local behind a
-// wrapper.
-func isLocal(b Backend) bool {
-	switch b.(type) {
-	case Local, *Local:
-		return true
-	default:
-		return false
-	}
 }

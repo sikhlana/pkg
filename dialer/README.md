@@ -9,8 +9,8 @@ The operator defines the dialers, as entries under the app's dialers section, an
 | Field | Type | Description |
 |-------|------|-------------|
 | name | EntryConfig | A dialer's entry, keyed by its name: lowercase letters, digits, - and _. Any other name fails startup with ErrInvalidName. No code declares the names, since only other config keys refer to them. |
-| name.mode | string | The backend the dialer's connections go through, among those the app lists. Unset, it's the only one; with several it's required, failing startup with ErrChoiceRequired. One that names none fails startup with ErrUndeclared, and any entry with no backend listed with ErrNothingDeclared. Every entry's mode is checked as the app starts, used or not. |
-| name.(backend name) | the backend's section | The entry's section for each backend the app's struct names, such as private.wireguard. Only the section of the backend the mode resolves to is checked, once something asks for the dialer. A problem fails whatever asked, under its own key, such as dialers.private.wireguard.endpoint. A section under a name the app's struct doesn't name fails at load as an unknown key. |
+| name.backend | string | The backend the dialer's connections go through, among those the app lists. Unset, it's the only one; with several it's required, failing startup with ErrChoiceRequired. One that names none fails startup with ErrUndeclared, and any entry with no backend listed with ErrNothingDeclared. Every entry's backend is checked as the app starts, used or not. |
+| name.(backend name) | the backend's section | The entry's section for each backend the app's struct names, such as private.wireguard. Only the section of the backend the entry resolves to is checked, once something asks for the dialer. A problem fails whatever asked, under its own key, such as dialers.private.wireguard.endpoint. A section under a name the app's struct doesn't name fails at load as an unknown key. |
 
 ```go
 type DialerBackends struct {
@@ -25,18 +25,18 @@ type AppConfig struct {
 ```yaml
 dialers:
   private:
-    mode: wireguard
+    backend: wireguard
     wireguard:
       endpoint: vpn.example.com:51820
   partner:
-    mode: native
+    backend: native
 ```
 
-**Name a dialer after what it reaches**, such as private or partner, not after how it gets there. Environments then differ by mode alone, each keeping the same sections: private goes through the VPN in production and is native in development, where a name such as vpn would be wrong.
+**Name a dialer after what it reaches**, such as private or partner, not after how it gets there. Environments then differ by backend alone, each keeping the same sections: private goes through the VPN in production and is native in development, where a name such as vpn would be wrong.
 
-**An entry has to be in the config file, or in the app's defaults, before the environment can fill it.** An empty one will do: with `private:` in the file, `MY_SVC_DIALERS_PRIVATE_MODE` and `MY_SVC_DIALERS_PRIVATE_WIREGUARD_ENDPOINT` set the rest. Without it, those variables are ignored.
+**An entry has to be in the config file, or in the app's defaults, before the environment can fill it.** An empty one will do: with `private:` in the file, `MY_SVC_DIALERS_PRIVATE_BACKEND` and `MY_SVC_DIALERS_PRIVATE_WIREGUARD_ENDPOINT` set the rest. Without it, those variables are ignored.
 
-**An app whose commands share one config file** lists, in each command, every backend the file's entries name, since every entry's mode is checked. A command needn't use them all: a dialer nothing asks for connects to nothing, and its section isn't checked.
+**An app whose commands share one config file** lists, in each command, every backend the file's entries name, since every entry's backend is checked. A command needn't use them all: a dialer nothing asks for connects to nothing, and its section isn't checked.
 
 Each field of the app's backend sections must be keyed by a registered backend's name, or startup fails with ErrUndeclared, and typed as that backend's section, or it fails with ErrInvalidBuild. A backend the struct has no field for gets a zero section. Errors call the section dialers, whatever the app calls it.
 
@@ -44,11 +44,11 @@ Each field of the app's backend sections must be keyed by a registered backend's
 
 | Name | Description |
 |------|-------------|
-| Module | Provides Dialers over the entries of the app's Config. Registers no backend. Checks the entries' names and modes and the app's backend sections as the app is built, whether or not anything asks for a dialer. An app with no entries starts. |
+| Module | Provides Dialers over the entries of the app's Config. Registers no backend. Checks the entries' names and backends and the app's backend sections as the app is built, whether or not anything asks for a dialer. An app with no entries starts. |
 | Config | dialer's operator config, generic over the app's struct of backend sections: an EntryConfig for each dialer, by name. |
 | EntryConfig | One dialer's entry. |
-| EntryConfig.Mode | The backend the dialer is on. |
-| EntryConfig.Backends | The app's backend sections, squashed beside the mode. |
+| EntryConfig.Backend | The backend the dialer is on. |
+| EntryConfig.Backends | The app's backend sections, squashed beside the backend's name. |
 | ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, or a Config whose sections aren't a struct, fails startup with ErrInvalidBuild, and so does one whose own inputs are missing, with fx's error. Without it, the app has no dialers. |
 | ProvideBackend | Registers a backend by name. Its constructor, taking anything fx can supply, returns a factory that builds one dialer's backend from the dialer's name and its section, of the backend's own type, and checks that section. The factory runs once for each dialer something asks for. Fails startup with ErrInvalidName, ErrDuplicateBackend, or ErrInvalidBuild for a constructor of another shape. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
 | ProvideNative | Registers Native as the backend native. It takes no settings; its section is an empty struct. |
@@ -70,8 +70,8 @@ Each field of the app's backend sections must be keyed by a registered backend's
 | Native.DialContext | Connects to an address. Fails with ErrClosed once the backend has closed. |
 | Native.Close | Ends every dial under way, and leaves the connections already made to their users. |
 | ErrInvalidName | A dialer or backend name that's empty or holds a character other than a lowercase letter, a digit, - or _. fxwiring's sentinel, re-exported. |
-| ErrUndeclared | A mode naming no registered backend, or a backend section keyed by none. Names the key or the field, and the registered backends. fxwiring's sentinel, re-exported. |
-| ErrChoiceRequired | An entry with no mode and several backends registered. fxwiring's sentinel, re-exported. |
+| ErrUndeclared | An entry's backend naming no registered one, or a backend section keyed by none. Names the key or the field, and the registered backends. fxwiring's sentinel, re-exported. |
+| ErrChoiceRequired | An entry with no backend and several registered. fxwiring's sentinel, re-exported. |
 | ErrNothingDeclared | An entry with no backend registered at all. fxwiring's sentinel, re-exported. |
 | ErrInvalidBuild | A backend constructor not returning a factory, a ProvideConfig constructor not returning a Config, or a backend section of another type than its backend's. fxwiring's sentinel, re-exported. |
 | ErrDuplicateBackend | Two backends registered under one name. Carries the name. |
@@ -165,7 +165,7 @@ It's a timeout when the backend's error was one.
 
 #### Writing a backend
 
-An app registers a way out of its own under a name, and an entry's mode picks it as it does any other:
+An app registers a way out of its own under a name, and an entry's backend picks it as it does any other:
 
 ```go
 func ProvideWireguard() fx.Option {

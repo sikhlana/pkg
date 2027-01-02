@@ -1,6 +1,6 @@
 // Package cache keeps values by key for a lifetime, encoded as JSON, in instances the developer declares by name, each
-// on a store the operator chooses among those the developer lists. [Caches] hands out a [*Cache] per instance name,
-// and [Module] provides the one [Settings.Default] names. Every operation, typed or not, is a method on the [*Cache].
+// on a store the operator chooses among those the developer lists. [Caches] hands out a [*Cache] per instance name. Every
+// operation, typed or not, is a method on the [*Cache].
 package cache
 
 import (

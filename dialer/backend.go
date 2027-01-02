@@ -9,7 +9,7 @@ import (
 	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
-// backendKind is the kind an entry's mode chooses among, in errors.
+// backendKind is the kind an entry's backend is chosen among, in errors.
 const backendKind = "backend"
 
 // backends registers the backends dialers run on, in the group group:"dialer:backend::registered".
@@ -40,7 +40,7 @@ type Backend interface {
 	Close(ctx context.Context) error
 }
 
-// ProvideBackend registers the backend name, which an entry's mode may then choose. constructor can take anything fx
+// ProvideBackend registers the backend name, which an entry's backend key may then choose. constructor can take anything fx
 // can supply, and returns a factory, optionally followed by an error: a func taking a dialer's name and the section its
 // entry holds under name, of the backend's own section type, and returning the dialer's backend, any type implementing
 // [Backend], optionally followed by an error. The factory checks its section, and runs once for each dialer something

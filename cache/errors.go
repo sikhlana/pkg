@@ -8,24 +8,23 @@ import (
 
 var (
 	// ErrInvalidName fails startup for a store or instance name, or a pinned store's, that's empty or holds a character
-	// other than a lowercase letter, a digit, "-" or "_", and is what [Caches.Cache] returns for such a name before
-	// checking its declaration. The error names cache and the name.
+	// other than a lowercase letter, a digit, "-" or "_", and is what [Caches.Cache] and [Caches.CheckName] return for
+	// such a name before checking its declaration. The error names cache and the name.
 	ErrInvalidName = fxwiring.ErrInvalidName
 
 	// ErrUndeclared fails startup for a key under the cache section naming no declared instance, an instance's store
-	// naming no store it may choose, a [Settings.Default] naming no declared instance, a field of the app's store
-	// sections naming no registered store, or an instance pinned to a store nobody registered, and is what
-	// [Caches.Cache] returns for a name no instance is declared under, and a [Layered] instance for an instance beneath
+	// naming no store it may choose, a field of the app's store sections naming no registered store, an instance pinned to
+	// a store nobody registered, or a [ReplaceStore] of an instance nobody declares, and is what [Caches.Cache] and
+	// [Caches.CheckName] return for a name no instance is declared under, and a [Layered] instance for an instance beneath
 	// it that isn't declared. The error names the key or name and the declared names, sorted. A standalone [Cache] from
-	// [New] given a [Layered] store and no Under returns it at start with the name beneath only.
+	// [New] given a [Layered] store and no [Params.Under] returns it at start with the name beneath only.
 	ErrUndeclared = fxwiring.ErrUndeclared
 
-	// ErrChoiceRequired fails startup for an instance's unset store with several stores it may choose, and for an unset
-	// [Settings.Default] with several instances declared. The error names the key and the declared names.
+	// ErrChoiceRequired fails startup for an instance's unset store with several stores it may choose. The error names the
+	// key and the stores.
 	ErrChoiceRequired = fxwiring.ErrChoiceRequired
 
-	// ErrNothingDeclared fails startup for an instance with no store it may choose, and for no instance declared at
-	// all. The error names cache and the key.
+	// ErrNothingDeclared fails startup for an instance with no store it may choose. The error names cache and the key.
 	ErrNothingDeclared = fxwiring.ErrNothingDeclared
 
 	// ErrInvalidBuild fails startup for a store constructor that doesn't return a factory of an instance's [Store], a
@@ -34,7 +33,7 @@ var (
 	ErrInvalidBuild = fxwiring.ErrInvalidBuild
 
 	// ErrDuplicateInstance fails startup for an instance declared twice, plainly or through a store module's own
-	// declaration. The error carries the name.
+	// declaration, or replaced twice by [ReplaceStore]. The error carries the name.
 	ErrDuplicateInstance = errors.New("duplicate cache instance")
 
 	// ErrPinnedStore fails startup for an instance pinned to a store whose entry's store names another. The error

@@ -28,8 +28,31 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// fakeMode is the name tests register a fake backend under.
-const fakeMode = "fake"
+// fakeName is the name tests register a fake backend under.
+const fakeName = "fake"
+
+// noBackends is the backend sections of an app whose backends take none.
+type noBackends struct{}
+
+// entry is a broker's entry in such an app.
+type entry = queue.BrokerConfig[noBackends]
+
+// provideConfig gives queue cfg, as an app's own constructor does.
+func provideConfig[S any](cfg queue.Config[S]) fx.Option {
+	return queue.ProvideConfig(func() queue.Config[S] { return cfg })
+}
+
+// named returns b as a Producer or a Worker built by hand takes it.
+func named(b queue.Backend) queue.NamedBackend {
+	return queue.NamedBackend{Name: fakeName, Backend: b}
+}
+
+// factoryOf returns a constructor, for queue.ProvideBackend, of a factory that gives every broker b.
+func factoryOf(b queue.Backend) func() func(string, struct{}) queue.Backend {
+	return func() func(string, struct{}) queue.Backend {
+		return func(string, struct{}) queue.Backend { return b }
+	}
+}
 
 // errBroken is the failure tests make a fake backend return.
 var errBroken = errors.New("broken backend")
@@ -50,8 +73,10 @@ type fakeBackend struct {
 	// closeNeedsLiveContext makes a receiver's Close fail on a context that has ended, as a broker's would.
 	closeNeedsLiveContext bool
 
-	// closeHangs makes a receiver's Close wait for its context to end, as a broker's does in an outage.
-	closeHangs bool
+	// closeHangs makes a receiver's Close wait for its context to end, as a broker's does in an outage, and
+	// sendCloseHangs the send half's.
+	closeHangs     bool
+	sendCloseHangs bool
 
 	// deliveryLimit, when set, is how many deliveries the broker allows before it dead-letters a message natively, so
 	// opening a queue whose maximum attempts are more fails with ErrPolicyUnsupported.
@@ -93,11 +118,13 @@ func newFakeBackend() *fakeBackend {
 	}
 }
 
-// backend returns f, counting each time it's built.
-func (f *fakeBackend) backend() queue.Backend {
-	f.built.Add(1)
+// factory returns what builds a broker's backend on f, for queue.ProvideBackend, counting each time it does.
+func (f *fakeBackend) factory() func(string, struct{}) queue.Backend {
+	return func(string, struct{}) queue.Backend {
+		f.built.Add(1)
 
-	return f
+		return f
+	}
 }
 
 // record appends event to f's events.
@@ -208,8 +235,14 @@ func (s fakeSender) Send(ctx context.Context, name string, m queue.Message) erro
 }
 
 // Close records the send half closing.
-func (s fakeSender) Close(context.Context) error {
+func (s fakeSender) Close(ctx context.Context) error {
 	s.f.record("close-sender")
+
+	if s.f.sendCloseHangs {
+		<-ctx.Done()
+
+		return ctx.Err()
+	}
 
 	return nil
 }
@@ -466,11 +499,11 @@ func (c *fakeClock) waitForWaitersAt(t *testing.T, at time.Time, n int) {
 	}, 5*time.Second, time.Millisecond)
 }
 
-// app is a started test app's queue values.
+// app is a started test app's queue values: its brokers, and the sender and the worker of main.
 type app struct {
-	Producer *queue.Producer
-	Sender   queue.Sender
-	Worker   *queue.Worker
+	Brokers *queue.Brokers
+	Sender  queue.Sender
+	Worker  *queue.Worker
 
 	fxApp   *fxtest.App
 	runners []kernelrun.Runner
@@ -487,15 +520,32 @@ type runnersParams struct {
 	Runners []kernelrun.Runner `group:"kernelrun:runner"`
 }
 
-// build builds and starts an app of opts under fxtest, without running its runners, and stops it when the test ends.
+// build builds and starts an app of opts that sends to main and holds its worker, under fxtest, without running its
+// runners, and stops it when the test ends.
 func build(t *testing.T, opts ...fx.Option) *app {
+	t.Helper()
+
+	var (
+		sender queue.Sender
+		worker *queue.Worker
+	)
+
+	a := launch(t, fx.Options(opts...), sending("main", &sender), holding("main", &worker))
+	a.Sender, a.Worker = sender, worker
+
+	return a
+}
+
+// launch builds and starts an app of opts, which uses no broker but those opts do, under fxtest, without running its
+// runners, and stops it when the test ends.
+func launch(t *testing.T, opts ...fx.Option) *app {
 	t.Helper()
 
 	a := &app{base: context.WithoutCancel(t.Context()), cancel: func() {}}
 	a.fxApp = fxtest.New(t,
 		fx.NopLogger,
 		fx.Options(opts...),
-		fx.Populate(&a.Producer, &a.Sender, &a.Worker),
+		fx.Populate(&a.Brokers),
 		fx.Invoke(func(p runnersParams) { a.runners = p.Runners }),
 	)
 
@@ -503,6 +553,27 @@ func build(t *testing.T, opts ...fx.Option) *app {
 	t.Cleanup(a.stop)
 
 	return a
+}
+
+// sending asks for the sender of broker as the app is built, and puts it in s.
+func sending(broker string, s *queue.Sender) fx.Option {
+	return fx.Invoke(func(b *queue.Brokers) error {
+		var err error
+
+		*s, err = b.Sender(broker)
+
+		return err
+	})
+}
+
+// holding asks for the worker of broker as the app is built, and puts it in w.
+func holding(broker string, w **queue.Worker) fx.Option {
+	return fx.Invoke(fx.Annotate(func(held *queue.Worker) { *w = held }, fx.ParamTags(queue.WorkerNameTag(broker))))
+}
+
+// inGroup provides h's result straight into the handler group.
+func inGroup(constructor any) fx.Option {
+	return fx.Provide(fx.Annotate(constructor, fx.ResultTags(queue.HandlerGroup)))
 }
 
 // run runs the app's runners in the background.
@@ -549,14 +620,18 @@ func start(t *testing.T, opts ...fx.Option) *app {
 	return a
 }
 
-// buildErr builds an app of opts and starts it, returning the first error.
+// buildErr builds an app of opts that sends to main, and starts it, returning the first error.
 func buildErr(t *testing.T, opts ...fx.Option) error {
 	t.Helper()
 
 	app := fx.New(
 		fx.NopLogger,
 		fx.Options(opts...),
-		fx.Invoke(func(*queue.Producer, *queue.Worker, runnersParams) {}),
+		fx.Invoke(func(b *queue.Brokers, _ runnersParams) error {
+			_, err := b.Sender("main")
+
+			return err
+		}),
 	)
 
 	if err := app.Err(); err != nil {
@@ -570,23 +645,39 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on f: the Module, cfg and f's backend, the only one unless opts register more.
-func on(f *fakeBackend, cfg queue.Config, opts ...fx.Option) fx.Option {
+// unusedErr returns what an app of opts, which neither sends nor receives, fails with as it's built, or nil.
+func unusedErr(opts ...fx.Option) error {
+	return fx.New(fx.NopLogger, fx.Options(opts...)).Err()
+}
+
+// on returns the options of an app whose broker main is on f: the Module, main with the entry cfg, and f's backend, the
+// only one unless opts register more.
+func on(f *fakeBackend, cfg entry, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		queue.Module,
-		fx.Supply(cfg),
-		queue.ProvideBackend(fakeMode, f.backend),
+		queue.ProvideBroker("main"),
+		provideConfig(queue.Config[noBackends]{"main": cfg}),
+		queue.ProvideBackend(fakeName, f.factory),
 	}, opts...)...)
 }
 
-// receiving is on with the runner.
-func receiving(f *fakeBackend, cfg queue.Config, opts ...fx.Option) fx.Option {
-	return on(f, cfg, append([]fx.Option{queue.ProvideRunner()}, opts...)...)
+// receiving is on with main's runner.
+func receiving(f *fakeBackend, cfg entry, opts ...fx.Option) fx.Option {
+	return on(f, cfg, append([]fx.Option{queue.ProvideRunner("main")}, opts...)...)
 }
 
-// handle registers fn as the handler of the queue name.
+// handle registers fn as the handler of the queue name on main.
 func handle[T any](name string, fn func(context.Context, T) error, opts ...queue.HandlerOption) fx.Option {
-	return queue.ProvideHandler[T](name, func() func(context.Context, T) error { return fn }, opts...)
+	return handleOn("main", name, fn, opts...)
+}
+
+// handleOn registers fn as the handler of the queue name on broker.
+func handleOn[T any](
+	broker, name string,
+	fn func(context.Context, T) error,
+	opts ...queue.HandlerOption,
+) fx.Option {
+	return queue.ProvideHandler[T](broker, name, func() func(context.Context, T) error { return fn }, opts...)
 }
 
 // jsonMessage returns a message carrying v as JSON, with id.
@@ -709,10 +800,25 @@ func hasAll(set attribute.Set, attrs []attribute.KeyValue) bool {
 	return true
 }
 
-// recorder is a slog.Handler that keeps every record.
+// recorder is a slog.Handler that keeps every record, with the attributes its logger carries.
 type recorder struct {
 	mu      sync.Mutex
 	records []slog.Record
+}
+
+// attributed is a recorder's handler of a logger that carries attrs.
+type attributed struct {
+	*recorder
+
+	attrs []slog.Attr
+}
+
+// Handle keeps rec, with h's attributes.
+func (h attributed) Handle(ctx context.Context, rec slog.Record) error {
+	rec = rec.Clone()
+	rec.AddAttrs(h.attrs...)
+
+	return h.recorder.Handle(ctx, rec)
 }
 
 // Enabled reports true for every level.
@@ -730,9 +836,9 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 	return nil
 }
 
-// WithAttrs returns r: tests read only messages and record attributes.
-func (r *recorder) WithAttrs([]slog.Attr) slog.Handler {
-	return r
+// WithAttrs returns a handler that keeps records in r, with attrs.
+func (r *recorder) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return attributed{recorder: r, attrs: attrs}
 }
 
 // WithGroup returns r.
@@ -756,6 +862,26 @@ func (r *recorder) count(message string) int {
 		if rec.Message == message {
 			n++
 		}
+	}
+
+	return n
+}
+
+// countOn returns how many records carry message and say broker is the one they're about.
+func (r *recorder) countOn(broker, message string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	n := 0
+
+	for _, rec := range r.records {
+		rec.Attrs(func(a slog.Attr) bool {
+			if rec.Message == message && a.Key == "broker" && a.Value.String() == broker {
+				n++
+			}
+
+			return true
+		})
 	}
 
 	return n

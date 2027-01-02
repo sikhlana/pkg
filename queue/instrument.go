@@ -32,6 +32,9 @@ const (
 
 // The module's own attributes.
 const (
+	// brokerKey is the app's name for the broker, on every span and metric, since two may have a queue of one name.
+	brokerKey = attribute.Key("queue.broker")
+
 	// attemptKey is an attempt's number on its span.
 	attemptKey = attribute.Key("queue.attempt")
 
@@ -48,6 +51,7 @@ type instruments struct {
 	tracer       trace.Tracer
 	propagator   propagation.TextMapPropagator
 	system       messagingconv.SystemAttr
+	broker       attribute.KeyValue
 	sent         messagingconv.ClientSentMessages
 	consumed     messagingconv.ClientConsumedMessages
 	duration     messagingconv.ProcessDuration
@@ -57,9 +61,10 @@ type instruments struct {
 	leaseLost    metric.Int64Counter
 }
 
-// newInstruments returns the instruments for the backend mode, each absent provider replaced by a no-op.
+// newInstruments returns the instruments of the broker named broker, on the backend named backend, each absent provider
+// replaced by a no-op.
 func newInstruments(
-	mode string,
+	broker, backend string,
 	tp trace.TracerProvider,
 	mp metric.MeterProvider,
 	propagator propagation.TextMapPropagator,
@@ -109,7 +114,8 @@ func newInstruments(
 	return &instruments{
 		tracer:       tp.Tracer(instrumentationName),
 		propagator:   propagator,
-		system:       messagingconv.SystemAttr("queue." + mode),
+		system:       messagingconv.SystemAttr("queue." + backend),
+		broker:       brokerKey.String(broker),
 		sent:         sent,
 		consumed:     consumed,
 		duration:     duration,
@@ -135,6 +141,7 @@ func (i *instruments) send(
 			semconv.MessagingDestinationName(name),
 			semconv.MessagingOperationName(operationSend),
 			semconv.MessagingOperationTypeSend,
+			i.broker,
 		),
 	)
 	defer span.End()
@@ -142,7 +149,7 @@ func (i *instruments) send(
 	i.propagator.Inject(ctx, propagation.MapCarrier(metadata))
 
 	err := fn(ctx)
-	attrs := []attribute.KeyValue{semconv.MessagingDestinationName(name)}
+	attrs := []attribute.KeyValue{semconv.MessagingDestinationName(name), i.broker}
 
 	if err != nil {
 		attrs = append(attrs, errorType(err))
@@ -157,7 +164,7 @@ func (i *instruments) send(
 
 // received counts a delivery from the queue name.
 func (i *instruments) received(ctx context.Context, name string) {
-	i.consumed.Add(ctx, 1, operationReceive, i.system, semconv.MessagingDestinationName(name))
+	i.consumed.Add(ctx, 1, operationReceive, i.system, semconv.MessagingDestinationName(name), i.broker)
 }
 
 // process runs fn inside the consumer span of an attempt at message m from the queue name, parented on the sender's
@@ -182,12 +189,13 @@ func (i *instruments) process(
 			semconv.MessagingOperationTypeProcess,
 			semconv.MessagingMessageID(m.ID),
 			attemptKey.Int(attempt),
+			i.broker,
 		),
 	)
 	defer span.End()
 
 	s, err := fn(ctx)
-	attrs := []attribute.KeyValue{semconv.MessagingDestinationName(name)}
+	attrs := []attribute.KeyValue{semconv.MessagingDestinationName(name), i.broker}
 
 	span.SetAttributes(settlementKey.String(s.String()))
 
@@ -220,11 +228,12 @@ func (i *instruments) loseLease(ctx context.Context, name string) {
 	i.leaseLost.Add(ctx, 1, metric.WithAttributes(i.attrs(name)...))
 }
 
-// attrs returns the system and the queue name's attributes.
+// attrs returns the system's, the broker's and the queue name's attributes.
 func (i *instruments) attrs(name string) []attribute.KeyValue {
 	return []attribute.KeyValue{
 		semconv.MessagingSystemKey.String(string(i.system)),
 		semconv.MessagingDestinationName(name),
+		i.broker,
 	}
 }
 

@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	"go.uber.org/mock/gomock"
 
@@ -17,11 +19,11 @@ import (
 // errStore is the failure tests make a mock store return.
 var errStore = errors.New("store unreachable")
 
-// startLocker returns a started Locker over a fresh Local, stopped when the test ends.
+// startLocker returns a started Locker over a fresh Memory, stopped when the test ends.
 func startLocker(t *testing.T) *lock.Locker {
 	t.Helper()
 
-	return startOn(t, &lock.Local{})
+	return startOn(t, &lock.Memory{})
 }
 
 // startOn returns a started Locker over store, stopped when the test ends.
@@ -45,6 +47,34 @@ func startWith(t *testing.T, p lock.Params) *lock.Locker {
 	t.Cleanup(lc.RequireStop)
 
 	return l
+}
+
+// startApp starts an app of lock's Module and opts, stopped when the test ends.
+func startApp(t *testing.T, opts ...fx.Option) {
+	t.Helper()
+
+	app := fxtest.New(t, append([]fx.Option{lock.Module}, opts...)...)
+
+	app.RequireStart()
+	t.Cleanup(app.RequireStop)
+}
+
+// appErr returns what an app of lock's Module and opts fails with as it's built, or nil.
+func appErr(opts ...fx.Option) error {
+	return fx.New(append([]fx.Option{fx.NopLogger, lock.Module}, opts...)...).Err()
+}
+
+// requireExclusive takes the lock nightly through l, and fails the test unless it then refuses another handle.
+func requireExclusive(t *testing.T, l *lock.Locker) {
+	t.Helper()
+
+	ok, err := l.Lock("nightly", time.Minute).TryAcquire(t.Context())
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	ok, err = l.Lock("nightly", time.Minute).TryAcquire(t.Context())
+	require.NoError(t, err)
+	require.False(t, ok, "the store keeps the first lease")
 }
 
 // mockStore returns a mock store, expecting it to be opened and closed.

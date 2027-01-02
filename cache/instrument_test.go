@@ -128,7 +128,7 @@ func TestTelemetryOutcomesCounted(t *testing.T) {
 			fx.Annotate(tel.tracer, fx.As(new(trace.TracerProvider))),
 			fx.Annotate(tel.meter, fx.As(new(metric.MeterProvider))),
 		),
-		fx.Populate(&c),
+		populateNamed("app", &c),
 	)
 
 	app.RequireStart()

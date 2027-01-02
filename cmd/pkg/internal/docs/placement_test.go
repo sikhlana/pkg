@@ -51,6 +51,23 @@ func TestPlacementOfADialersBackends(t *testing.T) {
 	}
 }
 
+func TestPlacementOfWhatPicksABackend(t *testing.T) {
+	for _, pkg := range []string{"lock", "queue", "broadcast"} {
+		text, ok := docs.Placement(pkg)
+
+		assert.True(t, ok, pkg)
+
+		for _, want := range []string{
+			"lock.ProvideMemory()", "queue.ProvideBroker", "queue.ProvideMemory()", "broadcast.ProvideLocal()",
+			"lock's store", "the backend of broadcast, a queue broker or a dialer", "a cache instance's store",
+		} {
+			assert.Contains(t, text, want, pkg)
+		}
+
+		assert.NotContains(t, text, "mode", pkg)
+	}
+}
+
 func TestPlacementOfTheFilesystem(t *testing.T) {
 	text, ok := docs.Placement("filesystem")
 

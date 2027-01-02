@@ -37,8 +37,8 @@ type Params struct {
 	// Lifecycle opens the store when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Store is the store [Config.Mode] selects. [Module] selects it from the registered stores.
-	Store Store `name:"lock:store::selected"`
+	// Store is the store the locks are kept in. Under [Module] it's the one the app's [Config] picks.
+	Store Store `name:"lock:store::picked"`
 
 	// Logger logs a lease lost under a run and a run's failed release, at warn. Absent, nothing is logged.
 	Logger *slog.Logger `optional:"true"`
@@ -49,7 +49,7 @@ type Params struct {
 	MeterProvider  metric.MeterProvider `optional:"true"`
 }
 
-// Locker hands out lock handles on the selected store. It's safe for concurrent use.
+// Locker hands out lock handles on its store. It's safe for concurrent use.
 type Locker struct {
 	store  Store
 	logger *slog.Logger

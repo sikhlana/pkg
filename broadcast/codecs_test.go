@@ -114,9 +114,9 @@ func TestProtoMessageWithProtobufAdded(t *testing.T) {
 		broadcast.ProvideCodec(func() codec.Codec { return protobuf.Codec{} }),
 		broadcast.ProvideCodec(func() codec.Codec { return protobuf.JSONCodec{} }),
 	)
-	sender := start(t, on(h, broadcast.Config{}, codecs, ignoring("fields")))
+	sender := start(t, on(h, fakeName, codecs, ignoring("fields")))
 
-	start(t, receiving(h, broadcast.Config{}, codecs, got.subscribe("fields")))
+	start(t, receiving(h, fakeName, codecs, got.subscribe("fields")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "fields", &typepb.Field{Name: "a", Number: 3}))
 
@@ -136,9 +136,9 @@ func TestPlainStructIsEncodedAsJSON(t *testing.T) {
 	var got collector[key]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict")))
+	start(t, receiving(h, fakeName, got.subscribe("cache.evict")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", key{Key: "a"}))
 
@@ -159,7 +159,7 @@ func TestTrailingDataFailsEverySubscriber(t *testing.T) {
 
 	start(
 		t,
-		receiving(h, broadcast.Config{}, first.subscribe("cache.evict"), second.subscribe("cache.evict"), m.option()),
+		receiving(h, fakeName, first.subscribe("cache.evict"), second.subscribe("cache.evict"), m.option()),
 	)
 
 	h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", "application/json", `{"key":"a"}{"key":"b"}`))
@@ -176,7 +176,7 @@ func TestStreamingPlusJSONCodecDecidesTrailingData(t *testing.T) {
 
 	h := &hub{}
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		broadcast.ProvideCodec(func() codec.Codec { return acme{} }),
 		first.subscribe("cache.evict"),
 		second.subscribe("cache.evict"),
@@ -197,7 +197,7 @@ func TestBrokenJSONFailsAsInvalidJSON(t *testing.T) {
 	h := &hub{}
 	m := newMeter(t)
 
-	start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict"), m.option()))
+	start(t, receiving(h, fakeName, got.subscribe("cache.evict"), m.option()))
 
 	h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", "application/json", `{"key":`))
 
@@ -213,7 +213,7 @@ func TestTrailingDataIntoProtoTargetFailsAsInvalidJSON(t *testing.T) {
 	h := &hub{}
 	m := newMeter(t)
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		broadcast.ProvideCodec(func() codec.Codec { return protobuf.JSONCodec{} }),
 		got.subscribe("fields"),
 		m.option(),
@@ -228,7 +228,7 @@ func TestTrailingDataIntoProtoTargetFailsAsInvalidJSON(t *testing.T) {
 func TestCodecWritingAnUnclaimedTypeFailsStartup(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(&hub{}, broadcast.Config{},
+	err := buildErr(t, on(&hub{}, fakeName,
 		broadcast.ProvideCodec(func() codec.Codec { return acme{writes: "application/json-seq"} }),
 	))
 
@@ -240,7 +240,7 @@ func TestCodecWritingAnUnclaimedTypeFailsStartup(t *testing.T) {
 func TestUnreadableOrderedCodecIsNamedAsWritten(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(&hub{}, broadcast.Config{},
+	err := buildErr(t, on(&hub{}, fakeName,
 		broadcast.ProvideCodec(func() codec.Codec { return codec.Ordered(5, acme{writes: "application/json-seq"}) }),
 	))
 

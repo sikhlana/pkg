@@ -23,9 +23,9 @@ func TestSeveralSubscribersPerTopic(t *testing.T) {
 	)
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		keys.subscribe("cache.evict"),
 		raw.subscribe("cache.evict"),
 		pointer.subscribe("cache.evict"),
@@ -42,7 +42,7 @@ func TestSendersOwnSubscribersRunOnce(t *testing.T) {
 
 	var got collector[string]
 
-	r := start(t, receiving(&hub{}, broadcast.Config{}, got.subscribe("cache.evict")))
+	r := start(t, receiving(&hub{}, fakeName, got.subscribe("cache.evict")))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "b"))
@@ -59,12 +59,12 @@ func TestSkipSelf(t *testing.T) {
 	var skipping, own, peer collector[string]
 
 	h := &hub{}
-	r := start(t, receiving(h, broadcast.Config{},
+	r := start(t, receiving(h, fakeName,
 		skipping.subscribe("cache.evict", broadcast.SkipSelf()),
 		own.subscribe("cache.evict"),
 	))
 
-	start(t, receiving(h, broadcast.Config{}, peer.subscribe("cache.evict")))
+	start(t, receiving(h, fakeName, peer.subscribe("cache.evict")))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Equal(t, []string{"a"}, own.waitFor(t, 1))
@@ -78,9 +78,9 @@ func TestSkipSelfStillRunsForPeers(t *testing.T) {
 	var skipping collector[string]
 
 	h := &hub{}
-	peer := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	peer := start(t, on(h, fakeName, ignoring("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{}, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
+	start(t, receiving(h, fakeName, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
 
 	require.NoError(t, peer.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Equal(t, []string{"a"}, skipping.waitFor(t, 1))
@@ -93,7 +93,7 @@ func TestSkippedCopiesLeaveTheQueueToPeers(t *testing.T) {
 	got, release := make(chan string, 2), make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 
-	r := start(t, receiving(h, broadcast.Config{}, broadcast.WithSettings(broadcast.Settings{QueueSize: 1}),
+	r := start(t, receiving(h, fakeName, broadcast.WithSettings(broadcast.Settings{QueueSize: 1}),
 		broadcast.ProvideSubscriber[string]("cache.evict", func() func(context.Context, string) error {
 			return func(_ context.Context, v string) error {
 				got <- v
@@ -105,7 +105,7 @@ func TestSkippedCopiesLeaveTheQueueToPeers(t *testing.T) {
 		}, broadcast.SkipSelf()),
 		m.option(),
 	))
-	peer := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	peer := start(t, on(h, fakeName, ignoring("cache.evict")))
 
 	t.Cleanup(free)
 	require.NoError(t, peer.Sender.Broadcast(t.Context(), "cache.evict", "in hand"))
@@ -129,7 +129,7 @@ func TestSkippedCopyWhileNotServingIsNotADrop(t *testing.T) {
 	var skipping collector[string]
 
 	m := newMeter(t)
-	r := start(t, on(&hub{}, broadcast.Config{}, skipping.subscribe("cache.evict", broadcast.SkipSelf()), m.option()))
+	r := start(t, on(&hub{}, fakeName, skipping.subscribe("cache.evict", broadcast.SkipSelf()), m.option()))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Zero(t, m.sum(t, "broadcast.dropped.messages"))
@@ -144,7 +144,7 @@ func TestSubscriberOnAnInvalidTopicFailsStartup(t *testing.T) {
 
 			var got collector[string]
 
-			err := buildErr(t, on(&hub{}, broadcast.Config{}, got.subscribe(topic)))
+			err := buildErr(t, on(&hub{}, fakeName, got.subscribe(topic)))
 
 			require.ErrorIs(t, err, broadcast.ErrInvalidTopic)
 			assert.Contains(t, err.Error(), `"`+topic+`"`)
@@ -157,7 +157,7 @@ func TestSubscriberOnAReservedTopicFailsStartup(t *testing.T) {
 
 	var got collector[string]
 
-	err := buildErr(t, on(&hub{}, broadcast.Config{}, got.subscribe(broadcast.HeartbeatTopic)))
+	err := buildErr(t, on(&hub{}, fakeName, got.subscribe(broadcast.HeartbeatTopic)))
 
 	require.ErrorIs(t, err, broadcast.ErrReservedTopic)
 	assert.Contains(t, err.Error(), `"broadcast.heartbeat"`)
@@ -169,7 +169,7 @@ func TestSubscriberConstructorTakesTheGraph(t *testing.T) {
 	type prefix string
 
 	got := make(chan string, 1)
-	r := start(t, receiving(&hub{}, broadcast.Config{},
+	r := start(t, receiving(&hub{}, fakeName,
 		fx.Supply(prefix("seen ")),
 		broadcast.ProvideSubscriber[string]("cache.evict", func(p prefix) func(context.Context, string) error {
 			return func(_ context.Context, v string) error {

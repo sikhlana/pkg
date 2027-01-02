@@ -12,8 +12,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
-
-	"go.saifmahmud.name/pkg/broadcast"
 )
 
 // traced supplies an app with a tracer provider recording into spans, the W3C trace context propagator and m's meter
@@ -39,8 +37,8 @@ func TestTwoAppsBroadcastToEachOther(t *testing.T) {
 	h := &hub{}
 	spansA, spansB := tracetest.NewSpanRecorder(), tracetest.NewSpanRecorder()
 	metersA, metersB := newMeter(t), newMeter(t)
-	ra := start(t, receiving(h, broadcast.Config{}, a.subscribe("cache.evict"), traced(spansA, metersA)))
-	rb := start(t, receiving(h, broadcast.Config{}, b.subscribe("cache.evict"), traced(spansB, metersB)))
+	ra := start(t, receiving(h, fakeName, a.subscribe("cache.evict"), traced(spansA, metersA)))
+	rb := start(t, receiving(h, fakeName, b.subscribe("cache.evict"), traced(spansB, metersB)))
 
 	require.NoError(t, ra.Sender.Broadcast(t.Context(), "cache.evict", key{Key: "from a"}))
 	require.NoError(t, rb.Sender.Broadcast(t.Context(), "cache.evict", key{Key: "from b"}))

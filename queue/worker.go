@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
-	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/codec"
 )
@@ -41,42 +41,53 @@ const SettleTimeout = 5 * time.Second
 // Producer cuts off its sends in flight by the same reserve.
 const stopReserve = time.Second
 
-// WorkerParams is NewWorker's input.
+// WorkerNameTag returns the name tag [ProvideBroker] provides the broker's [*Worker] under, for what reads its
+// [Worker.Check].
+func WorkerNameTag(broker string) string {
+	return wiring.NameTag("worker", broker)
+}
+
+// WorkerParams is [NewWorker]'s input, for an app that builds its [Worker] without fx; [Module] builds one for each
+// broker whose worker something asks for.
 type WorkerParams struct {
-	fx.In
+	// Broker is the name of the broker the [Worker] receives from, which its spans, metrics, log records and errors carry.
+	Broker string
 
-	// Config holds each queue's concurrency, and names the backend's mode, which labels the worker's spans and metrics
-	// as it's given: Module resolves an unset mode first, while a Worker built by hand with an unset mode labels them
-	// with the empty mode.
-	Config Config
+	// Backend is the broker's backend, whose name labels the spans and metrics.
+	Backend NamedBackend
 
-	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
-	Backend Backend `name:"queue:backend::selected"`
+	// Concurrency is how many attempts at a queue's messages run at once, for every queue [WorkerParams.Queues] doesn't
+	// override. Zero means [DefaultConcurrency].
+	Concurrency int
 
-	// Handlers are the queues' handlers, one per queue. Under fx they're HandlerGroup's; Module's Worker runs the
-	// handlers ProvideHandler builds beside them.
-	Handlers []Handler `group:"queue:handler"`
+	// Queues overrides [WorkerParams.Concurrency] per queue, by name.
+	Queues map[string]Limits
+
+	// Handlers are the queues' handlers, one per queue, all of them on [WorkerParams.Broker].
+	Handlers []Handler
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that decodes messages.
-	Codecs []codec.Codec `group:"queue:codec"`
+	Codecs []codec.Codec
 
-	// Logger receives failed attempts, dead letters, drops, lost leases and receive failures. Nil, or none in the
-	// graph, discards them.
-	Logger *slog.Logger `optional:"true"`
+	// Logger receives failed attempts, dead letters, drops, lost leases and receive failures, each record carrying the
+	// broker's name as broker. Nil discards them.
+	Logger *slog.Logger
 
 	// TracerProvider, MeterProvider and Propagator record a consumer span per attempt, parented on the sender's
 	// context the message carries, and count messages received, processed, retried, dead-lettered and dropped and
 	// leases lost, when any is set. Each one absent is a no-op, never OpenTelemetry's global.
-	TracerProvider trace.TracerProvider          `optional:"true"`
-	MeterProvider  metric.MeterProvider          `optional:"true"`
-	Propagator     propagation.TextMapPropagator `optional:"true"`
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
+	Propagator     propagation.TextMapPropagator
 }
 
-// Worker pulls the messages of each queue with a handler and runs the handler on them, settling each attempt by the
-// queue's policy. Building it opens nothing: Start opens the backend's receiving halves, Serve runs the queues'
-// workers and Stop drains them and closes the halves. ProvideRunner does the same through its hooks, so a command
-// without the runner receives nothing and calls no handler; a Worker built by hand calls them itself.
+// Worker pulls the messages of each queue with a handler on one broker and runs the handler on them, settling each
+// attempt by the queue's policy. Building it opens nothing: [Worker.Start] opens the backend's receiving halves,
+// [Worker.Serve] runs the queues' workers and [Worker.Stop] drains them and closes the halves. [ProvideRunner] does the
+// same through its hooks, so a command without the runner receives nothing and calls no handler; a Worker built by hand
+// calls them itself.
 type Worker struct {
+	broker    string
 	backend   Backend
 	chain     codec.Chain
 	consumers []*consumer
@@ -135,28 +146,12 @@ func (c clock) after(d time.Duration) <-chan time.Time {
 	return c.until(c.now().Add(d))
 }
 
-// moduleWorkerParams is the input of Module's Worker: NewWorker's, and the handlers ProvideHandler builds, which only
-// the Worker reads.
-type moduleWorkerParams struct {
-	fx.In
-
-	Params   WorkerParams
-	Provided []Handler `group:"queue:handler::provided"`
-}
-
-// newModuleWorker returns NewWorker's Worker over the handlers in HandlerGroup and those ProvideHandler builds.
-func newModuleWorker(s Settings, p moduleWorkerParams) (*Worker, error) {
-	params := p.Params
-	params.Handlers = append(slices.Clone(params.Handlers), p.Provided...)
-
-	return NewWorker(s, params)
-}
-
-// NewWorker returns a Worker for p.Handlers, each queue's policy resolved from its handler's own, then s, then the
-// defaults, and its concurrency from p.Config. It checks s and each handler's policy, failing with an error naming the
-// field path of each problem, such as Settings.Policy.MaxAttempts. It fails with ErrInvalidQueue for a handler's
-// queue name, ErrDuplicateHandler for two handlers on one queue, ErrUndeclared for a key under p.Config.Queues naming
-// no queue with a handler, and when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's errors).
+// NewWorker returns a [Worker] for p.Handlers, each queue's policy resolved from its handler's own, then s, then the
+// defaults, and its concurrency from p.Queues, then p.Concurrency. It checks s and each handler's policy, failing with
+// an error naming the field path of each problem, such as Settings.Policy.MaxAttempts. It fails with [ErrInvalidQueue]
+// for a handler's queue name, [ErrUndeclared] for a handler on another broker than p.Broker, naming both, or a key
+// under p.Queues naming no queue with a handler, [ErrDuplicateHandler] for two handlers on one queue, and when the
+// codec chain can't be built ([ErrUnreadableCodec], or [codec.NewChain]'s errors).
 func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 	if err := s.check(); err != nil {
 		return nil, fmt.Errorf("validating settings: %w", err)
@@ -169,6 +164,16 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 			return nil, fmt.Errorf("registering handler: %w", err)
 		}
 
+		if h.broker != p.Broker {
+			return nil, fmt.Errorf(
+				"%w: queue: the handler of queue %q is on broker %q, and the worker on %q",
+				ErrUndeclared,
+				h.queue,
+				h.broker,
+				p.Broker,
+			)
+		}
+
 		if err := h.policy.check(); err != nil {
 			return nil, fmt.Errorf("validating policy of queue %q: %w", h.queue, err)
 		}
@@ -176,11 +181,11 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 		names = append(names, h.queue)
 	}
 
-	if err := checkHandlerQueues(names); err != nil {
+	if err := checkHandlerQueues(p.Broker, names); err != nil {
 		return nil, err
 	}
 
-	if err := p.Config.checkEntries(names); err != nil {
+	if err := checkEntries(p.Broker, p.Queues, names); err != nil {
 		return nil, err
 	}
 
@@ -189,7 +194,7 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 		return nil, err
 	}
 
-	instr, err := newInstruments(p.Config.Mode, p.TracerProvider, p.MeterProvider, p.Propagator)
+	instr, err := newInstruments(p.Broker, p.Backend.Name, p.TracerProvider, p.MeterProvider, p.Propagator)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +205,7 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
+	logger = logger.With(slog.String("broker", p.Broker))
 	consumers := make([]*consumer, 0, len(p.Handlers))
 
 	for _, h := range p.Handlers {
@@ -207,7 +213,7 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 			name:        h.queue,
 			handler:     h,
 			policy:      s.resolve(h.policy),
-			concurrency: p.Config.concurrency(h.queue),
+			concurrency: cmp.Or(p.Queues[h.queue].Concurrency, p.Concurrency, DefaultConcurrency),
 		})
 	}
 
@@ -217,7 +223,8 @@ func NewWorker(s Settings, p WorkerParams) (*Worker, error) {
 	settling, stopSettling := context.WithCancel(context.Background())
 
 	return &Worker{
-		backend:   p.Backend,
+		broker:    p.Broker,
+		backend:   p.Backend.Backend,
 		chain:     chain,
 		consumers: consumers,
 		logger:    logger,
@@ -281,7 +288,7 @@ func (w *Worker) Serve(ctx context.Context) error {
 		c.mu.Unlock()
 
 		if receivers[i] == nil {
-			return fmt.Errorf("%w: queue %q not open", ErrNotServing, c.name)
+			return fmt.Errorf("%w: queue %q on broker %q not open", ErrNotServing, c.name, w.broker)
 		}
 	}
 
@@ -339,15 +346,15 @@ func (w *Worker) prepare() {
 	}
 }
 
-// checkEntries returns ErrUndeclared, joined, for each key under c.Queues, in sorted order, that names none of the
-// queues with a handler.
-func (c Config) checkEntries(handled []string) error {
+// checkEntries returns [ErrUndeclared], joined, for each key under the broker's queues, in sorted order, that names
+// none of the queues with a handler on it.
+func checkEntries(broker string, queues map[string]Limits, handled []string) error {
 	var errs []error
 
-	for _, name := range slices.Sorted(maps.Keys(c.Queues)) {
+	for _, name := range slices.Sorted(maps.Keys(queues)) {
 		if !slices.Contains(handled, name) {
-			errs = append(errs, fmt.Errorf("%w: queues.%s names no queue with a handler; %s", ErrUndeclared, name,
-				nameList("handled", slices.Sorted(slices.Values(handled)))))
+			errs = append(errs, fmt.Errorf("%w: %s.%s.queues.%s names no queue with a handler; %s", ErrUndeclared,
+				queueSection, broker, name, nameList("handled", slices.Sorted(slices.Values(handled)))))
 		}
 	}
 
@@ -362,7 +369,7 @@ func (w *Worker) open(ctx context.Context, c *consumer) error {
 		MaxAttempts:    c.policy.MaxAttempts,
 	})
 	if err != nil {
-		return fmt.Errorf("opening receiver for queue %q: %w", c.name, err)
+		return fmt.Errorf("opening receiver for queue %q on broker %q: %w", c.name, w.broker, err)
 	}
 
 	c.mu.Lock()
@@ -373,7 +380,7 @@ func (w *Worker) open(ctx context.Context, c *consumer) error {
 }
 
 // closeConsumer closes c's receiving half, if it's open.
-func (*Worker) closeConsumer(ctx context.Context, c *consumer) error {
+func (w *Worker) closeConsumer(ctx context.Context, c *consumer) error {
 	c.mu.Lock()
 	r := c.receiver
 	c.receiver = nil
@@ -384,7 +391,7 @@ func (*Worker) closeConsumer(ctx context.Context, c *consumer) error {
 	}
 
 	if err := r.Close(ctx); err != nil {
-		return fmt.Errorf("closing receiver for queue %q: %w", c.name, err)
+		return fmt.Errorf("closing receiver for queue %q on broker %q: %w", c.name, w.broker, err)
 	}
 
 	return nil
@@ -537,6 +544,7 @@ func (w *Worker) attempt(c *consumer, d Delivery) {
 
 	ctx := context.WithValue(parent, deliveryKey{}, DeliveryInfo{
 		ID:       m.ID,
+		Broker:   w.broker,
 		Queue:    c.name,
 		Attempt:  n,
 		Metadata: m.Metadata,

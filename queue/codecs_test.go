@@ -1,6 +1,7 @@
 package queue_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"testing"
@@ -56,6 +57,43 @@ func (acme) Decode(r io.Reader, target any) error {
 // Encode encodes JSON.
 func (acme) Encode(w io.Writer, v any) error {
 	return json.NewEncoder(w).Encode(v)
+}
+
+// encodingAcme is an acme that encodes too.
+type encodingAcme struct {
+	acme
+}
+
+// CanEncode reports true.
+func (encodingAcme) CanEncode(any) bool {
+	return true
+}
+
+func TestProvidedCodecSendsAndReceives(t *testing.T) {
+	t.Parallel()
+
+	got := make(chan order, 1)
+	f := newFakeBackend()
+	a := start(t, receiving(f, entry{},
+		queue.ProvideCodec(func() codec.Codec { return codec.Ordered(-1, encodingAcme{}) }),
+		handle("orders", func(_ context.Context, o order) error {
+			got <- o
+
+			return nil
+		})))
+
+	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}))
+	require.Len(t, f.sends(), 1)
+
+	sent := f.sends()[0].msg
+	assert.Equal(t, "application/vnd.acme+json", sent.ContentType, "the app's codec comes ahead of JSON")
+
+	d := newDelivery(sent, 1)
+
+	f.push("orders", d)
+
+	require.Equal(t, settled{kind: "ack"}, d.wait(t), "only the app's codec reads the type")
+	assert.Equal(t, order{ID: 42}, <-got)
 }
 
 func TestCodecsJSONIntoAProtoMessage(t *testing.T) {

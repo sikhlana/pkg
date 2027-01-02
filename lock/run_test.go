@@ -20,30 +20,30 @@ import (
 // errJob is the failure tests make a run's function return.
 var errJob = errors.New("job failed")
 
-// takingStore is a Local whose Acquire takes the name and then reports a failure, as a store whose reply is lost
+// takingStore is a Memory whose Acquire takes the name and then reports a failure, as a store whose reply is lost
 // after it applied the acquire.
 type takingStore struct {
-	lock.Local
+	lock.Memory
 }
 
 // Acquire takes the name, then fails.
 func (s *takingStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
-	if _, err := s.Local.Acquire(ctx, name, owner, ttl); err != nil {
+	if _, err := s.Memory.Acquire(ctx, name, owner, ttl); err != nil {
 		return false, err
 	}
 
 	return false, errStore
 }
 
-// ghostStore is a Local whose Acquire takes the name, then replies only once its context ends, as a store whose reply
+// ghostStore is a Memory whose Acquire takes the name, then replies only once its context ends, as a store whose reply
 // is lost after it applied the acquire.
 type ghostStore struct {
-	lock.Local
+	lock.Memory
 }
 
 // Acquire takes the name, then fails once ctx ends.
 func (s *ghostStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
-	if _, err := s.Local.Acquire(ctx, name, owner, ttl); err != nil {
+	if _, err := s.Memory.Acquire(ctx, name, owner, ttl); err != nil {
 		return false, err
 	}
 
@@ -52,31 +52,31 @@ func (s *ghostStore) Acquire(ctx context.Context, name, owner string, ttl time.D
 	return false, ctx.Err()
 }
 
-// blipStore is a Local whose first Refresh fails.
+// blipStore is a Memory whose first Refresh fails.
 type blipStore struct {
-	lock.Local
+	lock.Memory
 
 	refreshes atomic.Int32
 }
 
-// Refresh fails the first time, and refreshes on the Local after that.
+// Refresh fails the first time, and refreshes on the Memory after that.
 func (s *blipStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	if s.refreshes.Add(1) == 1 {
 		return false, errStore
 	}
 
-	return s.Local.Refresh(ctx, name, owner, ttl)
+	return s.Memory.Refresh(ctx, name, owner, ttl)
 }
 
-// hungOnceStore is a Local whose first Refresh gets no answer until its context ends, as one sent down a connection that
+// hungOnceStore is a Memory whose first Refresh gets no answer until its context ends, as one sent down a connection that
 // died without closing, and which notes when each was sent.
 type hungOnceStore struct {
-	lock.Local
+	lock.Memory
 
 	sent []time.Time
 }
 
-// Refresh waits for ctx to end the first time, and refreshes on the Local after that.
+// Refresh waits for ctx to end the first time, and refreshes on the Memory after that.
 func (s *hungOnceStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	s.sent = append(s.sent, time.Now())
 
@@ -86,19 +86,19 @@ func (s *hungOnceStore) Refresh(ctx context.Context, name, owner string, ttl tim
 		return false, ctx.Err()
 	}
 
-	return s.Local.Refresh(ctx, name, owner, ttl)
+	return s.Memory.Refresh(ctx, name, owner, ttl)
 }
 
-// slowRefreshStore is a Local whose refresh replies take delay, unless the refresh's context ends first.
+// slowRefreshStore is a Memory whose refresh replies take delay, unless the refresh's context ends first.
 type slowRefreshStore struct {
-	lock.Local
+	lock.Memory
 
 	delay time.Duration
 }
 
-// Refresh refreshes on the Local, then waits out the delay.
+// Refresh refreshes on the Memory, then waits out the delay.
 func (s *slowRefreshStore) Refresh(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
-	ok, err := s.Local.Refresh(ctx, name, owner, ttl)
+	ok, err := s.Memory.Refresh(ctx, name, owner, ttl)
 
 	select {
 	case <-ctx.Done():
@@ -108,16 +108,16 @@ func (s *slowRefreshStore) Refresh(ctx context.Context, name, owner string, ttl 
 	}
 }
 
-// slowStore is a Local whose acquire replies arrive late, after the Local applied them.
+// slowStore is a Memory whose acquire replies arrive late, after the Memory applied them.
 type slowStore struct {
-	lock.Local
+	lock.Memory
 
 	delay time.Duration
 }
 
-// Acquire acquires on the Local, then waits out the delay.
+// Acquire acquires on the Memory, then waits out the delay.
 func (s *slowStore) Acquire(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
-	ok, err := s.Local.Acquire(ctx, name, owner, ttl)
+	ok, err := s.Memory.Acquire(ctx, name, owner, ttl)
 
 	time.Sleep(s.delay)
 
@@ -484,7 +484,7 @@ func TestRunReleasesAfterFailedAcquire(t *testing.T) {
 func TestRunReleasesAfterGoexit(t *testing.T) {
 	t.Parallel()
 
-	st := &lock.Local{}
+	st := &lock.Memory{}
 	l := startOn(t, st)
 	done := make(chan struct{})
 

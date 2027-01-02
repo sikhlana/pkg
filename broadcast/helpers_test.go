@@ -29,8 +29,8 @@ import (
 
 //go:generate sh -c "cd testdata && buf generate && mv gen/frame.pb.go ../fixture_frame_test.go && rm -r gen"
 
-// fakeMode is the name tests register a hub's backend under.
-const fakeMode = "fake"
+// fakeName is the name tests register a hub's backend under, and "fake" what its spans and metrics say.
+const fakeName = "fake"
 
 // errBroken is the failure tests make a hub's halves return.
 var errBroken = errors.New("broken backend")
@@ -85,6 +85,29 @@ func (h *hub) backend() broadcast.Backend {
 	h.built.Add(1)
 
 	return fakeBackend{h: h}
+}
+
+// factory returns what builds h's backends, for broadcast.ProvideBackend.
+func (h *hub) factory() func(struct{}) broadcast.Backend {
+	return func(struct{}) broadcast.Backend { return h.backend() }
+}
+
+// named returns a new backend on h as a Broadcaster or a Receiver built by hand takes it.
+func named(h *hub) broadcast.NamedBackend {
+	return broadcast.NamedBackend{Name: fakeName, Backend: h.backend()}
+}
+
+// noBackends is the backend sections of an app whose backends take none.
+type noBackends struct{}
+
+// provideConfig gives broadcast cfg, as an app's own constructor does.
+func provideConfig[S any](cfg broadcast.Config[S]) fx.Option {
+	return broadcast.ProvideConfig(func() broadcast.Config[S] { return cfg })
+}
+
+// picking gives broadcast a config that picks backend and holds no sections.
+func picking(backend string) fx.Option {
+	return provideConfig(broadcast.Config[noBackends]{Backend: backend})
 }
 
 // heartbeats returns how many heartbeats were published on h.
@@ -375,17 +398,18 @@ func buildErr(t *testing.T, opts ...fx.Option) error {
 	return app.Stop(t.Context())
 }
 
-// on returns the options of an app on h: the Module, cfg with the fake mode unless cfg sets one, h, its backend and the
-// local backend.
-func on(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
-	if cfg.Mode == "" {
-		cfg.Mode = fakeMode
-	}
+// unusedErr returns what an app of broadcast's Module and opts, which uses nothing of it, fails with as it's built, or nil.
+func unusedErr(opts ...fx.Option) error {
+	return fx.New(append([]fx.Option{fx.NopLogger, broadcast.Module}, opts...)...).Err()
+}
 
+// on returns the options of an app on backend: the Module, h, its backend, registered as fakeName, and the local backend.
+func on(h *hub, backend string, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		broadcast.Module,
-		fx.Supply(cfg, h),
-		broadcast.ProvideBackend(fakeMode, h.backend),
+		picking(backend),
+		fx.Supply(h),
+		broadcast.ProvideBackend(fakeName, h.factory),
 		broadcast.ProvideLocal(),
 	}, opts...)...)
 }
@@ -445,8 +469,7 @@ func subscribing(t *testing.T, h *hub, topics ...string) *broadcast.Receiver {
 	}
 
 	r, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
-		Config:      broadcast.Config{Mode: fakeMode},
-		Backend:     h.backend(),
+		Backend:     broadcast.NamedBackend{Name: fakeName, Backend: h.backend()},
 		Subscribers: subs,
 	})
 	require.NoError(t, err)
@@ -455,8 +478,8 @@ func subscribing(t *testing.T, h *hub, topics ...string) *broadcast.Receiver {
 }
 
 // receiving is on with the runner.
-func receiving(h *hub, cfg broadcast.Config, opts ...fx.Option) fx.Option {
-	return on(h, cfg, append([]fx.Option{broadcast.ProvideRunner()}, opts...)...)
+func receiving(h *hub, backend string, opts ...fx.Option) fx.Option {
+	return on(h, backend, append([]fx.Option{broadcast.ProvideRunner()}, opts...)...)
 }
 
 // collector records what a subscriber was called with.

@@ -40,7 +40,7 @@ const (
 // Policy is how a queue's messages are handled: how long an attempt runs, how many times, how long between tries, and
 // what happens once the tries run out. A zero field is unset. [Settings] holds the app's global policy, and
 // [WithPolicy] one handler's, which wins field by field. How many attempts run at once is the operator's
-// [Config.Concurrency].
+// [BrokerConfig.Concurrency].
 type Policy struct {
 	// HandlerTimeout is how long an attempt may run before its context is cancelled and it's retried. Zero means
 	// unset.
@@ -66,7 +66,7 @@ type Settings struct {
 	Policy
 }
 
-// WithSettings supplies s as the app's [Settings], which [Module]'s Worker is built with.
+// WithSettings supplies s as the app's [Settings], which every broker's [Worker] is built with.
 func WithSettings(s Settings) fx.Option {
 	return fxwiring.Settings(wiring, s)
 }

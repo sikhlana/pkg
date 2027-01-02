@@ -81,7 +81,7 @@ func TestNativeOfAnAppWithASectionForIt(t *testing.T) {
 	var d *dialer.Dialer
 
 	startApp(t, dialer.Module, dialer.ProvideNative(),
-		provideFile[sections](t, "dialers:\n  private:\n    mode: native\n"),
+		provideFile[sections](t, "dialers:\n  private:\n    backend: native\n"),
 		useDialer(&d, "private"))
 
 	assert.Equal(t, "hello", greetingThrough(t, d, listen(t, "hello"), 5))

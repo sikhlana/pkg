@@ -17,8 +17,9 @@ import (
 const CodecGroup = `group:"queue:codec"`
 
 // ProvideCodec adds the codec constructor builds from the graph to the queue codec chain. constructor can take any
-// parameters fx can supply, and returns any type that implements codec.Codec, optionally followed by an error. A
-// constructor that returns a nil codec adds nothing.
+// parameters fx can supply, and returns any type that implements [codec.Codec], optionally followed by an error. It
+// runs only in a command that asks for [*Brokers] or for a broker's worker or runner. A constructor that returns a nil
+// codec adds nothing.
 func ProvideCodec(constructor any) fx.Option {
 	return fx.Provide(fx.Annotate(constructor, fx.As(new(codec.Codec)), fx.ResultTags(CodecGroup)))
 }

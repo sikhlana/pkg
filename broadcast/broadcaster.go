@@ -32,12 +32,9 @@ type BroadcasterParams struct {
 	// Lifecycle opens the backend's publish half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the backend's mode, which labels the broadcaster's spans and metrics as it's given: Module resolves
-	// an unset mode first, while a Broadcaster built by hand with an unset mode labels them with the empty mode.
-	Config Config
-
-	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
-	Backend Backend `name:"broadcast:backend::selected"`
+	// Backend is the backend broadcasts go through, whose name labels the broadcaster's spans and metrics. Under [Module]
+	// it's the one the app's [Config] picks, and the [Receiver]'s too.
+	Backend NamedBackend `name:"broadcast:backend::picked"`
 
 	// Receiver gets the local copy of each broadcast, for the process's own subscribers, while it serves, and holds
 	// the topics the app's subscribers subscribe to, the only ones Broadcast sends on. Nil sends no local copies and
@@ -54,7 +51,7 @@ type BroadcasterParams struct {
 	Propagator     propagation.TextMapPropagator `optional:"true"`
 }
 
-// Broadcaster sends values on topics to every replica of the service through the selected backend. It's safe for
+// Broadcaster sends values on topics to every replica of the service through its backend. It's safe for
 // concurrent use.
 type Broadcaster struct {
 	backend  Backend
@@ -78,13 +75,13 @@ func NewBroadcaster(p BroadcasterParams) (*Broadcaster, error) {
 		return nil, err
 	}
 
-	instr, err := newInstruments(p.Config.Mode, p.TracerProvider, p.MeterProvider, p.Propagator)
+	instr, err := newInstruments(p.Backend.Name, p.TracerProvider, p.MeterProvider, p.Propagator)
 	if err != nil {
 		return nil, err
 	}
 
 	b := &Broadcaster{
-		backend:  p.Backend,
+		backend:  p.Backend.Backend,
 		receiver: p.Receiver,
 		chain:    chain,
 		origin:   rand.Text(),

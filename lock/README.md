@@ -1,6 +1,6 @@
 # lock
 
-Named lease locks, so only one of a service's replicas runs a piece of work at a time: a scheduled job that mustn't overlap, a migration step, a rebuild of a shared index. Owner tokens, waiting, keep-alive, release on panic and telemetry are the core's and the same whatever keeps the locks; a store the operator selects by name only takes, extends and deletes leases.
+Named lease locks, so only one of a service's replicas runs a piece of work at a time: a scheduled job that mustn't overlap, a migration step, a rebuild of a shared index. Owner tokens, waiting, keep-alive, release on panic and telemetry are the core's and the same whatever keeps the locks; a store the operator picks by name only takes, extends and deletes leases.
 
 ## Configuration
 
@@ -8,21 +8,23 @@ lock's own key sits in the app's lock section, beside one section per store the 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the store that keeps the locks, among those the app registers with ProvideLocal or ProvideStore. Unset, it selects the only registered store; with several registered it's required, failing startup with ErrChoiceRequired. A mode naming no registered store fails startup with ErrUndeclared, and no registered store at all with ErrNothingDeclared, each naming the registered stores. |
+| store | string | The store that keeps the locks, among those the app lists: memory, or the name of a store module such as redis. Unset, it's the only one listed; with several, it's required, and startup fails with ErrChoiceRequired. A name the app doesn't list fails startup with ErrUndeclared, and an app that lists no store with ErrNothingDeclared, each naming the key and the listed stores. |
 
-The app's lock section embeds Config, squashed, and holds each store's section under the store's name, marked `validate:"-"`. A store validates its own section when it opens, so a section the mode doesn't select is never checked:
+The app names the sections its stores take in a struct of its own, `lock.Config`'s type parameter, one field per store, tagged with the store's name and marked `validate:"-"`:
 
 ```go
-type LockConfig struct {
-	lock.Config `mapstructure:",squash"`
-
+type LockStores struct {
 	Redis redislock.Config `mapstructure:"redis" validate:"-"`
+}
+
+type AppConfig struct {
+	Lock lock.Config[LockStores] `mapstructure:"lock"`
 }
 ```
 
 ```yaml
 lock:
-  mode: redis
+  store: redis
   redis:
     key_prefix: billing
     client:
@@ -31,18 +33,19 @@ lock:
 
 redislock.Config is the section of [redis/redislock](../redis/redislock/README.md)'s store, registered as redis.
 
-Upgrading to 0.4.0: Module no longer registers the local store. List `lock.ProvideLocal()` wherever mode may be local, or startup fails with ErrNothingDeclared. mode is no longer required when the app registers one store, and resolves to it. ErrUnknownMode is gone: an unknown mode fails with ErrUndeclared, and an unset one among several stores with ErrChoiceRequired. Store names are now lowercase letters, digits, - and _, so a name with a capital or a dot fails startup with ErrInvalidName.
+Only the picked store's section is checked, once something uses the Locker, and a problem there fails startup under its full key, such as `lock.redis.key_prefix`. So environments can differ by `store` alone: `store: memory` leaves a redis section where it is, unchecked. A section for a store the app doesn't list fails startup with ErrUndeclared, in every command. An app that lists one store, one that takes no section, needs no config at all.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Config | lock's operator config: mode. |
-| Module | Provides one Locker over the store Config.Mode selects among the registered ones, registering none itself. Takes Config from the graph. Fails startup with ErrNothingDeclared, ErrChoiceRequired, ErrUndeclared or ErrDuplicateStore for a mode that selects no single store, opening nothing. |
-| ProvideLocal | Registers a Local as the store named local, for mode to select. With no other store registered, an unset mode selects it. |
-| Locker | Hands out lock handles on the selected store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
+| Config | lock's operator config, over the app's struct of store sections: the store it picks, and the sections. |
+| ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, such as a struct that embeds a Config, or a Config whose sections aren't a struct, fails startup with ErrInvalidBuild, and so does one whose own inputs are missing, with fx's error. Without it, the config is empty. |
+| Module | Provides one Locker over the store the app's Config picks among those it lists, registering none itself. In every command, as the app is built, checks the app's store sections against the listed stores and resolves the store. Builds it once something injects the Locker. |
+| ProvideMemory | Registers Memory as the store memory. |
+| Locker | Hands out lock handles on the app's store, which it opens when the app starts and closes when the app stops. Safe for concurrent use. |
 | New | Returns a Locker that opens the store when the app starts and closes it when the app stops. |
-| Params | New's input: Lifecycle, the selected Store, and optional Logger, TracerProvider and MeterProvider. |
+| Params | New's input: Lifecycle, the Store, and optional Logger, TracerProvider and MeterProvider. |
 | Locker.Lock | Returns a handle on a named lock with a TTL and an owner token of its own. Does no I/O and checks nothing; every operation on the handle checks the name and TTL. |
 | Lock | A handle on one named lock, and its owner. Tracks whether it holds its lock until the lease's confirmed expiry. Belongs to one task. |
 | Lock.TryAcquire | Takes the lock if it's free, reporting whether it did. False with a nil error means another owner holds it. |
@@ -51,23 +54,24 @@ Upgrading to 0.4.0: Module no longer registers the local store. List `lock.Provi
 | Lock.AcquireRun | Waits for the lock as Acquire does, then calls a function under it as Run does. |
 | Lock.Refresh | Resets the lease to its full TTL while the handle holds it, reporting whether it did. Never takes back an expired lease. |
 | Lock.Release | Frees the lock while the handle holds it, reporting whether it did. The handle stops holding whatever the outcome. |
-| ProvideStore | Registers the store a constructor builds from the graph under a name of lowercase letters, digits, - and _, for mode to select. Takes fx annotations for the constructor's inputs; one that converts or tags the result fails startup. |
-| StoreGroup | The fx group tag stores are registered in. |
+| ProvideStore | Registers a store under a name of lowercase letters, digits, - and _. The constructor takes anything fx can supply and returns a factory: a func taking the store's section and returning the store, optionally followed by an error, which checks the section and opens nothing. It runs once, only when the store is picked and something uses the Locker. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
+| ReplaceStore | Puts a store in place of the app's, for a test's double. The app's Config then picks nothing, no section is checked and none of its stores is built. Replacing twice fails startup. |
 | Store | Keeps leases on names through three atomic, owner-checked operations. Building one opens nothing. False with a nil error means not yours or not free; an error means the outcome is unknown. |
 | Store.Open | Opens the store, proving it reachable within the start context. An error fails startup. |
 | Store.Acquire | Takes a name for an owner when it's free, expired or already the owner's, resetting its TTL. |
 | Store.Refresh | Resets a name's lease while the owner holds it. Never takes back an expired or free name. |
 | Store.Release | Frees a name while the owner holds it. |
 | Store.Close | Releases what Open acquired. |
-| Local | The store ProvideLocal registers as local: leases in the process's memory, excluding owners within the process only. Ready to use as its zero value. |
-| Local.Open | Does nothing. |
-| Local.Acquire | Takes a name as Store.Acquire does, first clearing expired names. |
-| Local.Refresh | Resets a name's lease as Store.Refresh does. |
-| Local.Release | Frees a name as Store.Release does. |
-| Local.Close | Does nothing: the leases stay. |
-| ErrNothingDeclared | No store registered, whatever mode says. Names the module. fxwiring's sentinel, re-exported. |
-| ErrChoiceRequired | mode unset while several stores are registered. Names the registered stores. fxwiring's sentinel, re-exported. |
-| ErrUndeclared | mode names no registered store. Carries the mode and the registered stores. fxwiring's sentinel, re-exported. |
+| Memory | The store ProvideMemory registers as memory: leases in the process's memory, excluding owners within the process only. Ready to use as its zero value. |
+| Memory.Open | Does nothing. |
+| Memory.Acquire | Takes a name as Store.Acquire does, first clearing expired names. |
+| Memory.Refresh | Resets a name's lease as Store.Refresh does. |
+| Memory.Release | Frees a name as Store.Release does. |
+| Memory.Close | Does nothing: the leases stay. |
+| ErrNothingDeclared | No store registered, whatever store says. Names the module. fxwiring's sentinel, re-exported. |
+| ErrChoiceRequired | store unset while several stores are registered. Names the key and the registered stores. fxwiring's sentinel, re-exported. |
+| ErrUndeclared | store, or a field of the app's store sections, names no registered store. Names the key or the field, and the registered stores. fxwiring's sentinel, re-exported. |
+| ErrInvalidBuild | A store constructor that doesn't return a factory of a Store, a config constructor that doesn't return a Config, or a section of another type than its store's. Names the types. fxwiring's sentinel, re-exported. |
 | ErrDuplicateStore | Two stores registered under one name. Carries the name. |
 | ErrInvalidName | A store name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's sentinel, re-exported. |
 | ErrInvalidLockName | A lock name that is empty, longer than 200 bytes, or holds a character other than a letter, a digit, -, _, the dot or the colon. The store isn't called. Carries the name. |
@@ -81,10 +85,10 @@ Upgrading to 0.4.0: Module no longer registers the local store. List `lock.Provi
 
 ### Standalone
 
-Build the store the operator's mode names, and hand it to New:
+Build a store and hand it to New:
 
 ```go
-l, err := lock.New(lock.Params{Lifecycle: lc, Store: &lock.Local{}})
+l, err := lock.New(lock.Params{Lifecycle: lc, Store: &lock.Memory{}})
 if err != nil {
 	return err
 }
@@ -102,16 +106,15 @@ return errors.Join(err, lc.Stop(context.WithoutCancel(ctx)))
 
 ### With fx
 
-List the Module and every store the operator may select, such as the local store and redislock's, and take Config and each store's section from the app's config:
+List the Module and every store the operator may pick, such as the memory store and redislock's, and hand over the lock section whole:
 
 ```go
 fx.Options(
 	lock.Module,
-	lock.ProvideLocal(),
+	lock.ProvideConfig(func(c AppConfig) lock.Config[LockStores] { return c.Lock }),
+	lock.ProvideMemory(),
 	redislock.Module,
 	redisclient.Module,
-	fx.Provide(func(c AppConfig) lock.Config { return c.Lock.Config }),
-	fx.Provide(func(c AppConfig) redislock.Config { return c.Lock.Redis }),
 )
 ```
 
@@ -128,7 +131,7 @@ func (j *BillingSync) Tick(ctx context.Context) error {
 }
 ```
 
-The selected store opens when the app starts, once something injects the Locker, so an unreachable store fails startup. A lock operation before the app starts, or after it stops, fails with ErrNotStarted.
+The picked store is built once something injects the Locker and opens when the app starts, so an unreachable store fails startup, while a command that takes no lock starts without it. A lock operation before the app starts, or after it stops, fails with ErrNotStarted.
 
 #### Names and TTLs
 
@@ -150,9 +153,9 @@ The release runs after the function returns, panics or exits its goroutine (runt
 
 A lease bounds overlap by its TTL, nothing more. A holder paused past its TTL (a long GC pause, a frozen VM) can carry on writing after another owner took the name; the keep-alive narrows that window and cancels the function's context, but can't stop the function. Protect a resource that must never see two writers with a check of its own as well, such as a conditional write. Expiry follows the store's own clock, never the caller's. Each running function costs one refresh per third of its TTL, so locks suit coarse-grained work, not per-request exclusion.
 
-#### Local mode
+#### The memory store
 
-The local store keeps leases in the process's memory, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, so the app lists it with ProvideLocal only where it fits: a service with several replicas that lists it beside redislock must set mode, since several registered stores make it required.
+The memory store keeps leases in the process, with the full contract: it excludes owners within the process and nothing across processes. It's for tests, development and single-process tools, so the app lists it with ProvideMemory only where it fits: a service with several replicas that lists it beside redislock must set store, since several listed stores make it required.
 
 #### Instrumentation
 
@@ -160,16 +163,14 @@ With a trace.TracerProvider or metric.MeterProvider in the graph, each acquire (
 
 #### Writing a store
 
-A store does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph. Its section sits in the app's lock section beside the others, here under postgres:
+A store does storage only: names, owners, waiting, keep-alive and telemetry are the core's. Register it under a name with a constructor that takes what it needs from the graph and returns its factory, which builds the store from its section. The app gives the section a field beside the others, here postgres:
 
 ```go
 type PostgresLockConfig struct {
 	Table string `mapstructure:"table" validate:"required"`
 }
 
-type LockConfig struct {
-	lock.Config `mapstructure:",squash"`
-
+type LockStores struct {
 	Redis    redislock.Config   `mapstructure:"redis" validate:"-"`
 	Postgres PostgresLockConfig `mapstructure:"postgres" validate:"-"`
 }
@@ -179,15 +180,17 @@ type pgStore struct {
 	db  *sql.DB
 }
 
-func (s *pgStore) Open(ctx context.Context) error {
-	section := struct {
-		Postgres PostgresLockConfig `mapstructure:"postgres"`
-	}{s.cfg}
+func newPGStore(db *sql.DB) func(PostgresLockConfig) (*pgStore, error) {
+	return func(cfg PostgresLockConfig) (*pgStore, error) {
+		if err := configvalidator.Validate(&cfg); err != nil {
+			return nil, err
+		}
 
-	if err := configvalidator.Validate(&section); err != nil {
-		return err
+		return &pgStore{cfg: cfg, db: db}, nil
 	}
+}
 
+func (s *pgStore) Open(ctx context.Context) error {
 	if err := s.db.PingContext(ctx); err != nil {
 		return fmt.Errorf("pinging lock database: %w", err)
 	}
@@ -195,14 +198,10 @@ func (s *pgStore) Open(ctx context.Context) error {
 	return nil
 }
 
-fx.Options(
-	lock.ProvideStore("postgres", func(c AppConfig, db *sql.DB) lock.Store {
-		return &pgStore{cfg: c.Lock.Postgres, db: db}
-	}),
-)
+lock.ProvideStore("postgres", newPGStore)
 ```
 
-Every registered store is built, so building one is cheap: its constructor only keeps its inputs, and Open, called at each start on the selected store, validates the store's section, reporting each problem under the store's name (postgres.table), builds what it needs and proves the store reachable within the start context. pgStore implements Store's three operations as single atomic statements on the table, and Close releases what Open acquired. A failed Open releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight, such as a run's keep-alive refresh or final release, may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
+The factory runs once, only when the operator picks the store and something uses the Locker. It checks its section and returns what configvalidator reports as it is, so lock can put each problem under its full key (lock.postgres.table), and it opens nothing. Open, called at each start, builds what the store needs and proves it reachable within the start context. pgStore implements Store's three operations as single atomic statements on the table, and Close releases what Open acquired. A failed Open releases what it acquired, since the core doesn't call Close after it. Open may be called again after Close, when the app starts again, and must reopen cleanly. The core starts no new operation once its stop begins, but one already in flight, such as a run's keep-alive refresh or final release, may reach the store during or after Close, and must then never panic or race: an error or a harmless success are both fine.
 
 - Acquire takes a name when nobody holds it, its lease has expired, or the same owner holds it, resetting the TTL, atomically.
 - Refresh resets the TTL only while the owner holds the name; it never takes back an expired or free name.
@@ -215,7 +214,7 @@ Prove the store honours these with [testing/locktest](../testing/locktest/README
 
 ## Test Helpers
 
-[testing/locktest](../testing/locktest/README.md) holds two helpers. Conformance runs this contract against a store, for store authors. Fake is a store that locks within the process until a test holds a name for another owner or makes it fail; its Option registers it with ProvideStore and decorates Config to select it, so it replaces whichever store the app's mode selects:
+[testing/locktest](../testing/locktest/README.md) holds two helpers. Conformance runs this contract against a store, for store authors. Fake is a store that locks within the process until a test holds a name for another owner or makes it fail; its Option puts it in place of whichever store the app's config picks:
 
 ```go
 fake := locktest.New(t)

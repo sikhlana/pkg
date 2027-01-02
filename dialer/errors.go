@@ -12,15 +12,15 @@ var (
 	// name.
 	ErrInvalidName = fxwiring.ErrInvalidName
 
-	// ErrUndeclared fails startup for an entry's mode naming no registered backend, and for a field of the app's backend
+	// ErrUndeclared fails startup for an entry's backend naming no registered one, and for a field of the app's backend
 	// sections whose key names none. The error names the key, or the section and its field, and the registered backends.
 	ErrUndeclared = fxwiring.ErrUndeclared
 
-	// ErrChoiceRequired fails startup for an entry with no mode when several backends are registered. The error names the
+	// ErrChoiceRequired fails startup for an entry with no backend when several backends are registered. The error names the
 	// key and the backends.
 	ErrChoiceRequired = fxwiring.ErrChoiceRequired
 
-	// ErrNothingDeclared fails startup for an entry when no backend is registered, whatever its mode: the app lists
+	// ErrNothingDeclared fails startup for an entry when no backend is registered, whatever its backend says: the app lists
 	// [ProvideNative] or a backend module. The error names the key.
 	ErrNothingDeclared = fxwiring.ErrNothingDeclared
 

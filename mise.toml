@@ -2,7 +2,7 @@
 # CI installs the same with jdx/mise-action, each job only what it runs.
 # Go comes from .go-version; [tools] pins what has no version-file convention.
 # Bumped by hand: Dependabot has no mise ecosystem.
-# The oldest mise to run, and the one CI installs (make ci-mise-version reads this line): bumping it moves CI too.
+# The oldest mise to run, and the one CI installs (the mise-tools action reads this line): bumping it moves CI too.
 min_version = "2026.12.3"
 
 [settings]

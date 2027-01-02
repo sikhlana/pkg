@@ -1,9 +1,11 @@
 name: Install mise Tools
 description: >-
   Install a job's tools from mise.toml: set up the mise its min_version names, resolve the Go patch mise picks for
-  .go-version, restore mise's data directory from a cache keyed on that patch, the job and its tools, and install
-  exactly that Go and the tools. The key, the installed Go and the go: tools built with it always agree. A job's own Go
-  module and build cache must be restored before this action, since installing go: tools fills the module cache.
+  .go-version, restore mise's data directory from a cache keyed on that patch, the job and its tools, install exactly
+  that Go and the tools, and fail unless later steps run that Go. The key, the installed Go and the go: tools built with
+  it always agree. A job's own Go module and build cache must be restored before this action, since installing go: tools
+  fills the module cache. Another repository can call it, as sikhlana/pkg/.github/actions/mise-tools@<commit SHA>: it
+  reads nothing of the calling repository's but mise.toml and .go-version.
 
 inputs:
   job:
@@ -22,6 +24,19 @@ inputs:
       Restore and save mise's data directory. "false" for a job with cache-mode none, where GitHub refuses each try with
       a warning.
     default: "true"
+  private-modules:
+    description: >-
+      Module path patterns, as GOPRIVATE takes them: separated by commas alone, and any whitespace fails the action. The
+      go: tools installed here and the job's later steps fetch matching modules straight from their repositories, never
+      through the public module proxy or checksum database. "example.com/libs" covers that path and every module under
+      it; "example.com/libs/*" would leave out the path itself, which the go command asks for when it looks for the
+      module holding a package. git reads the calling repository with the job's token, which needs "contents: read"; no
+      other repository is authenticated. Empty, the default, changes nothing, and neither does a job whose go is
+      "false", since it resolves no modules. Only for runners thrown away after each job, as GitHub-hosted ones are: the
+      settings and the token go in Go's and git's global configuration and would outlive the job on a reused one. git
+      matches the repository's URL as a prefix, so the token is also sent for a repository of the same owner whose name
+      starts with this one's.
+    default: ""
 
 outputs:
   go-version:
@@ -31,11 +46,12 @@ outputs:
 runs:
   using: composite
   steps:
-    # make ci-mise-version and ci-go-patch say how mise.toml's versions are read.
+    # versions.sh says how mise.toml's versions are read. It's found beside this file, whichever repository calls.
     - name: Read the mise Version
       id: mise
       shell: bash
-      run: make -s ci-mise-version >> "${GITHUB_OUTPUT}"
+      run: |
+        "${GITHUB_ACTION_PATH}/versions.sh" mise >> "${GITHUB_OUTPUT}"
 
     - name: Set Up mise
       uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
@@ -48,7 +64,8 @@ runs:
       id: go
       if: inputs.go == 'true'
       shell: bash
-      run: make -s ci-go-patch >> "${GITHUB_OUTPUT}"
+      run: |
+        "${GITHUB_ACTION_PATH}/versions.sh" go >> "${GITHUB_OUTPUT}"
 
     # The tools input as given, hashed for the cache key, so no second key-to-name mapping lives here.
     - name: Hash the Tools
@@ -58,27 +75,69 @@ runs:
         TOOLS: ${{ inputs.tools }}
       run: echo "hash=$(printf '%s' "${TOOLS}" | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
 
-    # No restore-keys: a partial match would bring back another Go patch or another job's tools.
+    # The architecture is in the key because nothing else tells an arm64 runner's cache from an x64 one's. No
+    # restore-keys: a partial match would bring back another Go patch or another job's tools.
     - name: Cache Tools
       if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/mise
-        key: mise-${{ runner.os }}-${{ inputs.job }}-go${{ steps.go.outputs.version || 'none' }}-${{ steps.tools.outputs.hash }}-${{ hashFiles('mise.toml') }}
+        key: mise-${{ runner.os }}-${{ runner.arch }}-${{ inputs.job }}-go${{ steps.go.outputs.version || 'none' }}-${{ steps.tools.outputs.hash }}-${{ hashFiles('mise.toml') }}
 
     # Go first, at the resolved patch, so the go: tools build with it.
-    - name: Install Tools
+    - name: Install Go
+      if: inputs.go == 'true'
       shell: bash
       env:
         GO_PATCH: ${{ steps.go.outputs.version }}
+      run: mise install "go@${GO_PATCH}"
+
+    # mise reads .go-version only when mise.toml enables it; without that, later steps would run the runner's own Go.
+    - name: Check the Active Go
+      if: inputs.go == 'true'
+      shell: bash
+      env:
+        GO_PATCH: ${{ steps.go.outputs.version }}
+      run: |
+        "${GITHUB_ACTION_PATH}/versions.sh" check-go "${GO_PATCH}"
+
+    # Before the tools: a private repository can pin a command of its own as a go: tool, whose path the public proxy
+    # would otherwise be asked for. GOPRIVATE is also what GONOPROXY and GONOSUMDB default to. GitHub ignores a URL's
+    # case and git doesn't, so the rule also covers the lower-case URL a module path often uses. git then reads the
+    # repository as the go command will, outside the checkout and any credentials it holds, so a token that can't fails
+    # this step, not a later build.
+    - name: Set Up Private Modules
+      if: inputs.private-modules != '' && inputs.go == 'true'
+      shell: bash
+      env:
+        MODULES: ${{ inputs.private-modules }}
+        URL: ${{ github.server_url }}/${{ github.repository }}
+        TOKEN: ${{ github.token }}
+      run: |
+        # Go doesn't trim the patterns: one after a space would match nothing, and its modules would go to the public
+        # proxy. Stripping whitespace would join patterns given one per line, so any fails.
+        if [[ "${MODULES}" =~ [[:space:]] ]]; then
+          echo "::error::private-modules holds whitespace: separate its patterns with commas alone" >&2
+          exit 1
+        fi
+        go env -w "GOPRIVATE=${MODULES}"
+        for url in "${URL}" "$(tr '[:upper:]' '[:lower:]' <<< "${URL}")"; do
+          git config --global "url.${url/:\/\//://x-access-token:${TOKEN}@}.insteadOf" "${url}"
+        done
+        if ! git -C "${RUNNER_TEMP}" ls-remote "${URL}" HEAD > /dev/null; then
+          echo "::error::the job's token can't read ${URL}, which private-modules needs: contents: read" >&2
+          exit 1
+        fi
+
+    - name: Install Tools
+      if: inputs.tools != ''
+      shell: bash
+      env:
         TOOLS: ${{ inputs.tools }}
       run: |
-        if [[ -n "${GO_PATCH}" ]]; then
-          mise install "go@${GO_PATCH}"
-        fi
         if [[ "${TOOLS}" == "all" ]]; then
           mise install
-        elif [[ -n "${TOOLS}" ]]; then
+        else
           # Word splitting is the point: one argument per tool.
           # shellcheck disable=SC2086
           mise install ${TOOLS}

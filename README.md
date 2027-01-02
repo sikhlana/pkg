@@ -117,11 +117,12 @@ npx skills add sikhlana/pkg --skill create-go-project
 
 ## Commands
 
-Released commands built on these modules, run straight from the module proxy with only Go installed.
+Released commands built on these modules, run straight from the module proxy with only Go installed (and git, for release).
 
 | Command | Description |
 |---------|-------------|
 | [pkg](./cmd/pkg) | Writes create-go-project scaffolds, prints a module's recipes at the version a project uses, and checks module READMEs against their outline |
+| [release](./cmd/release) | Plans, checks and publishes the module releases of a repository laid out like this one, public or private, and scans its modules for known vulnerabilities |
 
 ```bash
 go run go.saifmahmud.name/pkg/cmd/pkg@latest --help
@@ -160,10 +161,10 @@ CI sets a floor under the bump: [gorelease](https://pkg.go.dev/golang.org/x/exp/
 Release flow:
 
 1. Change a module and bump its `VERSION` in the same PR. A new module starts at `0.1.0`. Title the PR as a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/), such as `feat(cli): add Main`: squash merges make it the commit on `main`, and CI checks it.
-2. CI lints, tests and scans the changed modules with `GOWORK=off`, so each builds against its siblings' published versions, and checks each `VERSION` against the API-diff floor and the repo's invariants. [tools/release](./tools/release/README.md) lists every check.
+2. CI lints, tests and scans the changed modules with `GOWORK=off`, so each builds against its siblings' published versions, and checks each `VERSION` against the API-diff floor and the repo's invariants. [cmd/release](./cmd/release/README.md) lists every check.
 3. Merge to `main`. CI creates the `<module>/v<version>` tag and a GitHub release for every version not yet released, with notes listing that module's own commits.
 
-Tags are never created by hand. The release tooling lives in [tools/release](./tools/release).
+Tags are never created by hand. The tool that checks and creates them is [cmd/release](./cmd/release), which [another repository](./cmd/release/README.md#in-another-repository) can pin and run too.
 
 ## Adding a module
 
@@ -175,7 +176,7 @@ Tags are never created by hand. The release tooling lives in [tools/release](./t
    ```
 
 2. Write its `README.md` from the outline with `go run ./cmd/pkg readme new <dir>`, then replace each TODO; `make lint` checks it against the outline.
-3. Run `make gowork`, which rewrites the root `go.work` to list every module directory and regenerates `cmd/pkg`'s module index, then bump `cmd/pkg/VERSION` by a patch.
+3. Run `make gowork`, which rewrites the root `go.work` to list every module directory and regenerates `cmd/pkg`'s module index, then bump `cmd/pkg/VERSION` by a patch. A command under `cmd/` needs no bump, since the index leaves commands out.
 4. Add a row to the [Modules](#modules) table, or to [Commands](#commands) for a command under `cmd/`.
 5. Follow the layout and conventions in [openspec/config.yaml](./openspec/config.yaml).
 

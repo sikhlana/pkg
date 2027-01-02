@@ -45,8 +45,9 @@ context: |
     suggests from the exported-API diff and the go.mod changes against
     the module's last release. The author can go higher (a behaviour
     change behind an unchanged API), never lower.
-  - A module's path is the repo path followed by its directory. A major
-    past v1 therefore lives in a new <dir>/vN directory with module path
+  - A module's path is the repo path, the one line in .module-path at
+    the root, followed by its directory. A major past v1 therefore
+    lives in a new <dir>/vN directory with module path
     <repo>/<dir>/vN (semantic import versioning), a new import path for
     every consumer; it's tagged <dir>/vN.x.y, as the go command expects.
     Treat it as a last resort; prefer additive change.
@@ -64,12 +65,12 @@ context: |
     LICENSE. go copies that file, by that name only, into every nested
     module's zip, and pkg.go.dev needs it there. Modules don't carry
     their own copy.
-  - tools/ holds repo tooling, not library modules. A tool has its own
-    go.mod, sits outside go.work and runs with GOWORK=off; it has no
-    VERSION and is never released. The library-only rules don't bind
-    it, so it may use internal/; the rest of the code and test
-    standards apply, and the module layout, README and spec rules
-    don't.
+  - tools/, when the repo has one, holds repo tooling, not library
+    modules. A tool has its own go.mod, sits outside go.work and runs
+    with GOWORK=off; it has no VERSION and is never released. The
+    library-only rules don't bind it, so it may use internal/; the
+    rest of the code and test standards apply, and the module layout,
+    README and spec rules don't.
   - cmd/ holds released commands, one directory each, named for the
     command, as package main. A command is a module (go.mod, VERSION,
     README.md, Makefile) released like a library module. The
@@ -107,10 +108,11 @@ context: |
     pull request body as its message, so the title is what lasts and
     CI checks it. Branch commits follow the same form.
   - Types: feat, fix, perf, refactor, test, docs, build (go.mod and
-    dependencies), ci (workflows and tools/release), chore, revert.
+    dependencies), ci (workflows and the actions under .github/),
+    chore, revert.
   - The scope is the package name of the one module a change touches
-    (cli, httpserver), the name of the one command (pkg), the
-    directory of the one tool (tools/release) or skill
+    (cli, httpserver), the name of the one command (pkg, release),
+    the directory of the one tool (tools/<name>) or skill
     (skills/create-go-project), or openspec for a spec-only change.
     Leave it out when a change spans several.
   - ! marks a breaking change to a module's exported API at any
@@ -526,7 +528,9 @@ context: |
     a README's overview paragraph, changing .go-version or one of
     those pins) runs make gowork, or make -C cmd/pkg generate, and
     bumps cmd/pkg's VERSION by a patch; make check-generated fails
-    otherwise.
+    otherwise. The index leaves commands out, so adding or removing
+    one, or editing its README's overview, runs make gowork but bumps
+    nothing in cmd/pkg.
 
   Module layout:
     mymodule/

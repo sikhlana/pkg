@@ -1,7 +1,10 @@
 name: Release Tool
 description: >-
-  Restore the release tool from the cache, or build it with the Go mise.toml pins and cache it, keyed on the Go patch
-  it's built with. gorelease and govulncheck aren't built here: jobs needing them install them from mise.toml.
+  Restore the release tool from the cache, or build it from cmd/release's source with the Go mise.toml pins and cache
+  it, keyed on the Go patch it's built with, so a pull request that changes the tool is checked by its own change.
+  gorelease and govulncheck aren't built here: jobs needing them install them from mise.toml. Only this repository's
+  workflows can call it: another repository pins the released go.saifmahmud.name/pkg/cmd/release in its mise.toml and
+  installs it with the mise-tools action.
 
 inputs:
   setup-mise:
@@ -66,12 +69,12 @@ runs:
         path: ${{ steps.paths.outputs.dir }}
         # Everything the binary is built from: the Go patch, the tool's dependencies, its non-test sources, and this
         # action, whose Build step says how.
-        key: release-tool-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('.github/actions/release-tool/action.yaml', 'tools/release/go.mod', 'tools/release/go.sum', 'tools/release/**/*.go', '!tools/release/**/*_test.go') }}
+        key: release-tool-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.version }}-${{ hashFiles('.github/actions/release-tool/action.yaml', 'cmd/release/go.mod', 'cmd/release/go.sum', 'cmd/release/**/*.go', '!cmd/release/**/*_test.go') }}
 
     - name: Build the Release Tool
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      working-directory: tools/release
+      working-directory: cmd/release
       env:
         GOWORK: "off"
         RELEASE: ${{ steps.paths.outputs.release }}

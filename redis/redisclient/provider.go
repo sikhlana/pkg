@@ -75,7 +75,7 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		d, err := checkConfig(&spec.Config, p.Dialers)
+		d, err := spec.Config.check(p.Dialers)
 		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
@@ -85,7 +85,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		uo, err := universalOptions(spec, d, logger)
+		uo, err := spec.universalOptions(d, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -109,11 +109,11 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// universalOptions returns go-redis's options for spec, connecting through d unless it's nil. An unset timeout is
+// universalOptions returns go-redis's options for s, connecting through d unless it's nil. An unset timeout is
 // go-redis's "none", context deadlines always apply, and the wait for a free connection is left to the context, so a
 // command is bounded by its context's deadline.
-func universalOptions(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*redis.UniversalOptions, error) {
-	cfg, interval := spec.Config, spec.ReloadInterval
+func (s Spec) universalOptions(d *dialer.Dialer, logger *slog.Logger) (*redis.UniversalOptions, error) {
+	cfg, interval := s.Config, s.ReloadInterval
 
 	// tlsconfig's verifier takes the name when the config is built, and crypto/tls sends none for an IP address, so a
 	// single node's host goes in before the build. A cluster's or Sentinel's nodes are dialled at addresses only known
@@ -140,20 +140,20 @@ func universalOptions(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*redis.
 		DB:                        cfg.Topology.Database,
 		TLSConfig:                 tlsConfig,
 		DialerRetries:             1,
-		DialTimeout:               spec.connectTimeout(),
-		ReadTimeout:               spec.readTimeout(),
-		WriteTimeout:              spec.writeTimeout(),
+		DialTimeout:               s.connectTimeout(),
+		ReadTimeout:               s.readTimeout(),
+		WriteTimeout:              s.writeTimeout(),
 		ContextTimeoutEnabled:     true,
 		PoolTimeout:               noPoolTimeout,
 		PoolSize:                  cfg.Pool.maxConns(),
 		MinIdleConns:              cfg.Pool.MinIdleConns,
 		MaxIdleConns:              cfg.Pool.maxIdleConns(),
-		ConnMaxLifetime:           spec.Pool.connMaxLifetime(),
-		ConnMaxIdleTime:           spec.Pool.connMaxIdleTime(),
+		ConnMaxLifetime:           s.Pool.connMaxLifetime(),
+		ConnMaxIdleTime:           s.Pool.connMaxIdleTime(),
 	}
 
 	if d != nil {
-		uo.Dialer = (&nodeDialer{dialer: d, tls: tlsConfig, timeout: spec.connectTimeout()}).DialContext
+		uo.Dialer = (&nodeDialer{dialer: d, tls: tlsConfig, timeout: s.connectTimeout()}).DialContext
 
 		// To say which kind of address a node that's about to move should name, go-redis looks the host up itself as the
 		// client is built, which only the far side can. Asking for none, it reconnects to the address it has, where
@@ -161,7 +161,7 @@ func universalOptions(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*redis.
 		uo.MaintNotificationsConfig = &maintnotifications.Config{EndpointType: maintnotifications.EndpointTypeNone}
 	}
 
-	uo.CredentialsProviderContext, err = credentials(cfg, logger, interval)
+	uo.CredentialsProviderContext, err = cfg.credentials(logger, interval)
 	if err != nil {
 		return nil, err
 	}
@@ -178,21 +178,20 @@ func universalOptions(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*redis.
 
 // credentials returns the hook that gives each new connection the user and the password, read from a reloader over
 // the password, or nil when the password is unset, so none is sent.
-func credentials(
-	cfg Config,
+func (c Config) credentials(
 	logger *slog.Logger,
 	interval time.Duration,
 ) (func(context.Context) (string, string, error), error) {
-	if !cfg.Password.IsSet() {
+	if !c.Password.IsSet() {
 		return nil, nil //nolint:nilnil // no hook sends no password
 	}
 
-	r, err := cfg.Password.Open(configvalue.Options[string]{Name: "redis password", Logger: logger, Interval: interval})
+	r, err := c.Password.Open(configvalue.Options[string]{Name: "redis password", Logger: logger, Interval: interval})
 	if err != nil {
 		return nil, fmt.Errorf("opening password: %w", err)
 	}
 
-	user := cfg.User
+	user := c.User
 
 	return func(ctx context.Context) (string, string, error) {
 		return user, r.Get(ctx), nil

@@ -56,7 +56,7 @@ type result struct {
 // OpenPublisher validates the Config, builds the HTTP client at httpclient's default settings and opens the first
 // pre-shared key.
 func (b *Backend) OpenPublisher(context.Context) (broadcast.Publisher, error) {
-	if err := validate(b.cfg); err != nil {
+	if err := b.cfg.validateSection(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 

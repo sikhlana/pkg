@@ -16,13 +16,13 @@ type FrameFields struct {
 
 // RoundTrip frames f and unframes the result.
 func RoundTrip(f FrameFields) (FrameFields, error) {
-	b, err := frame(message{
+	b, err := message{
 		topic:       f.Topic,
 		origin:      f.Origin,
 		contentType: f.ContentType,
 		metadata:    f.Metadata,
 		body:        f.Body,
-	})
+	}.frame()
 	if err != nil {
 		return FrameFields{}, err
 	}

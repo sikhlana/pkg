@@ -18,7 +18,7 @@ type message struct {
 }
 
 // frame encodes m as a framepb.Frame.
-func frame(m message) ([]byte, error) {
+func (m message) frame() ([]byte, error) {
 	b, err := proto.Marshal(&framepb.Frame{
 		Topic:       m.topic,
 		Origin:      m.origin,

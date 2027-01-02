@@ -166,7 +166,7 @@ func (b *Broadcaster) publish(ctx context.Context, m message) error {
 		return ErrNotStarted
 	}
 
-	f, err := frame(m)
+	f, err := m.frame()
 	if err != nil {
 		return err
 	}

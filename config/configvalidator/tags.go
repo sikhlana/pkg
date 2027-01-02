@@ -24,7 +24,7 @@ func checkTags(v reflect.Value) []*Error {
 	c.check(v, nil)
 
 	slices.SortStableFunc(c.violations, func(a, b *Error) int {
-		return comparePaths(a.at, b.at)
+		return a.at.compare(b.at)
 	})
 
 	return c.violations

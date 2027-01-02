@@ -131,14 +131,14 @@ func (p path) String() string {
 	return b.String()
 }
 
-// comparePaths orders paths the way the walk visits them: fields by declaration, elements by index and entries by
-// name, with a path before the paths beneath it.
-func comparePaths(a, b path) int {
-	for i := range min(len(a), len(b)) {
+// compare orders paths the way the walk visits them: fields by declaration, elements by index and entries by name, with
+// a path before the paths beneath it.
+func (p path) compare(b path) int {
+	for i := range min(len(p), len(b)) {
 		c := cmp.Or(
-			cmp.Compare(a[i].index, b[i].index),
-			cmp.Compare(a[i].name, b[i].name),
-			cmp.Compare(a[i].kind, b[i].kind),
+			cmp.Compare(p[i].index, b[i].index),
+			cmp.Compare(p[i].name, b[i].name),
+			cmp.Compare(p[i].kind, b[i].kind),
 		)
 
 		if c != 0 {
@@ -146,7 +146,7 @@ func comparePaths(a, b path) int {
 		}
 	}
 
-	return cmp.Compare(len(a), len(b))
+	return cmp.Compare(len(p), len(b))
 }
 
 // fieldSegment returns the segment struct field f adds to a path. A field without a key gets its Go name: only the

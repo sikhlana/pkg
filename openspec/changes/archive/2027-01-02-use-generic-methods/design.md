@@ -222,3 +222,22 @@ Round 1 of the implementation review of groups 1 to 5, 2027-01-02. Both are word
    that block reads as it did.
 2. **Comments in `httprouter/pagination` still called Pages' methods helpers** (Decision 4). `Option`'s and `paginator`'s comments
    now say a `Pages` method, as the README does, and `Pages.check` names its parameter `method`. The panic text is the same.
+
+## What happened
+
+Built as planned, in two pull requests, with no change to a decision. All 104 functions moved: 102 in the first, and
+`httpratelimit`'s `setHeaders` and `rediscache`'s `validate` in the second, once `cache` 0.8.0 was released.
+
+- **The moves:** besides the `&c` in the data clients' `check` and the method expressions, two functions differ from before:
+  `redisclient` and `telemetry` pass `entry.uninstall` to `once.Do`, where they wrapped the call in a closure.
+- **fxwiring:** requiring `cache` 0.8.0 raised `fxwiring` to 0.2.0 in the four modules of the second pull request, since `cache`
+  requires it.
+- **Review of the second pull request:** no fixes.
+
+Left open, none of them caused by this change:
+
+- `rediscache`, `tieredcache` and `httpratelimit` require `cachetest` 0.4.0, whose conformance suite is older than the released
+  one. All three pass with the current suite, so only the requirement is behind.
+- `amqpclient`'s `TestRabbitMQBrokerRestart` runs `rabbitmqctl` through `docker exec` with no deadline, and hung for 10 minutes
+  once.
+- `httprouter/pagination`'s `export_test.go` still calls the method that `check` names a helper.

@@ -84,16 +84,24 @@ func startBroker(t *testing.T, port string, opts ...testcontainers.ContainerCust
 	return broker{ctr: ctr, addr: net.JoinHostPort(host, strconv.Itoa(int(mapped.Num()))), api: api}
 }
 
-// rabbitmqctl runs rabbitmqctl with args in the container, failing the test on a non-zero exit.
+// execAttempt bounds one run of a command in a container. Rarely a run never ends, which without a bound holds the test
+// until the whole suite times out.
+const execAttempt = 30 * time.Second
+
+// rabbitmqctl runs rabbitmqctl with args in the container, failing the test on a non-zero exit or a run that outlasts
+// execAttempt, naming the command either way.
 func (b broker) rabbitmqctl(t *testing.T, args ...string) {
 	t.Helper()
 
-	code, out, err := b.ctr.Exec(t.Context(), append([]string{"rabbitmqctl"}, args...))
-	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), execAttempt)
+	defer cancel()
+
+	code, out, err := b.ctr.Exec(ctx, append([]string{"rabbitmqctl"}, args...))
+	require.NoError(t, err, "running rabbitmqctl %v", args)
 
 	text, err := io.ReadAll(out)
-	require.NoError(t, err)
-	require.Zero(t, code, string(text))
+	require.NoError(t, err, "reading rabbitmqctl %v", args)
+	require.Zero(t, code, "rabbitmqctl %v: %s", args, text)
 }
 
 // addUser adds a user with password and every permission on the default virtual host.

@@ -76,8 +76,8 @@ go.saifmahmud.name/pkg/kernelrun v0.5.0 h1:omUaWsh6WtrGyQygD4XQyQw1NzG+deIcz032Y
 go.saifmahmud.name/pkg/kernelrun v0.5.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/testing/broadcasttest v0.3.0 h1:jKNG0Tt2ulllzUDD9enpLgIuPn9/Z39yMAFxobwZRiI=
 go.saifmahmud.name/pkg/testing/broadcasttest v0.3.0/go.mod h1:O7AEDhgLCCg804X/js1zugvEdlSLYFnikAI8uy0Hd8E=
-go.saifmahmud.name/pkg/testing/cachetest v0.4.0 h1:AITOj9vh6tgzhEIH7POxMIAeIQ8LWucwWeCipJaZ6gs=
-go.saifmahmud.name/pkg/testing/cachetest v0.4.0/go.mod h1:yIBhgDIuNh14FXxgHdq3HVY/UKEFuGiG4Z1/oUAO39c=
+go.saifmahmud.name/pkg/testing/cachetest v0.7.0 h1:qw5askBolwN6WGk0CIvvCARnG6DCaUE403xfT/FKs2U=
+go.saifmahmud.name/pkg/testing/cachetest v0.7.0/go.mod h1:VBlZFcC/k/WcGqRcMIb0qxKoCuFe44QFRib1p9D1xko=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=
 go.uber.org/dig v1.19.0/go.mod h1:Us0rSJiThwCv2GteUN0Q7OKvU7n5J4dxZ9JKUXozFdE=
 go.uber.org/fx v1.24.0 h1:wE8mruvpg2kiiL1Vqd0CC+tr0/24XIB10Iwp2lLWzkg=

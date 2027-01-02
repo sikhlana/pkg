@@ -56,7 +56,7 @@ func TestL1sBudgetIsASize(t *testing.T) {
 	}
 
 	for _, k := range keys {
-		v, _, err := cache.Get[string](t.Context(), c, k)
+		v, _, err := c.Get[string](t.Context(), k)
 		require.NoError(t, err)
 		require.Equal(t, first, v, "read from L2")
 	}
@@ -68,7 +68,7 @@ func TestL1sBudgetIsASize(t *testing.T) {
 	fresh := 0
 
 	for _, k := range keys {
-		v, _, err := cache.Get[string](t.Context(), c, k)
+		v, _, err := c.Get[string](t.Context(), k)
 		require.NoError(t, err)
 		assert.Contains(t, []string{first, changed}, v, k)
 
@@ -209,7 +209,7 @@ func TestAWriteOnOneReplicaDropsAnothersCopy(t *testing.T) {
 			require.NoError(t, c.Forget(t.Context(), "greeting"))
 		},
 		"compare-and-swap": func(t *testing.T, c *cache.Cache) {
-			_, _, err := cache.Pull[string](t.Context(), c, "greeting")
+			_, _, err := c.Pull[string](t.Context(), "greeting")
 			require.NoError(t, err)
 		},
 		"flush": func(t *testing.T, c *cache.Cache) {
@@ -253,9 +253,9 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	// Both replicas copy the counter into L1 first, so a copy left behind would show.
-	_, _, err = cache.Get[int64](t.Context(), a, "hits")
+	_, _, err = a.Get[int64](t.Context(), "hits")
 	require.NoError(t, err)
-	_, _, err = cache.Get[int64](t.Context(), b, "hits")
+	_, _, err = b.Get[int64](t.Context(), "hits")
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup
@@ -289,7 +289,7 @@ func TestIncrementsOnTwoReplicasLoseNothing(t *testing.T) {
 
 	for name, c := range map[string]*cache.Cache{"a": a, "b": b} {
 		assert.Eventually(t, func() bool {
-			n, _, getErr := cache.Get[int64](t.Context(), c, "hits")
+			n, _, getErr := c.Get[int64](t.Context(), "hits")
 
 			return getErr == nil && n == 100
 		}, 5*time.Second, time.Millisecond, name)

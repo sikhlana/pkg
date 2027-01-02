@@ -71,7 +71,7 @@ type instanceEntry struct {
 	Redis Config `mapstructure:"redis"`
 }
 
-// validate returns every problem with the instance name's cfg, each under cache.<name>.redis.
-func validate(name string, cfg Config) error {
-	return configvalidator.Validate(&section{Cache: map[string]instanceEntry{name: {Redis: cfg}}})
+// validateSection returns every problem with c, the config of the instance name, each under cache.<name>.redis.
+func (c Config) validateSection(name string) error {
+	return configvalidator.Validate(&section{Cache: map[string]instanceEntry{name: {Redis: c}}})
 }

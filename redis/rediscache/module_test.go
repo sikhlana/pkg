@@ -25,7 +25,7 @@ func TestARedisDefaultKeepsValuesInRedis(t *testing.T) {
 	assert.JSONEq(t, `"hello"`, srv.raw(t).Get(t.Context(), "billing/cache/greeting").Val(),
 		"the value is a Redis key under the prefix's cache namespace")
 
-	got, ok, err := cache.Get[string](t.Context(), c, "greeting")
+	got, ok, err := c.Get[string](t.Context(), "greeting")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "hello", got)
@@ -46,7 +46,7 @@ func TestACounterCreatedThroughTheCacheIncrementsOnRedis(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, int64(2), n)
 
-	got, ok, err := cache.Get[int64](t.Context(), c, "hits")
+	got, ok, err := c.Get[int64](t.Context(), "hits")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, int64(2), got)
@@ -67,7 +67,7 @@ func TestAnIncrementedCounterKeepsItsExpiry(t *testing.T) {
 
 	time.Sleep(300 * time.Millisecond)
 
-	_, ok, err = cache.Get[int64](t.Context(), c, "hits")
+	_, ok, err = c.Get[int64](t.Context(), "hits")
 	require.NoError(t, err)
 	assert.False(t, ok, "the counter expired with its first lifetime")
 }
@@ -106,7 +106,7 @@ func TestAnInstanceChoosingAnotherStoreBuildsNothingHere(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "greeting", "hello", time.Minute))
 
-	got, ok, err := cache.Get[string](t.Context(), c, "greeting")
+	got, ok, err := c.Get[string](t.Context(), "greeting")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "hello", got, "kept in memory")

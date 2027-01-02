@@ -267,7 +267,7 @@ func put(t *testing.T, m *cache.Memory, value string, ttl time.Duration) {
 func read(t *testing.T, c *cache.Cache) string {
 	t.Helper()
 
-	v, _, err := cache.Get[string](t.Context(), c, key)
+	v, _, err := c.Get[string](t.Context(), key)
 	require.NoError(t, err)
 
 	return v

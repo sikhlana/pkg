@@ -242,8 +242,8 @@ nothing.
 
 ### Requirement: Files work with io
 
-An open file SHALL keep the contracts of `io.Reader`, `io.Writer`, `io.Seeker`, `io.ReaderAt`, `io.WriterAt` and `io.Closer`, so
-`io.Copy` and the rest of the standard library work on it as they are. A disk SHALL hand out the driver's own file, so the quicker
+An open file SHALL keep the contracts of `io.Reader`, `io.Writer`, `io.Seeker`, `io.ReaderAt`, `io.WriterAt` and `io.Closer`, so any
+function of `io`, and the rest of the standard library, works on it as it is. A disk SHALL hand out the driver's own file, so the quicker
 ways of copying a file has are used.
 
 #### Scenario: Copying a file between disks
@@ -251,6 +251,12 @@ ways of copying a file has are used.
 - **GIVEN** a file on a local disk and a memory disk
 - **WHEN** the file is opened on one, created on the other and copied with `io.Copy`
 - **THEN** the copy holds the same bytes, and `io.Copy` reports their number
+
+#### Scenario: Every function of io
+
+- **GIVEN** a file on a disk, and the same bytes in memory
+- **WHEN** each function of `io` that takes a reader or a writer, and each reader and writer it makes around one, is used on both
+- **THEN** both give the same bytes, counts and errors, whichever driver the disk is on
 
 #### Scenario: Seeking before the start
 
@@ -355,6 +361,24 @@ succeed.
 - **WHEN** ten callers at once create `job.lock` exclusively
 - **THEN** one succeeds, and nine fail with an error matching `fs.ErrExist`
 
+### Requirement: A file opens as its flags say
+
+The flags a file is opened with SHALL mean what they do for a file on a disk, alone and together. Creating SHALL leave what a file that's
+there holds, and its mode. Truncating SHALL empty one that's opened to write, whether or not it may be created too. Appending SHALL hold
+for a file that's also opened to read. A file opened only to read SHALL refuse a write, and one opened only to write a read.
+
+#### Scenario: Opening a file that may not be there yet
+
+- **GIVEN** `state.json`, which holds something
+- **WHEN** it's opened to read and write, and to be created if it isn't there
+- **THEN** it still holds what it held
+
+#### Scenario: Reading a log and adding to it
+
+- **GIVEN** a log opened to read and to append
+- **WHEN** it's read from its start, and a line is then written
+- **THEN** the line is at the log's end, and nothing before it has changed
+
 ### Requirement: A directory isn't a file
 
 Reading a directory as a file, or opening one for writing, SHALL fail. Removing a directory that holds something SHALL fail and leave
@@ -415,6 +439,16 @@ fail and change nothing. Renaming one over an empty directory MAY replace it or 
 - **WHEN** `old` is renamed to `new`
 - **THEN** the call fails, and both hold what they held
 
+### Requirement: Renaming loses nothing
+
+What's renamed to its own name SHALL stay as it was, whether the call succeeds or fails. What's renamed to another SHALL keep its mode,
+where the driver keeps modes.
+
+#### Scenario: A name that turns out to be the same
+
+- **WHEN** `a.txt` is renamed to `a.txt`
+- **THEN** it's there and holds what it held, whichever driver the disk is on
+
 ### Requirement: Appending never overwrites
 
 A write to a file opened for appending SHALL go after everything the file holds by then, whoever wrote it.
@@ -454,7 +488,7 @@ that leads above the root, and a directory that couldn't be read SHALL each retu
 ### Requirement: What's known of a file is as it was
 
 Asking about a file, and listing a directory, SHALL return sizes, modes and times as they were then, and those SHALL NOT change when a
-file does.
+file does. The two SHALL say the same of anything but a symbolic link, which a listing describes as itself.
 
 #### Scenario: Waiting for a file to settle
 

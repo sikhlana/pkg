@@ -28,22 +28,40 @@ var drivers = fxwiring.FactoriesOf[Driver](wiring, driverKind, ErrDuplicateDrive
 //     for except that it may not be UTF-8. The root arrives as ".", and never to be removed or renamed.
 //   - No name leads to anything outside the root, through a symbolic link included, wherever the driver can prevent it.
 //   - The mode of a new file or directory arrives with its permission bits alone, and the one Chmod is given whole. A
-//     driver that can't keep them says so.
-//   - Creating or renaming something fails when its parent isn't there, and MkdirAll makes every missing one. MkdirAll's
-//     error for a file where a directory should be doesn't match [fs.ErrExist], which tells whoever makes a file's
-//     parents that the file is there.
+//     driver that can't keep them says so. Opening a file that's there leaves its mode, and MkdirAll that of a directory.
+//   - Creating or renaming something fails when its parent isn't there, and MkdirAll makes every missing one, without
+//     failing because another caller made it first. MkdirAll's error for a file where a directory should be doesn't match
+//     [fs.ErrExist], which tells whoever makes a file's parents that the file is there.
+//   - Of several callers that create one name exclusively, with O_EXCL or Mkdir, one succeeds, and the others fail with an
+//     error matching [fs.ErrExist].
+//   - Renaming a file over another replaces it with no moment at which neither is there, or fails as unsupported and
+//     changes nothing. Whoever has the replaced file open goes on reading it.
+//   - Renaming a file over a directory, or a directory over a file, over one that holds something or into itself, fails
+//     and changes nothing. Unless it's into itself, the error doesn't match [fs.ErrNotExist], since both names are there.
+//     A directory renamed over an empty one may replace it or fail. What's renamed to its own name stays as it was,
+//     whether that fails or not. What's renamed to another keeps its mode, and so does all that's in it, where the driver
+//     keeps modes.
+//   - Remove fails for a directory that holds something, and leaves it as it was.
 //   - Nothing is under a file, so opening, describing, changing or renaming a name there, and Remove, fail with an error
-//     matching [fs.ErrNotExist]. Creating something there fails too, with any error but one matching [fs.ErrExist].
+//     matching [fs.ErrNotExist]. Creating something there fails too, and so does renaming something to there, with any
+//     error but one matching [fs.ErrExist].
 //   - RemoveAll returns no error when nothing is at the name. It may fail for a name under a file, as the os package's
 //     does: an [*FS] looks at the parents then, and returns none.
-//   - A file keeps the contracts of the io interfaces it has, at offsets too. A write to one opened for appending goes to
-//     the end of what the file holds by then. Reading a directory as a file fails, and so does opening one to write.
-//   - A file's Name is the name it was opened by. What Stat or a listing returns doesn't change afterwards.
-//   - A listing read a few entries at a time gives each once, and then io.EOF by itself, never beside the last of them.
-//   - Errors match [fs.ErrNotExist], [fs.ErrExist] and [fs.ErrPermission] where they apply, and
+//   - A file keeps the contracts of the io interfaces it has, at offsets too, where calls may come at once, so any function
+//     of io works on it. The flags it's opened with, its position and its length do what they do to an [os.File]: O_TRUNC
+//     empties a file that's there and is opened to write, with O_CREATE or without and though nothing is written, and
+//     O_CREATE alone doesn't. A write to one opened with O_APPEND, to read too or not, goes to the end of what the file
+//     holds by then. One opened only to read refuses a write, and one opened only to write a read. Reading a directory as
+//     a file fails, and so do opening one to write and listing a file.
+//   - A file's Name is the name it was opened by. What Stat and a listing return says the same of anything but a symbolic
+//     link, which a listing describes as itself, and doesn't change afterwards.
+//   - A listing read a few entries at a time gives each once, never more than it's asked for and never none without an
+//     error, and then io.EOF by itself, never beside the last of them. One asked for no number of entries, 0 or less, gives
+//     all that are left, and no error.
+//   - Errors match [fs.ErrNotExist], [fs.ErrExist] and [fs.ErrPermission] where they apply and nowhere else, and
 //     [errors.ErrUnsupported] for what the storage can't do. Nothing returns no error for what it didn't do.
-//   - One whose storage has symbolic links implements [afero.Lstater], so that walking a tree doesn't follow them, and
-//     removes a link rather than what it leads to.
+//   - One whose storage has symbolic links implements [afero.Lstater], so that walking a tree doesn't follow them, lists one
+//     that leads nowhere too, and removes a link rather than what it leads to.
 type Driver interface {
 	// Open returns the disk's filesystem, having proved within ctx that its files can be reached. ctx ends as soon as
 	// every disk has opened, or one has failed to, so it bounds connecting and nothing later: a driver that needs a

@@ -9,8 +9,8 @@ Gives driver authors a suite that proves a driver keeps filesystem's contract, a
 ### Requirement: The suite proves a driver's contract
 
 The suite SHALL run a driver through a disk, as an app uses it, and SHALL fail the test, naming the case, for each promise of filesystem's
-that the driver breaks: reading, writing, seeking and copying files, names, modes, what's known of a file, missing and existing things,
-directories, renaming, appending, listing, walking and concurrent use.
+that the driver breaks: reading, writing and seeking files, with every function of `io`, names, modes, what's known of a file, missing and
+existing things, directories, renaming, appending, listing, walking and concurrent use.
 
 #### Scenario: Our own drivers pass
 

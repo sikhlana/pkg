@@ -1,6 +1,6 @@
 # Rate limiting
 
-Why [http/httpratelimit](../http/httpratelimit/README.md) and `cache.Update` make the promises they do.
+Why [http/httpratelimit](../http/httpratelimit/README.md) and `Cache.Update` make the promises they do.
 
 ## The route picks the limiter, the operator sets the numbers
 
@@ -14,9 +14,9 @@ A token bucket allows a burst and then a steady rate, without a fixed window's s
 
 The entry's value is a random number drawn on every write, so a compare-and-swap fails whenever another write landed in between, even one that only moved the lifetime, and even across the key expiring and being recreated.
 
-## cache.Update: a read-modify-write that sees the lifetime
+## Cache.Update: a read-modify-write that sees the lifetime
 
-The bucket changes through `cache.Update`, which hands a function the value, the lifetime it has left and whether the key holds one, and stores what the function returns only if the key is unchanged, retrying when a concurrent write won. It's built on the store contract's compare-and-swap, so every store that meets the contract supports it and none had to change. On a layered store it reads beneath the layer and writes through it: a layer's local copy may be stale until its drop arrives, and a stale value would make every swap lose.
+The bucket changes through `Cache.Update`, which hands a function the value, the lifetime it has left and whether the key holds one, and stores what the function returns only if the key is unchanged, retrying when a concurrent write won. It's built on the store contract's compare-and-swap, so every store that meets the contract supports it and none had to change. On a layered store it reads beneath the layer and writes through it: a layer's local copy may be stale until its drop arrives, and a stale value would make every swap lose.
 
 ## Contention refuses; a failing cache doesn't
 

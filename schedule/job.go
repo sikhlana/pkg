@@ -81,13 +81,13 @@ func WithTimezone(tz string) JobOption {
 // descriptor such as @hourly. Its name, expression and timezone are checked when the [Scheduler] is built. A nil
 // option is skipped.
 func NewJob(name, cron string, fn func(ctx context.Context) error, opts ...JobOption) Job {
-	return apply(Job{name: name, cron: cron, fn: fn}, opts)
+	return Job{name: name, cron: cron, fn: fn}.apply(opts)
 }
 
 // NewSourceJob returns the source name, whose entries src lists and runs by key. Its name and timezone are checked
 // when the [Scheduler] is built, and its entries at each read. A nil option is skipped.
 func NewSourceJob(name string, src Source, opts ...JobOption) Job {
-	return apply(Job{name: name, source: src, sourced: true}, opts)
+	return Job{name: name, source: src, sourced: true}.apply(opts)
 }
 
 // ProvideJob registers the job name, running at each tick of the cron expression cron the function constructor
@@ -219,7 +219,7 @@ func isNil(v any) bool {
 }
 
 // apply returns j with opts applied, skipping nil ones.
-func apply(j Job, opts []JobOption) Job {
+func (j Job) apply(opts []JobOption) Job {
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&j)

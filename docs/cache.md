@@ -4,7 +4,7 @@
 
 ## Laravel Go's API, adapted
 
-The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache): typed reads, `Remember`, `Flexible`, `Put`, `Add`, counters, `Forget`, `Flush`, values as JSON, and a store contract that keeps bytes only. It's a proven shape, and the rate limiter after it builds on its counters. Where Laravel Go finds the app through the request context, here a `*cache.Cache` is injected and the typed calls are package functions taking it, since the repo has no global state and Go methods can't take type parameters. Locks stay in the lock module ([docs/lock.md](./lock.md)), concurrent misses of one key share one load in a process, and operations are counted by outcome rather than logged per key.
+The API follows [Laravel Go's cache](https://laravel.com/go/docs/cache): typed reads, `Remember`, `Flexible`, `Put`, `Add`, counters, `Forget`, `Flush`, values as JSON, and a store contract that keeps bytes only. It's a proven shape, and the rate limiter after it builds on its counters. Where Laravel Go finds the app through the request context, here a `*cache.Cache` is injected and every call is its method, since the repo has no global state. Locks stay in the lock module ([docs/lock.md](./lock.md)), concurrent misses of one key share one load in a process, and operations are counted by outcome rather than logged per key.
 
 Values are JSON through `encoding/json`, whose decoding is lenient: a struct that changed shape between deploys reads half-filled rather than failing, so a cached type that changes incompatibly needs a schema version in its key.
 

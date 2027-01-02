@@ -88,7 +88,7 @@ func lintReadme(w io.Writer, dir string) (int, error) {
 		return 0, fmt.Errorf("reading %s: %w", path, err)
 	}
 
-	return printProblems(w, path, readme.Lint(readme.Parse(source), place))
+	return printProblems(w, path, readme.Parse(source).Lint(place))
 }
 
 func printProblems(w io.Writer, path string, problems []readme.Problem) (int, error) {
@@ -115,7 +115,7 @@ func newReadmeNewCommand() *cobra.Command {
 				return err
 			}
 
-			path, err := readme.Write(place)
+			path, err := place.Write()
 			if err != nil {
 				return err
 			}

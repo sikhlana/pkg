@@ -80,7 +80,7 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		d, err := checkConfig(&spec.Config, p.Dialers)
+		d, err := spec.Config.check(p.Dialers)
 		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
@@ -90,7 +90,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		poolCfg, err := poolConfig(spec, d, logger)
+		poolCfg, err := spec.poolConfig(d, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -108,10 +108,10 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// poolConfig returns the pgxpool config for spec, connecting through d unless it's nil: the pinned connection string's,
-// with every field spec owns overwritten.
-func poolConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*pgxpool.Config, error) {
-	cfg, interval := spec.Config, spec.ReloadInterval
+// poolConfig returns the pgxpool config for s, connecting through d unless it's nil: the pinned connection string's,
+// with every field s owns overwritten.
+func (s *Spec) poolConfig(d *dialer.Dialer, logger *slog.Logger) (*pgxpool.Config, error) {
+	cfg, interval := s.Config, s.ReloadInterval
 
 	if err := checkServiceEnvironment(); err != nil {
 		return nil, err
@@ -140,8 +140,8 @@ func poolConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*pgxpool.Conf
 	cc.User = cfg.User
 	cc.Database = cfg.Database
 	cc.Password = ""
-	cc.ConnectTimeout = spec.connectTimeout()
-	cc.RuntimeParams = maps.Clone(spec.Params)
+	cc.ConnectTimeout = s.connectTimeout()
+	cc.RuntimeParams = maps.Clone(s.Params)
 	cc.TLSConfig = tlsConfig
 	cc.Fallbacks = nil
 	cc.ValidateConnect = nil
@@ -161,10 +161,10 @@ func poolConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*pgxpool.Conf
 	poolCfg.MaxConns = cfg.Pool.maxConns()
 	poolCfg.MinConns = 0
 	poolCfg.MinIdleConns = cfg.Pool.MinIdleConns
-	poolCfg.MaxConnLifetime = spec.Pool.connMaxLifetime()
+	poolCfg.MaxConnLifetime = s.Pool.connMaxLifetime()
 	poolCfg.MaxConnLifetimeJitter = 0
-	poolCfg.MaxConnIdleTime = spec.Pool.connMaxIdleTime()
-	poolCfg.HealthCheckPeriod = spec.Pool.healthCheckPeriod()
+	poolCfg.MaxConnIdleTime = s.Pool.connMaxIdleTime()
+	poolCfg.HealthCheckPeriod = s.Pool.healthCheckPeriod()
 
 	poolCfg.BeforeConnect, err = beforeConnect(cfg.Password, logger, interval)
 	if err != nil {

@@ -61,7 +61,7 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		d, err := checkConfig(&spec.Config, p.Dialers)
+		d, err := spec.Config.check(p.Dialers)
 		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
@@ -71,7 +71,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		r, amqpCfg, err := connectionSettings(spec, dialWith(d), o, logger)
+		r, amqpCfg, err := spec.connectionSettings(dialWith(d), o, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -89,14 +89,13 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// connectionSettings returns the resolver and the amqp091 config a connection for spec connects with, over dial.
-func connectionSettings(
-	spec Spec,
+// connectionSettings returns the resolver and the amqp091 config a connection for s connects with, over dial.
+func (s *Spec) connectionSettings(
 	dial dialFunc,
 	o options,
 	logger *slog.Logger,
 ) (*resolver, amqp.Config, error) {
-	cfg := spec.Config
+	cfg := s.Config
 
 	// tlsconfig's verifier takes server_name when the config is built, and crypto/tls sends no name for an IP address,
 	// so a single address's host goes in before the build.
@@ -104,7 +103,7 @@ func connectionSettings(
 		cfg.TLS.ServerName, _, _ = net.SplitHostPort(cfg.Addrs[0])
 	}
 
-	tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(spec.ReloadInterval))
+	tlsConfig, err := cfg.TLS.TLSConfig(logger, tlsconfig.WithReloadInterval(s.ReloadInterval))
 	if err != nil {
 		return nil, amqp.Config{}, fmt.Errorf("building tls config: %w", err)
 	}
@@ -115,7 +114,7 @@ func connectionSettings(
 		r.password, err = cfg.Password.Open(configvalue.Options[string]{
 			Name:     "amqp password",
 			Logger:   logger,
-			Interval: spec.ReloadInterval,
+			Interval: s.ReloadInterval,
 		})
 		if err != nil {
 			return nil, amqp.Config{}, fmt.Errorf("opening password: %w", err)
@@ -129,9 +128,9 @@ func connectionSettings(
 	}
 
 	c := &connector{
-		timeout: spec.connectTimeout(),
+		timeout: s.connectTimeout(),
 		// One and a half heartbeats, as long as amqp091 gives a read.
-		writeTimeout: spec.heartbeat() * 3 / 2,
+		writeTimeout: s.heartbeat() * 3 / 2,
 		tls:          tlsConfig,
 		serverName:   cfg.TLS.ServerName,
 		dial:         dial,
@@ -139,7 +138,7 @@ func connectionSettings(
 
 	return r, amqp.Config{
 		Vhost:      cfg.vhost(),
-		Heartbeat:  spec.heartbeat(),
+		Heartbeat:  s.heartbeat(),
 		Properties: props,
 		Dial:       c.Dial,
 	}, nil

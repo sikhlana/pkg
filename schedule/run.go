@@ -131,7 +131,7 @@ func (s *Scheduler) attempt(ctx context.Context, r run) result {
 	}
 
 	if r.task.overlap {
-		return stopped(ctx, r.call(ctx))
+		return r.call(ctx).stopped(ctx)
 	}
 
 	var (
@@ -159,7 +159,7 @@ func (s *Scheduler) attempt(ctx context.Context, r run) result {
 	case !ran:
 		return result{outcome: outcomeOverlapped}
 	case late:
-		return lateRunLock(ctx, r)
+		return r.lateRunLock(ctx)
 	case errors.Is(err, lock.ErrLeaseLost):
 		// The run's lease was lost, whatever the function returned.
 		res.err = err
@@ -170,7 +170,7 @@ func (s *Scheduler) attempt(ctx context.Context, r run) result {
 	}
 
 	// A failed release of the run lock alone leaves the function's outcome: lock logs it, and the work is done.
-	return stopped(ctx, res)
+	return res.stopped(ctx)
 }
 
 // claim takes a fresh handle on r's claim, bounded by the item's following tick on s's clock: a claim that hasn't
@@ -186,7 +186,7 @@ func (s *Scheduler) claim(ctx context.Context, r run) (bool, error) {
 
 // lateRunLock returns the result of a tick whose run lock was taken only after its following tick, so its function
 // didn't run: late, or stopped when ctx, the run's own context, had ended.
-func lateRunLock(ctx context.Context, r run) result {
+func (r run) lateRunLock(ctx context.Context) result {
 	err := fmt.Errorf("%w: run lock taken after the following tick %s", ErrLate, r.following.Format(time.RFC3339))
 
 	if ctx.Err() != nil {
@@ -206,14 +206,14 @@ func acquireFailed(ctx context.Context, err error) result {
 	return result{outcome: outcomeLockFailed, err: err}
 }
 
-// stopped returns res as stopped when its function failed only because ctx, the run's own context, ended. A function
+// stopped returns r as stopped when its function failed only because ctx, the run's own context, ended. A function
 // that returned nil after ctx ended stays succeeded, and one that panicked stays panicked.
-func stopped(ctx context.Context, res result) result {
-	if res.outcome == outcomeFailed && cutOff(ctx, res.err) {
-		res.outcome = outcomeStopped
+func (r result) stopped(ctx context.Context) result {
+	if r.outcome == outcomeFailed && cutOff(ctx, r.err) {
+		r.outcome = outcomeStopped
 	}
 
-	return res
+	return r
 }
 
 // cutOff reports whether err is ctx ending: ctx has ended, and err is a context error and not a lost lease, which
@@ -321,10 +321,10 @@ func (s *Scheduler) log(ctx context.Context, r run, res result) {
 		s.logger.LogAttrs(ctx, slog.LevelError, "schedule run panicked",
 			append(attrs, slog.Any("error", res.err), slog.String("stack", string(res.stack)))...)
 	case outcomeLockFailed:
-		s.logger.LogAttrs(ctx, entryLevel(r, slog.LevelError), "schedule tick skipped: lock store failed",
+		s.logger.LogAttrs(ctx, r.entryLevel(slog.LevelError), "schedule tick skipped: lock store failed",
 			append(attrs, slog.Any("error", res.err))...)
 	case outcomeOverlapped:
-		s.logger.LogAttrs(ctx, entryLevel(r, slog.LevelWarn), "schedule tick skipped: still running", attrs...)
+		s.logger.LogAttrs(ctx, r.entryLevel(slog.LevelWarn), "schedule tick skipped: still running", attrs...)
 	case outcomeStopped:
 		// A tick the stop cut off while it waited for a slot claimed nothing, so it isn't logged.
 		if res.err == nil {
@@ -333,7 +333,7 @@ func (s *Scheduler) log(ctx context.Context, r run, res result) {
 
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "schedule run stopped", append(attrs, slog.Any("error", res.err))...)
 	case outcomeLate:
-		s.logger.LogAttrs(ctx, entryLevel(r, slog.LevelWarn), "schedule tick skipped: started after its following tick",
+		s.logger.LogAttrs(ctx, r.entryLevel(slog.LevelWarn), "schedule tick skipped: started after its following tick",
 			append(attrs, slog.Any("error", res.err))...)
 	case outcomeSucceeded, outcomeClaimedElsewhere:
 	}
@@ -341,7 +341,7 @@ func (s *Scheduler) log(ctx context.Context, r run, res result) {
 
 // entryLevel returns level for a job's tick, and debug for an entry's: a store outage or a batch the cap can't drain
 // would otherwise log once per entry per tick, and schedule.runs already carries the signal.
-func entryLevel(r run, level slog.Level) slog.Level {
+func (r run) entryLevel(level slog.Level) slog.Level {
 	if r.key != "" {
 		return slog.LevelDebug
 	}

@@ -82,7 +82,7 @@ Each module gets a row here, in alphabetical order, as it lands. Import paths fo
 [docs/faults.md](./docs/faults.md) says why the faults modules match and classify store errors the way they do.
 [docs/lock.md](./docs/lock.md) says why lock, redislock and locktest make the promises they do.
 [docs/cache.md](./docs/cache.md) says why cache, rediscache, tieredcache and cachetest make the promises they do.
-[docs/rate-limiting.md](./docs/rate-limiting.md) says why httpratelimit and cache.Update make the promises they do.
+[docs/rate-limiting.md](./docs/rate-limiting.md) says why httpratelimit and Cache.Update make the promises they do.
 [docs/crypt.md](./docs/crypt.md) says why crypt makes the promises it does.
 [docs/password.md](./docs/password.md) says why password makes the promises it does.
 [docs/llm.md](./docs/llm.md) says why llmschema, llmprompt and llmclient make the promises they do.

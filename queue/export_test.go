@@ -49,7 +49,7 @@ type Result struct {
 
 // Decide returns how an attempt with result r at attempt number attempt of a queue with policy p is settled.
 func Decide(p Policy, attempt int, r Result) Outcome {
-	o := decide(p, attempt, result{err: r.Err, leaseLost: r.LeaseLost, stopped: r.Stopped, undecodable: r.Undecodable})
+	o := p.decide(attempt, result{err: r.Err, leaseLost: r.LeaseLost, stopped: r.Stopped, undecodable: r.Undecodable})
 
 	return Outcome{Settlement: o.settlement.String(), After: o.after, Dropped: o.dropped, DeadLetter: o.deadLetter}
 }

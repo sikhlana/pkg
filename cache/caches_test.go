@@ -83,11 +83,11 @@ func TestCachesTwoInstancesKeepApart(t *testing.T) {
 
 	require.NoError(t, limiter.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](t.Context(), app, "k")
+	_, found, err := app.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 
-	v, found, err := cache.Get[string](t.Context(), limiter, "k")
+	v, found, err := limiter.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -185,7 +185,7 @@ func TestCachesAskingAfterStopThenRestarting(t *testing.T) {
 
 	second.EXPECT().Get(gomock.Any(), "k").Return(nil, time.Duration(0), nil)
 
-	_, found, err := cache.Get[string](t.Context(), c, "k")
+	_, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 
@@ -385,7 +385,7 @@ func TestCachesLoaderAskingDuringStopDoesNotBlockIt(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		_, err := cache.Remember(t.Context(), app, "k", time.Minute, func(ctx context.Context) (int, error) {
+		_, err := app.Remember(t.Context(), "k", time.Minute, func(ctx context.Context) (int, error) {
 			close(loading)
 			<-ctx.Done()
 
@@ -434,7 +434,7 @@ func TestCachesStopCancelsEveryCacheBeforeDraining(t *testing.T) {
 	firstLoading, secondLoading, secondCancelled := make(chan struct{}), make(chan struct{}), make(chan struct{})
 
 	go func() {
-		_, _ = cache.Remember(t.Context(), first, "k", time.Minute, func(context.Context) (int, error) {
+		_, _ = first.Remember(t.Context(), "k", time.Minute, func(context.Context) (int, error) {
 			close(firstLoading)
 			<-release // Ignores cancellation.
 
@@ -443,7 +443,7 @@ func TestCachesStopCancelsEveryCacheBeforeDraining(t *testing.T) {
 	}()
 
 	go func() {
-		_, _ = cache.Remember(t.Context(), second, "k", time.Minute, func(ctx context.Context) (int, error) {
+		_, _ = second.Remember(t.Context(), "k", time.Minute, func(ctx context.Context) (int, error) {
 			close(secondLoading)
 			<-ctx.Done()
 			close(secondCancelled)

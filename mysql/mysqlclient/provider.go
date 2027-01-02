@@ -75,7 +75,7 @@ func NewProvider(p ProviderParams) Provider {
 			logger = logger.With(slog.String("client", o.name))
 		}
 
-		d, err := checkConfig(&spec.Config, p.Dialers)
+		d, err := spec.Config.check(p.Dialers)
 		if err != nil {
 			return nil, fmt.Errorf("validating config: %w", err)
 		}
@@ -85,7 +85,7 @@ func NewProvider(p ProviderParams) Provider {
 			return nil, fmt.Errorf("validating settings: %w", err)
 		}
 
-		driverCfg, err := driverConfig(spec, d, logger)
+		driverCfg, err := spec.driverConfig(d, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -117,10 +117,10 @@ func NewProvider(p ProviderParams) Provider {
 	}
 }
 
-// driverConfig returns the go-sql-driver config for spec, connecting through d unless it's nil. TLS goes on the config
+// driverConfig returns the go-sql-driver config for s, connecting through d unless it's nil. TLS goes on the config
 // itself, so the driver's global registry of named TLS configs is never used.
-func driverConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*mysql.Config, error) {
-	cfg, interval := spec.Config, spec.ReloadInterval
+func (s *Spec) driverConfig(d *dialer.Dialer, logger *slog.Logger) (*mysql.Config, error) {
+	cfg, interval := s.Config, s.ReloadInterval
 
 	// The driver names the server only when native verification is on, and tlsconfig turns it off to verify in its
 	// own hooks, so with no server_name the handshake would have no name to verify against. tlsconfig's verifier takes
@@ -140,11 +140,11 @@ func driverConfig(spec Spec, d *dialer.Dialer, logger *slog.Logger) (*mysql.Conf
 	driverCfg.Addr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
 	driverCfg.User = cfg.User
 	driverCfg.DBName = cfg.Database
-	driverCfg.Params = sessionParams(spec.Params)
+	driverCfg.Params = sessionParams(s.Params)
 	driverCfg.TLS = tlsConfig
-	driverCfg.Timeout = spec.connectTimeout()
-	driverCfg.ReadTimeout = spec.ReadTimeout
-	driverCfg.WriteTimeout = spec.WriteTimeout
+	driverCfg.Timeout = s.connectTimeout()
+	driverCfg.ReadTimeout = s.ReadTimeout
+	driverCfg.WriteTimeout = s.WriteTimeout
 	driverCfg.ParseTime = true
 	driverCfg.Loc = time.UTC
 	driverCfg.Logger = driverLogger{logger: logger}

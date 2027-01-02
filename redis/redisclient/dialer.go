@@ -12,16 +12,16 @@ import (
 	"go.saifmahmud.name/pkg/dialer"
 )
 
-// checkConfig returns the one of dialers cfg names, or nil when it names none, or every problem with cfg together, each
-// under its key, a dialer that can't be had among them.
-func checkConfig(cfg *Config, dialers *dialer.Dialers) (*dialer.Dialer, error) {
-	err := configvalidator.Validate(cfg)
+// check returns the one of dialers c names, or nil when it names none, or every problem with c together, each under its
+// key, a dialer that can't be had among them.
+func (c Config) check(dialers *dialer.Dialers) (*dialer.Dialer, error) {
+	err := configvalidator.Validate(&c)
 
-	if cfg.Dialer == "" {
+	if c.Dialer == "" {
 		return nil, err
 	}
 
-	d, dialerErr := dialers.Dialer(cfg.Dialer)
+	d, dialerErr := dialers.Dialer(c.Dialer)
 	if dialerErr == nil {
 		return d, err
 	}

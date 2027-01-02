@@ -17,14 +17,14 @@ import (
 	"go.saifmahmud.name/pkg/config/configvalue"
 )
 
-// readKey reads cfg's key and passphrase as they are now, returning as soon as ctx ends: a file can block whoever opens
+// readKey reads c's key and passphrase as they are now, returning as soon as ctx ends: a file can block whoever opens
 // it, and an encrypted key takes as long to open as whoever made it chose.
-func readKey(ctx context.Context, cfg Config) (ssh.Signer, error) {
+func (c Config) readKey(ctx context.Context) (ssh.Signer, error) {
 	parse := func(contents [][]byte) (ssh.Signer, error) { return parseKey(contents[0]) }
 
-	if cfg.Passphrase.IsSet() {
+	if c.Passphrase.IsSet() {
 		passphrase, err := await(ctx, func() (*configvalue.Reloader[string], error) {
-			return cfg.Passphrase.Open(configvalue.Options[string]{})
+			return c.Passphrase.Open(configvalue.Options[string]{})
 		}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("opening passphrase: %w", err)
@@ -36,7 +36,7 @@ func readKey(ctx context.Context, cfg Config) (ssh.Signer, error) {
 	}
 
 	key, err := await(ctx, func() (ssh.Signer, error) {
-		key, err := configvalue.Open(parse, configvalue.Options[ssh.Signer]{}, cfg.Key)
+		key, err := configvalue.Open(parse, configvalue.Options[ssh.Signer]{}, c.Key)
 		if err != nil {
 			return nil, err
 		}

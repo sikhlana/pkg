@@ -44,7 +44,7 @@ func TestStoreMemoryAndDiscard(t *testing.T) {
 
 			require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-			_, found, err := cache.Get[string](t.Context(), c, "k")
+			_, found, err := c.Get[string](t.Context(), "k")
 			require.NoError(t, err)
 			assert.Equal(t, name == "memory", found)
 		})
@@ -63,7 +63,7 @@ func TestStoreRestartedBeginsEmpty(t *testing.T) {
 
 		lc.RequireStart()
 
-		_, found, err := cache.Get[string](t.Context(), c, "k")
+		_, found, err := c.Get[string](t.Context(), "k")
 		require.NoError(t, err)
 		assert.False(t, found, "start %d begins empty", start+1)
 

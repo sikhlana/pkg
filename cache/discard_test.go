@@ -22,7 +22,7 @@ func TestDiscardKeepsNothing(t *testing.T) {
 
 	require.NoError(t, c.Put(ctx, "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](ctx, c, "k")
+	_, found, err := c.Get[string](ctx, "k")
 	require.NoError(t, err)
 	assert.False(t, found)
 

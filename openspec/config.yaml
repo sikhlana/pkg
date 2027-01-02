@@ -216,7 +216,8 @@ context: |
      implementations the developer declared (see the mode rule
      below). The implementations stay exported and directly
      constructible.
-  4. Plain function: stateless helpers, no fx involvement.
+  4. Plain function: stateless helpers that take no value of the
+     package's own types, no fx involvement.
 
   Config vs developer-time wiring:
   - A value's home is decided by the first of these that applies:
@@ -359,6 +360,32 @@ context: |
     methods (UnmarshalText, UnmarshalJSON and the like) take a pointer
     receiver on a type whose other methods take values, as slog.Level
     does, so its constants still satisfy encoding.TextMarshaler.
+  - A function, exported or not, that works on a value of a concrete
+    type its package declares is a method on that type, generic ones
+    included (c.Remember(ctx, ...), not cache.Remember(ctx, c, ...)):
+    since Go 1.27 a method takes its own type parameters. With several
+    such values, the receiver is the one the function is about.
+    docs/layout.md says why. These stay functions:
+    - fx helpers: a function handed to fx as a constructor or invoke,
+      a module's Provide, ProvideX, DeclareX, WithX and AsX functions
+      and a helper they share, and fxwiring's Settings, AsSettings and
+      FactoriesOf, which released modules call;
+    - constructors, and the decoding half of a pair (UnmarshalFrame),
+      since there's no value yet;
+    - functional options, and entry points whose struct only carries
+      the call's arguments (Run(ctx, Options)); a helper they hand it
+      on to is a method on it;
+    - NewContext and FromContext, shaped as the standard library's;
+    - a function that has to match a signature, such as a hook or a
+      case in a test suite's table;
+    - one that Go or the receiver rule leaves no choice: it works on a
+      single instantiation of a generic type, or needs a pointer to a
+      type whose methods take values;
+    - one that isn't about the value: it only calls it, as a callback,
+      or only takes it along with what it works on;
+    - anything in a _test.go file, where a helper takes t first and
+      what it checks second. A testing/<module>test package's own
+      files follow the rule.
   - Errors: lowercase, no trailing period (staticcheck's ST1005). A
     wrap names the operation in progress as a gerund and adds only
     what the callee doesn't already report ("loading key pair %s: %w"),

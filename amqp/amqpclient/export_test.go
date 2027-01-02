@@ -16,7 +16,7 @@ import (
 // ConnectionSettings exposes the resolver and the amqp091 config a connection for spec dials with, which the built
 // connection hides.
 func ConnectionSettings(spec Spec, opts ...Option) (rabbitmq.Resolver, amqp.Config, error) {
-	return connectionSettings(spec, dialWith(nil), buildOptions(opts), slog.New(slog.DiscardHandler))
+	return spec.connectionSettings(dialWith(nil), buildOptions(opts), slog.New(slog.DiscardHandler))
 }
 
 // NewDialer returns the dial function a connection uses, with dial in place of the TCP dial, so a test can route

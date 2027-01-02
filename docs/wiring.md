@@ -8,7 +8,7 @@ Every module that builds named instances used to hand-write the same wiring: its
 
 ## One value per module
 
-A module keeps `var wiring = fxwiring.For("<module>")` and calls its methods, so the module name is written once and every tag and error carries it. Passing the name to every call was the alternative, with a chance of a typo at each call site. A module name or kind that breaks the rules panics in `For`, since both are constants and a bad one is a programming error, as with `regexp.MustCompile`. The settings helpers are the exception to "everything is a method": they're generic over the module's Settings type, and Go methods can't take type parameters.
+A module keeps `var wiring = fxwiring.For("<module>")` and calls its methods, so the module name is written once and every tag and error carries it. Passing the name to every call was the alternative, with a chance of a typo at each call site. A module name or kind that breaks the rules panics in `For`, since both are constants and a bad one is a programming error, as with `regexp.MustCompile`. `Settings`, `AsSettings` and `FactoriesOf` are the exception to "everything is a method". They work on a `Wiring` too, so by the repository's rule ([docs/layout.md](./layout.md#functions-on-a-type-are-its-methods)) they would be its methods. They stay functions because every released module built on fxwiring calls them, and an app gets one fxwiring for all its modules: a release without the functions would stop the older modules in that app compiling. Consumers never call them, so nobody would gain from the move.
 
 ## One name rule, matched exactly
 

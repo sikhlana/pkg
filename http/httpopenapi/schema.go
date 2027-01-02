@@ -800,7 +800,7 @@ func (s *schemas) applyField(ref *openapi3.SchemaRef, f reflect.StructField, par
 	switch {
 	case !param && quoted(f):
 		quote(ref.Value)
-	case applyRules(ref.Value, f.Type, rules) && rules.omitted && f.Type.Kind() != reflect.Pointer &&
+	case rules.apply(ref.Value, f.Type) && rules.omitted && f.Type.Kind() != reflect.Pointer &&
 		(k == kindString || k == kindNumber):
 		ref = admitZero(ref, k)
 	}

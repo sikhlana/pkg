@@ -12,8 +12,8 @@ import (
 )
 
 // Write writes the skeleton of p's outline to p's README, refusing with ErrExists to replace one that's there.
-func Write(p Place) (string, error) {
-	skeleton, err := Skeleton(p)
+func (p Place) Write() (string, error) {
+	skeleton, err := p.Skeleton()
 	if err != nil {
 		return "", err
 	}
@@ -43,20 +43,20 @@ func Write(p Place) (string, error) {
 	return path, nil
 }
 
-// Skeleton returns the README skeleton of p's outline, titled with p's path from the repository root, which Lint
-// accepts as written: every section the outline requires, Test Helpers exactly when p has a double module, and TODO
-// text to replace. A command's skeleton reads its module path from its go.mod.
-func Skeleton(p Place) ([]byte, error) {
+// Skeleton returns the README skeleton of p's outline, titled with p's path from the repository root, which
+// [Document.Lint] accepts as written: every section the outline requires, Test Helpers exactly when p has a double
+// module, and TODO text to replace. A command's skeleton reads its module path from its go.mod.
+func (p Place) Skeleton() ([]byte, error) {
 	switch p.Outline {
 	case Library:
-		return []byte(librarySkeleton(p)), nil
+		return []byte(p.librarySkeleton()), nil
 	case Command:
 		data, err := os.ReadFile(filepath.Join(p.Dir, ModFile))
 		if err != nil {
 			return nil, fmt.Errorf("reading %s's module path: %w", p.Rel, err)
 		}
 
-		return []byte(commandSkeleton(p, modfile.ModulePath(data))), nil
+		return []byte(p.commandSkeleton(modfile.ModulePath(data))), nil
 	case None:
 		return nil, fmt.Errorf("%w: %s is repository tooling", ErrNoOutline, p.Rel)
 	default:
@@ -64,7 +64,7 @@ func Skeleton(p Place) ([]byte, error) {
 	}
 }
 
-func librarySkeleton(p Place) string {
+func (p Place) librarySkeleton() string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# %s\n\nTODO: what %s does, in one or two sentences.\n\n", p.Rel, p.Package)
@@ -83,7 +83,7 @@ func librarySkeleton(p Place) string {
 	return b.String()
 }
 
-func commandSkeleton(p Place, modulePath string) string {
+func (p Place) commandSkeleton(modulePath string) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# %s\n\nTODO: what %s does, in one or two sentences.\n\n", p.Rel, p.Package)

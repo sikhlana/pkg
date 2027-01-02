@@ -34,26 +34,25 @@ func (p *proxy) forRequest(req *http.Request) (*url.URL, error) {
 	return p.choose(req.URL)
 }
 
-// withProxy returns t sending its requests through the proxy cfg names, or through none when it names none. A
-// file-backed URL is re-read at most once per interval, by a rotatingTransport that starts from t; any other never
-// changes, so t itself is returned.
-func withProxy(
+// wrap returns t sending its requests through the proxy c names, or through none when it names none. A file-backed URL
+// is re-read at most once per interval, by a rotatingTransport that starts from t; any other never changes, so t itself
+// is returned.
+func (c ProxyConfig) wrap(
 	t *http.Transport,
-	cfg ProxyConfig,
 	logger *slog.Logger,
 	interval time.Duration,
 ) (roundTripper, error) {
-	if !cfg.URL.IsSet() {
+	if !c.URL.IsSet() {
 		return t, nil
 	}
 
-	noProxy := strings.Join(cfg.NoProxy, ",")
+	noProxy := strings.Join(c.NoProxy, ",")
 
 	// No Describe: the only thing worth naming is the URL, and it may carry credentials.
 	proxies, err := configvalue.Open(
 		func(contents [][]byte) (*proxy, error) { return parseProxy(contents[0], noProxy) },
 		configvalue.Options[*proxy]{Name: "proxy url", Logger: logger, Interval: interval},
-		cfg.URL,
+		c.URL,
 	)
 	if err != nil {
 		return nil, err
@@ -63,7 +62,7 @@ func withProxy(
 
 	t.Proxy = p.forRequest
 
-	if _, file := cfg.URL.Path(); !file {
+	if _, file := c.URL.Path(); !file {
 		return t, nil
 	}
 

@@ -57,8 +57,8 @@ var (
 	// The store isn't called. The error carries the key.
 	ErrInvalidKey = errors.New("invalid cache key")
 
-	// ErrInvalidLifetime is returned by [Flexible] when its fresh window isn't greater than zero and less than its
-	// lifetime. The store isn't called. The error carries both durations.
+	// ErrInvalidLifetime is returned by [Cache.Flexible] when its fresh window isn't greater than zero and less than
+	// its lifetime. The store isn't called. The error carries both durations.
 	ErrInvalidLifetime = errors.New("invalid cache lifetime")
 
 	// ErrNotInteger is returned by [Cache.Increment] and [Cache.IncrementOrAdd], and by a [Store]'s Increment, when the
@@ -70,12 +70,12 @@ var (
 	// result wouldn't fit an int64. The value is unchanged.
 	ErrOverflow = errors.New("cache counter overflow")
 
-	// ErrContended is returned by [Cache.Touch], [Pull], [Update] and [Cache.IncrementOrAdd] when concurrent writes to
-	// the key keep beating their compare-and-swap, so they can't tell what the key holds.
+	// ErrContended is returned by [Cache.Touch], [Cache.Pull], [Cache.Update] and [Cache.IncrementOrAdd] when
+	// concurrent writes to the key keep beating their compare-and-swap, so they can't tell what the key holds.
 	ErrContended = errors.New("cache key contended")
 
-	// ErrLoaderPanic is returned by [Remember] and [Flexible] to every caller waiting on a load whose loader panicked,
-	// with nothing stored. The error carries the panic's value and stack.
+	// ErrLoaderPanic is returned by [Cache.Remember] and [Cache.Flexible] to every caller waiting on a load whose
+	// loader panicked, with nothing stored. The error carries the panic's value and stack.
 	ErrLoaderPanic = errors.New("cache loader panicked")
 
 	// ErrNotStarted is returned by every cache operation while the cache's store isn't open, before the app has

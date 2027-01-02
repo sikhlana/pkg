@@ -13,9 +13,8 @@ import (
 // list and answers with an empty page. list binds page.Limit() and page.Offset(). Every error, from resolving, count,
 // list or responding, is returned unchanged; one before responding writes no headers. It panics on unusable sizes in
 // p, as Pages says.
-func Offset[Row any](
+func (p Pages) Offset[Row any](
 	c *echo.Context,
-	p Pages,
 	q httppagination.OffsetQuery,
 	count func(context.Context) (int, error),
 	list func(context.Context, httppagination.Page) ([]Row, error),

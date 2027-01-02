@@ -72,7 +72,7 @@ func Resolve(ctx context.Context, dir, modulePath string) (Source, error) {
 }
 
 // ReadReadme returns the README in a module's directory.
-func ReadReadme(s Source) ([]byte, error) {
+func (s Source) ReadReadme() ([]byte, error) {
 	data, err := os.ReadFile(filepath.Join(s.Dir, readme.File))
 	if err != nil {
 		return nil, fmt.Errorf("reading the README: %w", err)

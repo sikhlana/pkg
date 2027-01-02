@@ -32,7 +32,7 @@ func TestConcurrentUpdatesLoseNothing(t *testing.T) {
 	for range 50 {
 		wg.Go(func() {
 			for {
-				_, err := cache.Update(t.Context(), c, "n", addOne)
+				_, err := c.Update(t.Context(), "n", addOne)
 
 				if !errors.Is(err, cache.ErrContended) {
 					errs <- err
@@ -46,7 +46,7 @@ func TestConcurrentUpdatesLoseNothing(t *testing.T) {
 	wg.Wait()
 	requireNoErrors(t, errs)
 
-	n, found, err := cache.Get[int](t.Context(), c, "n")
+	n, found, err := c.Get[int](t.Context(), "n")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, 50, n)
@@ -64,9 +64,8 @@ func TestUpdateSeesAndReplacesTheRemainingLifetime(t *testing.T) {
 
 	var seen time.Duration
 
-	wrote, err := cache.Update(
+	wrote, err := c.Update(
 		t.Context(),
-		c,
 		"k",
 		func(current int, ttl time.Duration, found bool) (int, time.Duration,
 			bool,
@@ -93,7 +92,7 @@ func TestUpdatedLifetimeReplacesTheOldOne(t *testing.T) {
 
 	var seen time.Duration
 
-	wrote, err := cache.Update(t.Context(), c, "k", func(current int, ttl time.Duration, _ bool) (int, time.Duration,
+	wrote, err := c.Update(t.Context(), "k", func(current int, ttl time.Duration, _ bool) (int, time.Duration,
 		bool,
 	) {
 		seen = ttl
@@ -117,7 +116,7 @@ func TestUpdateDecliningChangesNothing(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", 1, 10*time.Second))
 
-	wrote, err := cache.Update(t.Context(), c, "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
+	wrote, err := c.Update(t.Context(), "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
 		bool,
 	) {
 		return current + 1, time.Minute, false
@@ -136,7 +135,7 @@ func TestUpdateFromAMissingKey(t *testing.T) {
 
 	c := startCache(t)
 
-	wrote, err := cache.Update(t.Context(), c, "n", func(current int, ttl time.Duration, found bool) (int,
+	wrote, err := c.Update(t.Context(), "n", func(current int, ttl time.Duration, found bool) (int,
 		time.Duration, bool,
 	) {
 		assert.False(t, found)
@@ -148,7 +147,7 @@ func TestUpdateFromAMissingKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, wrote)
 
-	n, found, err := cache.Get[int](t.Context(), c, "n")
+	n, found, err := c.Get[int](t.Context(), "n")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, 7, n)
@@ -161,14 +160,14 @@ func TestUpdateLeavesAnUndecodableValue(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	_, err := cache.Update(t.Context(), c, "k", func(int, time.Duration, bool) (int, time.Duration, bool) {
+	_, err := c.Update(t.Context(), "k", func(int, time.Duration, bool) (int, time.Duration, bool) {
 		assert.Fail(t, "fn isn't called for a value that doesn't decode")
 
 		return 0, time.Minute, true
 	})
 	require.Error(t, err)
 
-	v, found, err := cache.Get[string](t.Context(), c, "k")
+	v, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -183,7 +182,7 @@ func TestUpdateContended(t *testing.T) {
 	store.EXPECT().CompareAndSwap(gomock.Any(), "k", []byte("1"), []byte("2"), time.Minute).
 		Return(false, nil).Times(4)
 
-	_, err := cache.Update(t.Context(), c, "k", addOne)
+	_, err := c.Update(t.Context(), "k", addOne)
 	require.ErrorIs(t, err, cache.ErrContended)
 }
 
@@ -194,7 +193,7 @@ func TestUpdateWithANonPositiveLifetimeRemovesTheKey(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", 1, time.Minute))
 
-	wrote, err := cache.Update(t.Context(), c, "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
+	wrote, err := c.Update(t.Context(), "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
 		bool,
 	) {
 		return current, 0, true
@@ -231,13 +230,13 @@ func TestUpdateReadsBeneathALayer(t *testing.T) {
 	layer.EXPECT().CompareAndSwap(gomock.Any(), "k", []byte("1"), []byte("2"), time.Minute).
 		DoAndReturn(under.CompareAndSwap)
 
-	_, found, err := cache.Get[int](t.Context(), c, "k")
+	_, found, err := c.Get[int](t.Context(), "k")
 	require.NoError(t, err)
 	require.True(t, found, "the layer holds a copy")
 
 	var seen time.Duration
 
-	wrote, err := cache.Update(t.Context(), c, "k", func(current int, ttl time.Duration, _ bool) (int, time.Duration,
+	wrote, err := c.Update(t.Context(), "k", func(current int, ttl time.Duration, _ bool) (int, time.Duration,
 		bool,
 	) {
 		seen = ttl
@@ -259,15 +258,15 @@ func TestUpdateOutcomesCounted(t *testing.T) {
 	tel := newTelemetry(t)
 	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
 
-	_, err := cache.Update(t.Context(), c, "n", addOne)
+	_, err := c.Update(t.Context(), "n", addOne)
 	require.NoError(t, err)
 
-	_, err = cache.Update(t.Context(), c, "n", func(current int, _ time.Duration, _ bool) (int, time.Duration, bool) {
+	_, err = c.Update(t.Context(), "n", func(current int, _ time.Duration, _ bool) (int, time.Duration, bool) {
 		return current, time.Minute, false
 	})
 	require.NoError(t, err)
 
-	_, err = cache.Update(t.Context(), c, "n", func(string, time.Duration, bool) (string, time.Duration, bool) {
+	_, err = c.Update(t.Context(), "n", func(string, time.Duration, bool) (string, time.Duration, bool) {
 		return "", time.Minute, true
 	})
 	require.Error(t, err)
@@ -282,7 +281,7 @@ func TestUpdateRemovingAMissingKeyWritesNothing(t *testing.T) {
 	tel := newTelemetry(t)
 	c := startWith(t, cache.Params{Store: cache.NewMemory(cache.MemoryConfig{}), MeterProvider: tel.meter})
 
-	wrote, err := cache.Update(t.Context(), c, "n", func(int, time.Duration, bool) (int, time.Duration, bool) {
+	wrote, err := c.Update(t.Context(), "n", func(int, time.Duration, bool) (int, time.Duration, bool) {
 		return 1, 0, true
 	})
 	require.NoError(t, err)
@@ -308,13 +307,13 @@ func TestUpdateIgnoresAStaleCopyInALayer(t *testing.T) {
 	layer.EXPECT().CompareAndSwap(gomock.Any(), "k", []byte("2"), []byte("3"), time.Minute).
 		DoAndReturn(under.CompareAndSwap)
 
-	stale, _, err := cache.Get[int](t.Context(), c, "k")
+	stale, _, err := c.Get[int](t.Context(), "k")
 	require.NoError(t, err)
 	require.Equal(t, 1, stale, "the layer answers from its stale copy")
 
 	var seen int
 
-	wrote, err := cache.Update(t.Context(), c, "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
+	wrote, err := c.Update(t.Context(), "k", func(current int, _ time.Duration, _ bool) (int, time.Duration,
 		bool,
 	) {
 		seen = current
@@ -338,12 +337,12 @@ func TestUpdateLeavesTheValueWhenTheNextOneDoesNotEncode(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", 1.5, time.Minute))
 
-	_, err := cache.Update(t.Context(), c, "k", func(float64, time.Duration, bool) (float64, time.Duration, bool) {
+	_, err := c.Update(t.Context(), "k", func(float64, time.Duration, bool) (float64, time.Duration, bool) {
 		return math.NaN(), time.Minute, true
 	})
 	require.Error(t, err)
 
-	v, found, err := cache.Get[float64](t.Context(), c, "k")
+	v, found, err := c.Get[float64](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.InDelta(t, 1.5, v, 0)

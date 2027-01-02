@@ -81,7 +81,7 @@ func TestModuleTwoInstancesOverOneStoreKeepApart(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](t.Context(), limiter, "k")
+	_, found, err := limiter.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the cache over limiter doesn't read sessions' values")
 }
@@ -143,7 +143,7 @@ func TestModuleInstanceWithNoEntryUsesItsStoresDefaults(t *testing.T) {
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
-	v, found, err := cache.Get[string](t.Context(), c, "k")
+	v, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "v", v)
@@ -636,7 +636,7 @@ func TestModuleNamedCacheKeepsItsOwnValues(t *testing.T) {
 
 	require.NoError(t, got.limiter.Put(t.Context(), "k", "v", time.Minute))
 
-	_, found, err := cache.Get[string](t.Context(), c, "k")
+	_, found, err := c.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the default cache doesn't read the limiter's values")
 }
@@ -807,7 +807,7 @@ func TestModuleReplacedDefaultKeepsNamedCachesReal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `"v"`, string(value), "the default cache keeps the value in fake's store")
 
-	_, found, err := cache.Get[string](t.Context(), sessions, "k")
+	_, found, err := sessions.Get[string](t.Context(), "k")
 	require.NoError(t, err)
 	assert.False(t, found, "the cache named sessions doesn't read it")
 }

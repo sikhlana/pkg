@@ -9,7 +9,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httpnegotiation"
 )
 
-// Option sets the response body a helper builds from the page's rows. Without one, the body is the rows as they
+// Option sets the response body a [Pages] method builds from the page's rows. Without one, the body is the rows as they
 // are; given several, the last applies.
 type Option[Row any] struct {
 	body func(items []Row) any
@@ -37,7 +37,7 @@ func Map[Row, Resp any](fn func(Row) Resp) Option[Row] {
 	}}
 }
 
-// paginator is the part of every httppagination paginator a helper responds with.
+// paginator is the part of every httppagination paginator a [Pages] method responds with.
 type paginator[Row any] interface {
 	Items() []Row
 	WriteHeaders(h http.Header, u *url.URL)

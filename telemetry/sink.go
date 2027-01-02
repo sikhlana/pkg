@@ -70,16 +70,16 @@ func InstallErrorSink(logger *slog.Logger) func() {
 	var once sync.Once
 
 	return func() {
-		once.Do(func() { uninstall(entry) })
+		once.Do(entry.uninstall)
 	}
 }
 
-// uninstall removes entry from installs and makes the last remaining one current.
-func uninstall(entry *install) {
+// uninstall removes i from installs and makes the last remaining one current.
+func (i *install) uninstall() {
 	installsMu.Lock()
 	defer installsMu.Unlock()
 
-	installs = slices.DeleteFunc(installs, func(e *install) bool { return e == entry })
+	installs = slices.DeleteFunc(installs, func(e *install) bool { return e == i })
 
 	if len(installs) == 0 {
 		current.Store(nil)

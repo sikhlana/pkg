@@ -14,9 +14,8 @@ import (
 // page.Limit(): the extra row is how Simple knows another page follows, and without it no next page is ever reported.
 // Every error, from resolving, list or responding, is returned unchanged; one before responding writes no headers. It
 // panics on unusable sizes in p, as Pages says.
-func Simple[Row any](
+func (p Pages) Simple[Row any](
 	c *echo.Context,
-	p Pages,
 	q httppagination.OffsetQuery,
 	list func(context.Context, httppagination.Page) ([]Row, error),
 	opts ...Option[Row],

@@ -50,7 +50,7 @@ type BuildInfo struct {
 func ReadBuildInfo() BuildInfo {
 	stamped, _ := debug.ReadBuildInfo()
 
-	return resolveBuildInfo(BuildInfo{Version: Version, Revision: Revision, Time: Time}, stamped)
+	return BuildInfo{Version: Version, Revision: Revision, Time: Time}.resolve(stamped)
 }
 
 // String returns the version followed by a parenthesised, comma-separated list of the revision, the time and the
@@ -78,8 +78,8 @@ func (b BuildInfo) String() string {
 	return b.Version + " (" + strings.Join(details, ", ") + ")"
 }
 
-// resolveBuildInfo merges linked and stamped, which may be nil, as ReadBuildInfo describes.
-func resolveBuildInfo(linked BuildInfo, stamped *debug.BuildInfo) BuildInfo {
+// resolve merges b, the linked build info, and stamped, which may be nil, as ReadBuildInfo describes.
+func (b BuildInfo) resolve(stamped *debug.BuildInfo) BuildInfo {
 	if stamped == nil {
 		stamped = &debug.BuildInfo{}
 	}
@@ -97,9 +97,9 @@ func resolveBuildInfo(linked BuildInfo, stamped *debug.BuildInfo) BuildInfo {
 	}
 
 	return BuildInfo{
-		Version:  cmp.Or(linked.Version, mainVersion, defaultVersion),
-		Revision: cmp.Or(linked.Revision, settings["vcs.revision"]),
-		Time:     cmp.Or(linked.Time, settings["vcs.time"]),
+		Version:  cmp.Or(b.Version, mainVersion, defaultVersion),
+		Revision: cmp.Or(b.Revision, settings["vcs.revision"]),
+		Time:     cmp.Or(b.Time, settings["vcs.time"]),
 		Modified: settings["vcs.modified"] == "true",
 	}
 }

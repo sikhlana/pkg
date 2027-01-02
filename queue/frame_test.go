@@ -27,7 +27,7 @@ func TestFrameRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			b, err := queue.MarshalFrame(m)
+			b, err := m.MarshalFrame()
 
 			require.NoError(t, err)
 

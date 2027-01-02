@@ -141,7 +141,7 @@ func newRouter(
 		Validator:                    validator{set: set},
 	})
 
-	if err := install(e, spec, logger); err != nil {
+	if err := spec.install(e, logger); err != nil {
 		return nil, err
 	}
 
@@ -173,7 +173,7 @@ func WithName(name string) Option {
 }
 
 // install adds the standard middleware stack to e, as Provider describes it.
-func install(e *echo.Echo, spec Spec, logger *slog.Logger) error {
+func (s *Spec) install(e *echo.Echo, logger *slog.Logger) error {
 	pre, err := build(middleware.RemoveTrailingSlashConfig{})
 	if err != nil {
 		return err
@@ -181,18 +181,18 @@ func install(e *echo.Echo, spec Spec, logger *slog.Logger) error {
 
 	configs := []middlewareConfig{middleware.RecoverConfig{DisableStackAll: true}}
 
-	if spec.Config.CORS.Enabled {
-		configs = append(configs, corsConfig(spec.Config.CORS, spec.Settings.CORS))
+	if s.Config.CORS.Enabled {
+		configs = append(configs, s.Config.CORS.echoConfig(s.Settings.CORS))
 	}
 
 	// Before CSRF, which reads the whole body for a token in a form.
-	configs = append(configs, middleware.BodyLimitConfig{LimitBytes: int64(spec.bodyLimit())})
+	configs = append(configs, middleware.BodyLimitConfig{LimitBytes: int64(s.bodyLimit())})
 
-	if spec.Settings.CSRF.Enabled {
-		configs = append(configs, limitedCSRF{csrfConfig(spec.Config.CSRF, spec.Settings.CSRF)})
+	if s.Settings.CSRF.Enabled {
+		configs = append(configs, limitedCSRF{s.Config.CSRF.echoConfig(s.Settings.CSRF)})
 	}
 
-	configs = append(configs, middleware.ContextTimeoutConfig{Timeout: spec.contextTimeout()})
+	configs = append(configs, middleware.ContextTimeoutConfig{Timeout: s.contextTimeout()})
 
 	use, err := build(configs...)
 	if err != nil {

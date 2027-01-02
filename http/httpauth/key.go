@@ -36,8 +36,8 @@ const (
 
 // KeyFormat generates and recognises access keys under one prefix: the prefix, an underscore, 30 random base62
 // characters, and the base62 CRC32 (IEEE) of everything before it, zero-padded to 6 characters. A distinctive prefix
-// and the checksum let secret scanners recognise a leaked key, and let [Keys] refuse a mistyped one without a lookup.
-// Build one with [NewKeyFormat].
+// and the checksum let secret scanners recognise a leaked key, and let [KeyFormat.Keys] refuse a mistyped one without a
+// lookup. Build one with [NewKeyFormat].
 type KeyFormat struct {
 	prefix string
 }
@@ -88,17 +88,17 @@ func (f KeyFormat) Generate() Key {
 	}
 }
 
-// Keys returns an authenticator of keys in format, which matches exactly the format's prefix, an underscore and 36
+// Keys returns an authenticator of keys in f's format, which matches exactly the format's prefix, an underscore and 36
 // base62 characters. It checks a key's checksum, refusing a key whose checksum doesn't match without calling lookup,
 // then calls lookup with the key's [KeyHash] and returns what it returns. lookup refuses a key with an error matching
 // [ErrInvalidToken], such as one wrapping sql.ErrNoRows for an unknown, revoked or expired key; any other error fails
 // the request unchanged. Its security scheme is key.<prefix>, an HTTP bearer scheme with the prefix as its bearer
 // format.
-func Keys[T any](format KeyFormat, lookup func(ctx context.Context, h KeyHash) (T, error)) Authenticator[T] {
+func (f KeyFormat) Keys[T any](lookup func(ctx context.Context, h KeyHash) (T, error)) Authenticator[T] {
 	// A scheme of strings always encodes.
-	scheme, _ := json.Marshal(bearerScheme{Type: "http", Scheme: "bearer", BearerFormat: format.prefix})
+	scheme, _ := json.Marshal(bearerScheme{Type: "http", Scheme: "bearer", BearerFormat: f.prefix})
 
-	return &keyAuthenticator[T]{format: format, lookup: lookup, scheme: scheme}
+	return &keyAuthenticator[T]{format: f, lookup: lookup, scheme: scheme}
 }
 
 // keyAuthenticator is the Authenticator Keys returns.

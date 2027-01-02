@@ -49,7 +49,7 @@ func TestStructuredDecodesAValidAnswer(t *testing.T) {
 	m := &fakeModel{complete: answers(once, `{"summary":"ok"}`)}
 	rec := &spyRecorder{}
 
-	got, usage, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), rec), ask("hi"))
+	got, usage, err := newClient(t, m, config("local"), rec).Structured[summary](t.Context(), ask("hi"))
 	require.NoError(t, err)
 
 	assert.Equal(t, summary{Summary: "ok"}, got)
@@ -73,7 +73,7 @@ func TestStructuredRetriesOnceWithTheViolations(t *testing.T) {
 	req.System = "be brief"
 	req.IdempotencyKey = "call-1"
 
-	got, usage, err := llmclient.Structured[summary](t.Context(), c, req)
+	got, usage, err := c.Structured[summary](t.Context(), req)
 	require.NoError(t, err)
 
 	assert.Equal(t, summary{Summary: "fixed"}, got)
@@ -117,7 +117,7 @@ func TestStructuredUsesTheCallersSchema(t *testing.T) {
 	req := ask("classify")
 	req.Schema = &llmclient.Schema{Name: "category", Schema: schema}
 
-	got, _, err := llmclient.Structured[classification](t.Context(), newClient(t, m, config("local"), nil), req)
+	got, _, err := newClient(t, m, config("local"), nil).Structured[classification](t.Context(), req)
 	require.NoError(t, err)
 
 	assert.Equal(t, classification{Category: "sport"}, got)
@@ -133,7 +133,7 @@ func TestStructuredFailsAfterTwoViolations(t *testing.T) {
 
 	m := &fakeModel{complete: answers(once, `{}`)}
 
-	_, usage, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	_, usage, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), ask("hi"))
 
 	require.ErrorIs(t, err, llmclient.ErrInvalidAnswer)
 
@@ -149,7 +149,7 @@ func TestStructuredDecodesAProtoAnswer(t *testing.T) {
 
 	m := &fakeModel{complete: answers(once, `{"summary":"call","email":"a@example.com","phone":null}`)}
 
-	got, _, err := llmclient.Structured[*Contact](t.Context(), newClient(t, m, config("local"), nil), contactRequest(t))
+	got, _, err := newClient(t, m, config("local"), nil).Structured[*Contact](t.Context(), contactRequest(t))
 	require.NoError(t, err)
 
 	assert.True(t, proto.Equal(&Contact{Summary: "call", Reach: &Contact_Email{Email: "a@example.com"}}, got))
@@ -164,7 +164,7 @@ func TestStructuredRetriesAProtoOneofSetTwice(t *testing.T) {
 		`{"summary":"call","email":null,"phone":"123"}`,
 	)}
 
-	got, _, err := llmclient.Structured[*Contact](t.Context(), newClient(t, m, config("local"), nil), contactRequest(t))
+	got, _, err := newClient(t, m, config("local"), nil).Structured[*Contact](t.Context(), contactRequest(t))
 	require.NoError(t, err)
 
 	assert.True(t, proto.Equal(&Contact{Summary: "call", Reach: &Contact_Phone{Phone: "123"}}, got))
@@ -181,7 +181,7 @@ func TestStructuredFailsATruncatedAnswerWithoutARetry(t *testing.T) {
 		return llmclient.Response{Text: `{"summ`, Stop: llmclient.StopLength, Usage: once}, nil
 	}}
 
-	_, usage, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	_, usage, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), ask("hi"))
 
 	require.ErrorIs(t, err, llmclient.ErrTruncated)
 	assert.Equal(t, once, usage)
@@ -196,7 +196,7 @@ func TestStructuredDoesNotRetryAProviderError(t *testing.T) {
 	}}
 	rec := &spyRecorder{}
 
-	_, usage, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), rec), ask("hi"))
+	_, usage, err := newClient(t, m, config("local"), rec).Structured[summary](t.Context(), ask("hi"))
 
 	require.ErrorIs(t, err, llmclient.ErrContentFiltered)
 	assert.Equal(t, once, usage)
@@ -212,7 +212,7 @@ func TestStructuredSendsNothingForAnUnshapeableType(t *testing.T) {
 
 	m := &fakeModel{}
 
-	_, _, err := llmclient.Structured[labelled](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	_, _, err := newClient(t, m, config("local"), nil).Structured[labelled](t.Context(), ask("hi"))
 
 	require.ErrorIs(t, err, llmschema.ErrOpenObject)
 	assert.Empty(t, m.Requests())
@@ -226,7 +226,7 @@ func TestStructuredRefusesTools(t *testing.T) {
 	req := ask("hi")
 	req.Tools = []llmclient.Tool{{Name: "lookup"}}
 
-	_, _, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), req)
+	_, _, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), req)
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Empty(t, m.Requests())
@@ -237,7 +237,7 @@ func TestStructuredDerivesASanitisedSchemaName(t *testing.T) {
 
 	m := &fakeModel{complete: answers(once, `{"items":[{"name":"a"}]}`)}
 
-	got, _, err := llmclient.Structured[page[item]](t.Context(), newClient(t, m, config("local"), nil), ask("hi"))
+	got, _, err := newClient(t, m, config("local"), nil).Structured[page[item]](t.Context(), ask("hi"))
 	require.NoError(t, err)
 
 	assert.Equal(t, page[item]{Items: []item{{Name: "a"}}}, got)
@@ -258,7 +258,7 @@ func TestStructuredRefusesAnInvalidSchemaName(t *testing.T) {
 	req := ask("hi")
 	req.Schema = &llmclient.Schema{Name: "my summary", Schema: schema}
 
-	_, _, err = llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), req)
+	_, _, err = newClient(t, m, config("local"), nil).Structured[summary](t.Context(), req)
 
 	require.ErrorIs(t, err, llmclient.ErrUnsupportedSetting)
 	assert.Empty(t, m.Requests())
@@ -286,7 +286,7 @@ func TestStructuredSendsNothingForASchemaThatDoesNotCompile(t *testing.T) {
 	req.Schema = &llmclient.Schema{Name: "summary", Schema: jsontext.Value(`{"type":"object","properties":` +
 		`{"summary":{"type":"string","pattern":"("}},"required":["summary"],"additionalProperties":false}`)}
 
-	_, _, err := llmclient.Structured[summary](t.Context(), newClient(t, m, config("local"), nil), req)
+	_, _, err := newClient(t, m, config("local"), nil).Structured[summary](t.Context(), req)
 
 	require.ErrorIs(t, err, llmschema.ErrInvalidSchema)
 	assert.Empty(t, m.Requests())
@@ -297,7 +297,7 @@ func TestStructuredBuildsAProtoSchemaFromItsDescriptor(t *testing.T) {
 
 	m := &fakeModel{complete: answers(once, `{"title":"launch","at":"2026-12-14T10:00:00Z"}`)}
 
-	got, _, err := llmclient.Structured[*Event](t.Context(), newClient(t, m, config("local"), nil), ask("when?"))
+	got, _, err := newClient(t, m, config("local"), nil).Structured[*Event](t.Context(), ask("when?"))
 	require.NoError(t, err)
 
 	assert.True(
@@ -361,7 +361,7 @@ func TestStructuredRecordsEachAttemptsOutcome(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			_, _, _ = llmclient.Structured[summary](t.Context(), c, ask("hi"))
+			_, _, _ = c.Structured[summary](t.Context(), ask("hi"))
 
 			calls := rec.Calls()
 			spans := tel.spans.Ended()

@@ -27,6 +27,8 @@ jwt:
       audiences: [sites-api]
 ```
 
+Upgrading to 0.3.0: authenticators come from methods, and the functions are gone: `httpauth.Keys(format, lookup)` is now `format.Keys(lookup)`, and in the jwt subpackage `jwt.Claims[T](verifier)` is `verifier.Claims[T]()` and `jwt.Resolve(verifier, resolve)` is `verifier.Resolve(resolve)`.
+
 Upgrading to 0.2.0: code declares every issuer with `jwt.DeclareIssuer(name, jwt.IssuerSettings{...})`, and `leeway` has moved from each entry to `IssuerSettings.Leeway`. Declare each issuer the config names, and move its leeway into the declaration: an entry's `leeway` now fails startup as an unknown key unless the app allows unknown keys, and a stale environment variable such as `MY_SVC_JWT_ISSUERS_AUTH_LEEWAY` is ignored without a word, leaving the leeway at its declared value. Issuer names now match exactly and follow the name rule, lowercase letters, digits, `-` and `_`: a verifier asked for as `Auth`, or an issuer named with a dot, fails with ErrInvalidName. An entry naming no declared issuer, or a declared issuer without one, fails startup. ErrUnknownIssuer is gone: a verifier asked for under an undeclared name fails with ErrUndeclared. An app whose commands build different graphs from one config file declares, in each graph, every issuer the file names.
 
 Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a token's alg must suit its key's type and match the key's own alg when it states one, and none never verifies. Symmetric keys in a JWKS are ignored.
@@ -43,7 +45,7 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 | Guard.Middleware | Returns the Echo middleware: reads Authorization, its Bearer scheme matched ignoring case, hands the token to the first matching authenticator and puts the value it returns on the request's context. Another scheme counts as no token. An empty, unmatched or refused token gets an UnauthenticatedError matching ErrInvalidToken; any other error an authenticator returns fails the request unchanged. |
 | Guard.SecuritySchemes | Returns each authenticator's OpenAPI Security Scheme Object, as JSON, by the name it's listed under. |
 | Guard.Optional | Reports whether the guard lets a request without a bearer token through. |
-| Authenticator | Checks bearer tokens of one kind and returns the app's value for each it accepts. Keys and the jwt subpackage's verifiers are authenticators; an app's own, such as token introspection, implements the same interface. |
+| Authenticator | Checks bearer tokens of one kind and returns the app's value for each it accepts. KeyFormat.Keys and the jwt subpackage's verifiers are authenticators; an app's own, such as token introspection, implements the same interface. |
 | Authenticator.Matches | Reports whether a token has the shape the authenticator takes. Cheap, and does no I/O. |
 | Authenticator.Authenticate | Checks a token Matches accepted and returns its value. Refuses it with an error matching ErrInvalidToken; any other error fails the request unchanged. |
 | Authenticator.SecurityScheme | Returns the name the authenticator's OpenAPI Security Scheme Object is listed under, and the object as JSON. |
@@ -57,7 +59,7 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 | Key.Hash | The key's SHA-256, what the app stores and looks the key up by. |
 | Key.Hint | The prefix, _... and the key's last 4 characters, such as acme_pat_...Z9kQ, for telling keys apart in a list. Leaves over 150 of the key's bits unknown. |
 | KeyHash | The SHA-256 of a whole key. |
-| Keys | Returns an Authenticator of a KeyFormat's keys over the app's lookup: matches exactly the prefix, an underscore and 36 base62 characters, refuses a bad checksum without calling the lookup, then calls the lookup with the key's KeyHash. Its security scheme is named key. followed by the prefix, such as key.acme_pat, an HTTP bearer scheme with the prefix as its bearer format. |
+| KeyFormat.Keys | Returns an Authenticator of the format's keys over the app's lookup: matches exactly the prefix, an underscore and 36 base62 characters, refuses a bad checksum without calling the lookup, then calls the lookup with the key's KeyHash. Its security scheme is named key. followed by the prefix, such as key.acme_pat, an HTTP bearer scheme with the prefix as its bearer format. |
 | UnauthenticatedError | The error a guard returns when it refuses a request. Renders through httpproblem as a 401 titled Unauthorized, with no detail and the WWW-Authenticate header from its Header. The zero value is the refusal of a request without a token. |
 | UnauthenticatedError.Error | Returns why the token was refused, the message of the error that refused it, such as invalid bearer token: checksum mismatch, or ErrMissingToken's message for a missing token. For logs and traces; the problem never holds it. |
 | UnauthenticatedError.Unwrap | Returns ErrInvalidToken for a refused token and ErrMissingToken for a missing one, never the error that refused it, so nothing that error carries reaches the problem. |
@@ -86,8 +88,8 @@ Algorithms are never configured: only the JWKS's RSA, EC and OKP keys verify, a 
 | Verifiers.Verifier | Returns the Verifier of the issuer declared under a name, matched exactly, the same one for every call with the name. Ask for it in a handler's constructor. Checks the name's form first, failing with ErrInvalidName, then fails with ErrStarted once the app has started, ErrUndeclared for a name no issuer was declared under, naming the declared ones, ErrUnconfiguredIssuer for a declared issuer without an entry, or an error naming IssuerSettings.Leeway for a negative leeway. |
 | Verifiers.Ready | Fails with ErrUnavailable, naming each issuer asked for whose JWKS has never been fetched; passes when none was asked for. A fetched issuer stays ready through failed refreshes. httphealth's CheckFunc shape, for readiness only. |
 | Verifier | Verifies one issuer's JWTs against the asymmetric keys of its JWKS. Safe for concurrent use. |
-| Claims | Returns an httpauth.Authenticator of a Verifier's tokens that decodes each verified token's claims straight into the principal type, ignoring unknown members and leaving missing ones zero. |
-| Resolve | Returns an httpauth.Authenticator of a Verifier's tokens that decodes each verified token's claims into a claims type and returns what the app's resolver function makes of them. Go infers both types from the function, so a method value needs no type arguments. A resolver refuses a token with an error matching httpauth.ErrInvalidToken; any other error fails the request unchanged. The authenticator's security scheme is jwt. followed by the issuer's declared name, such as jwt.auth, an HTTP bearer scheme in the JWT format. |
+| Verifier.Claims | Returns an httpauth.Authenticator of the verifier's tokens that decodes each verified token's claims straight into the principal type, ignoring unknown members and leaving missing ones zero. |
+| Verifier.Resolve | Returns an httpauth.Authenticator of the verifier's tokens that decodes each verified token's claims into a claims type and returns what the app's resolver function makes of them. Go infers both types from the function, so a method value needs no type arguments. A resolver refuses a token with an error matching httpauth.ErrInvalidToken; any other error fails the request unchanged. The authenticator's security scheme is jwt. followed by the issuer's declared name, such as jwt.auth, an HTTP bearer scheme in the JWT format. |
 | Config | The operator config; see Configuration. |
 | IssuerConfig | One issuer; see Configuration. |
 | UnavailableError | The error a verifier returns for a token it can't check because its issuer's keys can't be fetched. Matches ErrUnavailable and renders through httpproblem as a 503, with a detail naming nothing internal and Retry-After from its Header. Never a refusal, so a client keeps its token. |
@@ -183,7 +185,7 @@ Without a cache, every request costs one indexed query. To save it, wrap the loo
 
 ```go
 func (a *Accounts) CachedByKeyHash(ctx context.Context, h httpauth.KeyHash) (Principal, error) {
-	return cache.Remember(ctx, a.cache, "access-key:"+hex.EncodeToString(h[:]), time.Minute,
+	return a.cache.Remember(ctx, "access-key:"+hex.EncodeToString(h[:]), time.Minute,
 		func(ctx context.Context) (Principal, error) { return a.ByKeyHash(ctx, h) })
 }
 ```
@@ -217,7 +219,7 @@ if err != nil {
 	return err
 }
 
-api := httpauth.Required(httpauth.Keys(format, accounts.ByKeyHash))
+api := httpauth.Required(format.Keys(accounts.ByKeyHash))
 
 e.GET("/sites", listSites, api.Middleware())
 ```
@@ -245,7 +247,7 @@ func NewSites(p SitesParams) (*Sites, error) {
 		return nil, err
 	}
 
-	keys := httpauth.Keys(format, p.Accounts.ByKeyHash)
+	keys := format.Keys(p.Accounts.ByKeyHash)
 
 	return &Sites{
 		api:    httpauth.Required(keys),
@@ -311,8 +313,8 @@ func NewAccountsHandler(p AccountsParams) (*AccountsHandler, error) {
 	}
 
 	return &AccountsHandler{api: httpauth.Required(
-		jwt.Resolve(users, p.Accounts.FromClaims),
-		jwt.Claims[Principal](services),
+		users.Resolve(p.Accounts.FromClaims),
+		services.Claims[Principal](),
 	)}, nil
 }
 ```
@@ -371,5 +373,5 @@ if err := lc.Start(ctx); err != nil {
 	return err
 }
 
-e.GET("/me", me, httpauth.Required(jwt.Claims[Principal](auth)).Middleware())
+e.GET("/me", me, httpauth.Required(auth.Claims[Principal]()).Middleware())
 ```

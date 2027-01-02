@@ -591,7 +591,7 @@ func TestStructuredDoesNotRetryARefusal(t *testing.T) {
 
 	h := newHost(t, reply(refusal))
 
-	_, usage, err := llmclient.Structured[answer](t.Context(), client(t, config(h), h.Client()), ask("hi"))
+	_, usage, err := client(t, config(h), h.Client()).Structured[answer](t.Context(), ask("hi"))
 
 	require.ErrorIs(t, err, llmclient.ErrContentFiltered)
 	assert.Equal(t, int64(20), usage.InputTokens)

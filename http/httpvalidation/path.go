@@ -177,16 +177,16 @@ func index(s string) (int, bool) {
 	return i, err == nil
 }
 
-// compareSegments orders an index before a name, indices numerically and names by their bytes.
-func compareSegments(a, b Segment) int {
+// compare orders an index before a name, indices numerically and names by their bytes.
+func (s Segment) compare(b Segment) int {
 	switch {
-	case a.isIndex && b.isIndex:
-		return cmp.Compare(a.index, b.index)
-	case a.isIndex:
+	case s.isIndex && b.isIndex:
+		return cmp.Compare(s.index, b.index)
+	case s.isIndex:
 		return -1
 	case b.isIndex:
 		return 1
 	default:
-		return strings.Compare(a.name, b.name)
+		return strings.Compare(s.name, b.name)
 	}
 }

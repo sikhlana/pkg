@@ -46,7 +46,7 @@ type Section struct {
 // and fail with duplicate, a sentinel of the module's own, for a name registered twice. The module collects what's
 // registered as a []Factory[T] from the group group:"<module>:<noun>::registered", such as
 // group:"cache:store::registered". FactoriesOf panics on a noun that isn't a valid kind. It's a function, not a method
-// on [Wiring], because methods can't take type parameters.
+// on [Wiring], for the reason [Settings] is.
 func FactoriesOf[T any](w Wiring, noun string, duplicate error) Factories[T] {
 	checkKind("FactoriesOf", noun)
 

@@ -31,10 +31,10 @@ var sample = account{Login: "octocat", Token: "ghp_secret", Repos: []string{"hel
 func TestEncryptValueRoundTrip(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	value, err := crypt.EncryptValue(t.Context(), k, purpose, sample)
+	value, err := k.EncryptValue(t.Context(), purpose, sample)
 	require.NoError(t, err)
 
-	opened, err := crypt.DecryptValue[account](t.Context(), k, purpose, value)
+	opened, err := k.DecryptValue[account](t.Context(), purpose, value)
 	require.NoError(t, err)
 
 	assert.Equal(t, sample, opened.Value)
@@ -44,10 +44,10 @@ func TestEncryptValueRoundTrip(t *testing.T) {
 func TestSignValueRoundTrip(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	token, err := crypt.SignValue(t.Context(), k, purpose, sample, time.Hour)
+	token, err := k.SignValue(t.Context(), purpose, sample, time.Hour)
 	require.NoError(t, err)
 
-	opened, err := crypt.VerifyValue[account](t.Context(), k, purpose, token)
+	opened, err := k.VerifyValue[account](t.Context(), purpose, token)
 	require.NoError(t, err)
 
 	assert.Equal(t, sample, opened.Value)
@@ -56,10 +56,10 @@ func TestSignValueRoundTrip(t *testing.T) {
 func TestDecryptValueGainedField(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	value, err := crypt.EncryptValue(t.Context(), k, purpose, sample)
+	value, err := k.EncryptValue(t.Context(), purpose, sample)
 	require.NoError(t, err)
 
-	opened, err := crypt.DecryptValue[accountV2](t.Context(), k, purpose, value)
+	opened, err := k.DecryptValue[accountV2](t.Context(), purpose, value)
 	require.NoError(t, err)
 
 	assert.Equal(t, accountV2{Login: sample.Login, Token: sample.Token, Repos: sample.Repos}, opened.Value)
@@ -68,10 +68,10 @@ func TestDecryptValueGainedField(t *testing.T) {
 func TestDecryptValueLostField(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	value, err := crypt.EncryptValue(t.Context(), k, purpose, accountV2{Login: "octocat", Scope: "repo"})
+	value, err := k.EncryptValue(t.Context(), purpose, accountV2{Login: "octocat", Scope: "repo"})
 	require.NoError(t, err)
 
-	opened, err := crypt.DecryptValue[account](t.Context(), k, purpose, value)
+	opened, err := k.DecryptValue[account](t.Context(), purpose, value)
 	require.NoError(t, err)
 
 	assert.Equal(t, account{Login: "octocat"}, opened.Value)
@@ -80,10 +80,10 @@ func TestDecryptValueLostField(t *testing.T) {
 func TestDecryptValueAnotherShape(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	value, err := crypt.EncryptValue(t.Context(), k, purpose, "a string")
+	value, err := k.EncryptValue(t.Context(), purpose, "a string")
 	require.NoError(t, err)
 
-	_, err = crypt.DecryptValue[account](t.Context(), k, purpose, value)
+	_, err = k.DecryptValue[account](t.Context(), purpose, value)
 
 	require.ErrorIs(t, err, crypt.ErrDecode)
 }
@@ -91,19 +91,19 @@ func TestDecryptValueAnotherShape(t *testing.T) {
 func TestVerifyValueAnotherShape(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	token, err := crypt.SignValue(t.Context(), k, purpose, "a string", 0)
+	token, err := k.SignValue(t.Context(), purpose, "a string", 0)
 	require.NoError(t, err)
 
-	_, err = crypt.VerifyValue[account](t.Context(), k, purpose, token)
+	_, err = k.VerifyValue[account](t.Context(), purpose, token)
 
 	require.ErrorIs(t, err, crypt.ErrDecode)
 }
 
 func TestDecryptValuePreviousKey(t *testing.T) {
-	value, err := crypt.EncryptValue(t.Context(), newKeyring(t, key("a")), purpose, sample)
+	value, err := newKeyring(t, key("a")).EncryptValue(t.Context(), purpose, sample)
 	require.NoError(t, err)
 
-	opened, err := crypt.DecryptValue[account](t.Context(), newKeyring(t, key("b"), key("a")), purpose, value)
+	opened, err := newKeyring(t, key("b"), key("a")).DecryptValue[account](t.Context(), purpose, value)
 	require.NoError(t, err)
 
 	assert.Equal(t, sample, opened.Value)
@@ -111,10 +111,10 @@ func TestDecryptValuePreviousKey(t *testing.T) {
 }
 
 func TestVerifyValuePreviousKey(t *testing.T) {
-	token, err := crypt.SignValue(t.Context(), newKeyring(t, key("a")), purpose, sample, 0)
+	token, err := newKeyring(t, key("a")).SignValue(t.Context(), purpose, sample, 0)
 	require.NoError(t, err)
 
-	opened, err := crypt.VerifyValue[account](t.Context(), newKeyring(t, key("b"), key("a")), purpose, token)
+	opened, err := newKeyring(t, key("b"), key("a")).VerifyValue[account](t.Context(), purpose, token)
 	require.NoError(t, err)
 
 	assert.Equal(t, sample, opened.Value)
@@ -124,31 +124,31 @@ func TestVerifyValuePreviousKey(t *testing.T) {
 func TestTypedFailuresPassThrough(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	value, err := crypt.EncryptValue(t.Context(), k, "github-token", sample)
+	value, err := k.EncryptValue(t.Context(), "github-token", sample)
 	require.NoError(t, err)
 
-	_, err = crypt.DecryptValue[account](t.Context(), k, "slack-token", value)
+	_, err = k.DecryptValue[account](t.Context(), "slack-token", value)
 	require.ErrorIs(t, err, crypt.ErrInvalid)
 
 	c := withClock(k)
 
-	token, err := crypt.SignValue(t.Context(), k, purpose, sample, time.Second)
+	token, err := k.SignValue(t.Context(), purpose, sample, time.Second)
 	require.NoError(t, err)
 
 	c.Advance(2 * time.Second)
 
-	_, err = crypt.VerifyValue[account](t.Context(), k, purpose, token)
+	_, err = k.VerifyValue[account](t.Context(), purpose, token)
 	require.ErrorIs(t, err, crypt.ErrExpired)
 }
 
 func TestEncodeFailure(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	_, err := crypt.EncryptValue(t.Context(), k, purpose, make(chan int))
+	_, err := k.EncryptValue(t.Context(), purpose, make(chan int))
 	require.Error(t, err)
 	require.NotErrorIs(t, err, crypt.ErrDecode)
 
-	_, err = crypt.SignValue(t.Context(), k, purpose, make(chan int), 0)
+	_, err = k.SignValue(t.Context(), purpose, make(chan int), 0)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, crypt.ErrDecode)
 }
@@ -180,22 +180,22 @@ func TestPurposeRequired(t *testing.T) {
 			return err
 		},
 		"EncryptValue": func() error {
-			_, err := crypt.EncryptValue(t.Context(), k, "", sample)
+			_, err := k.EncryptValue(t.Context(), "", sample)
 
 			return err
 		},
 		"DecryptValue": func() error {
-			_, err := crypt.DecryptValue[account](t.Context(), k, "", value)
+			_, err := k.DecryptValue[account](t.Context(), "", value)
 
 			return err
 		},
 		"SignValue": func() error {
-			_, err := crypt.SignValue(t.Context(), k, "", sample, time.Hour)
+			_, err := k.SignValue(t.Context(), "", sample, time.Hour)
 
 			return err
 		},
 		"VerifyValue": func() error {
-			_, err := crypt.VerifyValue[account](t.Context(), k, "", token)
+			_, err := k.VerifyValue[account](t.Context(), "", token)
 
 			return err
 		},
@@ -211,22 +211,22 @@ func TestPurposeRequired(t *testing.T) {
 func TestEncryptValueEmptyPurposeSkipsEncoding(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	_, err := crypt.EncryptValue(t.Context(), k, "", make(chan int))
+	_, err := k.EncryptValue(t.Context(), "", make(chan int))
 	require.ErrorIs(t, err, crypt.ErrInvalidPurpose)
 
-	_, err = crypt.SignValue(t.Context(), k, "", make(chan int), 0)
+	_, err = k.SignValue(t.Context(), "", make(chan int), 0)
 	require.ErrorIs(t, err, crypt.ErrInvalidPurpose)
 }
 
 func TestSignValueNegativeLifetime(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	token, err := crypt.SignValue(t.Context(), k, purpose, sample, -time.Hour)
+	token, err := k.SignValue(t.Context(), purpose, sample, -time.Hour)
 
 	require.ErrorIs(t, err, crypt.ErrNegativeLifetime)
 	assert.Empty(t, token)
 
-	_, err = crypt.SignValue(t.Context(), k, purpose, make(chan int), -time.Hour)
+	_, err = k.SignValue(t.Context(), purpose, make(chan int), -time.Hour)
 
 	require.ErrorIs(t, err, crypt.ErrNegativeLifetime)
 }
@@ -234,7 +234,7 @@ func TestSignValueNegativeLifetime(t *testing.T) {
 func TestDecryptValueNullIsZero(t *testing.T) {
 	k := newKeyring(t, key("a"))
 
-	opened, err := crypt.DecryptValue[account](t.Context(), k, purpose, encrypt(t, k, "null"))
+	opened, err := k.DecryptValue[account](t.Context(), purpose, encrypt(t, k, "null"))
 	require.NoError(t, err)
 
 	assert.Equal(t, account{}, opened.Value)

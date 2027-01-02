@@ -62,7 +62,7 @@ type section struct {
 	Redis Config `mapstructure:"redis"`
 }
 
-// validate returns every problem with cfg, each under redis.
-func validate(cfg Config) error {
-	return configvalidator.Validate(&section{Redis: cfg})
+// validateSection returns every problem with c, each under redis.
+func (c Config) validateSection() error {
+	return configvalidator.Validate(&section{Redis: c})
 }

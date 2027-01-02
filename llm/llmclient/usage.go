@@ -46,9 +46,9 @@ func (u Usage) reported() bool {
 }
 
 // Recorder receives every model call a client or an embedder makes, when the call returns and before its error is
-// handled: each [Structured] attempt, refusals, provider errors and cancelled calls included. Record runs synchronously
-// on the call's path, so a slow one should hand off to its own queue, and returns nothing, so metering never fails a
-// call. An app has at most one; to reach several sinks, it fans out inside its own.
+// handled: each [Client.Structured] attempt, refusals, provider errors and cancelled calls included. Record runs
+// synchronously on the call's path, so a slow one should hand off to its own queue, and returns nothing, so metering
+// never fails a call. An app has at most one; to reach several sinks, it fans out inside its own.
 type Recorder interface {
 	// Record receives the call's context without its cancellation, so its values, such as a tenant, are there even
 	// for a call that was cancelled. The call's span is still open in it, so a recorder can annotate the span.
@@ -64,7 +64,8 @@ type Call struct {
 	Provider string
 	Model    string
 
-	// Operation is chat for [Client.Complete], [Client.Stream] and [Structured], and embeddings for [Embedder.Embed].
+	// Operation is chat for [Client.Complete], [Client.Stream] and [Client.Structured], and embeddings for
+	// [Embedder.Embed].
 	Operation string
 
 	// Usage is what the provider reported, zero when it reported nothing.
@@ -74,7 +75,7 @@ type Call struct {
 	// validation and decoding.
 	Duration time.Duration
 
-	// Attempt is 1, or 2 for [Structured]'s retry.
+	// Attempt is 1, or 2 for [Client.Structured]'s retry.
 	Attempt int
 
 	// Err is the error the call returned, nil on success.

@@ -64,7 +64,7 @@ func Diff(ctx context.Context, repo git.Repo, base string) (Change, error) {
 	return c, nil
 }
 
-// Changed returns the library modules whose contents the pull request changes, sorted by directory. Version rules apply
+// Modules returns the library modules whose contents the pull request changes, sorted by directory. Version rules apply
 // to these.
 //
 // A file counts for the module that owns it in each layout it exists in: an added file for its owner at HEAD, a deleted
@@ -72,7 +72,7 @@ func Diff(ctx context.Context, repo git.Repo, base string) (Change, error) {
 // module, because a go.mod was added or removed below a module's root, counts for both owners. The Makefile at a
 // module's root doesn't count: it only runs the shared targets, so it needs no release. Only modules that exist at HEAD
 // are returned.
-func Changed(ws workspace.Workspace, c Change) []workspace.Module {
+func (c Change) Modules(ws workspace.Workspace) []workspace.Module {
 	headDirs := ws.Dirs()
 	marked := map[string]bool{}
 
@@ -114,9 +114,9 @@ func Changed(ws workspace.Workspace, c Change) []workspace.Module {
 }
 
 // Select returns the library modules to lint and test: every module when the change includes root configuration
-// (.go-version, .golangci.yml, go.work, mise.toml or make/module.mk), otherwise the Changed ones and those whose root
-// Makefile changed.
-func Select(ws workspace.Workspace, c Change) []workspace.Module {
+// (.go-version, .golangci.yml, go.work, mise.toml or make/module.mk), otherwise those [Change.Modules] returns and
+// those whose root Makefile changed.
+func (c Change) Select(ws workspace.Workspace) []workspace.Module {
 	selected := map[string]bool{}
 	headDirs := ws.Dirs()
 
@@ -130,7 +130,7 @@ func Select(ws workspace.Workspace, c Change) []workspace.Module {
 		}
 	}
 
-	for _, m := range Changed(ws, c) {
+	for _, m := range c.Modules(ws) {
 		selected[m.Dir] = true
 	}
 

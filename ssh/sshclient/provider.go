@@ -132,7 +132,7 @@ func newConnector(ctx context.Context, spec Spec, o options, logger *slog.Logger
 	c := &connector{spec: spec, dial: o.dial, logger: logger}
 
 	if spec.Config.Key.IsSet() {
-		key, err := readKey(ctx, spec.Config)
+		key, err := spec.Config.readKey(ctx)
 		if err != nil {
 			return nil, err
 		}

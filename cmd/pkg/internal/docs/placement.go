@@ -49,7 +49,7 @@ func Placement(pkg string) (string, bool) {
 			"two otlpgrpc packages, and telemetry.InstallGlobals for third-party code that reads OpenTelemetry's " +
 			"globals.", true
 	case "lock", "queue", "broadcast", "cache", "tieredcache", "redislock", "rediscache", "redisbroadcast",
-		"amqpqueue", "httpratelimit", "httpauth", "dialer", "sshdialer", "socks5dialer", "filesystem":
+		"amqpqueue", "httpratelimit", "httpauth", "dialer", "sshdialer", "socks5dialer", "filesystem", "sshfilesystem":
 		return backends, true
 	default:
 		return "", false

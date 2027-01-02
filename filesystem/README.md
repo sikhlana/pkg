@@ -4,7 +4,7 @@ Gives an app named disks to keep files on, each on a driver its operator chooses
 
 ## Configuration
 
-The code declares the disks, with ProvideDisk, and lists the drivers they may be on: ProvideLocal, ProvideMemory, a driver module, or one of the app's own. filesystem registers no driver of its own accord. Operator config is keyed by disk under the app's filesystem section: each entry picks its disk's driver and holds a section per driver, under the driver's name. The app's Config type is filesystem.Config over its own struct of driver sections, one field per driver it lists besides local that takes one, tagged with the driver's name and marked `validate:"-"`; the local driver's section is always there.
+The code declares the disks, with ProvideDisk, and lists the drivers they may be on: ProvideLocal, ProvideMemory, a driver module, such as [ssh/sshfilesystem](../ssh/sshfilesystem/README.md), or one of the app's own. filesystem registers no driver of its own accord. Operator config is keyed by disk under the app's filesystem section: each entry picks its disk's driver and holds a section per driver, under the driver's name. The app's Config type is filesystem.Config over its own struct of driver sections, one field per driver it lists besides local that takes one, tagged with the driver's name and marked `validate:"-"`; the local driver's section is always there.
 
 | Field | Type | Description |
 |-------|------|-------------|

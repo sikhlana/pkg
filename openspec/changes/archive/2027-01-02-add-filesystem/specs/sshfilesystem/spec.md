@@ -141,8 +141,9 @@ Calls and open files SHALL share one connection, and a name or a file the server
 ### Requirement: Reading in order isn't held to one request at a time
 
 Reading a file in order SHALL ask the server for more at a time as it goes on, whichever function does the reading, so a long round trip
-doesn't set the speed. What's held SHALL stay within 1 MiB for an open file, and reading at scattered offsets SHALL ask for no more than
-it was asked.
+doesn't set the speed. It SHALL ask for more only while what it asked for comes quickly, so that reading ahead never fills a slow link
+until the keepalive takes the connection for lost. What's held SHALL stay within 1 MiB for an open file, and reading at scattered offsets
+SHALL ask for no more than it was asked.
 
 #### Scenario: A download over a slow link
 
@@ -156,6 +157,12 @@ it was asked.
 - **WHEN** it's read to its end with `io.ReadAll`, `io.CopyN`, `io.TeeReader`, `io.SectionReader`, `bufio.Scanner` and `http.ServeContent`,
   each on its own
 - **THEN** each gets all of it in less than half a second, where a scanner would otherwise take five
+
+#### Scenario: A link that's slow and works
+
+- **GIVEN** a keepalive interval of one second, and a link that carries 200 KiB a second
+- **WHEN** a file of several MiB is copied with `io.Copy`
+- **THEN** all of it arrives over one connection
 
 ### Requirement: Reading ahead is never seen
 

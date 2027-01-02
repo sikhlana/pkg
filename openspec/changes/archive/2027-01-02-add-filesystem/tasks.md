@@ -137,18 +137,18 @@ and each runs and fails before the code it covers. "The scenarios of X" means th
 
 ## 5. Tier 3: ssh/sshfilesystem (waits for filesystem 0.1.1 and filesystemtest 0.1.0 to be published)
 
-- [ ] 5.1 Create the module at 0.1.0, as 1.1 does, and write the in-process server in `helpers_test.go`: x/crypto with `pkg/sftp`'s own
+- [x] 5.1 Create the module at 0.1.0, as 1.1 does, and write the in-process server in `helpers_test.go`: x/crypto with `pkg/sftp`'s own
   server behind it, and switches to drop the session or the connection, to stop answering at the SFTP start or at a chosen request, to
   change its version message in passing so that OpenSSH's rename or sync extension is missing, since `pkg/sftp` sets those for the whole
   process, to refuse mode changes, to delay each answer and to count connections. Done when a plain `pkg/sftp` client reads a file through
   it
-- [ ] 5.2 `config.go` and `settings.go`: `Config` and its `Validate`, `Settings`, `WithSettings` and `AsSettings`. Test the scenario of
+- [x] 5.2 `config.go` and `settings.go`: `Config` and its `Validate`, `Settings`, `WithSettings` and `AsSettings`. Test the scenario of
   "The operator names the server and the root", and a bad setting. Done when they pass
-- [ ] 5.3 `connection.go`: the shared connection of design.md Decision 7. Test the scenarios of "Opening proves the server and the root",
+- [x] 5.3 `connection.go`: the shared connection of design.md Decision 7. Test the scenarios of "Opening proves the server and the root",
   "A lost connection is made again when it's needed" and "A dead server doesn't hold calls for ever", a session that ends while its SSH
   connection stays up, closing during an attempt, an `Open` whose context ends during one and a connection that then comes late, opening
   again after closing, and that no goroutine is left. Done when they pass under `-race`, ten times over
-- [ ] 5.4 `fs.go` and `file.go`: the filesystem and its files, with the answers translated as Decision 7 lists. Test the scenarios of "A
+- [x] 5.4 `fs.go` and `file.go`: the filesystem and its files, with the answers translated as Decision 7 lists. Test the scenarios of "A
   disk keeps filesystem's contract on a server", "A loss is told apart", "One bad call doesn't end the others" and "The server decides a
   new file's mode", a loss during each way of reading and writing a file, one that a send meets first with the socket's own error, one
   right after a real end of file, a reader and a writer that fail with errors of their own, one of them wrapping `io.EOF`, each error
@@ -156,32 +156,108 @@ and each runs and fails before the code it covers. "The scenarios of X" means th
   writes, the scenarios of "Reading ahead is never seen", reads at offsets from many goroutines at once and at scattered ones counted in
   bytes asked for, `iotest.TestReader`, that nothing is held once a file is closed, a name under a file on a server that only says it
   failed, and an error that never holds the root's path. Done when they pass
-- [ ] 5.5 Test the scenarios of "Reading in order isn't held to one request at a time" with a delay of 10ms each way. Done when it passes
+- [x] 5.5 Test the scenarios of "Reading in order isn't held to one request at a time" with a delay of 10ms each way. Done when it passes
   three times in three under `-race`
-- [ ] 5.6 `driver.go` and `module.go`: `Driver`, `New`, `Params` and `Module`, tested under fxtest with the real modules, and
+- [x] 5.6 `driver.go` and `module.go`: `Driver`, `New`, `Params` and `Module`, tested under fxtest with the real modules, and
   `filesystemtest.Conformance` over the in-process server. Done when both pass
-- [ ] 5.7 Integration tests against OpenSSH in a container, skipped under `-short`: the suite, a root given relative to the user's
+- [x] 5.7 Integration tests against OpenSSH in a container, skipped under `-short`: the suite, a root given relative to the user's
   directory, a user confined with a chroot, a server restarted between two calls and during a download, a file whose name isn't UTF-8
   listed and then opened, and a file the user may not read. Done when they pass
-- [ ] 5.8 `ssh/sshfilesystem/README.md`: the section, wiring beside `sshclient.Module` and `filesystem.Module`, who decides a file's mode,
+- [x] 5.8 `ssh/sshfilesystem/README.md`: the section, wiring beside `sshclient.Module` and `filesystem.Module`, who decides a file's mode,
   that links are the server's to confine and how, what a lost server looks like and for how long, how long a call waits while the server
   can't be reached, sharing one connection, appending from two clients, how far a file reads ahead and what it holds, that what another
   client writes can be missed by as much, and why an upload is slower than a download. Done when `make lint` passes and every export has a
   row
-- [ ] 5.9 Verify `ssh/sshfilesystem`
+- [x] 5.9 Verify `ssh/sshfilesystem`
+- [x] 5.10 First review: take `WriteTo` out, so a file can be used, closed and copied within itself while it's copied. A server that answers
+  16 KiB at most is asked for no more than three times the file. A seek forward within what's held keeps the rest, tested with a tar file
+  over the slow link and with a write after the seek, and nothing is held once `io.EOF` is returned. Each has a test that failed before
+- [x] 5.11 First review: `RemoveAll` asks for the name to be removed first, and never goes into what a link leads to, on a server that
+  describes a link as its target too. A link that the server won't remove is never reported as gone. Done when both are tested with the
+  removal granted and refused, and the target keeps its files
+- [x] 5.12 First review: a part of a listing is the caller's to append to, a zero time leaves that one as it is and one the protocol can't
+  carry is unsupported, and a server's text with a backslash isn't passed on. Each has a test that failed before
+- [x] 5.13 Repeat 5.9 after the first review
+- [x] 5.14 Second review: what ProFTPD says is a directory is read as a link before it's taken for one, so walking never follows a link there,
+  for one more request a directory and none for anything else. The suite runs over a server that describes links so
+- [x] 5.15 Second review: reading in order and at offsets make room for each other within 1 MiB, and neither is held to less than 32 KiB a
+  round trip when both go on at once. Each is tested over the slow link
+- [x] 5.16 Second review: a refused rename is unsupported only when the server says no more than that it failed, reading and writing no bytes
+  fail on a file that's closed or lost, and no error of the package is a variable outside `errors.go`. The first two have tests that failed
+  before
+- [x] 5.17 Repeat 5.9 after the second review
+- [x] 5.18 Third review: `RemoveAll` takes a directory that went while it looked for removed, and still fails for a link that the server
+  won't remove. Tested with the directory gone at each request
+- [x] 5.19 Third review: a create or a `Mkdir` that's refused with nothing there is asked for again, five times at most and never after a
+  loss, so its error says that something is there when that's why. Tested with the removal between the two requests, and with a server
+  that always refuses
+- [x] 5.20 Third review: nothing is held once a file has been read to its length, when the server has said that it ends there, and status
+  11 is taken as a bare refusal is. Each has a test that failed before
+- [x] 5.21 Repeat 5.9 after the third review
+- [x] 5.22 Fourth review: nothing refers to a buffer that isn't counted, tested by what's left in memory after a collection
+- [x] 5.23 Fourth review: opening a named pipe to read fails as unsupported, and no open is sent. Tested by the requests, and on OpenSSH
+  with a download beside it
+- [x] 5.24 Fourth review: the test of both ways of reading at once goes by the requests on the way at once. Done when it fails with both
+  held to 32 KiB
+- [x] 5.25 Repeat 5.9 after the fourth review
+- [x] 5.26 Fifth review: a read that's answered with neither data nor an error fails, and says so, after what came before it. Tested for
+  each way of reading, in small parts and in one, with the answer at the start and further on, and run over rclone by hand
+- [x] 5.27 Fifth review: `Driver`'s godoc says which calls may be sent again
+- [x] 5.28 Repeat 5.9 after the fifth review
+- [x] 5.29 Sixth review: `MkdirAll` never says that something is there, a link that leads nowhere included, and a directory that another
+  caller made first is no failure. Tested over the in-process server and OpenSSH
+- [x] 5.30 Sixth review: every use of a lost file says so, `Sync` and what's refused before it's sent included. Tested for each method, on
+  a server with the sync extension and on one without
+- [x] 5.31 Sixth review: opening with `os.O_SYNC` is unsupported and sends nothing, and the README says to call `Sync` instead. It and the
+  godoc say that a time left alone loses its fraction
+- [x] 5.32 Repeat 5.9 after the sixth review
+- [x] 5.33 Seventh review: what's read ahead goes up only while answers come within a quarter of the keepalive interval, and comes down
+  when they don't. Tested over a link that's slowed down, with one file and with four, and by what's asked for. The tests over 20ms stay
+  as they are
+- [x] 5.34 Seventh review: a root that's a link is the directory it leads to, tested by walking it and with the suite over one
+- [x] 5.35 Seventh review: any name costs a bounded number of requests, and one of more than 4,096 bytes none. Tested with a file in the
+  way at several depths
+- [x] 5.36 Seventh review: nothing makes the root or puts a file in its place. Tested with the root there and gone
+- [x] 5.37 Repeat 5.9 after the seventh review
+- [x] 5.38 `RemoveAll` removes all it can at every depth and returns the first error, and a loss ends it. Tested with the same tree over
+  the server and over the local driver, and with a loss halfway
+- [x] 5.39 An answer that says OK and lacks what was asked for fails the call, for every kind of answer that can be checked. Tested for
+  each call that needs one, the root check included
+- [x] 5.40 Repeat 5.9
 
 ## 6. Tier 3: the whole of it
 
-- [ ] 6.1 Run an fx app from the workspace with two disks, by hand: `driver: local`, then `driver: memory`, then `driver: sftp` against
+- [x] 6.1 Run an fx app from the workspace with two disks, by hand: `driver: local`, then `driver: memory`, then `driver: sftp` against
   OpenSSH in a container, changing only the config, each uploading through an HTTP handler, listing and downloading 100 MiB. Write the
   results into design.md. Done when the same code works on all three, and a file of that size comes back with the same checksum
-- [ ] 6.2 `docs/filesystem.md` from Decisions 1, 3, 4, 5, 6, 7 and 8, a pointer in `docs/ssh.md` where it says sshclient has no SFTP, and
+- [x] 6.2 `docs/filesystem.md` from Decisions 1, 3, 4, 5, 6, 7 and 8, a pointer in `docs/ssh.md` where it says sshclient has no SFTP, and
   the root README's row and docs line. Correct `docs/layout.md`, "Stores and backends", where it says that in a client's group the group's
   name is the operator's word: `driver: sftp` picks sshfilesystem. Such a package starts with its client's name, which is usually the
   operator's word too. Done when each link resolves and that section holds for sshfilesystem
-- [ ] 6.3 Point `ssh/sshclient/README.md` to the driver where it says how to copy files, with a patch bump of its VERSION above what main
+- [x] 6.3 Point `ssh/sshclient/README.md` to the driver where it says how to copy files, with a patch bump of its VERSION above what main
   holds, and give the driver the placement filesystem has for `pkg docs`. Done when `make check-readmes` and the placement test pass, and
   sshclient verifies
-- [ ] 6.4 `make gowork`, and a patch bump of `cmd/pkg/VERSION` (baked values and a placement note). Done when `make check-generated` and
+- [x] 6.4 `make gowork`, and a patch bump of `cmd/pkg/VERSION` (baked values and a placement note). Done when `make check-generated` and
   `make check-readmes` pass and `cmd/pkg` verifies
-- [ ] 6.5 Run `make sweep`. If it fails, fix, and repeat 5.9, 6.3, 6.4 and the sweep until it passes
+- [x] 6.5 Run `make sweep`. If it fails, fix, and repeat 5.9, 6.3, 6.4 and the sweep until it passes
+- [x] 6.6 First review: `filesystem/README.md` names this driver among the driver modules, with a patch bump of its VERSION above what main
+  holds. Done when `filesystem` verifies
+- [x] 6.7 First review: the driver's README, `docs/filesystem.md` and design.md say that `io.Copy` reads ahead, and the README what ProFTPD
+  gets wrong. Done when `make check-readmes` passes and each link resolves
+- [x] 6.8 Repeat 6.4 and the sweep after the first review
+- [x] 6.9 Second review: the driver's README says how to see what another server keeps, and what to use on ProFTPD in place of `Mkdir`. It,
+  `docs/filesystem.md` and design.md say how links and the room for reading ahead are settled. Done when `make check-readmes` passes and each
+  link resolves
+- [x] 6.10 Repeat 6.4 and the sweep after the second review
+- [x] 6.11 Third review: `ssh/sshclient/README.md` names the client whose sessions run a command. Done when sshclient verifies
+- [x] 6.12 Repeat 6.4 and the sweep after the third review
+- [x] 6.13 Repeat 6.4 and the sweep after the fourth review
+- [x] 6.14 Fifth review: the README says what `pkg/sftp` says of AWS Transfer, and `docs/filesystem.md` says no more of links and refusals
+  than the code does
+- [x] 6.15 Repeat 6.4 and the sweep after the fifth review
+- [x] 6.16 Repeat 6.4 and the sweep after the sixth review
+- [x] 6.17 Seventh review: the README says what a slow link needs, which calls wait for two attempts and which named pipes aren't caught,
+  and `docs/filesystem.md` has no count of the suite's drivers
+- [x] 6.18 Repeat 6.4 and the sweep after the seventh review
+- [x] 6.19 design.md lists what was found and left, and `docs/filesystem.md` says what an empty answer does
+- [x] 6.20 Repeat 6.4 and the sweep

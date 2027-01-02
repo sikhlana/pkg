@@ -13,7 +13,7 @@ require (
 	go.saifmahmud.name/pkg/fx/fxwiring v0.2.0
 	go.saifmahmud.name/pkg/redis/redisclient v0.3.0
 	go.saifmahmud.name/pkg/redis/redislock v0.3.0
-	go.saifmahmud.name/pkg/testing/cachetest v0.4.0
+	go.saifmahmud.name/pkg/testing/cachetest v0.7.0
 	go.uber.org/fx v1.24.0
 )
 

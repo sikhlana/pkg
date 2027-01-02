@@ -13,7 +13,7 @@ import (
 
 // Tools returns the binary names of the go: tools mise.toml pins that a pull request must scan, sorted: those whose pin
 // the change adds or changes, or all of them when it changes .go-version.
-func Tools(ctx context.Context, repo git.Repo, c Change) ([]string, error) {
+func (c Change) Tools(ctx context.Context, repo git.Repo) ([]string, error) {
 	head, _, err := repo.FileAt(ctx, "HEAD", mise.File)
 	if err != nil {
 		return nil, err

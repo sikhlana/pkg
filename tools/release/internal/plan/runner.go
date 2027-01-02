@@ -66,9 +66,9 @@ func newRunner(p RunnerParams) kernelrun.Func {
 			return err
 		}
 
-		selected := Select(ws, files)
+		selected := files.Select(ws)
 
-		tools, err := Tools(ctx, repo, files)
+		tools, err := files.Tools(ctx, repo)
 		if err != nil {
 			return err
 		}

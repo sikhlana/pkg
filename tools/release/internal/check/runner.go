@@ -67,7 +67,7 @@ func ProvideRunner() fx.Option {
 
 func newRunner(p RunnerParams) kernelrun.Func {
 	return func(ctx context.Context) error {
-		err := run(ctx, p.Request)
+		err := p.Request.run(ctx)
 
 		// A panic in a worker reaches the runner as an error, whose message leaves the stack out.
 		parallel.LogPanics(ctx, p.Logger, slog.LevelError, err)
@@ -76,7 +76,7 @@ func newRunner(p RunnerParams) kernelrun.Func {
 	}
 }
 
-func run(ctx context.Context, req Request) error {
+func (req Request) run(ctx context.Context) error {
 	repo, err := git.Open(ctx, ".")
 	if err != nil {
 		return err

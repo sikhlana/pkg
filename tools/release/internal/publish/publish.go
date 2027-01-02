@@ -53,7 +53,7 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 	for i, m := range modules {
 		var unreleased bool
 
-		outcomes[i], versions[i], unreleased = lookUp(ctx, opts, m)
+		outcomes[i], versions[i], unreleased = opts.lookUp(ctx, m)
 
 		if unreleased {
 			pending = append(pending, i)
@@ -61,7 +61,7 @@ func Run(ctx context.Context, opts Options) ([]Outcome, error) {
 	}
 
 	built := parallel.Map(ctx, jobs, pending, func(ctx context.Context, i int) (prepared, error) {
-		release, skipped, err := newRelease(ctx, opts, modules[i], versions[i])
+		release, skipped, err := opts.newRelease(ctx, modules[i], versions[i])
 
 		return prepared{release: release, skipped: skipped}, err
 	})
@@ -126,7 +126,7 @@ type prepared struct {
 
 // lookUp reads m's version and asks GitHub whether it has a release. It returns m's outcome so far, failed or released,
 // the version, and whether it still needs a release.
-func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, string, bool) {
+func (o Options) lookUp(ctx context.Context, m workspace.Module) (Outcome, string, bool) {
 	outcome := Outcome{Dir: m.Dir, Status: StatusFailed}
 
 	v, err := version.Parse(m.Version)
@@ -144,7 +144,7 @@ func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, str
 
 	outcome.Tag = m.Tag(v)
 
-	released, err := opts.Releases.Exists(ctx, outcome.Tag)
+	released, err := o.Releases.Exists(ctx, outcome.Tag)
 
 	switch {
 	case err != nil:
@@ -159,22 +159,22 @@ func lookUp(ctx context.Context, opts Options, m workspace.Module) (Outcome, str
 }
 
 // newRelease builds m's release for v, and lists the versions skipped since m's previous release.
-func newRelease(ctx context.Context, opts Options, m workspace.Module, v string) (Release, []string, error) {
+func (o Options) newRelease(ctx context.Context, m workspace.Module, v string) (Release, []string, error) {
 	tag := m.Tag(v)
 
-	tagged, err := opts.Repo.TagExists(ctx, tag)
+	tagged, err := o.Repo.TagExists(ctx, tag)
 	if err != nil {
 		return Release{}, nil, err
 	}
 
-	release := Release{Tag: tag, Target: opts.SHA}
-	end := opts.SHA
+	release := Release{Tag: tag, Target: o.SHA}
+	end := o.SHA
 
 	if tagged {
 		release.Target, end = "", tag
 	}
 
-	versions, err := opts.Repo.Versions(ctx, m.TagPrefix())
+	versions, err := o.Repo.Versions(ctx, m.TagPrefix())
 	if err != nil {
 		return Release{}, nil, err
 	}
@@ -185,11 +185,11 @@ func newRelease(ctx context.Context, opts Options, m workspace.Module, v string)
 		from = m.Tag(previous)
 	}
 
-	if release.Notes, err = notes(ctx, opts, m, from, end); err != nil {
+	if release.Notes, err = o.notes(ctx, m, from, end); err != nil {
 		return Release{}, nil, err
 	}
 
-	skipped, err := skippedVersions(ctx, opts, m, v, previous, from, end)
+	skipped, err := o.skippedVersions(ctx, m, v, previous, from, end)
 	if err != nil {
 		return Release{}, nil, err
 	}
@@ -199,15 +199,14 @@ func newRelease(ctx context.Context, opts Options, m workspace.Module, v string)
 
 // skippedVersions returns, in ascending order, the versions m's VERSION held in commits from from to end that sit
 // between previous (exclusive) and v and have no tag.
-func skippedVersions(
+func (o Options) skippedVersions(
 	ctx context.Context,
-	opts Options,
 	m workspace.Module,
 	v, previous, from, end string,
 ) ([]string, error) {
 	file := m.File(workspace.VersionFile)
 
-	commits, err := opts.Repo.Commits(ctx, from, end, file)
+	commits, err := o.Repo.Commits(ctx, from, end, file)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +219,7 @@ func skippedVersions(
 			tagged bool
 		)
 
-		if held, err = heldVersion(ctx, opts.Repo, commit, file); err != nil {
+		if held, err = heldVersion(ctx, o.Repo, commit, file); err != nil {
 			return nil, err
 		}
 
@@ -229,7 +228,7 @@ func skippedVersions(
 			continue
 		}
 
-		if tagged, err = opts.Repo.TagExists(ctx, m.Tag(held)); err != nil {
+		if tagged, err = o.Repo.TagExists(ctx, m.Tag(held)); err != nil {
 			return nil, err
 		}
 
@@ -261,14 +260,14 @@ func heldVersion(ctx context.Context, repo git.Repo, commit, file string) (strin
 
 // notes lists the subjects of the commits from from to end that touch m's files, excluding nested modules; every such
 // commit when from is empty, for a first release.
-func notes(ctx context.Context, opts Options, m workspace.Module, from, end string) (string, error) {
+func (o Options) notes(ctx context.Context, m workspace.Module, from, end string) (string, error) {
 	pathspecs := []string{m.Dir}
 
-	for _, nested := range opts.Workspace.Nested(m) {
+	for _, nested := range o.Workspace.Nested(m) {
 		pathspecs = append(pathspecs, ":(exclude)"+nested)
 	}
 
-	subjects, err := opts.Repo.Subjects(ctx, from, end, pathspecs...)
+	subjects, err := o.Repo.Subjects(ctx, from, end, pathspecs...)
 	if err != nil {
 		return "", err
 	}

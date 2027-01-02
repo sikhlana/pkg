@@ -55,6 +55,15 @@ func ValidateField[P, F any](parent *P, field *F) error {
 	return at.prefix(validate(target.Elem())).orNil()
 }
 
+// UnderKey returns the problems in err, which a caller found in a part of a config it checked on its own, each under the
+// key path gives, one segment at a time, followed by the key err names itself: for a section whose check reports
+// "client.addrs", UnderKey(err, "lock", "redis") reports "lock.redis.client.addrs". It reads err as [Validate] reads
+// what a [Validator] returns: an error that carries no key, or that wraps one that does, is reported whole under path,
+// and still matches what it did. UnderKey returns an [Errors], or nil when err holds no problem, and never modifies err.
+func UnderKey(err error, path ...string) error {
+	return entryPath(path).prefix(err).orNil()
+}
+
 // validate runs both passes over root and returns every violation, keyed beneath root.
 func validate(root reflect.Value) Errors {
 	var w walker

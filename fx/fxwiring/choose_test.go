@@ -40,28 +40,28 @@ func TestChoose(t *testing.T) {
 		"several declared, none chosen": {
 			declared: []string{"redis", "local"},
 			err:      fxwiring.ErrChoiceRequired,
-			message:  "choice required: test: mode is unset, and more than one backend is declared; declared: local, redis",
+			message:  "choice required: test: broadcast.backend is unset, and more than one backend is declared; declared: local, redis",
 		},
 		"nothing declared, none chosen": {
 			err:     fxwiring.ErrNothingDeclared,
-			message: "nothing declared: test: no backend is declared for mode",
+			message: "nothing declared: test: no backend is declared for broadcast.backend",
 		},
 		"nothing declared, one chosen": {
 			chosen:  "redis",
 			err:     fxwiring.ErrNothingDeclared,
-			message: "nothing declared: test: no backend is declared for mode",
+			message: "nothing declared: test: no backend is declared for broadcast.backend",
 		},
 		"an undeclared choice": {
 			chosen:   "local",
 			declared: []string{"redis"},
 			err:      fxwiring.ErrUndeclared,
-			message:  `undeclared name: test: mode "local" names no declared backend; declared: redis`,
+			message:  `undeclared name: test: broadcast.backend "local" names no declared backend; declared: redis`,
 		},
 		"a choice matched exactly": {
 			chosen:   "Redis",
 			declared: []string{"redis"},
 			err:      fxwiring.ErrUndeclared,
-			message:  `undeclared name: test: mode "Redis" names no declared backend; declared: redis`,
+			message:  `undeclared name: test: broadcast.backend "Redis" names no declared backend; declared: redis`,
 		},
 	}
 
@@ -69,7 +69,7 @@ func TestChoose(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := wiring.Choose("backend", "mode", tc.chosen, tc.declared)
+			got, err := wiring.Choose("backend", "broadcast.backend", tc.chosen, tc.declared)
 
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
@@ -90,7 +90,7 @@ func TestChooseLeavesDeclaredAsGiven(t *testing.T) {
 
 	declared := []string{"redis", "local", "redis"}
 
-	_, err := wiring.Choose("backend", "mode", "", declared)
+	_, err := wiring.Choose("backend", "broadcast.backend", "", declared)
 
 	require.ErrorIs(t, err, fxwiring.ErrChoiceRequired)
 	assert.Equal(t, []string{"redis", "local", "redis"}, declared)
@@ -100,6 +100,6 @@ func TestChoosePanicsOnAnInvalidKind(t *testing.T) {
 	t.Parallel()
 
 	assert.PanicsWithValue(t, `fxwiring: Choose: invalid kind "Backend"`, func() {
-		_, _ = wiring.Choose("Backend", "mode", "", []string{"redis"})
+		_, _ = wiring.Choose("Backend", "broadcast.backend", "", []string{"redis"})
 	})
 }

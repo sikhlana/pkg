@@ -94,6 +94,17 @@ type segment struct {
 // name holding dots or brackets never has to be parsed back out of a string.
 type path []segment
 
+// entryPath returns the path of map entries names gives, outermost first, each kept whole.
+func entryPath(names []string) path {
+	p := make(path, 0, len(names))
+
+	for _, name := range names {
+		p = append(p, segment{kind: entryKind, name: name})
+	}
+
+	return p
+}
+
 // child returns p followed by s, without sharing p's backing array.
 func (p path) child(s segment) path {
 	return append(slices.Clip(p), s)

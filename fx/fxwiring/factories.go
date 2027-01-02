@@ -12,12 +12,13 @@ import (
 )
 
 // Factories registers what a module's instances can run on, such as a cache's stores: each under a name, with a
-// factory that builds a T from an instance's name and the config section the instance holds under that name. The zero
-// Factories isn't usable; build one with [FactoriesOf].
+// factory that builds a T from an instance's name and the config section the instance holds under that name. Those of
+// [Factories.Unnamed] build it from the section alone. The zero Factories isn't usable; build one with [FactoriesOf].
 type Factories[T any] struct {
 	w         Wiring
 	noun      string
 	duplicate error
+	unnamed   bool
 }
 
 // Factory is one registered factory. A module takes those registered from their group, and [Factories.Index] gives
@@ -26,6 +27,7 @@ type Factory[T any] struct {
 	name    string
 	section reflect.Type
 	factory reflect.Value
+	unnamed bool
 }
 
 // Section is one field of an app's struct of sections, as [SectionsOf] reads it. A module whose Config holds a section
@@ -53,11 +55,19 @@ func FactoriesOf[T any](w Wiring, noun string, duplicate error) Factories[T] {
 	return Factories[T]{w: w, noun: noun, duplicate: duplicate}
 }
 
+// Unnamed returns f for a module an app has one instance of: its factories take a section and no name.
+func (f Factories[T]) Unnamed() Factories[T] {
+	f.unnamed = true
+
+	return f
+}
+
 // Provide registers the factory name. constructor can take anything fx can supply, and returns the factory, optionally
 // followed by an error: a func taking an instance's name and its section, of any type, and returning a T, optionally
-// followed by an error. anns are applied to constructor after Provide's own, and are for its inputs; one that tags the
-// result fails startup with fx's error. An invalid name fails startup with [ErrInvalidName], and a constructor of any
-// other shape with [ErrInvalidBuild], naming the module, the name and the type.
+// followed by an error. Of [Factories.Unnamed], the factory takes the section alone. anns are applied to constructor
+// after Provide's own, and are for its inputs; one that tags the result fails startup with fx's error. An invalid name
+// fails startup with [ErrInvalidName], and a constructor of any other shape with [ErrInvalidBuild], naming the module,
+// the name and the type.
 func (f Factories[T]) Provide(name string, constructor any, anns ...fx.Annotation) fx.Option {
 	if err := f.w.CheckName(name); err != nil {
 		return fx.Error(err)
@@ -77,7 +87,7 @@ func (f Factories[T]) Provide(name string, constructor any, anns ...fx.Annotatio
 			append([]fx.Annotation{fx.As(new(any)), fx.ResultTags(builtTag)}, anns...)...,
 		)),
 		fx.Provide(fx.Annotate(func(factory any) Factory[T] {
-			return Factory[T]{name: name, section: section, factory: reflect.ValueOf(factory)}
+			return Factory[T]{name: name, section: section, factory: reflect.ValueOf(factory), unnamed: f.unnamed}
 		}, fx.ParamTags(builtTag), fx.ResultTags(fmt.Sprintf(`group:"%s:%s::registered"`, f.w.module, f.noun)))),
 	)
 }
@@ -139,21 +149,37 @@ func (f Factories[T]) sectionType(name string, ct reflect.Type) (reflect.Type, e
 	if isConstructor(ct) {
 		ft, _ := result(ct)
 
-		if isBuild(ft) && ft.NumIn() == 2 && ft.In(0) == reflect.TypeFor[string]() {
+		if isBuild(ft) && f.takesInputs(ft) {
 			if built, one := result(ft); one && built.AssignableTo(want) {
-				return ft.In(1), nil
+				return ft.In(ft.NumIn() - 1), nil
 			}
 		}
 	}
 
+	takes := "an instance's name and section"
+
+	if f.unnamed {
+		takes = "a section and no name"
+	}
+
 	return nil, fmt.Errorf("%w: %s: %s %q: constructor is %v, not a func returning a factory, optionally followed by "+
-		"an error, that takes an instance's name and section and returns a %v, optionally followed by an error",
-		ErrInvalidBuild, f.w.module, f.noun, name, ct, want)
+		"an error, that takes %s and returns a %v, optionally followed by an error",
+		ErrInvalidBuild, f.w.module, f.noun, name, ct, takes, want)
+}
+
+// takesInputs reports whether ft, a factory's type, takes what f's factories are given: an instance's name and a section,
+// or the section alone when f is unnamed.
+func (f Factories[T]) takesInputs(ft reflect.Type) bool {
+	if f.unnamed {
+		return ft.NumIn() == 1
+	}
+
+	return ft.NumIn() == 2 && ft.In(0) == reflect.TypeFor[string]()
 }
 
 // Build builds the instance name from its own sections, which [Factories.Index] checked the types of: the factory gets
-// the one under its name, the last when there are several, or a zero one. It returns the factory's error as it is, for
-// the module to word.
+// the one under its name, the last when there are several, or a zero one. One of [Factories.Unnamed] is given no name,
+// whatever name is. Build returns the factory's error as it is, for the module to word.
 func (f Factory[T]) Build(name string, sections []Section) (T, error) {
 	section := reflect.Zero(f.section)
 
@@ -163,7 +189,13 @@ func (f Factory[T]) Build(name string, sections []Section) (T, error) {
 		}
 	}
 
-	out := f.factory.Call([]reflect.Value{reflect.ValueOf(name), section})
+	args := []reflect.Value{reflect.ValueOf(name), section}
+
+	if f.unnamed {
+		args = args[1:]
+	}
+
+	out := f.factory.Call(args)
 
 	var built T
 

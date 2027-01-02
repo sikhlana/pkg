@@ -27,9 +27,10 @@ var (
 	// it passes or doesn't return one value, optionally followed by an error, nil and variadic builds included; for a
 	// spec given to [Wiring.Instance] that isn't a constructor returning exactly the spec its build takes; for names
 	// given to [Wiring.CheckNames] that isn't a constructor returning []string; for a constructor given to
-	// [Factories.Provide] that doesn't return a factory; and is what [Factories.Index] returns for a section of another
-	// type than its factory takes. The error names the module, the instance, factory or field when there is one, and the
-	// types involved. A consumer's spec or factory constructor can produce it, so a module re-exports it under its own
-	// name.
+	// [Wiring.ProvideConfig] that doesn't return exactly the module's config, or whose config's sections aren't a struct;
+	// for one given to [Factories.Provide] that doesn't return a factory of the shape its Factories takes; and is what
+	// [Factories.Index] returns for a section of another type than its factory takes. The error names the module, the
+	// instance, factory or field when there is one, and the types involved. A consumer's spec, config or factory
+	// constructor can produce it, so a module re-exports it under its own name.
 	ErrInvalidBuild = errors.New("invalid build")
 )

@@ -8,18 +8,23 @@ import (
 )
 
 var (
-	// ErrNothingDeclared fails startup when no backend is registered, whatever [Config.Mode] says, such as an app that
+	// ErrNothingDeclared fails startup when no backend is registered, whatever [Config.Backend] says, such as an app that
 	// doesn't list [ProvideLocal]. The error names the module.
 	ErrNothingDeclared = fxwiring.ErrNothingDeclared
 
-	// ErrChoiceRequired fails startup when [Config.Mode] is unset and several backends are registered. The error names
-	// the registered backends.
+	// ErrChoiceRequired fails startup when [Config.Backend] is unset and several backends are registered. The error names
+	// the key, broadcast.backend, and the registered backends.
 	ErrChoiceRequired = fxwiring.ErrChoiceRequired
 
-	// ErrUndeclared fails startup when [Config.Mode] names no registered backend, carrying the mode and the registered
-	// backends, and is returned by [Broadcaster.Broadcast] for a topic no subscriber in the app subscribes to,
-	// carrying the topic.
+	// ErrUndeclared fails startup when [Config.Backend] names no registered backend, and for a field of the app's backend
+	// sections that names none, naming the key or the field and the registered backends. [Broadcaster.Broadcast] returns
+	// it for a topic no subscriber in the app subscribes to, naming the topic.
 	ErrUndeclared = fxwiring.ErrUndeclared
+
+	// ErrInvalidBuild fails startup for a [ProvideBackend] constructor that doesn't return a factory of a [Backend], a
+	// [ProvideConfig] constructor that doesn't return a [Config], and a field of the app's backend sections of another
+	// type than its backend's section. The error names the types.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
 
 	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.

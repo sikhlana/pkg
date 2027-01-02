@@ -13,22 +13,28 @@ import (
 	"go.saifmahmud.name/pkg/faults"
 )
 
-// HandlerGroup is the fx group tag of handlers provided directly, such as one [NewHandler] builds, annotated into it.
-// Each counts as a queue the app handles, so the Producer sends to it and the operator may give it an entry under
-// Config.Queues; reading their queues builds them, so they're built in every command that lists Module, not only with
-// the Worker, and a malformed queue name among them fails building the app with ErrInvalidQueue. One that takes the
-// Producer or Sender builds that in every command too, which opens the backend's send half. ProvideHandler's handlers
-// aren't in it, and are built only with the Worker.
+// HandlerGroup is the fx group tag of handlers provided directly, such as one [NewHandler] builds, annotated into it,
+// whichever broker each is on. Each counts as a queue the app handles on its broker, so the broker's sender sends to it
+// and the operator may give it an entry under [BrokerConfig.Queues]; reading what they name builds them, so they're built
+// in every command that lists [Module], not only with a [Worker], and one that names a malformed queue fails building the
+// app with [ErrInvalidQueue], and a broker nobody declares with [ErrUndeclared]. One that takes
+// [*Brokers] has the codecs and telemetry built in every command too, and one that asks it for a sender as it's built has
+// that broker opened for sending. [ProvideHandler]'s handlers aren't in it, and are built only with their broker's Worker.
 const HandlerGroup = `group:"queue:handler"`
 
-// builtHandler names a ProvideHandler constructor's result inside the private module that pairs it with its queue;
-// providedHandler is the group of handlers ProvideHandler builds, which only the Worker reads; and registeredHandler
-// is the group of queue names ProvideHandler registers, which Module checks without building any handler.
+// builtHandler names a [ProvideHandler] constructor's result inside the private module that pairs it with its queue,
+// and registeredHandler is the group of the queues ProvideHandler registers handlers on, which [Module] checks without
+// building any handler.
 const (
 	builtHandler      = `name:"queue:handler::built"`
-	providedHandler   = `group:"queue:handler::provided"`
 	registeredHandler = `group:"queue:handler::registered"`
 )
+
+// providedHandlers returns the group tag of the handlers [ProvideHandler] builds on the broker, which only the broker's
+// [Worker] reads.
+func providedHandlers(broker string) string {
+	return fmt.Sprintf(`group:"queue:handler::provided:%s"`, broker)
+}
 
 // Reasons a message is dead-lettered or dropped, as queue.reason on queue.dead_lettered.messages and
 // queue.dropped.messages.
@@ -39,9 +45,10 @@ const (
 	reasonExhausted   = "exhausted"
 )
 
-// Handler handles one queue's messages, decoding each into its own type. NewHandler builds one, and ProvideHandler
-// registers one from the graph. A queue has at most one handler in a process.
+// Handler handles the messages of one queue on one broker, decoding each into its own type. [NewHandler] builds one,
+// and [ProvideHandler] registers one from the graph. A queue on a broker has at most one handler in a process.
 type Handler struct {
+	broker  string
 	queue   string
 	policy  Policy
 	prepare func() (target any, call func(ctx context.Context) error)
@@ -54,6 +61,10 @@ type HandlerOption func(*Handler)
 type DeliveryInfo struct {
 	// ID identifies the message, the same on every attempt: a key for making the handler idempotent.
 	ID string
+
+	// Broker is the broker the message was received from, which tells apart the queues of a handler function that serves
+	// one name on several.
+	Broker string
 
 	// Queue is the queue the message was received from.
 	Queue string
@@ -74,29 +85,6 @@ type handlerParams[T any] struct {
 
 	Handler func(ctx context.Context, msg T) error `name:"queue:handler::built"`
 }
-
-// handledParams is the input of the checks Module runs on the queues the app handles: those ProvideHandler registers,
-// by name, and those of the handlers in HandlerGroup.
-type handledParams struct {
-	fx.In
-
-	Config     Config
-	Registered []handlerQueue `group:"queue:handler::registered"`
-	Direct     []Handler      `group:"queue:handler"`
-
-	DirectQueues *directQueues
-}
-
-// directQueues carries the queues of the handlers in HandlerGroup from checkHandled to the Producer, whichever comes
-// first. It depends on nothing, so a handler in the group can take the Producer: a Producer that took the group itself
-// would depend on the handler in turn.
-type directQueues struct {
-	names    []string
-	producer *Producer
-}
-
-// handlerQueue is a queue name ProvideHandler registered a handler on.
-type handlerQueue string
 
 // retryError is the failure Retry returns.
 type retryError struct {
@@ -152,15 +140,21 @@ func WithPolicy(p Policy) HandlerOption {
 	}
 }
 
-// NewHandler returns a Handler for the queue name that decodes each message into a new T through the queue codec
-// chain and calls handle with it. When T is a pointer type, such as a generated proto message, it decodes into a new
-// value of the type it points to. What handle returns decides how the message is settled: nil acknowledges it, an
-// error wrapping ErrDrop discards it, one wrapping ErrDeadLetter or classified by faults as permanent dead-letters
-// it, Retry asks for a retry after a set delay, and any other error, a panic or the timeout retries it after the
-// backoff. The name is checked when the Worker is built. A nil option is skipped.
-func NewHandler[T any](name string, handle func(ctx context.Context, msg T) error, opts ...HandlerOption) Handler {
+// NewHandler returns a [Handler] for the queue name on broker that decodes each message into a new T through the queue
+// codec chain and calls handle with it. When T is a pointer type, such as a generated proto message, it decodes into a
+// new value of the type it points to. What handle returns decides how the message is settled: nil acknowledges it, an
+// error wrapping [ErrDrop] discards it, one wrapping [ErrDeadLetter] or classified by faults as permanent dead-letters
+// it, [Retry] asks for a retry after a set delay, and any other error, a panic or the timeout retries it after the
+// backoff. The names are checked when the [Worker] is built, which takes its own broker's handlers alone. A nil option
+// is skipped.
+func NewHandler[T any](
+	broker, name string,
+	handle func(ctx context.Context, msg T) error,
+	opts ...HandlerOption,
+) Handler {
 	h := Handler{
-		queue: name,
+		broker: broker,
+		queue:  name,
 		prepare: func() (any, func(context.Context) error) {
 			var v T
 
@@ -184,23 +178,25 @@ func NewHandler[T any](name string, handle func(ctx context.Context, msg T) erro
 	return h
 }
 
-// ProvideHandler registers the handler constructor builds from the graph on the queue name, as NewHandler describes,
-// and declares the queue, so the Producer sends to it and the operator may give it an entry under Config.Queues.
-// constructor can take any parameters fx can supply, and returns a func(context.Context, T) error, optionally
-// followed by an error; it's built only when the Worker is, so a command that only sends never builds it. An invalid
-// name fails startup with ErrInvalidQueue, and a second handler on one queue with ErrDuplicateHandler.
-func ProvideHandler[T any](name string, constructor any, opts ...HandlerOption) fx.Option {
-	if err := checkQueue(name); err != nil {
+// ProvideHandler registers the handler constructor builds from the graph on the queue name on broker, as [NewHandler]
+// describes, and declares the queue, so the broker's sender sends to it and the operator may give it an entry under
+// [BrokerConfig.Queues]. constructor can take any parameters fx can supply, [*Brokers] among them, and returns a
+// func(context.Context, T) error, optionally followed by an error; it's built only when the broker's [Worker] is, so a
+// command that only sends never builds it. An invalid queue name fails startup with [ErrInvalidQueue], an invalid broker
+// name with [ErrInvalidName], a broker no [ProvideBroker] declares with [ErrUndeclared], and a second handler on one queue
+// of one broker with [ErrDuplicateHandler].
+func ProvideHandler[T any](broker, name string, constructor any, opts ...HandlerOption) fx.Option {
+	if err := errors.Join(wiring.CheckName(broker), checkQueue(name)); err != nil {
 		return fx.Error(fmt.Errorf("registering handler: %w", err))
 	}
 
 	return wiring.Module(
 		fx.Provide(fx.Private, fx.Annotate(constructor, fx.ResultTags(builtHandler))),
 		fx.Provide(fx.Annotate(func(p handlerParams[T]) Handler {
-			return NewHandler(name, p.Handler, opts...)
-		}, fx.ResultTags(providedHandler))),
-		fx.Supply(fx.Annotate(handlerQueue(name), fx.ResultTags(registeredHandler))),
-		declareQueue(name),
+			return NewHandler(broker, name, p.Handler, opts...)
+		}, fx.ResultTags(providedHandlers(broker)))),
+		fx.Supply(fx.Annotate(brokerQueue{broker: broker, queue: name}, fx.ResultTags(registeredHandler))),
+		declareQueue(broker, name),
 	)
 }
 
@@ -222,67 +218,23 @@ func (e *retryError) Error() string {
 	return "retry requested after " + e.after.String()
 }
 
-// checkHandlerQueues returns ErrDuplicateHandler for the first queue, in sorted order, registered twice.
-func checkHandlerQueues(names []string) error {
+// handlersOn returns those of handlers on the broker name.
+func handlersOn(name string, handlers []Handler) []Handler {
+	return slices.DeleteFunc(slices.Clone(handlers), func(h Handler) bool { return h.broker != name })
+}
+
+// checkHandlerQueues returns [ErrDuplicateHandler] for the first of the queues on broker, in sorted order, registered
+// twice.
+func checkHandlerQueues(broker string, names []string) error {
 	names = slices.Sorted(slices.Values(names))
 
 	for i := 1; i < len(names); i++ {
 		if names[i] == names[i-1] {
-			return fmt.Errorf("%w: queue %q", ErrDuplicateHandler, names[i])
+			return fmt.Errorf("%w: queue %q on broker %q", ErrDuplicateHandler, names[i], broker)
 		}
 	}
 
 	return nil
-}
-
-// checkHandled checks the queues the app handles, ProvideHandler's by name without building their handlers and
-// HandlerGroup's: ErrInvalidQueue for a HandlerGroup handler's malformed queue name, which ProvideHandler checks
-// itself, ErrDuplicateHandler for a queue handled twice, then ErrUndeclared for each key under Config.Queues naming
-// none of them. It then declares HandlerGroup's queues to the Producer, without building one.
-func checkHandled(p handledParams) error {
-	direct := make([]string, 0, len(p.Direct))
-
-	for _, h := range p.Direct {
-		if err := checkQueue(h.queue); err != nil {
-			return fmt.Errorf("registering handler: %w", err)
-		}
-
-		direct = append(direct, h.queue)
-	}
-
-	names := slices.Clone(direct)
-
-	for _, q := range p.Registered {
-		names = append(names, string(q))
-	}
-
-	if err := checkHandlerQueues(names); err != nil {
-		return err
-	}
-
-	if err := p.Config.checkEntries(names); err != nil {
-		return err
-	}
-
-	p.DirectQueues.declare(direct)
-
-	return nil
-}
-
-// declare declares names to the Producer, once there is one.
-func (d *directQueues) declare(names []string) {
-	d.names = names
-
-	if d.producer != nil {
-		d.producer.declare(names)
-	}
-}
-
-// attach declares the names already here to p, and has later ones declared to it.
-func (d *directQueues) attach(p *Producer) {
-	d.producer = p
-
-	p.declare(d.names)
 }
 
 // decide returns how an attempt with result r at attempt number attempt of a queue with policy p is settled, taking

@@ -21,11 +21,11 @@ type runnerParams struct {
 	Receiver    *Receiver
 }
 
-// ProvideRunner opts the command it's listed in in to receiving, as the kernelrun runner DefaultRunnerName. The
-// selected backend's subscribe half opens, for every subscribed topic and the heartbeat's, while the app starts, so
-// a failure to open fails startup and a started app is subscribed; the runner serves it, handing messages to
-// subscribers and sending the heartbeat, until its context ends; and the subscribe half closes when the app stops. A
-// command without it still broadcasts, but receives nothing.
+// ProvideRunner opts the command it's listed in in to receiving, as the kernelrun runner [DefaultRunnerName]. The
+// backend's subscribe half opens, for every subscribed topic and the heartbeat's, while the app starts, so a failure to
+// open fails startup and a started app is subscribed; the runner serves it, handing messages to subscribers and sending
+// the heartbeat, until its context ends; and the subscribe half closes when the app stops. A command without it still
+// broadcasts, but receives nothing.
 func ProvideRunner() fx.Option {
 	return kernelrun.ProvideRunner(DefaultRunnerName, func(p runnerParams) kernelrun.Func {
 		p.Lifecycle.Append(fx.StartStopHook(p.Receiver.Start, p.Receiver.Stop))

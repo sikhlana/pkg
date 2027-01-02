@@ -354,7 +354,7 @@ type Document struct {
 }
 
 func NewSummariser(chat *llmclient.Client, save func(ctx context.Context, id, summary string) error) queue.Handler {
-	return queue.NewHandler("documents", func(ctx context.Context, doc Document) error {
+	return queue.NewHandler("main", "documents", func(ctx context.Context, doc Document) error {
 		resp, err := chat.Complete(ctx, llmclient.Request{
 			System:   "Summarise the document.",
 			Messages: []llmclient.Message{llmclient.UserMessage(doc.Text)},

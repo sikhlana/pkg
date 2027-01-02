@@ -8,9 +8,9 @@ import (
 	"github.com/maypok86/otter/v2"
 )
 
-// Leases returns how many leases l keeps, expired ones not yet cleared included.
-func (l *Local) Leases() int {
-	return l.cache().EstimatedSize()
+// Leases returns how many leases m keeps, expired ones not yet cleared included.
+func (m *Memory) Leases() int {
+	return m.cache().EstimatedSize()
 }
 
 // Jittered returns d varied as the wait's backoff varies it.
@@ -19,13 +19,13 @@ func Jittered(d time.Duration) time.Duration {
 }
 
 // Block holds name's bucket lock, so calls on name wait, until the returned function or t's clean-up gives it back.
-func (l *Local) Block(t *testing.T, name string) func() {
+func (m *Memory) Block(t *testing.T, name string) func() {
 	t.Helper()
 
 	started := make(chan struct{})
 	release := make(chan struct{})
 
-	go l.cache().Compute(name, func(old localLease, _ bool) (localLease, otter.ComputeOp) {
+	go m.cache().Compute(name, func(old memoryLease, _ bool) (memoryLease, otter.ComputeOp) {
 		close(started)
 		<-release
 

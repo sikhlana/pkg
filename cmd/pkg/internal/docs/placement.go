@@ -3,13 +3,14 @@ package docs
 import "io"
 
 // backends is where a module that declares backends or named instances is wired.
-const backends = "Declare its backends and named instances, such as lock.ProvideLocal(), queue.ProvideLocal(), " +
-	"broadcast.ProvideLocal(), cache.ProvideMemory(), cache.ProvideInstance, dialer.ProvideNative(), " +
-	"filesystem.ProvideLocal(), filesystem.ProvideDisk, httpratelimit.DeclareLimiter or jwt.DeclareIssuer, in the " +
-	"shared tiers of internal/app/app.go (InfrastructureModules, DomainModules, ServiceModules), so every command's " +
-	"graph declares what the one config file names. No module registers a backend implicitly: list the local or " +
-	"in-memory one you want, and mode, a cache instance's store, or a disk's driver, resolves to it when it's the " +
-	"only one listed."
+const backends = "Declare its backends and named instances, such as lock.ProvideMemory(), queue.ProvideMemory(), " +
+	"queue.ProvideBroker, broadcast.ProvideLocal(), cache.ProvideMemory(), cache.ProvideInstance, " +
+	"dialer.ProvideNative(), filesystem.ProvideLocal(), filesystem.ProvideDisk, httpratelimit.DeclareLimiter or " +
+	"jwt.DeclareIssuer, in the shared tiers of internal/app/app.go (InfrastructureModules, DomainModules, " +
+	"ServiceModules), so every command's graph declares what the one config file names. No module registers a backend " +
+	"implicitly: list the local or in-memory one you want, and the key that picks, which is lock's store, the backend " +
+	"of broadcast, a queue broker or a dialer, a cache instance's store, or a disk's driver, resolves to it when it's " +
+	"the only one listed."
 
 // Placement returns where a module's wiring goes in a scaffold pkg new wrote, by its package name, for the modules
 // whose wiring has a set place there.

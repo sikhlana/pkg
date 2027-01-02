@@ -1,53 +1,49 @@
 # queue
 
-Sends messages to named queues and has each handled at least once by one consumer, so services can hand work to each other durably. The retry, timeout, lease and dead-letter policy is the core's and the same whatever carries the messages: a backend the operator selects by name only fetches, settles and renews them on its broker.
+Sends messages to named queues and has each handled at least once by one consumer, so services can hand work to each other durably. An app declares each broker it uses, and the operator picks the backend it's on. The retry, timeout, lease and dead-letter policy is the core's and the same whatever carries the messages: a backend only fetches, settles and renews them on its broker.
 
 ## Configuration
 
-queue's own keys sit in the app's queue section, beside one section per backend the app registers. They say which backend carries messages and how many attempts a process runs at once, which follow the infrastructure the operator runs; the rest of each queue's policy is the developer's (see Settings below). A zero value is unset.
+The app's queue section holds an entry for each broker the app declares with ProvideBroker, under the broker's name. An entry says which backend carries the broker's messages and how many attempts a process runs at once, which follow the infrastructure the operator runs, and holds a section per backend; the rest of each queue's policy is the developer's (see Settings below). A zero value is unset.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| mode | string | The name of the backend that carries messages, among those the app registers: local, when the app lists ProvideLocal, or one registered with ProvideBackend, such as amqp. Unset, it resolves to the only registered backend; with several registered it's required, failing startup with ErrChoiceRequired. A mode naming none fails startup with ErrUndeclared, and no backend at all with ErrNothingDeclared, each naming the registered backends. |
-| concurrency | int | How many attempts at a queue's messages run at once in a process. Zero means 1. |
-| queues | map of queue entries | Per-queue concurrency, by queue name, under queues.<name>.concurrency, falling back to the global key when unset. An entry naming a queue no handler in the app is registered on fails building the app with ErrUndeclared, naming queues.<name> and the queues with a handler, so a typo shows in every command, before anything starts. |
+| backend | string | The backend the broker is on, among those the app lists: memory, or the name of a backend module such as amqp. Unset, it's the only one listed; with several, it's required, and startup fails with ErrChoiceRequired. A name the app doesn't list fails startup with ErrUndeclared, and an app that lists no backend with ErrNothingDeclared, each naming the key, such as queue.main.backend, and the listed backends. |
+| concurrency | int | How many attempts at a queue's messages run at once in a process, for each of the broker's queues. Zero means 1. |
+| queues | map of queue entries | Per-queue concurrency, by queue name, under queues.<name>.concurrency, falling back to the broker's when unset. An entry naming a queue the app has no handler for on the broker fails building the app with ErrUndeclared, naming the key and the queues with a handler, so a typo shows in every command, before anything starts. |
 
-A negative value fails validation under its key (queues.orders.concurrency for an entry).
+A negative concurrency fails loading the config under its key, queue.main.concurrency or queue.main.queues.orders.concurrency. An entry naming no declared broker fails startup with ErrUndeclared, and a declared broker with no entry has an empty one.
 
-Upgrading to 0.5.0: encoding a frame is a method on the Message, and the function is gone: `queue.MarshalFrame(m)` is now `m.MarshalFrame()`. The bytes are the same.
-
-Upgrading to 0.4.0:
-
-- `handler_timeout`, `max_attempts`, `retry_delay`, `retry_max_delay` and `on_exhausted` are no longer operator config, globally or under `queues.<name>`. Set the global ones in `queue.Settings` through `queue.WithSettings`, and a handler's own in a `queue.Policy` given with `queue.WithPolicy`, which replaces `queue.WithTimeout`. on_exhausted is the typed `queue.OnExhaustedDeadLetter` or `queue.OnExhaustedDrop`. Remove the keys from the config file, where they fail startup as unknown keys unless the app allows unknown keys, and from the environment, such as `MY_SVC_QUEUE_MAX_ATTEMPTS`: a stale variable is ignored without a word. A `queues.<name>` entry keeps only `concurrency`, as a `queue.Limits`.
-- Module no longer registers the local backend: list `queue.ProvideLocal()` where `mode: local` is used. mode may be left unset when one backend is registered. `ErrUnknownMode` gives way to `ErrUndeclared`, `ErrChoiceRequired` and `ErrNothingDeclared`; backend names are lowercase letters, digits, - and _, so one with a capital or a dot fails startup with `ErrInvalidName`.
-- A send goes only to a queue the app declares: one with a handler, or one listed with `queue.DeclareQueue`. Declare every queue the app only sends to, or the send fails with `ErrUndeclared`. A hand-built Producer lists them in `ProducerParams.Queues`.
-- A `queues.<name>` entry naming no queue with a handler now fails building the app, in every command, with `ErrUndeclared`, which replaces `ErrUnknownQueue`; an entry for a queue the app only sends to fails too. An app whose commands build different graphs from one config file declares, in each, the handlers its queues entries name.
-- `NewWorker` takes the Settings before its WorkerParams.
-- HandlerGroup holds only handlers provided straight into it, which count as handled queues and are built in every command; ProvideHandler's handlers are kept apart and still built only with the Worker.
-
-The app's queue section embeds Config, squashed, and holds each backend's section under the backend's name, marked `validate:"-"`. A backend validates its own section when one of its halves opens, so a section the mode doesn't select is never checked, and an operator can stage the next backend's settings before switching mode:
+The app names the sections its backends take in a struct of its own, `queue.Config`'s type parameter, one field per backend, tagged with the backend's name and marked `validate:"-"`:
 
 ```go
-type MessagingConfig struct {
-	queue.Config `mapstructure:",squash"`
-
+type QueueBackends struct {
 	AMQP amqpqueue.Config `mapstructure:"amqp" validate:"-"`
+}
+
+type AppConfig struct {
+	Queue queue.Config[QueueBackends] `mapstructure:"queue"`
 }
 ```
 
 ```yaml
 queue:
-  mode: amqp
-  concurrency: 2
-  queues:
-    renders:
-      concurrency: 4
-  amqp:
-    client:
-      addrs: [rabbitmq:5672]
+  main:
+    backend: amqp
+    concurrency: 2
+    queues:
+      renders:
+        concurrency: 4
+    amqp:
+      client:
+        addrs: [rabbitmq:5672]
 ```
 
-Forgetting `validate:"-"` on a backend section makes configloader check it whatever the mode, so a staged, incomplete section fails startup.
+Only the picked backend's section is checked, once something asks for the broker's sender or its worker, and a problem there fails startup under its full key, such as `queue.main.amqp.client.addrs`. So an operator can stage the next backend's settings before switching, and environments can differ by `backend` alone. Where the app's field for the whole section carries `validate:"dive"`, a section that isn't marked `validate:"-"` is checked by configloader too, whichever backend is picked. A section for a backend the app doesn't list fails startup with ErrUndeclared, in every command. An app that lists one backend, one that takes no section, needs no config at all.
+
+configloader fills an entry from the environment (`MY_SVC_QUEUE_MAIN_BACKEND`), but creates none from it: the entry has to be in the config file or the app's defaults first, where an empty one (`main:`) will do. Set for a broker in neither, the variable is ignored.
+
+Upgrading to 0.5.0: encoding a frame is a method on the Message, and the function is gone: `queue.MarshalFrame(m)` is now `m.MarshalFrame()`. The bytes are the same.
 
 ### Settings
 
@@ -65,16 +61,22 @@ The rest of a queue's policy is the developer's, the same in every environment: 
 fx.Options(
 	queue.Module,
 	queue.WithSettings(queue.Settings{Policy: queue.Policy{MaxAttempts: 8}}),
-	queue.ProvideHandler[*renderv1.Job]("renders", newRenderHandler,
+	queue.ProvideBroker("main"),
+	queue.ProvideHandler[*renderv1.Job]("main", "renders", newRenderHandler,
 		queue.WithPolicy(queue.Policy{HandlerTimeout: 4 * time.Hour})),
 )
 ```
+
+The Settings are one set for the app, whichever broker a handler is on.
 
 ## Exported Members
 
 | Name | Description |
 |------|-------------|
-| Config | queue's operator config: mode, the global concurrency and per-queue entries under queues. |
+| Config | queue's operator config, over the app's struct of backend sections: each declared broker's BrokerConfig, by name. |
+| BrokerConfig | One broker's entry: the backend it's on, its concurrency, per-queue entries under queues, and the app's backend sections. |
+| BrokerConfig.Validate | Returns what's wrong with the entry's concurrency and its queues'. configloader calls it. |
+| ProvideConfig | Gives Module the app's Config from a constructor taking anything fx can supply. A constructor returning anything else, or a Config whose sections aren't a struct, fails startup with ErrInvalidBuild, and so does one whose own inputs are missing, with fx's error. Without it, every entry is empty. |
 | Limits | One queue's entry under queues: its concurrency. |
 | Settings | queue's developer settings: the global Policy, embedded. Each zero field means its default. |
 | WithSettings | Supplies the app's Settings to Module. |
@@ -95,42 +97,50 @@ fx.Options(
 | DefaultRetryDelay | 1s, the first backoff when nothing sets one. |
 | DefaultRetryMaxDelay | 5m, the backoff's cap when nothing sets one. |
 | SettleTimeout | 5s, the time attempts get to wind down and settle: Stop cuts attempts off that long before its deadline, a lease is renewed that long past its handler's timeout or the cut-off, and no settlement takes longer. Later stop steps are guaranteed about half a second, or half of that when the broker doesn't answer the close either. |
-| Module | Provides one Producer, as itself and as Sender, and one Worker, built with the app's Settings, over the backend Config.Mode resolves to among those registered. Registers no backend itself. Takes Config from the graph. Fails startup with ErrNothingDeclared, ErrChoiceRequired, ErrUndeclared or ErrDuplicateBackend for a mode that selects no single backend, opening nothing; with ErrUndeclared for a queues entry naming no queue with a handler; and with ErrDuplicateHandler without building any handler. |
-| ProvideLocal | Registers Local as the local backend, for mode local. No backend is registered unless the app lists one. |
-| ProvideRunner | Opts a command in to receiving, as the kernelrun runner DefaultRunnerName: opens a receiving half per queue with a handler while the app starts, serves them until the runner's context ends, and drains and closes them when the app stops. |
-| DefaultRunnerName | queue, the runner name ProvideRunner registers. |
-| Sender | The interface consumers inject to send, which Producer implements. |
+| Module | Provides Brokers over the brokers the app declares, each on the backend its entry picks among those listed, registering none itself. In every command, as the app is built, checks the entries against the declared brokers, the app's backend sections against the listed backends, every broker's backend, the brokers that handlers, declared queues and runners name, and the entries under queues against the queues with a handler, and that no queue on a broker has two; it opens nothing, and builds no handler ProvideHandler registers. The codecs, and the graph's Logger, TracerProvider, MeterProvider and Propagator, are built only in a command that asks for Brokers, even if it then asks for no sender, or for a broker's worker or runner. |
+| ProvideBroker | Declares a broker by name, and provides its Worker under WorkerNameTag, built only when something asks for it. An invalid name fails startup with ErrInvalidName, and a name declared twice with fx's error, naming the broker's worker. |
+| Brokers | Hands out the senders of the app's brokers, by name. Safe for concurrent use. |
+| Brokers.Sender | Returns a broker's sender, the same one each time. Asked for while the app is built, the broker opens for sending before its user starts and closes after it stops. Fails with ErrInvalidName, with ErrUndeclared for a broker no code declares, with the problems in the broker's section, and with ErrStarted while the app runs for a broker that isn't open for sending. |
+| NewBrokers | Returns Brokers over the senders it's given, by name, for an app without fx or a test's spies. |
+| WorkerNameTag | Returns the name tag a broker's Worker is provided under. |
+| ProvideMemory | Registers the backend memory, which gives each broker on it a Memory of its own. No backend is registered unless the app lists one. |
+| ProvideRunner | Opts a command in to receiving from a broker, as the kernelrun runner queue:name: opens the broker for sending, then a receiving half per queue with a handler on it, while the app starts, serves them until the runner's context ends, and drains and closes them when the app stops. A broker nobody declares fails startup with ErrUndeclared. |
+| Sender | Sends to the queues of one broker, as Producer does. Brokers hands them out. |
 | Sender.Send | Sends a value to a named queue. |
 | SendOption | An optional property of a sent message. |
 | WithID | Sets a message's ID in place of a fresh UUIDv7, so a re-send can be recognised. |
-| Producer | Sends values to named queues through the selected backend. Safe for concurrent use. |
+| Producer | Sends values to the named queues of one broker. Safe for concurrent use. |
 | NewProducer | Returns a Producer that sends to its Queues and opens the backend's send half when the app starts and closes it when the app stops. Fails when the codec chain can't be built. |
-| ProducerParams | NewProducer's input: Lifecycle, Config, the selected Backend, the declared Queues, the Codecs group, and optional TracerProvider, MeterProvider and Propagator. |
-| ProducerParams.Queues | The queues the Producer sends to: under fx, those the app declares by ProvideHandler or DeclareQueue. |
-| DeclareQueue | Declares a queue for sending, so the Producer sends to it though no handler in the app is on it. A queue with a handler needs none. An invalid name fails startup with ErrInvalidQueue. |
+| ProducerParams | NewProducer's input: Lifecycle, the Broker's name, its Backend with its name, the Queues, the Codecs, and optional TracerProvider, MeterProvider and Propagator. |
+| ProducerParams.Queues | The queues the Producer sends to. |
+| DeclareQueue | Declares a queue on a broker for sending, so the broker's sender sends to it though no handler in the app is on it. A queue with a handler needs none. An invalid queue name fails startup with ErrInvalidQueue, and a broker nobody declares with ErrUndeclared. |
 | Producer.Send | Encodes a value, a proto message as binary protobuf and anything else as JSON, and sends it, returning once the broker has it. Fails with ErrInvalidQueue, ErrUndeclared for a queue the app doesn't declare, reaching no backend, ErrEncodeFailed, ErrNotStarted or the backend's error, which wraps ErrNoRoute for a queue the broker doesn't have, where the backend can tell. |
-| Worker | Pulls each queue's messages and runs its handler on them, settling each attempt by the queue's policy. Building it opens nothing. |
-| NewWorker | Returns a Worker for its handlers, built from Settings and WorkerParams, each queue's policy resolved from its handler's own, then the Settings, then the defaults, and its concurrency from Config. Checks the Settings and every handler's policy, naming each problem's field path. Fails with ErrInvalidQueue, ErrDuplicateHandler, ErrUndeclared for a queues entry naming no queue with a handler, or when the codec chain can't be built. |
-| WorkerParams | NewWorker's input: Config, the selected Backend, the Handlers and Codecs groups, and optional Logger, TracerProvider, MeterProvider and Propagator. |
+| Worker | Pulls the messages of each of a broker's queues and runs its handler on them, settling each attempt by the queue's policy. Building it opens nothing. |
+| NewWorker | Returns a Worker for its handlers, built from Settings and WorkerParams, each queue's policy resolved from its handler's own, then the Settings, then the defaults, and its concurrency from WorkerParams. Checks the Settings and every handler's policy, naming each problem's field path. Fails with ErrInvalidQueue, ErrDuplicateHandler, ErrUndeclared for a handler on another broker, naming both, or a Queues entry naming no queue with a handler, or when the codec chain can't be built. |
+| WorkerParams | NewWorker's input: the Broker's name, its Backend with its name, Concurrency and the Queues that override it, the Handlers, the Codecs, and optional Logger, TracerProvider, MeterProvider and Propagator. |
 | Worker.Start | Opens a receiving half per queue with a handler. Fails with the backend's error naming the queue, ErrPolicyUnsupported among them, closing what it opened. |
 | Worker.Serve | Runs each queue's workers, as many as its concurrency, until its context ends. Attempts in flight carry on until Stop. Fails with ErrNotServing before Start. |
 | Worker.Stop | Waits for attempts in flight until SettleTimeout before its context's deadline, then cancels the rest and hands their messages back without counting the attempt, then closes the receiving halves, together and for at most 5s. Settlements still running a second before the deadline are cancelled. Both leave time for later stop steps. |
 | Worker.Check | A check that fails with ErrNotServing until Serve receives every queue with a handler, and once it stops. |
-| Handler | A queue's handler, decoding each message into its own type. |
-| NewHandler | Returns a Handler for a queue that decodes each message into a new T, or the type T points to, and calls a function with it. |
+| Handler | The handler of a queue on a broker, decoding each message into its own type. |
+| NewHandler | Returns a Handler for a queue on a broker that decodes each message into a new T, or the type T points to, and calls a function with it. |
 | HandlerOption | An optional behaviour of a handler. |
-| ProvideHandler | Registers the handler a constructor builds from the graph on a queue, and declares the queue for sending and for a queues entry. The constructor is built only with the Worker. |
-| HandlerGroup | The fx group tag of handlers provided directly, such as one NewHandler builds, annotated into it. Each counts as a queue the app handles, for Send and for a queues entry, so it's built in every command that lists Module, not only with the Worker, and a malformed queue name fails building the app with ErrInvalidQueue. One that takes the Producer or Sender builds that in every command too, which opens the backend's send half. ProvideHandler's handlers aren't in it. |
-| DeliveryFrom | Returns the delivery an attempt is handling: its message's ID, queue, attempt and metadata. |
+| ProvideHandler | Registers the handler a constructor builds from the graph on a queue of a broker, and declares the queue for sending and for a queues entry. The constructor may take Brokers, and is built only with the broker's Worker. |
+| HandlerGroup | The fx group tag of handlers provided directly, such as one NewHandler builds, annotated into it, whichever broker each is on. Each counts as a queue the app handles on its broker, for a send and for a queues entry, so it's built in every command that lists Module, not only with a Worker; a malformed queue name fails building the app with ErrInvalidQueue, and a broker nobody declares with ErrUndeclared. One that takes Brokers has the codecs and telemetry built in every command too, and one that asks it for a sender as it's built opens that broker for sending. ProvideHandler's handlers aren't in it. |
+| DeliveryFrom | Returns the delivery an attempt is handling: its message's ID, broker, queue, attempt and metadata. |
 | DeliveryInfo | What DeliveryFrom returns. |
 | DeliveryInfo.ID | The message's ID, the same on every attempt. |
+| DeliveryInfo.Broker | The broker the message came from, for a handler function that serves one queue name on several. |
 | DeliveryInfo.Queue | The queue the message came from. |
 | DeliveryInfo.Attempt | The attempt this is, 1 on the first. |
 | DeliveryInfo.Metadata | The context carried beside the message's body. |
 | Retry | An error a handler returns to have its message retried after exactly the given delay, counted toward the policy's MaxAttempts. |
-| ProvideCodec | Adds the codec a constructor builds from the graph to the queue codec chain. |
+| ProvideCodec | Adds the codec a constructor builds from the graph to the queue codec chain. The constructor runs only in a command that asks for Brokers or for a broker's worker or runner. |
 | CodecGroup | The fx group tag codecs join the queue codec chain through. Binary protobuf, protojson and JSON are always in the chain. |
-| Backend | Carries messages to and from a broker, through a send half and a receiving half per queue that open separately. Building one opens nothing. |
+| NamedBackend | A backend and the name it's registered under, which a Producer and a Worker take. |
+| NamedBackend.Name | Labels spans and metrics, as queue.name. |
+| NamedBackend.Backend | The backend itself, built and not opened. |
+| Backend | Carries messages to and from one broker, through a send half and a receiving half per queue that open separately. Building one opens nothing. |
 | Backend.OpenSender | Opens the send half. An error fails startup. |
 | Backend.OpenReceiver | Opens receiving for a queue with its ReceiveOptions, returning once it can receive. Fails, wrapping ErrPolicyUnsupported, when the broker can't carry out the queue's policy. |
 | ReceiveOptions | A queue's resolved policy as a backend needs it. |
@@ -154,26 +164,26 @@ fx.Options(
 | Lease | Implemented by a Delivery whose broker locks the message, which the worker renews while an attempt runs. |
 | Lease.Expiry | Returns when the lock lapses. |
 | Lease.Renew | Extends the lock, returning when it now lapses. Fails, wrapping ErrLeaseLost, once the delivery isn't this consumer's. |
-| ProvideBackend | Registers the backend a constructor builds from the graph under a name of lowercase letters, digits, - and _, for mode to select. Takes fx annotations for the constructor's inputs and hooks; one that converts or tags the result fails startup. |
-| BackendGroup | The fx group tag backends are registered in. |
+| ProvideBackend | Registers a backend under a name of lowercase letters, digits, - and _. The constructor takes anything fx can supply and returns a factory: a func taking a broker's name and its section and returning the broker's backend, optionally followed by an error, which checks the section and opens nothing. It runs once for each broker in use that's on the backend. Takes fx annotations for the constructor's inputs; one that tags the result fails startup. |
 | Memory | An in-memory broker whose backends share its queues, for tests, development and single-binary tools. Ready to use as its zero value; implements Backend itself. |
-| Memory.Backend | Returns the Memory, for ProvideBackend. |
+| Memory.Backend | Returns the Memory, for use without fx. |
+| Memory.Factory | Returns what builds a broker's backend on the Memory, for ProvideBackend: every broker on it, in every app that registers it, shares its queues. |
 | Memory.DeadLetters | Returns the messages dead-lettered on a queue so far. |
 | Memory.OpenSender | Returns a send half that queues each message, failing with ErrNoRoute for a queue no receiver has open. |
 | Memory.OpenReceiver | Opens a queue, creating it on the first receiver, and returns a receiving half for it. A queue keeps its messages while no receiver has it open, but sends to it fail with ErrNoRoute. |
-| Local | The backend ProvideLocal registers as local, over a Memory of its own. |
-| Local.Memory | The Memory Local runs over. |
 | Message.MarshalFrame | Encodes the message as a framepb.Frame, for a backend whose broker has no properties of its own. |
 | UnmarshalFrame | Decodes a frame Message.MarshalFrame wrote back into the Message. |
 | framepb.Frame | The protobuf frame, at saifmahmud/pkg/queue/v1/frame.proto: id, content_type, metadata and body. |
-| ErrInvalidName | A backend name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's, re-exported. |
-| ErrUndeclared | A mode naming no registered backend, or a queues entry naming no queue with a handler, failing startup with the key and the declared names; or a send to a queue the app doesn't declare, naming the queue. fxwiring's, re-exported. |
-| ErrChoiceRequired | mode unset with several backends registered. Names them. fxwiring's, re-exported. |
-| ErrNothingDeclared | No backend registered, whatever mode says. fxwiring's, re-exported. |
+| ErrInvalidName | A broker's or a backend's name that is empty or holds a character other than a lowercase letter, a digit, - or _. Carries the name. fxwiring's, re-exported. |
+| ErrUndeclared | A name nothing declares: a broker named by an entry, a handler, a declared queue, a runner or Brokers.Sender; a backend named by a broker's backend key or a field of the app's sections; a queue with no handler named under queues; or a queue the app doesn't declare on the broker it's sent to. Names it and the declared ones. fxwiring's, re-exported. |
+| ErrChoiceRequired | A broker's backend unset with several backends registered. Names the key and the backends. fxwiring's, re-exported. |
+| ErrNothingDeclared | A broker declared and no backend registered. Names the broker's backend key. fxwiring's, re-exported. |
+| ErrInvalidBuild | A backend constructor that doesn't return a factory of a Backend, a config constructor that doesn't return a Config, or a section of another type than its backend's. Names the types. fxwiring's, re-exported. |
+| ErrStarted | Brokers.Sender's failure while the app runs for a broker that isn't open for sending, which would never open. Carries the broker. |
 | ErrDuplicateBackend | Two backends registered under one name. Carries the name. |
 | ErrInvalidQueue | A queue name that is empty or holds a character other than a lowercase letter, a digit, - or _, from a send, a handler or DeclareQueue, or one a backend refuses at open. Carries the name. |
-| ErrDuplicateHandler | Two handlers registered on one queue. Carries the queue. |
-| ErrNoRoute | What a backend's send wraps when its broker has no destination for the queue and the backend can tell, as the local backend can. |
+| ErrDuplicateHandler | Two handlers registered on one queue of one broker. Carries the broker and the queue. |
+| ErrNoRoute | What a backend's send wraps when its broker has no destination for the queue and the backend can tell, as the memory backend can. |
 | ErrPolicyUnsupported | What a backend's OpenReceiver wraps when its broker can't hold a message for the handler timeout, or would dead-letter it natively before the policy's MaxAttempts. |
 | ErrLeaseLost | What a backend's settlement or renewal wraps once the delivery isn't this consumer's. An attempt cancelled by it settles nothing. |
 | ErrHandlerTimeout | An attempt's context's cause when it outlasts its handler timeout. The message is retried. |
@@ -191,31 +201,27 @@ fx.Options(
 
 ### Standalone
 
-A Config built by hand skips configloader's validation, so pass it through configvalidator.Validate first: the constructors trust it. NewWorker checks its Settings and the handlers' policies itself.
+A Producer and a Worker are each built over one broker, by name, and take the same backend: a Memory here, or what a backend module's constructor returns. The Producer opens its send half through a lifecycle; the Worker is started, served and stopped by hand, as ProvideRunner would. NewWorker checks its Settings and the handlers' policies itself.
 
 ```go
-cfg := queue.Config{Mode: "local"}
-
-if err := configvalidator.Validate(&cfg); err != nil {
-	return err
-}
-```
-
-A Producer opens its send half through a lifecycle; a Worker is started, served and stopped by hand, as ProvideRunner would. Both take the same Backend: a Memory here, or what a backend module's constructor returns.
-
-```go
-var broker queue.Memory
+backend := queue.NamedBackend{Name: "memory", Backend: &queue.Memory{}}
 
 w, err := queue.NewWorker(queue.Settings{Policy: queue.Policy{MaxAttempts: 8}}, queue.WorkerParams{
-	Config:   cfg,
-	Backend:  &broker,
-	Handlers: []queue.Handler{queue.NewHandler("orders", handleOrder)},
+	Broker:      "main",
+	Backend:     backend,
+	Concurrency: 2,
+	Handlers:    []queue.Handler{queue.NewHandler("main", "orders", handleOrder)},
 })
 if err != nil {
 	return err
 }
 
-p, err := queue.NewProducer(queue.ProducerParams{Lifecycle: lc, Config: cfg, Backend: &broker, Queues: []string{"orders"}})
+p, err := queue.NewProducer(queue.ProducerParams{
+	Lifecycle: lc,
+	Broker:    "main",
+	Backend:   backend,
+	Queues:    []string{"orders"},
+})
 if err != nil {
 	return err
 }
@@ -247,57 +253,112 @@ return errors.Join(err, <-served, w.Stop(stopCtx), lc.Stop(stopCtx))
 
 `lc` is an `fx.Lifecycle` you start and stop yourself: starting it opens the backend's send half, and stopping it closes it once the sends in flight have returned, or shortly before its context's deadline, when it cancels those still running. In a test, pass `fxtest.NewLifecycle(t)`; outside one, a type that keeps the hooks it's given, runs each OnStart in order to start and each OnStop in reverse to stop, will do.
 
+What asks for its senders by name, as it does under fx, takes `queue.NewBrokers(map[string]queue.Sender{"main": p})`.
+
 ### With fx
 
-List the Module and its backends everywhere, and the runner only in the commands that consume. Module registers no backend itself: list ProvideLocal for local mode, and a backend module for each other mode the operator may choose. Take Config from the app's config:
+List the Module, each broker and the backends the operator may pick everywhere, and the runner only in the commands that consume. Module registers no backend itself: list ProvideMemory for memory, and a backend module for each other. Hand over the queue section whole:
 
 ```go
 fx.Options(
 	queue.Module,
-	queue.ProvideLocal(),
+	queue.ProvideConfig(func(c AppConfig) queue.Config[QueueBackends] { return c.Queue }),
+	queue.ProvideBroker("main"),
+	queue.ProvideMemory(),
 	amqpqueue.Module,
-	fx.Provide(func(c AppConfig) queue.Config { return c.Queue.Config }),
-	fx.Provide(func(c AppConfig) amqpqueue.Config { return c.Queue.AMQP }),
 )
 
 // In the worker command only:
-queue.ProvideRunner()
+queue.ProvideRunner("main")
 ```
 
-A command without the runner still sends, but opens no receiving and calls no handler; it doesn't even build them.
+A command without the runner still sends, but opens no receiving and calls no handler; it doesn't even build them. A broker that can't be reached fails the startup of a command that uses it, one that asks for its sender or runs its worker; any other command starts.
+
+An app with one broker calls it what it likes; main will do.
+
+#### Several brokers
+
+Declare a broker for each message broker the app reaches, its own and a partner's say. Each has an entry of its own, so a backend, an address and a concurrency of its own, and the same queue name on two of them is two queues:
+
+```go
+fx.Options(
+	queue.ProvideBroker("main"),
+	queue.ProvideBroker("partner"),
+	queue.ProvideHandler[Order]("main", "orders", newOrderHandler),
+	queue.DeclareQueue("partner", "orders"),
+)
+```
+
+```yaml
+queue:
+  main:
+    backend: amqp
+    amqp: {client: {addrs: [rabbitmq:5672]}}
+  partner:
+    backend: amqp
+    amqp: {client: {addrs: [mq.partner.example:5671]}}
+```
+
+Each broker has a worker of its own, which a command opts in to with `queue.ProvideRunner("partner")`, so two can run in one command or in two, and one that's down holds back nothing of the other's. A handler may send to another broker than its own. Spans, metrics and logs say which broker they're about.
+
+#### Moving to another broker
+
+Declare the new broker beside the old, send on the new one, and handle the queue on both while the old one drains:
+
+```go
+fx.Options(
+	queue.ProvideBroker("main"),
+	queue.ProvideBroker("legacy"),
+	queue.ProvideHandler[Order]("main", "orders", newOrderHandler),
+	queue.ProvideHandler[Order]("legacy", "orders", newOrderHandler),
+)
+
+// In the worker command:
+queue.ProvideRunner("main")
+queue.ProvideRunner("legacy")
+```
+
+Every sender asks for main. Once legacy's queues are empty, drop its declaration, its handlers, its runner and its entry. A message may be handled once on each while services move over one by one, so the handler keys on the message's ID as always.
 
 #### Sending
 
 A send goes only to a queue the app declares: one a handler in the app is on, or one listed with DeclareQueue, as when another service consumes it. A send to any other fails with ErrUndeclared without reaching the backend, so a misspelt queue fails at once instead of being dropped by a broker that can't tell.
 
 ```go
-queue.DeclareQueue("orders") // consumed by the fulfilment service
+queue.DeclareQueue("main", "orders") // consumed by the fulfilment service
 ```
 
-Inject Sender, so a test can swap in a spy:
+Take Brokers and ask for the broker's sender in the constructor, so the broker opens before what sends starts and closes after it stops. One first asked for while the app runs fails with ErrStarted, unless the command runs the broker's worker:
 
 ```go
-func NewCheckout(s queue.Sender) *Checkout { return &Checkout{sender: s} }
+func NewCheckout(brokers *queue.Brokers) (*Checkout, error) {
+	sender, err := brokers.Sender("main")
+	if err != nil {
+		return nil, err
+	}
+
+	return &Checkout{sender: sender}, nil
+}
 
 func (c *Checkout) Place(ctx context.Context, o Order) error {
 	return c.sender.Send(ctx, "orders", o, queue.WithID("order-"+o.ID))
 }
 ```
 
-A backend may keep trying while its broker is unreachable, as amqpqueue does, so Send can wait for the broker until its context ends: give it a context with a deadline. Queue names are lowercase letters, digits, - and _ (orders-created, orders_v2): configloader lowercases map keys and reads a dot as nesting, so only such names can have an entry under queues. A nil error means the broker has the message. A send to a queue the broker doesn't have fails with an error matching ErrNoRoute where the backend can tell, as local mode does; amqpqueue can't, and the broker drops such a message, so its README asks for every queue to be provisioned first.
+A backend may keep trying while its broker is unreachable, as amqpqueue does, so Send can wait for the broker until its context ends: give it a context with a deadline. Queue names are lowercase letters, digits, - and _ (orders-created, orders_v2): configloader lowercases map keys and reads a dot as nesting, so only such names can have an entry under queues. A nil error means the broker has the message. A send to a queue the broker doesn't have fails with an error matching ErrNoRoute where the backend can tell, as the memory backend does; amqpqueue can't, and the broker drops such a message, so its README asks for every queue to be provisioned first.
 
 #### Handling
 
-A handler's constructor takes what it needs from the graph and returns its handler. One handler per queue: a second fails startup with ErrDuplicateHandler, since two consumers of one queue compete for its messages rather than each getting every one.
+A handler's constructor takes what it needs from the graph and returns its handler. One handler per queue on a broker: a second fails startup with ErrDuplicateHandler, since two consumers of one queue compete for its messages rather than each getting every one.
 
 ```go
-queue.ProvideHandler[Order]("orders", func(db *sql.DB) func(context.Context, Order) error {
+queue.ProvideHandler[Order]("main", "orders", func(db *sql.DB) func(context.Context, Order) error {
 	return func(ctx context.Context, o Order) error {
 		return fulfil(ctx, db, o)
 	}
 })
 
-queue.ProvideHandler[*renderv1.Job]("renders", newRenderHandler,
+queue.ProvideHandler[*renderv1.Job]("main", "renders", newRenderHandler,
 	queue.WithPolicy(queue.Policy{HandlerTimeout: 4 * time.Hour}))
 ```
 
@@ -342,39 +403,51 @@ Each attempt runs under its handler's timeout, resolved from the handler's own P
 
 #### Stopping
 
-When the runner's context ends, the worker takes no more messages. Attempts in flight carry on while the app stops: the worker waits for them until SettleTimeout before the stop deadline, then cancels the rest and hands their messages back at once, without counting the attempt, so a deploy can't use up a long job's attempts and another replica picks it up straight away. Those 5s (SettleTimeout) go to winding down and settling the cut-off attempts; the app's later stop steps, closing the send half and flushing telemetry, are guaranteed about half a second of what's left, and get more when attempts settle sooner. Every settlement is bounded by SettleTimeout, and one still running a second before the stop deadline is cancelled, so a broker that blocks a settlement can't take the rest of the stop with it. A delivery's lease keeps being renewed for up to SettleTimeout after a handler's timeout or Stop's cut-off, so a handler winding down keeps its lock; one still running after that lets the lock lapse, which counts as a lost lease. A handler that ignores its context can't be stopped: half a second before the stop deadline Stop returns anyway, logging each attempt it leaves running at Error with its queue and message ID, so the app's later stop steps still run. The Producer keeps to the same reserve: it waits for the sends still in flight until a second before the stop deadline, or halfway to it when less is left, then cancels them and closes the send half before the deadline, so a send the broker is blocking can't use up the time of the steps after it. Closing is bounded too, since a broker that's down never answers it: the receiving halves close together, for at most 5s, then the send half for at most 5s, each ending before the stop deadline. The stop then fails with the close's error, and the steps after it still run. A handler that returns nil once cancelled has its message acknowledged, a deliberate ErrDrop, ErrDeadLetter, queue.Retry or permanent fault follows the table above, and any other failure, in whatever form its client reports the cancellation, is handed back; give long handlers a stop timeout to match (kernelrun's Options.StopTimeout).
+When the runner's context ends, the worker takes no more messages. Attempts in flight carry on while the app stops: the worker waits for them until SettleTimeout before the stop deadline, then cancels the rest and hands their messages back at once, without counting the attempt, so a deploy can't use up a long job's attempts and another replica picks it up straight away. Those 5s (SettleTimeout) go to winding down and settling the cut-off attempts; the app's later stop steps, closing the send half and flushing telemetry, are guaranteed about half a second of what's left, and get more when attempts settle sooner. Every settlement is bounded by SettleTimeout, and one still running a second before the stop deadline is cancelled, so a broker that blocks a settlement can't take the rest of the stop with it. A delivery's lease keeps being renewed for up to SettleTimeout after a handler's timeout or Stop's cut-off, so a handler winding down keeps its lock; one still running after that lets the lock lapse, which counts as a lost lease. A handler that ignores its context can't be stopped: half a second before the stop deadline Stop returns anyway, logging each attempt it leaves running at Error with its queue and message ID, so the app's later stop steps still run. The sender keeps to the same reserve: it waits for the sends still in flight until a second before the stop deadline, or halfway to it when less is left, then cancels them and closes the send half before the deadline, so a send the broker is blocking can't use up the time of the steps after it. Closing is bounded too, since a broker that's down never answers it: the receiving halves close together, for at most 5s, then the send half for at most 5s, each ending before the stop deadline. The stop then fails with the close's error, and the steps after it still run. A handler that returns nil once cancelled has its message acknowledged, a deliberate ErrDrop, ErrDeadLetter, queue.Retry or permanent fault follows the table above, and any other failure, in whatever form its client reports the cancellation, is handed back; give long handlers a stop timeout to match (kernelrun's Options.StopTimeout).
 
 #### Codecs
 
 The chain always holds the binary protobuf, protojson and JSON codecs. A proto message is sent as binary protobuf and anything else as JSON. On receipt, the content type and the handler's type pick the decoder: JSON into a proto message goes through protojson, JSON into a struct through encoding/json, so a handler takes its typed value whatever its producer sent, a service in another language included. Add codecs with ProvideCodec; one that writes a media type no codec in the chain claims fails startup with ErrUnreadableCodec. A JSON body decoded by the protojson or standard JSON codec must hold exactly one value; a +json codec decides its own strictness about what follows the value.
 
-#### Local mode
+#### The memory backend
 
-The local backend, registered by ProvideLocal, keeps messages in memory and delivers them to the process's own handlers, with the full policy. A send to a declared queue the process doesn't receive fails with ErrNoRoute, so a forgotten queue fails loudly. Nothing survives a restart and dead letters are kept without bound: it's for development and single-binary tools, not production, which is why it's registered only where the app lists it. A send succeeds only while the receiving side has its queue open, from the runner's start until the worker stops, so in a single binary an OnStart hook that sends must run after the runner's hooks.
+The memory backend, registered by ProvideMemory, keeps each broker's messages in the process and delivers them to its own handlers, with the full policy. A send to a declared queue the process doesn't receive fails with ErrNoRoute, so a forgotten queue fails loudly. Nothing survives a restart and dead letters are kept without bound: it's for development and single-binary tools, not production, which is why it's registered only where the app lists it. A send succeeds only while the receiving side has its queue open, from the runner's start until the worker stops, so in a single binary an OnStart hook that sends must run after the runner's hooks.
 
 #### Checks
 
-Worker.Check fails until the runner receives every queue with a handler; add it to readiness so a replica isn't ready before it consumes, in the commands that list ProvideRunner only, since a command without the runner never receives and its check never passes. It covers the runner's lifecycle, not the broker's health: it keeps passing while receiving fails, so one broker outage doesn't take every replica out of readiness at once. The queue's "queue receive failing" warning, logged once per outage, and the connection's own check report the broker:
+Worker.Check fails until the broker's runner receives every queue with a handler on it; add it to readiness so a replica isn't ready before it consumes, in the commands that list ProvideRunner only, since a command without the runner never receives and its check never passes. It covers the runner's lifecycle, not the broker's health: it keeps passing while receiving fails, so one broker outage doesn't take every replica out of readiness at once. The queue's "queue receive failing" warning, logged once per outage, and the connection's own check report the broker:
 
 ```go
-httphealth.ProvideCheck("queue", func(w *queue.Worker) httphealth.CheckFunc { return w.Check() })
+httphealth.ProvideCheck("queue-main", func(p struct {
+	fx.In
+
+	Worker *queue.Worker `name:"queue:worker:main"` // what queue.WorkerNameTag("main") returns
+}) httphealth.CheckFunc {
+	return p.Worker.Check()
+})
 ```
 
 #### Instrumentation
 
-With a trace.TracerProvider, metric.MeterProvider or propagation.TextMapPropagator in the graph, each send, a failed one included, records a producer span, send <queue>, whose context travels in the message's metadata, and each attempt a consumer span, process <queue>, parented on it, with queue.attempt and queue.settlement attributes. Metrics follow OpenTelemetry's messaging conventions, labelled with messaging.system queue.<mode>, the mode as resolved, and the queue as messaging.destination.name, or invalid for a send to an invalid or undeclared queue: messaging.client.sent.messages, messaging.client.consumed.messages and messaging.process.duration, with error.type on failed sends and attempts (not_started, not_serving, invalid_queue, undeclared, encode_failed, no_route, no_decoder, invalid_json, handler_panic, handler_timeout, lease_lost, drop, dead_letter or retry, for a handler's queue.Retry, for queue's own failures, and OpenTelemetry's reading of the error's type otherwise), plus queue.retried.messages, queue.dead_lettered.messages and queue.dropped.messages with queue.reason (requested, undecodable, permanent or exhausted), and queue.lease.lost. Without them nothing is recorded, and OpenTelemetry's globals are never read.
+With a trace.TracerProvider, metric.MeterProvider or propagation.TextMapPropagator in the graph, each send, a failed one included, records a producer span, send <queue>, whose context travels in the message's metadata, and each attempt a consumer span, process <queue>, parented on it, with queue.attempt and queue.settlement attributes. Metrics follow OpenTelemetry's messaging conventions, labelled with messaging.system queue.<backend> and the queue as messaging.destination.name, or invalid for a send to an invalid or undeclared queue: messaging.client.sent.messages, messaging.client.consumed.messages and messaging.process.duration, with error.type on failed sends and attempts (not_started, not_serving, invalid_queue, undeclared, encode_failed, no_route, no_decoder, invalid_json, handler_panic, handler_timeout, lease_lost, drop, dead_letter or retry, for a handler's queue.Retry, for queue's own failures, and OpenTelemetry's reading of the error's type otherwise), plus queue.retried.messages, queue.dead_lettered.messages and queue.dropped.messages with queue.reason (requested, undecodable, permanent or exhausted), and queue.lease.lost. Every span and metric carries the broker's name as queue.broker, and every log record as broker, since two brokers may have a queue of one name. Without providers nothing is recorded, and OpenTelemetry's globals are never read.
 
 #### Writing a backend
 
-A backend does broker mechanics only: the policy, retries' timing, timeouts, decoding and telemetry are the core's. Register it under a name for mode to select, taking its config and any Providers from the graph:
+A backend does broker mechanics only: the policy, retries' timing, timeouts, decoding and telemetry are the core's. Register it under a name with a constructor that takes what it needs from the graph and returns its factory, which builds a broker's backend from the broker's name and its section:
 
 ```go
-queue.ProvideBackend("sqs", func(cfg sqsqueue.Config) queue.Backend {
-	return &sqsBackend{cfg: cfg}
+queue.ProvideBackend("sqs", func(logger *slog.Logger) func(string, sqsqueue.Config) (queue.Backend, error) {
+	return func(broker string, cfg sqsqueue.Config) (queue.Backend, error) {
+		if err := configvalidator.Validate(&cfg); err != nil {
+			return nil, err
+		}
+
+		return &sqsBackend{broker: broker, cfg: cfg, logger: logger}, nil
+	}
 })
 ```
 
-Every registered backend is built, so its constructor only keeps its inputs; OpenSender and OpenReceiver build clients and validate the backend's section, reporting each problem under the backend's name (sqs.region).
+The factory runs once for each broker in use that's on the backend. It checks its section and returns what configvalidator reports as it is, so queue can put each problem under its full key (queue.main.sqs.region), and it opens nothing: OpenSender and OpenReceiver build clients and dial.
 
 - OpenReceiver fails with an error wrapping ErrPolicyUnsupported when the broker can't carry out ReceiveOptions: hold a message for HandlerTimeout, which already includes the SettleTimeout the worker renews a winding-down attempt for (SQS beyond 12 hours), or reach MaxAttempts before its own delivery limit dead-letters natively (Service Bus' MaxDeliveryCount, an SQS redrive's maxReceiveCount). It may refuse a queue name its broker can't take with ErrInvalidQueue.
 - Receive is called from Concurrency goroutines at once; fetch no more than Concurrency messages ahead, since a fetched message's lock runs while it waits. A push client adapts through a channel.
@@ -383,19 +456,20 @@ Every registered backend is built, so its constructor only keeps its inputs; Ope
 - A delivery whose broker locks it implements Lease: the worker renews it at two-thirds of the time left, giving each Renew until the lock lapses, and cancels the attempt when Renew fails with ErrLeaseLost or the lock lapses first. Renew should honour its context, which ends when the attempt settles or Stop gives up. Settling a delivery that's no longer this consumer's fails with an error wrapping ErrLeaseLost.
 - Send fails with an error wrapping ErrNoRoute when the broker has nowhere for the queue and the backend can tell; a backend that can't says so in its README.
 - Send and both halves' Close return when their context ends, whatever the broker does. It ends before the app's stop, and a Close that outlasts it takes the time of the stop hooks still to run. Leave what's unfinished to the background.
+- An app that uses several brokers closes their send halves at the same time, and their receiving halves too. Hook what the backend's brokers share, such as a client, into the lifecycle in the constructor, not in the factory: it then closes after every broker's halves, where a hook the factory adds may run while they close.
 
 ## Test Helpers
 
-[testing/queuetest](../testing/queuetest/README.md) holds two doubles. Spy is a Sender that records what the code under test sends and fails sends on demand; swap it in with an fx.Decorate that takes no Sender, so the real Producer and its backend are never built. Hub is an in-memory broker whose backend, registered with ProvideBackend and selected by mode, links several apps in one test as services through this module's real core and policy, with the dead letters a test can read. The receiving app starts before the first send, as in local mode.
+[testing/queuetest](../testing/queuetest/README.md) holds two doubles. Spy is a Sender that records what the code under test sends and fails sends on demand; swap it in with an fx.Decorate that returns Brokers over it, so the real sender and its backend are never built in a command that doesn't run the broker's worker. Hub is an in-memory broker whose backend, registered with ProvideBackend, links several apps in one test as services through this module's real core and policy, with the dead letters a test can read. The receiving app starts before the first send, as on the memory backend.
 
 ```go
 spy := &queuetest.Spy{}
 
-fx.Decorate(func() queue.Sender { return spy })
+fx.Decorate(func() *queue.Brokers { return queue.NewBrokers(map[string]queue.Sender{"main": spy}) })
 ```
 
 ```go
 hub := &queuetest.Hub{}
 
-queue.ProvideBackend("memory", hub.Backend) // the only backend, so mode can stay unset
+queue.ProvideBackend("hub", hub.Factory) // picked by backend: hub, or by being the only one listed
 ```

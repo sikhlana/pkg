@@ -50,9 +50,9 @@ type instruments struct {
 	missed     metric.Int64Counter
 }
 
-// newInstruments returns the instruments for the backend mode, each absent provider replaced by a no-op.
+// newInstruments returns the instruments for the backend named backend, each absent provider replaced by a no-op.
 func newInstruments(
-	mode string,
+	backend string,
 	tp trace.TracerProvider,
 	mp metric.MeterProvider,
 	propagator propagation.TextMapPropagator,
@@ -91,7 +91,7 @@ func newInstruments(
 	return &instruments{
 		tracer:     tp.Tracer(instrumentationName),
 		propagator: propagator,
-		system:     messagingconv.SystemAttr("broadcast." + mode),
+		system:     messagingconv.SystemAttr("broadcast." + backend),
 		sent:       sent,
 		consumed:   consumed,
 		duration:   duration,

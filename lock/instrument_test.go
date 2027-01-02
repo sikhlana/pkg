@@ -16,7 +16,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
 	"go.uber.org/mock/gomock"
 
 	"go.saifmahmud.name/pkg/lock"
@@ -102,23 +101,13 @@ func (tel telemetry) acquires(t *testing.T) map[string]int64 {
 	return out
 }
 
-// startTelemetry returns a started Locker on the local store, recording into tel, under fx.
+// startTelemetry returns a started Locker on the memory store, recording into tel, under fx.
 func startTelemetry(t *testing.T, tel telemetry) *lock.Locker {
 	t.Helper()
 
 	var l *lock.Locker
 
-	app := fxtest.New(
-		t,
-		lock.Module,
-		lock.ProvideLocal(),
-		fx.Supply(lock.Config{Mode: "local"}),
-		tel.option(),
-		fx.Populate(&l),
-	)
-
-	app.RequireStart()
-	t.Cleanup(app.RequireStop)
+	startApp(t, lock.ProvideMemory(), tel.option(), fx.Populate(&l))
 
 	return l
 }

@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -18,11 +19,13 @@ import (
 	"go.saifmahmud.name/pkg/codec"
 )
 
-// sendableQueue is the group of queue names the app declares, by ProvideHandler or DeclareQueue, which the Producer
-// sends to. It's queue's own, apart from the group fxwiring keeps for a declared kind.
+// sendableQueue is the group of the queues the app declares, by [ProvideHandler] or [DeclareQueue], each with its
+// broker, which the brokers' producers send to. It's queue's own, apart from the group fxwiring keeps for a declared
+// kind.
 const sendableQueue = `group:"queue:queue::sendable"`
 
-// Sender sends values to named queues. *Producer implements it; consumers inject Sender so a test can swap in a spy.
+// Sender sends values to the named queues of one broker. [*Producer] implements it, and [Brokers.Sender] hands out each
+// broker's, so a test can swap in a spy.
 type Sender interface {
 	// Send sends v to the queue name, as Producer.Send does.
 	Send(ctx context.Context, name string, v any, opts ...SendOption) error
@@ -36,37 +39,35 @@ type sendOptions struct {
 	id string
 }
 
-// ProducerParams is NewProducer's input.
+// ProducerParams is [NewProducer]'s input, for an app that builds its [Producer] without fx; [Module] builds one for each
+// broker something sends to.
 type ProducerParams struct {
-	fx.In
-
 	// Lifecycle opens the backend's send half when the app starts and closes it when the app stops.
 	Lifecycle fx.Lifecycle
 
-	// Config names the backend's mode, which labels the producer's spans and metrics as it's given: Module resolves an
-	// unset mode first, while a Producer built by hand with an unset mode labels them with the empty mode.
-	Config Config
+	// Broker is the name of the broker the [Producer] sends to, which its spans, metrics and errors carry.
+	Broker string
 
-	// Backend is the backend Config.Mode selects. Module selects it from the registered backends.
-	Backend Backend `name:"queue:backend::selected"`
+	// Backend is the broker's backend, whose name labels the spans and metrics.
+	Backend NamedBackend
 
-	// Queues are the queues the Producer sends to: those the app declares, by ProvideHandler or DeclareQueue. Module
-	// adds those of the handlers in HandlerGroup. A name given twice counts once.
-	Queues []string `group:"queue:queue::sendable"`
+	// Queues are the queues the [Producer] sends to. A name given twice counts once.
+	Queues []string
 
 	// Codecs join the binary protobuf, protojson and standard JSON codecs in the chain that encodes messages.
-	Codecs []codec.Codec `group:"queue:codec"`
+	Codecs []codec.Codec
 
 	// TracerProvider, MeterProvider and Propagator record a producer span per send, carrying its context in the
 	// message's metadata, and count messages sent, when any is set. Each one absent is a no-op, never OpenTelemetry's
 	// global.
-	TracerProvider trace.TracerProvider          `optional:"true"`
-	MeterProvider  metric.MeterProvider          `optional:"true"`
-	Propagator     propagation.TextMapPropagator `optional:"true"`
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
+	Propagator     propagation.TextMapPropagator
 }
 
-// Producer sends values to named queues through the selected backend. It's safe for concurrent use.
+// Producer sends values to the named queues of one broker. It's safe for concurrent use.
 type Producer struct {
+	broker  string
 	backend Backend
 	queues  map[string]struct{}
 
@@ -95,57 +96,58 @@ func WithID(id string) SendOption {
 	}
 }
 
-// DeclareQueue declares the queue name for sending, so the Producer sends to it though no handler in the app is on
-// it, as when another service consumes it. A queue with a handler needs no DeclareQueue, and declaring a name twice
-// counts once. An invalid name fails startup with ErrInvalidQueue.
-func DeclareQueue(name string) fx.Option {
-	if err := checkQueue(name); err != nil {
+// DeclareQueue declares the queue name on broker for sending, so the broker's sender sends to it though no handler in the
+// app is on it, as when another service consumes it. A queue with a handler needs no DeclareQueue, and declaring a name
+// twice counts once. An invalid queue name fails startup with [ErrInvalidQueue], an invalid broker name with
+// [ErrInvalidName], and a broker no [ProvideBroker] declares with [ErrUndeclared].
+func DeclareQueue(broker, name string) fx.Option {
+	if err := errors.Join(wiring.CheckName(broker), checkQueue(name)); err != nil {
 		return fx.Error(fmt.Errorf("declaring queue: %w", err))
 	}
 
-	return declareQueue(name)
+	return declareQueue(broker, name)
 }
 
-// declareQueue adds the queue name, already checked, to the queues the Producer sends to.
-func declareQueue(name string) fx.Option {
-	return fx.Supply(fx.Annotate(name, fx.ResultTags(sendableQueue)))
+// declareQueue adds the queue name, already checked, to those the broker's producer sends to.
+func declareQueue(broker, name string) fx.Option {
+	return fx.Supply(fx.Annotate(brokerQueue{broker: broker, queue: name}, fx.ResultTags(sendableQueue)))
 }
 
 // NewProducer returns a Producer that sends to p.Queues and opens p.Backend's send half when the app starts and
 // closes it when the app stops. It fails when the codec chain can't be built (ErrUnreadableCodec, or codec.NewChain's
 // errors).
 func NewProducer(p ProducerParams) (*Producer, error) {
+	pr, err := newProducer(p)
+	if err != nil {
+		return nil, err
+	}
+
+	p.Lifecycle.Append(fx.StartStopHook(pr.open, pr.close))
+
+	return pr, nil
+}
+
+// newProducer is [NewProducer] without the hooks, which it leaves to its caller.
+func newProducer(p ProducerParams) (*Producer, error) {
 	chain, err := newChain(p.Codecs)
 	if err != nil {
 		return nil, err
 	}
 
-	instr, err := newInstruments(p.Config.Mode, p.TracerProvider, p.MeterProvider, p.Propagator)
+	instr, err := newInstruments(p.Broker, p.Backend.Name, p.TracerProvider, p.MeterProvider, p.Propagator)
 	if err != nil {
 		return nil, err
 	}
 
 	pr := &Producer{
-		backend: p.Backend,
+		broker:  p.Broker,
+		backend: p.Backend.Backend,
 		queues:  make(map[string]struct{}, len(p.Queues)),
 		chain:   chain,
 		instr:   instr,
 	}
 
 	pr.declare(p.Queues)
-	p.Lifecycle.Append(fx.StartStopHook(pr.open, pr.close))
-
-	return pr, nil
-}
-
-// newModuleProducer returns NewProducer's Producer, sending to the queues of the handlers in HandlerGroup as well.
-func newModuleProducer(p ProducerParams, direct *directQueues) (*Producer, error) {
-	pr, err := NewProducer(p)
-	if err != nil {
-		return nil, err
-	}
-
-	direct.attach(pr)
 
 	return pr, nil
 }
@@ -214,7 +216,7 @@ func (p *Producer) check(name string) error {
 	}
 
 	if _, ok := p.queues[name]; !ok {
-		return fmt.Errorf("%w: queue %q, %s", ErrUndeclared, name, p.declared)
+		return fmt.Errorf("%w: queue %q on broker %q, %s", ErrUndeclared, name, p.broker, p.declared)
 	}
 
 	return nil
@@ -254,7 +256,7 @@ func (p *Producer) send(ctx context.Context, name string, m Message) error {
 func (p *Producer) open(ctx context.Context) error {
 	s, err := p.backend.OpenSender(ctx)
 	if err != nil {
-		return fmt.Errorf("opening sender: %w", err)
+		return fmt.Errorf("opening sender for broker %q: %w", p.broker, err)
 	}
 
 	sends, cancelSends := context.WithCancel(context.Background())
@@ -266,21 +268,39 @@ func (p *Producer) open(ctx context.Context) error {
 	return nil
 }
 
-// close closes the backend's send half, if it's open. Sends after it begins fail with ErrNotStarted. It waits for
-// the sends in flight until stopReserve before ctx's deadline, or halfway to it when less than twice that is left, as a
-// Worker stopping first can leave, then cancels their contexts, gives them half the reserve to return and closes the
-// send half on closeContext's context. Every step ends short of ctx because fx skips the stop hooks still to run once
-// it has ended. Without a deadline, the sends are cancelled when ctx ends.
+// close closes the backend's send half, if it's open, and returns once it has closed or been given up on, as
+// [Producer.startClosing] says.
 func (p *Producer) close(ctx context.Context) error {
+	return <-p.startClosing(ctx)
+}
+
+// startClosing starts closing the backend's send half, if it's open, and returns the channel the result arrives on.
+// Sends fail with [ErrNotStarted] from when it returns; the rest goes on in the background, as [Producer.finish] says.
+func (p *Producer) startClosing(ctx context.Context) <-chan error {
 	p.mu.Lock()
 	s, cancelSends := p.sender, p.cancelSends
 	p.sender, p.sends, p.cancelSends = nil, nil, nil
 	p.mu.Unlock()
 
+	closed := make(chan error, 1)
+
 	if s == nil {
-		return nil
+		closed <- nil
+
+		return closed
 	}
 
+	go p.finish(ctx, s, cancelSends, closed)
+
+	return closed
+}
+
+// finish waits for the sends in flight until [stopReserve] before ctx's deadline, or halfway to it when less than twice
+// that is left, as a [Worker] stopping first can leave, then cancels their contexts through cancelSends, gives them
+// half the reserve to return, closes s, the send half, on [closeContext]'s context and sends how that went on closed.
+// Every step ends short of ctx because fx skips the stop hooks still to run once it has ended. Without a deadline, the
+// sends are cancelled when ctx ends.
+func (p *Producer) finish(ctx context.Context, s SendCloser, cancelSends context.CancelFunc, closed chan<- error) {
 	defer cancelSends()
 
 	done := make(chan struct{})
@@ -304,11 +324,12 @@ func (p *Producer) close(ctx context.Context) error {
 	closeCtx, cancel := closeContext(ctx)
 	defer cancel()
 
-	if err := s.Close(closeCtx); err != nil {
-		return fmt.Errorf("closing sender: %w", err)
+	err := s.Close(closeCtx)
+	if err != nil {
+		err = fmt.Errorf("closing sender for broker %q: %w", p.broker, err)
 	}
 
-	return nil
+	closed <- err
 }
 
 // closeTimeout bounds closing a backend's half. A broker that answers does so within milliseconds, and one that hasn't

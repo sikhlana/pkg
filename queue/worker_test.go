@@ -28,7 +28,7 @@ func TestWorkerTimeout(t *testing.T) {
 	f := newFakeBackend()
 	causes := make(chan error, 1)
 
-	start(t, receiving(f, queue.Config{}, handle("orders", func(ctx context.Context, _ order) error {
+	start(t, receiving(f, entry{}, handle("orders", func(ctx context.Context, _ order) error {
 		<-ctx.Done()
 
 		causes <- context.Cause(ctx)
@@ -49,12 +49,11 @@ func TestWorkerTimeout(t *testing.T) {
 func TestWorkerTimeoutResolution(t *testing.T) {
 	t.Parallel()
 
-	noop := func(context.Context, order) error { return nil }
 	hold := queue.SettleTimeout
 
 	f := newFakeBackend()
 
-	start(t, receiving(f, queue.Config{},
+	start(t, receiving(f, entry{},
 		queue.WithSettings(queue.Settings{HandlerTimeout: 2 * time.Minute}),
 		handle("renders", noop, queue.WithPolicy(queue.Policy{HandlerTimeout: 4 * time.Hour})),
 		handle("orders", noop),
@@ -65,7 +64,7 @@ func TestWorkerTimeoutResolution(t *testing.T) {
 
 	unset := newFakeBackend()
 
-	start(t, receiving(unset, queue.Config{}, handle("orders", noop)))
+	start(t, receiving(unset, entry{}, handle("orders", noop)))
 
 	assert.Equal(t, 30*time.Second+hold, unset.options("orders").HandlerTimeout, "no timeout set")
 }
@@ -76,7 +75,7 @@ func TestWorkerLeaseRenewedThroughALongHandler(t *testing.T) {
 	f := newFakeBackend()
 	clock := newFakeClock()
 	release := make(chan struct{})
-	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error {
+	a := build(t, receiving(f, entry{}, handle("orders", func(context.Context, order) error {
 		<-release
 
 		return nil
@@ -112,7 +111,7 @@ func TestWorkerLeaseLost(t *testing.T) {
 	m := newMeter(t)
 	logs := &recorder{}
 	causes := make(chan error, 1)
-	a := build(t, receiving(f, queue.Config{}, m.option(), logs.option(),
+	a := build(t, receiving(f, entry{}, m.option(), logs.option(),
 		handle("orders", func(ctx context.Context, _ order) error {
 			<-ctx.Done()
 
@@ -144,7 +143,7 @@ func TestWorkerLeaseLapsesWithoutARenewal(t *testing.T) {
 	f := newFakeBackend()
 	clock := newFakeClock()
 	causes := make(chan error, 1)
-	a := build(t, receiving(f, queue.Config{}, handle("orders", func(ctx context.Context, _ order) error {
+	a := build(t, receiving(f, entry{}, handle("orders", func(ctx context.Context, _ order) error {
 		<-ctx.Done()
 
 		causes <- context.Cause(ctx)
@@ -176,7 +175,7 @@ func TestWorkerSettlementLosingTheLeaseIsCounted(t *testing.T) {
 	f := newFakeBackend()
 	m := newMeter(t)
 
-	start(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(context.Context, order) error {
+	start(t, receiving(f, entry{}, m.option(), handle("orders", func(context.Context, order) error {
 		return nil
 	})))
 
@@ -197,7 +196,7 @@ func TestWorkerConcurrency(t *testing.T) {
 
 	var running, peak atomic.Int32
 
-	start(t, receiving(f, queue.Config{Queues: map[string]queue.Limits{"orders": {Concurrency: 4}}},
+	start(t, receiving(f, entry{Queues: map[string]queue.Limits{"orders": {Concurrency: 4}}},
 		handle("orders", func(context.Context, order) error {
 			n := running.Add(1)
 
@@ -240,7 +239,7 @@ func TestWorkerPerQueueOverride(t *testing.T) {
 	f := newFakeBackend()
 	failing := func(context.Context, order) error { return errBroken }
 
-	start(t, receiving(f, queue.Config{},
+	start(t, receiving(f, entry{},
 		queue.WithSettings(queue.Settings{MaxAttempts: 5}),
 		handle("orders", failing, queue.WithPolicy(queue.Policy{MaxAttempts: 10})),
 		handle("invoices", failing)))
@@ -262,7 +261,7 @@ func TestWorkerPolicyFieldFallsBackToSettings(t *testing.T) {
 
 	f := newFakeBackend()
 
-	start(t, receiving(f, queue.Config{},
+	start(t, receiving(f, entry{},
 		queue.WithSettings(queue.Settings{RetryDelay: 2 * time.Second}),
 		handle("orders", func(context.Context, order) error { return errBroken },
 			queue.WithPolicy(queue.Policy{MaxAttempts: 10}))))
@@ -280,7 +279,7 @@ func TestWorkerSettingsFromAConstructor(t *testing.T) {
 
 	f := newFakeBackend()
 
-	start(t, receiving(f, queue.Config{},
+	start(t, receiving(f, entry{},
 		fx.Provide(queue.AsSettings(func() queue.Settings {
 			return queue.Settings{MaxAttempts: 7}
 		})),
@@ -292,10 +291,8 @@ func TestWorkerSettingsFromAConstructor(t *testing.T) {
 func TestWorkerUndeclaredQueueEntry(t *testing.T) {
 	t.Parallel()
 
-	noop := func(context.Context, order) error { return nil }
-
 	for name, opts := range map[string][]fx.Option{
-		"with the runner":    {queue.ProvideRunner()},
+		"with the runner":    {queue.ProvideRunner("main")},
 		"without the runner": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -303,13 +300,13 @@ func TestWorkerUndeclaredQueueEntry(t *testing.T) {
 
 			f := newFakeBackend()
 			app := fx.New(fx.NopLogger,
-				on(f, queue.Config{Queues: map[string]queue.Limits{"oders": {Concurrency: 2}}}, opts...),
+				on(f, entry{Queues: map[string]queue.Limits{"oders": {Concurrency: 2}}}, opts...),
 				handle("orders", noop),
 			)
 
 			require.ErrorIs(t, app.Err(), queue.ErrUndeclared, "the app fails while it's built")
-			assert.Contains(t, app.Err().Error(), "queues.oders")
-			assert.Contains(t, app.Err().Error(), "handled: orders")
+			require.ErrorContains(t, app.Err(), "queue.main.queues.oders")
+			require.ErrorContains(t, app.Err(), "handled: orders")
 			assert.Empty(t, f.recorded(), "nothing starts")
 		})
 	}
@@ -318,12 +315,12 @@ func TestWorkerUndeclaredQueueEntry(t *testing.T) {
 func TestWorkerEntryForAQueueOnlySentTo(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, on(newFakeBackend(), queue.Config{Queues: map[string]queue.Limits{"invoices": {}}},
-		queue.DeclareQueue("invoices"),
+	err := buildErr(t, on(newFakeBackend(), entry{Queues: map[string]queue.Limits{"invoices": {}}},
+		queue.DeclareQueue("main", "invoices"),
 		handle("orders", func(context.Context, order) error { return nil })))
 
 	require.ErrorIs(t, err, queue.ErrUndeclared)
-	assert.Contains(t, err.Error(), "queues.invoices")
+	assert.ErrorContains(t, err, "queue.main.queues.invoices")
 }
 
 func TestWorkerPolicyUnsupported(t *testing.T) {
@@ -333,7 +330,7 @@ func TestWorkerPolicyUnsupported(t *testing.T) {
 	f.openRecvs["renders"] = fmt.Errorf("%w: handler timeout 13h beyond 12h", queue.ErrPolicyUnsupported)
 	err := buildErr(t, receiving(
 		f,
-		queue.Config{},
+		entry{},
 		handle("orders", func(context.Context, order) error { return nil }),
 		handle(
 			"renders",
@@ -356,7 +353,7 @@ func TestWorkerPolicyBeyondTheBrokersDeliveryLimit(t *testing.T) {
 	f.deliveryLimit = 10
 	err := buildErr(t, receiving(
 		f,
-		queue.Config{},
+		entry{},
 		handle("orders", func(context.Context, order) error { return nil }),
 		handle(
 			"renders",
@@ -373,7 +370,7 @@ func TestWorkerPolicyBeyondTheBrokersDeliveryLimit(t *testing.T) {
 func TestWorkerCheck(t *testing.T) {
 	t.Parallel()
 
-	a := build(t, receiving(newFakeBackend(), queue.Config{},
+	a := build(t, receiving(newFakeBackend(), entry{},
 		handle("orders", func(context.Context, order) error { return nil })))
 	check := a.Worker.Check()
 
@@ -396,7 +393,7 @@ func TestWorkerReceiveFailuresAreLoggedOnceAndRetried(t *testing.T) {
 
 	f.receiveFailures.Store(3)
 
-	start(t, receiving(f, queue.Config{}, logs.option(),
+	start(t, receiving(f, entry{}, logs.option(),
 		handle("orders", func(context.Context, order) error { return nil })))
 
 	d := newDelivery(jsonMessage(t, "m1", order{}), 1)
@@ -431,7 +428,7 @@ func TestWorkerStopLetsAQuickHandlerFinish(t *testing.T) {
 
 	var calls atomic.Int32
 
-	a := build(t, fx.StopTimeout(10*time.Second), receiving(f, queue.Config{},
+	a := build(t, fx.StopTimeout(10*time.Second), receiving(f, entry{},
 		handle("orders", func(context.Context, order) error {
 			calls.Add(1)
 
@@ -510,7 +507,7 @@ func TestWorkerStopAcksAHandlerReturningNil(t *testing.T) {
 
 	f := newFakeBackend()
 	started := make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
@@ -537,7 +534,7 @@ func TestWorkerStopReleasesAFailedCutOffAttempt(t *testing.T) {
 
 	f := newFakeBackend()
 	started := make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
@@ -566,9 +563,9 @@ func TestWorkerByHand(t *testing.T) {
 
 	got := make(chan order, 1)
 	w, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:  queue.Config{Mode: memMode},
-		Backend: &m,
-		Handlers: []queue.Handler{queue.NewHandler("orders", func(_ context.Context, o order) error {
+		Broker:  "main",
+		Backend: named(&m),
+		Handlers: []queue.Handler{queue.NewHandler("main", "orders", func(_ context.Context, o order) error {
 			got <- o
 
 			return nil
@@ -602,15 +599,15 @@ func TestHandlerProvidedStraightIntoTheGroupIsHandled(t *testing.T) {
 
 	f := newFakeBackend()
 	got := make(chan order, 1)
-	direct := fx.Provide(fx.Annotate(func() queue.Handler {
-		return queue.NewHandler("emails", func(_ context.Context, o order) error {
+	direct := inGroup(func() queue.Handler {
+		return queue.NewHandler("main", "emails", func(_ context.Context, o order) error {
 			got <- o
 
 			return nil
 		})
-	}, fx.ResultTags(queue.HandlerGroup)))
+	})
 
-	a := start(t, receiving(f, queue.Config{Queues: map[string]queue.Limits{"emails": {Concurrency: 4}}}, direct))
+	a := start(t, receiving(f, entry{Queues: map[string]queue.Limits{"emails": {Concurrency: 4}}}, direct))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "emails", order{ID: 7}), "its queue is one the app sends to")
 	assert.Equal(t, 4, f.options("emails").Concurrency, "the Worker runs it with its queues entry")
@@ -625,52 +622,14 @@ func TestHandlerProvidedStraightIntoTheGroupIsHandled(t *testing.T) {
 	}
 }
 
-func TestHandlerProvidedStraightIntoTheGroupMaySend(t *testing.T) {
-	t.Parallel()
-
-	followUp := func(send func(context.Context, string, any, ...queue.SendOption) error) queue.Handler {
-		return queue.NewHandler("emails", func(ctx context.Context, o order) error { return send(ctx, "receipts", o) })
-	}
-
-	for name, constructor := range map[string]any{
-		"through Sender":   func(s queue.Sender) queue.Handler { return followUp(s.Send) },
-		"through Producer": func(p *queue.Producer) queue.Handler { return followUp(p.Send) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newFakeBackend()
-			a := start(t, receiving(f, queue.Config{}, queue.DeclareQueue("receipts"),
-				fx.Provide(fx.Annotate(constructor, fx.ResultTags(queue.HandlerGroup)))))
-			d := newDelivery(jsonMessage(t, "m1", order{ID: 7}), 1)
-
-			f.push("emails", d)
-
-			assert.Equal(t, settled{kind: "ack"}, d.wait(t))
-			require.NoError(t, a.Sender.Send(t.Context(), "emails", order{ID: 8}), "its queue is one the app sends to")
-
-			sent := f.sends()
-
-			require.Len(t, sent, 2)
-			assert.Equal(t, "receipts", sent[0].name)
-			assert.Equal(t, "emails", sent[1].name)
-
-			err := a.Sender.Send(t.Context(), "nowhere", order{})
-
-			require.ErrorIs(t, err, queue.ErrUndeclared)
-			assert.ErrorContains(t, err, "declared: emails, receipts")
-		})
-	}
-}
-
 func TestQueueOfAHandlerInTheGroupIsDeclaredWheneverTheProducerIsBuilt(t *testing.T) {
 	t.Parallel()
 
-	direct := fx.Provide(fx.Annotate(func() queue.Handler {
-		return queue.NewHandler("emails", func(context.Context, order) error { return nil })
-	}, fx.ResultTags(queue.HandlerGroup)))
+	direct := inGroup(func() queue.Handler {
+		return queue.NewHandler("main", "emails", func(context.Context, order) error { return nil })
+	})
 
-	// fx runs the modules' invokes in the order they're listed, so the first app builds the Producer before Module reads
+	// fx runs the modules' invokes in the order they're listed, so the first app builds main's Producer before Module reads
 	// the group, and the second after.
 	for name, list := range map[string]func(module, sends fx.Option) fx.Option{
 		"before Module reads the group": func(module, sends fx.Option) fx.Option { return fx.Options(sends, module) },
@@ -681,8 +640,8 @@ func TestQueueOfAHandlerInTheGroupIsDeclaredWheneverTheProducerIsBuilt(t *testin
 
 			var sender queue.Sender
 
-			module := on(newFakeBackend(), queue.Config{}, direct)
-			app := fxtest.New(t, fx.NopLogger, list(module, fx.Module("sends", fx.Populate(&sender))))
+			module := on(newFakeBackend(), entry{}, direct)
+			app := fxtest.New(t, fx.NopLogger, list(module, fx.Module("sends", sending("main", &sender))))
 
 			app.RequireStart()
 			defer app.RequireStop()
@@ -696,24 +655,24 @@ func TestHandlerProvidedStraightIntoTheGroupOpensNothing(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	app := fxtest.New(t, fx.NopLogger, on(f, queue.Config{}, fx.Provide(fx.Annotate(func() queue.Handler {
-		return queue.NewHandler("emails", func(context.Context, order) error { return nil })
-	}, fx.ResultTags(queue.HandlerGroup)))))
+	app := fxtest.New(t, fx.NopLogger, on(f, entry{}, inGroup(func() queue.Handler {
+		return queue.NewHandler("main", "emails", func(context.Context, order) error { return nil })
+	})))
 
 	app.RequireStart()
 	app.RequireStop()
 
-	assert.Empty(t, f.recorded(), "a command that injects no Producer opens no sender")
+	assert.Empty(t, f.recorded(), "a command that asks for no sender opens none")
 }
 
 func TestHandlerProvidedStraightIntoTheGroupOnAMalformedQueue(t *testing.T) {
 	t.Parallel()
 
 	app := fx.New(fx.NopLogger,
-		on(newFakeBackend(), queue.Config{}),
-		fx.Provide(fx.Annotate(func() queue.Handler {
-			return queue.NewHandler("Emails", func(context.Context, order) error { return nil })
-		}, fx.ResultTags(queue.HandlerGroup))),
+		on(newFakeBackend(), entry{}),
+		inGroup(func() queue.Handler {
+			return queue.NewHandler("main", "Emails", func(context.Context, order) error { return nil })
+		}),
 	)
 
 	require.ErrorIs(t, app.Err(), queue.ErrInvalidQueue, "the app fails while it's built, without the Worker")
@@ -730,14 +689,14 @@ func TestProvideHandlerConstructorIsBuiltOnlyWithTheWorker(t *testing.T) {
 
 	f := newFakeBackend()
 	app := fxtest.New(t, fx.NopLogger,
-		on(f, queue.Config{Queues: map[string]queue.Limits{"orders": {Concurrency: 2}}},
-			queue.ProvideHandler[order]("orders", func() func(context.Context, order) error {
+		on(f, entry{Queues: map[string]queue.Limits{"orders": {Concurrency: 2}}},
+			queue.ProvideHandler[order]("main", "orders", func() func(context.Context, order) error {
 				built.Add(1)
 
 				return func(context.Context, order) error { return nil }
 			}),
 		),
-		fx.Populate(&sender),
+		sending("main", &sender),
 	)
 
 	app.RequireStart()
@@ -751,38 +710,39 @@ func TestWorkerByHandUndeclaredQueueEntry(t *testing.T) {
 	t.Parallel()
 
 	_, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:  queue.Config{Mode: fakeMode, Queues: map[string]queue.Limits{"oders": {}}},
-		Backend: newFakeBackend(),
+		Broker:  "main",
+		Backend: named(newFakeBackend()),
+		Queues:  map[string]queue.Limits{"oders": {}},
 	})
 
 	require.ErrorIs(t, err, queue.ErrUndeclared)
-	assert.Contains(t, err.Error(), "queues.oders")
+	require.ErrorContains(t, err, "queue.main.queues.oders")
 	assert.ErrorContains(t, err, "none handled", "an empty list is named, not left blank")
 }
 
 func TestWorkerChecksSettingsAndPolicies(t *testing.T) {
 	t.Parallel()
 
-	noop := func(context.Context, order) error { return nil }
-
 	_, err := queue.NewWorker(queue.Settings{MaxAttempts: -1}, queue.WorkerParams{
-		Backend:  newFakeBackend(),
-		Handlers: []queue.Handler{queue.NewHandler("orders", noop)},
+		Broker:   "main",
+		Backend:  named(newFakeBackend()),
+		Handlers: []queue.Handler{queue.NewHandler("main", "orders", noop)},
 	})
 
 	require.ErrorContains(t, err, "Settings.Policy.MaxAttempts")
 
 	_, err = queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Backend: newFakeBackend(),
+		Broker:  "main",
+		Backend: named(newFakeBackend()),
 		Handlers: []queue.Handler{
-			queue.NewHandler("orders", noop, queue.WithPolicy(queue.Policy{OnExhausted: "requeue"})),
+			queue.NewHandler("main", "orders", noop, queue.WithPolicy(queue.Policy{OnExhausted: "requeue"})),
 		},
 	})
 
 	require.ErrorContains(t, err, `queue "orders"`)
 	require.ErrorContains(t, err, "Policy.OnExhausted")
 
-	err = buildErr(t, receiving(newFakeBackend(), queue.Config{},
+	err = buildErr(t, receiving(newFakeBackend(), entry{},
 		queue.WithSettings(queue.Settings{RetryDelay: -time.Second}),
 		handle("orders", noop)))
 
@@ -795,7 +755,7 @@ func TestWorkerCountsAttempts(t *testing.T) {
 	f := newFakeBackend()
 	m := newMeter(t)
 
-	start(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(context.Context, order) error {
+	start(t, receiving(f, entry{}, m.option(), handle("orders", func(context.Context, order) error {
 		return errBroken
 	})))
 
@@ -818,7 +778,7 @@ func TestWorkerLeaseLostAfterTheTimeoutSettlesNothing(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	timedOut, release := make(chan struct{}), make(chan struct{})
-	a := build(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
+	a := build(t, receiving(f, entry{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
 		<-ctx.Done()
 		close(timedOut)
 		<-release
@@ -871,7 +831,7 @@ func TestWorkerLeaseLostAsTheHandlerReturnsSettlesNothing(t *testing.T) {
 	f := newFakeBackend()
 	clock := newFakeClock()
 	renewing, returned := make(chan struct{}), make(chan struct{})
-	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error {
+	a := build(t, receiving(f, entry{}, handle("orders", func(context.Context, order) error {
 		<-renewing
 		close(returned)
 
@@ -914,7 +874,7 @@ func TestWorkerHangingSettlementIsBounded(t *testing.T) {
 
 	f := newFakeBackend()
 	handled := make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}), 2*time.Second, &stopped,
+	a := stopping(t, receiving(f, entry{}), 2*time.Second, &stopped,
 		handle("orders", func(context.Context, order) error {
 			close(handled)
 
@@ -937,7 +897,7 @@ func TestWorkerSettlementBoundedOutsideStop(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeBackend()
-	a := build(t, receiving(f, queue.Config{}, handle("orders", func(context.Context, order) error { return nil })))
+	a := build(t, receiving(f, entry{}, handle("orders", func(context.Context, order) error { return nil })))
 
 	a.run()
 
@@ -979,7 +939,7 @@ func TestWorkerRenewsWhileACutOffHandlerWindsDown(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	cut, finish := make(chan struct{}), make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}, m.option()), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}, m.option()), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			<-ctx.Done()
 			close(cut)
@@ -1031,7 +991,7 @@ func TestWorkerStopLeavesAHandlerIgnoringCancellationBehind(t *testing.T) {
 	m := newMeter(t)
 	logs := &recorder{}
 	started, unblock := make(chan struct{}), make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}, m.option(), logs.option()), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}, m.option(), logs.option()), 300*time.Millisecond, &stopped,
 		handle("orders", func(context.Context, order) error {
 			close(started)
 			<-unblock
@@ -1091,7 +1051,7 @@ func TestWorkerHangingRenewalLosesTheLeaseAtExpiry(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	causes := make(chan error, 1)
-	a := build(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
+	a := build(t, receiving(f, entry{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
 		<-ctx.Done()
 
 		causes <- context.Cause(ctx)
@@ -1125,7 +1085,7 @@ func TestWorkerStopsRenewingAStuckHandlerAfterItsTimeout(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	timedOut, unblock := make(chan struct{}), make(chan struct{})
-	a := build(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
+	a := build(t, receiving(f, entry{}, m.option(), handle("orders", func(ctx context.Context, _ order) error {
 		go func() {
 			<-ctx.Done()
 			close(timedOut)
@@ -1182,7 +1142,7 @@ func TestWorkerLeaseLapsingAsTheHandlerReturnsSettlesNothing(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	renewing, unblock := make(chan struct{}), make(chan struct{})
-	a := build(t, receiving(f, queue.Config{}, m.option(), handle("orders", func(context.Context, order) error {
+	a := build(t, receiving(f, entry{}, m.option(), handle("orders", func(context.Context, order) error {
 		<-renewing
 
 		return nil
@@ -1231,9 +1191,9 @@ func TestWorkerStopWithoutADeadlineStillReleases(t *testing.T) {
 	f := newFakeBackend()
 	started := make(chan struct{})
 	w, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:  queue.Config{Mode: fakeMode},
-		Backend: f,
-		Handlers: []queue.Handler{queue.NewHandler("orders", func(ctx context.Context, _ order) error {
+		Broker:  "main",
+		Backend: named(f),
+		Handlers: []queue.Handler{queue.NewHandler("main", "orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
 
@@ -1273,7 +1233,7 @@ func TestWorkerStopDeadLettersARequestedDeadLetterDuringWindDown(t *testing.T) {
 
 	f := newFakeBackend()
 	started := make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
@@ -1301,7 +1261,7 @@ func TestWorkerLeaseLostDuringStopWindDownSettlesNothing(t *testing.T) {
 	clock := newFakeClock()
 	m := newMeter(t)
 	cut, finish := make(chan struct{}), make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}, m.option()), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}, m.option()), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			<-ctx.Done()
 			close(cut)
@@ -1343,9 +1303,11 @@ func TestWorkerStopWithoutADeadlineClosesOnALiveContext(t *testing.T) {
 	f := newFakeBackend()
 	f.closeNeedsLiveContext = true
 	w, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-		Config:   queue.Config{Mode: fakeMode},
-		Backend:  f,
-		Handlers: []queue.Handler{queue.NewHandler("orders", func(context.Context, order) error { return nil })},
+		Broker:  "main",
+		Backend: named(f),
+		Handlers: []queue.Handler{
+			queue.NewHandler("main", "orders", func(context.Context, order) error { return nil }),
+		},
 	})
 
 	require.NoError(t, err)
@@ -1391,11 +1353,11 @@ func TestWorkerStopLeavesTimeWhenClosingHangs(t *testing.T) {
 				}
 
 				w, err := queue.NewWorker(queue.Settings{}, queue.WorkerParams{
-					Config:  queue.Config{Mode: fakeMode},
-					Backend: f,
+					Broker:  "main",
+					Backend: named(f),
 					Handlers: []queue.Handler{
-						queue.NewHandler("orders", handler),
-						queue.NewHandler("renders", handler),
+						queue.NewHandler("main", "orders", handler),
+						queue.NewHandler("main", "renders", handler),
 					},
 				})
 				require.NoError(t, err)
@@ -1437,7 +1399,7 @@ func TestWorkerPanicDuringStopIsLoggedWithItsStack(t *testing.T) {
 	f := newFakeBackend()
 	logs := &recorder{}
 	started := make(chan struct{})
-	a := stopping(t, receiving(f, queue.Config{}, logs.option()), 300*time.Millisecond, &stopped,
+	a := stopping(t, receiving(f, entry{}, logs.option()), 300*time.Millisecond, &stopped,
 		handle("orders", func(ctx context.Context, _ order) error {
 			close(started)
 			<-ctx.Done()
@@ -1470,7 +1432,7 @@ func TestWorkerFailedSettlementIsNotCountedAsDone(t *testing.T) {
 
 	start(
 		t,
-		receiving(f, queue.Config{}, m.option(), logs.option(), handle("orders", func(context.Context, order) error {
+		receiving(f, entry{}, m.option(), logs.option(), handle("orders", func(context.Context, order) error {
 			return errBroken
 		})),
 	)
@@ -1496,7 +1458,7 @@ func TestWorkerReceiveFailuresLogOncePerQueueWhateverTheConcurrency(t *testing.T
 
 	f.receiveFailures.Store(8)
 
-	start(t, receiving(f, queue.Config{Queues: map[string]queue.Limits{"orders": {Concurrency: 4}}}, logs.option(),
+	start(t, receiving(f, entry{Queues: map[string]queue.Limits{"orders": {Concurrency: 4}}}, logs.option(),
 		handle("orders", func(context.Context, order) error { return nil })))
 
 	d := newDelivery(jsonMessage(t, "m1", order{}), 1)
@@ -1515,7 +1477,7 @@ func TestWorkerFailedSettlementShowsOnTheSpan(t *testing.T) {
 
 	start(
 		t,
-		receiving(f, queue.Config{}, traced(spans, newMeter(t)), handle("orders", func(context.Context, order) error {
+		receiving(f, entry{}, traced(spans, newMeter(t)), handle("orders", func(context.Context, order) error {
 			return nil
 		})),
 	)

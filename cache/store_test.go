@@ -19,7 +19,7 @@ var (
 	_ cache.Store = cache.Discard{}
 )
 
-func TestStoreSelectedByDefault(t *testing.T) {
+func TestStoreOnlyOneListedIsUsed(t *testing.T) {
 	t.Parallel()
 
 	store := NewMockStore(gomock.NewController(t))
@@ -28,7 +28,7 @@ func TestStoreSelectedByDefault(t *testing.T) {
 	store.EXPECT().Close(gomock.Any()).Return(nil)
 
 	startApp(t, cache.Module, cache.ProvideStore("mock", fixed(store)), cache.ProvideInstance("sessions"),
-		fx.Invoke(func(*cache.Cache) {}))
+		asking("sessions"))
 }
 
 func TestStoreMemoryAndDiscard(t *testing.T) {
@@ -40,7 +40,7 @@ func TestStoreMemoryAndDiscard(t *testing.T) {
 
 			var c *cache.Cache
 
-			startApp(t, cache.Module, option, cache.ProvideInstance("sessions"), fx.Populate(&c))
+			startApp(t, cache.Module, option, cache.ProvideInstance("sessions"), populateNamed("sessions", &c))
 
 			require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 
@@ -72,12 +72,11 @@ func TestStoreRestartedBeginsEmpty(t *testing.T) {
 	}
 }
 
-// layeredOver declares the instance layer, pinned to a store of its own giving it layered, and makes it the default.
+// layeredOver declares the instance layer, pinned to a store of its own giving it layered.
 func layeredOver(layered cache.Layered) fx.Option {
 	return fx.Options(
 		cache.ProvidePinnedStore("layered", fixed(layered)),
 		cache.ProvideInstance("layer", cache.PinStore("layered")),
-		cache.WithSettings(cache.Settings{Default: "layer"}),
 	)
 }
 
@@ -98,7 +97,7 @@ func TestStoreLayeredOpensOverTheStoreBeneath(t *testing.T) {
 
 	startApp(t, cache.Module, layeredOver(layer),
 		cache.ProvideStore("plain", fixed(under)), cache.ProvideInstance("beneath"),
-		fx.Invoke(func(*cache.Cache) {}))
+		asking("layer"))
 }
 
 func TestStoreLayeredOverMemory(t *testing.T) {
@@ -112,7 +111,7 @@ func TestStoreLayeredOverMemory(t *testing.T) {
 	layer.EXPECT().Close(gomock.Any()).Return(nil)
 
 	startApp(t, cache.Module, layeredOver(layer), cache.ProvideMemory(), cache.ProvideInstance("beneath"),
-		fx.Invoke(func(*cache.Cache) {}))
+		asking("layer"))
 }
 
 func TestStoreLayeredOverUndeclared(t *testing.T) {
@@ -122,7 +121,8 @@ func TestStoreLayeredOverUndeclared(t *testing.T) {
 
 	layer.EXPECT().Under().Return("redis").AnyTimes()
 
-	err := appErr(cache.Module, layeredOver(layer), cache.ProvideMemory(), cache.ProvideInstance("sessions"))
+	err := appErr(cache.Module, layeredOver(layer), cache.ProvideMemory(), cache.ProvideInstance("sessions"),
+		asking("layer"))
 
 	require.ErrorIs(t, err, cache.ErrUndeclared)
 	assert.Contains(t, err.Error(), `"redis"`)
@@ -140,7 +140,8 @@ func TestStoreLayeredOverLayered(t *testing.T) {
 	middle.EXPECT().Under().Return("beneath").AnyTimes()
 
 	err := appErr(cache.Module, layeredOver(top), cache.ProvideMemory(), cache.ProvideInstance("beneath"),
-		cache.ProvidePinnedStore("middle", fixed(middle)), cache.ProvideInstance("middle", cache.PinStore("middle")))
+		cache.ProvidePinnedStore("middle", fixed(middle)), cache.ProvideInstance("middle", cache.PinStore("middle")),
+		asking("layer"))
 
 	require.ErrorIs(t, err, cache.ErrLayeredUnder)
 }
@@ -193,8 +194,7 @@ func TestStoreUnusedIsBuiltButNeverOpened(t *testing.T) {
 			}
 		}),
 		cache.ProvideInstance("sessions"), cache.ProvideInstance("dormant", cache.PinStore("mock")),
-		cache.WithSettings(cache.Settings{Default: "sessions"}),
-		fx.Invoke(func(*cache.Cache) {}),
+		asking("sessions"),
 	)
 
 	assert.True(t, built, "every declared instance is built")

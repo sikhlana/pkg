@@ -25,7 +25,7 @@ func TestBackendOfTheAppsOwn(t *testing.T) {
 		provideFile[sections](t, `
 dialers:
   home:
-    mode: wireguard
+    backend: wireguard
     wireguard: {server: "`+listen(t, "home")+`"}
 `),
 		useDialers(got, "home", "home"))

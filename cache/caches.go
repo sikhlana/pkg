@@ -32,6 +32,9 @@ type cachesParams struct {
 	// Instances are the instances declared with [ProvideInstance].
 	Instances []instanceDecl `group:"cache:instance::provided"`
 
+	// Replaced are the doubles [ReplaceStore] puts in place of declared instances' stores.
+	Replaced []namedStore `group:"cache:store::replaced"`
+
 	// Config is the app's [Config], from [ProvideConfig], or nil, every instance's entry then being empty.
 	Config configSource `name:"cache:config::provided" optional:"true"`
 
@@ -64,12 +67,10 @@ type Caches struct {
 	opened  []namedStore
 }
 
-// namedStore is an instance's store with the instance's name, or a [DefaultInstance] that replaced the declared
-// default.
+// namedStore is an instance's store with the instance's name.
 type namedStore struct {
-	name        string
-	store       Store
-	replacement bool
+	name  string
+	store Store
 }
 
 // handed is a cache [Caches] handed out, with its instance and, when that's [Layered], the instance beneath it.
@@ -82,8 +83,9 @@ type handed struct {
 // newCaches returns the [Caches] over p's declared instances, each on the store its entry resolves to, built from its
 // section, opening nothing until the app starts. It fails with [ErrDuplicateStore] for a store registered twice,
 // [ErrDuplicateInstance] for an instance declared twice, the fxwiring sentinels for a field of the app's store sections
-// that names no registered store or holds another section type, and for an instance whose store doesn't resolve,
-// [ErrPinnedStore] for a pinned instance given another store, and with a factory's error.
+// that names no registered store or holds another section type, for a double replacing an undeclared instance, and for an
+// instance whose store doesn't resolve, [ErrPinnedStore] for a pinned instance given another store, and with a factory's
+// error.
 func newCaches(p cachesParams) (*Caches, error) {
 	var (
 		entries  map[string]instanceEntry
@@ -104,12 +106,27 @@ func newCaches(p cachesParams) (*Caches, error) {
 		return nil, err
 	}
 
+	replaced, err := replacedInstances(p.Replaced, instances)
+	if err != nil {
+		return nil, err
+	}
+
+	instances = slices.DeleteFunc(instances, func(d instanceDecl) bool {
+		return slices.ContainsFunc(replaced, func(s namedStore) bool { return s.name == d.name })
+	})
+
 	built, err := buildInstances(instances, entries, registered, p.Pinned)
 	if err != nil {
 		return nil, err
 	}
 
-	return newCachesOver(p.Lifecycle, built, p.Logger, p.TracerProvider, p.MeterProvider), nil
+	return newCachesOver(
+		p.Lifecycle,
+		slices.Concat(built, replaced),
+		p.Logger,
+		p.TracerProvider,
+		p.MeterProvider,
+	), nil
 }
 
 // NamedStore is a declared instance's name and the store it's on, which [NewCaches] builds [Caches] over.
@@ -213,6 +230,34 @@ func declaredInstances(decls []instanceDecl) ([]instanceDecl, error) {
 	return decls, nil
 }
 
+// replacedInstances returns the doubles, sorted by the names of the instances they replace, failing for the first name, in
+// that order, with [ErrDuplicateInstance] when it's replaced twice and [ErrUndeclared] when it's none of declared's.
+func replacedInstances(doubles []namedStore, declared []instanceDecl) ([]namedStore, error) {
+	doubles = slices.SortedFunc(
+		slices.Values(doubles),
+		func(a, b namedStore) int { return strings.Compare(a.name, b.name) },
+	)
+
+	names := make([]string, 0, len(declared))
+
+	for _, d := range declared {
+		names = append(names, d.name)
+	}
+
+	for i, s := range doubles {
+		if i > 0 && s.name == doubles[i-1].name {
+			return nil, fmt.Errorf("%w: %q is replaced twice", ErrDuplicateInstance, s.name)
+		}
+
+		if !slices.Contains(names, s.name) {
+			return nil, fmt.Errorf("%w: cache: no instance %q to replace is declared; %s", ErrUndeclared, s.name,
+				declaredList(names))
+		}
+	}
+
+	return doubles, nil
+}
+
 // buildInstances resolves each declared instance's store and builds the instance on it, from its entry's section for
 // that store, or the zero section, joining the failures.
 func buildInstances(
@@ -298,13 +343,38 @@ func (d instanceDecl) resolveStore(
 	return r, nil
 }
 
-// declaredList describes the declared instances, sorted, for an error.
-func (c *Caches) declaredList() string {
-	if len(c.declared) == 0 {
+// declaredList describes the declared instances' names, sorted, for an error.
+func declaredList(names []string) string {
+	if len(names) == 0 {
 		return "none declared"
 	}
 
-	return "declared: " + strings.Join(c.declared, ", ")
+	return "declared: " + strings.Join(names, ", ")
+}
+
+// CheckName returns the error [Caches.Cache] would for a name that breaks the name rule or that no instance is declared
+// under, [ErrInvalidName] or [ErrUndeclared], and nil for a declared one. It hands out no cache and uses nothing, so a
+// module can check the instance its settings name in every command, and have it opened only where it's asked for.
+func (c *Caches) CheckName(name string) error {
+	_, err := c.find(name)
+
+	return err
+}
+
+// find returns the declared instance name.
+func (c *Caches) find(name string) (namedStore, error) {
+	if err := wiring.CheckName(name); err != nil {
+		return namedStore{}, err
+	}
+
+	store, ok := c.stores[name]
+
+	if !ok {
+		return namedStore{}, fmt.Errorf("%w: cache: no instance %q is declared; %s", ErrUndeclared, name,
+			declaredList(c.declared))
+	}
+
+	return store, nil
 }
 
 // Cache returns the cache over the instance named name, matched exactly, the same one for every call with the name.
@@ -314,8 +384,9 @@ func (c *Caches) declaredList() string {
 // when the instance beneath is itself [Layered], and with [ErrStarted] for a name not asked for before the app started,
 // until it stops.
 func (c *Caches) Cache(name string) (*Cache, error) {
-	if err := wiring.CheckName(name); err != nil {
-		return nil, err //nolint:wrapcheck // fxwiring's error names cache and the name.
+	store, err := c.find(name)
+	if err != nil {
+		return nil, err
 	}
 
 	c.mu.Lock()
@@ -323,12 +394,6 @@ func (c *Caches) Cache(name string) (*Cache, error) {
 
 	if cache, ok := c.caches[name]; ok {
 		return cache, nil
-	}
-
-	store, ok := c.stores[name]
-
-	if !ok {
-		return nil, fmt.Errorf("%w: cache: no instance %q is declared; %s", ErrUndeclared, name, c.declaredList())
 	}
 
 	cache, err := c.hand(store)
@@ -339,15 +404,6 @@ func (c *Caches) Cache(name string) (*Cache, error) {
 	c.caches[name] = cache
 
 	return cache, nil
-}
-
-// cacheOver returns a new cache over s, which isn't handed out by name. It fails as [Caches.Cache] does for a layer
-// over an undeclared or layered instance, and once the app has started.
-func (c *Caches) cacheOver(s namedStore) (*Cache, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.hand(s)
 }
 
 // hand returns a new cache over s, recorded to open and close with the instances. c.mu is held.
@@ -397,7 +453,7 @@ func (c *Caches) beneath(s namedStore) (*namedStore, error) {
 
 	if !ok {
 		return nil, fmt.Errorf("%w: cache: instance %q beneath %q isn't declared; %s",
-			ErrUndeclared, layered.Under(), s.name, c.declaredList())
+			ErrUndeclared, layered.Under(), s.name, declaredList(c.declared))
 	}
 
 	if _, nested := under.store.(Layered); nested {
@@ -515,17 +571,10 @@ func (c *Caches) inUse() ([]namedStore, []handed) {
 		layers []handed
 	)
 
-	// A replacement default shares no store with the declared instance of its name, so it's kept apart.
-	type instance struct {
-		name        string
-		replacement bool
-	}
-
-	seen := map[instance]bool{}
+	seen := map[string]bool{}
 	first := func(s namedStore) bool {
-		key := instance{name: s.name, replacement: s.replacement}
-		ok := !seen[key]
-		seen[key] = true
+		ok := !seen[s.name]
+		seen[s.name] = true
 
 		return ok
 	}

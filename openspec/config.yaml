@@ -214,8 +214,8 @@ context: |
      a round tripper (func(http.Handler) http.Handler); those are
      named for what they wrap. One that builds a middleware value from
      a Spec is a Provider like any other.
-  3. Mode-dispatching constructor: Config.Mode picks one of the
-     implementations the developer declared (see the mode rule
+  3. A choice among backends: an entry of operator config picks one of
+     the implementations the developer listed (see the entry rules
      below). The implementations stay exported and directly
      constructible.
   4. Plain function: stateless helpers that take no value of the
@@ -250,9 +250,25 @@ context: |
   - No module registers a backend, store or instance implicitly. A
     local or in-memory one is wiring the developer opts into, like
     any other.
-  - A mode key picks one of the declared backends. Unset, it
-    resolves to the only one declared; with several declared it's
-    required, and with none startup fails.
+  - A module that picks one of several backends takes an entry: a key
+    naming the backend, the entry's own settings, and a section per
+    backend under the backend's name. A module an app has one of takes
+    one entry (lock, broadcast); one an app can have several of takes
+    a map of entries by name (cache, filesystem, queue, dialer). A
+    name stands for something with a backend of its own, not for an
+    address inside one (a topic, a lock's name, a queue on a broker).
+  - The key is called what it picks, the noun of the module's ProvideX
+    (store, backend, driver). Unset, it resolves to the only one
+    declared; with several declared it's required, and with none
+    startup fails.
+  - A module takes its entry or entries in one ProvideConfig call, and
+    fails startup for a section whose backend isn't listed. A section
+    is checked only once something uses the backend it's for, and its
+    problems are reported under their full key. llmclient's options
+    map predates this, and follows in a change of its own.
+  - What an app can have several of is always asked for by name, and
+    no module has an unnamed default. What an app has one of has no
+    name.
   - Developer settings travel as one typed struct per module or per
     instance, whose zero fields mean the module's defaults. A helper
     that builds named instances takes a constructor returning the
@@ -295,15 +311,21 @@ context: |
     an unexported resolver method on the Config, Spec or Settings
     that holds it. Don't where zero is a legitimate value.
   - Validate tags check value shape and presence (required, url,
-    oneof). A mode-dispatching Config marks each mode-specific field
-    validate:"-", so the tag pass never reaches a dormant struct, and
-    its Validate() error method delegates to the active one with
+    oneof). An entry's sections are tagged validate:"-", so the tag
+    pass never reaches one that isn't picked. A Config that's a map
+    checks its entries' own settings in a Validate method on the
+    entry, since tags beneath a map are reached only through a dive
+    tag on the app's field. A Validate method that checks a struct
+    field on its own, or a map of structs, does so with
     configvalidator.ValidateField, returning the result directly or
-    joined. Cross-field invariants go in Validate() too, returning
-    exported sentinels. Config is validated once where it's loaded;
-    Provider closures validate the Config they're handed; fx-wired
-    constructors trust the Config, which was validated where it was
-    loaded, and check the Settings, which nothing else checks.
+    joined. Fields whose own tags matter, such as an int's, go to
+    configvalidator.Validate in a struct that carries the tags, and a
+    map beside them may go with them. Cross-field invariants go in
+    Validate() too, returning exported sentinels. Config is validated
+    once where it's loaded; Provider closures validate the Config
+    they're handed; fx-wired constructors trust the Config, which was
+    validated where it was loaded, and check the Settings, which
+    nothing else checks.
 
   Run loops and cross-module integration:
   - A long-running loop (server, receiver, poller) is split: Module

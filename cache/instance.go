@@ -21,8 +21,8 @@ const cacheSection = "cache"
 // instanceGroup is the private group tag [ProvideInstance] declares instances in.
 const instanceGroup = `group:"cache:instance::provided"`
 
-// configTag names the [Config] [ProvideConfig] provides.
-const configTag = `name:"cache:config::provided"`
+// replacedGroup is the private group tag [ReplaceStore] adds its doubles to.
+const replacedGroup = `group:"cache:store::replaced"`
 
 // InstanceOption sets how [ProvideInstance] declares an instance.
 type InstanceOption func(*instanceDecl)
@@ -73,50 +73,35 @@ func ProvideInstance(name string, opts ...InstanceOption) fx.Option {
 	)
 }
 
+// ReplaceStore puts s in place of the store of the declared instance named instance, for a test's double: the
+// instance's entry then picks nothing, its sections aren't checked and no store is built for it, one pinned to a store
+// included, so a test needs no config for it. The other instances stay as they are, and the stores the app's sections
+// name must still be listed: a test that gives the app's [Config] and leaves a store's module out fails startup with
+// [ErrUndeclared]. [Caches] opens and closes s as it would the instance's own store. An invalid name fails startup with
+// [ErrInvalidName], an instance nothing declares with [ErrUndeclared], and one replaced twice with
+// [ErrDuplicateInstance].
+func ReplaceStore(instance string, s Store) fx.Option {
+	if err := wiring.CheckName(instance); err != nil {
+		return fx.Error(fmt.Errorf("replacing an instance's store: %w", err))
+	}
+
+	return fx.Supply(fx.Annotate(namedStore{name: instance, store: s}, fx.ResultTags(replacedGroup)))
+}
+
 // ProvideConfig gives [Module] the app's [Config], which constructor returns: a func taking anything fx can supply and
 // returning a Config[S], optionally followed by an error. Each instance's store is handed its section from the field of
-// S tagged with the store's name, in one pass at startup. anns are applied to constructor after ProvideConfig's own,
-// for its inputs; one that converts or tags the result fails startup with fx's error. A constructor returning anything
-// else, a pointer to a Config included, or a Config whose S isn't a struct, fails startup with [ErrInvalidBuild],
-// naming the type, and one whose inputs the app doesn't provide fails it with fx's error. Without ProvideConfig, every
-// instance's entry is empty.
+// S tagged with the store's name, in one pass at startup. anns are applied to constructor after ProvideConfig's own, for
+// its inputs; one that tags the result fails startup with fx's error. A constructor returning anything else, a pointer to
+// a Config included, or a Config whose S isn't a struct, fails startup with [ErrInvalidBuild], naming the type, and one
+// whose inputs the app doesn't provide fails it with fx's error. Without ProvideConfig, every instance's entry is empty.
 func ProvideConfig(constructor any, anns ...fx.Annotation) fx.Option {
-	ct := reflect.TypeOf(constructor)
-	sourceType := reflect.TypeFor[configSource]()
-
-	// The kind check refuses a pointer to a Config, whose method set holds the value methods too.
-	returnsConfig := ct != nil && ct.Kind() == reflect.Func && ct.NumOut() > 0 && ct.Out(0).Kind() == reflect.Map &&
-		ct.Out(0).
-			Implements(sourceType) &&
-		(ct.NumOut() == 1 || ct.NumOut() == 2 && ct.Out(1) == reflect.TypeFor[error]())
-
-	if !returnsConfig {
-		return fx.Error(fmt.Errorf("%w: cache: config constructor is %v, not a func returning a cache.Config, "+
-			"optionally followed by an error", ErrInvalidBuild, ct))
-	}
-
-	source, _ := reflect.TypeAssert[configSource](reflect.Zero(ct.Out(0))) // ct.Out(0) implements it, as checked above.
-
-	if st := source.storesType(); st.Kind() != reflect.Struct {
-		return fx.Error(fmt.Errorf("%w: cache: config constructor returns %v, whose store sections %v aren't a struct",
-			ErrInvalidBuild, ct.Out(0), st))
-	}
-
-	return fx.Options(
-		fx.Provide(fx.Annotate(
-			constructor,
-			append([]fx.Annotation{fx.As(new(configSource)), fx.ResultTags(configTag)}, anns...)...,
-		)),
-		// Module takes the Config as an optional input, and fx takes one whose constructor can't be called, for want of
-		// its own inputs, as one that was never given. Asking for it here fails startup instead.
-		fx.Invoke(fx.Annotate(func(configSource) {}, fx.ParamTags(configTag))),
-	)
+	return wiring.ProvideConfig(constructor, configSource.sectionsType, anns...)
 }
 
 // configSource is a [Config] of any store sections, as [ProvideConfig] hands it to [Module].
 type configSource interface {
-	// storesType returns the type of the app's store sections.
-	storesType() reflect.Type
+	// sectionsType returns the type of the app's store sections.
+	sectionsType() reflect.Type
 
 	// appSections returns the app's store sections as an instance with no entry holds them.
 	appSections() []fxwiring.Section
@@ -132,8 +117,8 @@ type instanceEntry struct {
 	sections []fxwiring.Section
 }
 
-// storesType returns S.
-func (Config[S]) storesType() reflect.Type {
+// sectionsType returns S.
+func (Config[S]) sectionsType() reflect.Type {
 	return reflect.TypeFor[S]()
 }
 

@@ -1,7 +1,6 @@
 package filesystem
 
 import (
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -14,9 +13,6 @@ import (
 
 // filesystemSection is the config key the errors about filesystem's operator config name keys beneath.
 const filesystemSection = "filesystem"
-
-// configTag names the [Config] [ProvideConfig] provides.
-const configTag = `name:"filesystem:config::provided"`
 
 // Config is filesystem's operator config: each declared disk's [DiskConfig], by the disk's name, the keys under the
 // app's filesystem section. S is the app's struct of driver sections, one field per driver the app lists besides local,
@@ -46,35 +42,7 @@ type DiskConfig[S any] struct {
 // a Config included, or a Config whose S isn't a struct, fails startup with [ErrInvalidBuild], naming the type, and one
 // whose inputs the app doesn't provide fails it with fx's error. Without ProvideConfig, every disk's entry is empty.
 func ProvideConfig(constructor any, anns ...fx.Annotation) fx.Option {
-	ct := reflect.TypeOf(constructor)
-	sourceType := reflect.TypeFor[configSource]()
-
-	// The kind check refuses a pointer to a Config, whose method set holds the value methods too.
-	returnsConfig := ct != nil && ct.Kind() == reflect.Func && ct.NumOut() > 0 && ct.Out(0).Kind() == reflect.Map &&
-		ct.Out(0).Implements(sourceType) &&
-		(ct.NumOut() == 1 || ct.NumOut() == 2 && ct.Out(1) == reflect.TypeFor[error]())
-
-	if !returnsConfig {
-		return fx.Error(fmt.Errorf("%w: filesystem: config constructor is %v, not a func returning a "+
-			"filesystem.Config, optionally followed by an error", ErrInvalidBuild, ct))
-	}
-
-	source, _ := reflect.TypeAssert[configSource](reflect.Zero(ct.Out(0))) // ct.Out(0) implements it, as checked above.
-
-	if st := source.sectionsType(); st.Kind() != reflect.Struct {
-		return fx.Error(fmt.Errorf("%w: filesystem: config constructor returns %v, whose driver sections %v aren't a "+
-			"struct", ErrInvalidBuild, ct.Out(0), st))
-	}
-
-	return fx.Options(
-		fx.Provide(fx.Annotate(
-			constructor,
-			append([]fx.Annotation{fx.As(new(configSource)), fx.ResultTags(configTag)}, anns...)...,
-		)),
-		// Module takes the Config as an optional input, and fx takes one whose constructor can't be called, for want of
-		// its own inputs, as one that was never given. Asking for it here fails startup instead.
-		fx.Invoke(fx.Annotate(func(configSource) {}, fx.ParamTags(configTag))),
-	)
+	return wiring.ProvideConfig(constructor, configSource.sectionsType, anns...)
 }
 
 // configSource is a [Config] of any driver sections, as [ProvideConfig] hands it to [Module].
@@ -139,20 +107,4 @@ func configuredDisks(p configParams) []string {
 	}
 
 	return slices.Collect(maps.Keys(p.Config.entries()))
-}
-
-// sectionProblem is what a driver's factory found wrong with its section.
-type sectionProblem struct{ err error }
-
-// Validate returns the problem, for configvalidator to put under the section's key.
-func (p sectionProblem) Validate() error {
-	return p.err
-}
-
-// underKey returns err, a problem with the section the disk name holds for driver, under the keys the operator wrote,
-// such as filesystem.uploads.local.root. A key err names itself is kept beneath the section's.
-func underKey(name, driver string, err error) error {
-	return configvalidator.Validate(&map[string]map[string]map[string]sectionProblem{
-		filesystemSection: {name: {driver: {err: err}}},
-	})
 }

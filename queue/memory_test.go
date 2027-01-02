@@ -14,16 +14,26 @@ import (
 	"go.saifmahmud.name/pkg/queue"
 )
 
-// memMode is the name tests register a shared Memory under.
-const memMode = "mem"
+// memName is the name tests register a shared Memory under.
+const memName = "mem"
 
-// onMemory returns the options of an app on m with the runner: the Module, a config in the mem mode and m's backend.
+// onMemory returns the options of an app whose broker main is on m, with main's runner.
 func onMemory(m *queue.Memory, opts ...fx.Option) fx.Option {
 	return fx.Options(append([]fx.Option{
 		queue.Module,
-		fx.Supply(queue.Config{Mode: memMode}),
-		queue.ProvideBackend(memMode, m.Backend),
-		queue.ProvideRunner(),
+		queue.ProvideBroker("main"),
+		queue.ProvideBackend(memName, m.Factory),
+		queue.ProvideRunner("main"),
+	}, opts...)...)
+}
+
+// inMemory returns the options of an app whose broker main is on the memory backend.
+func inMemory(opts ...fx.Option) fx.Option {
+	return fx.Options(append([]fx.Option{
+		queue.Module,
+		queue.ProvideBroker("main"),
+		queue.ProvideMemory(),
+		provideConfig(queue.Config[noBackends]{"main": {Backend: "memory"}}),
 	}, opts...)...)
 }
 
@@ -56,21 +66,15 @@ func receive(t *testing.T, r queue.Receiver) queue.Delivery {
 	return d
 }
 
-func TestLocalSingleProcess(t *testing.T) {
+func TestMemorySingleProcess(t *testing.T) {
 	t.Parallel()
 
 	got := make(chan order, 1)
-	a := start(t,
-		queue.Module,
-		fx.Supply(queue.Config{Mode: "local"}),
-		queue.ProvideLocal(),
-		queue.ProvideRunner(),
-		handle("orders", func(_ context.Context, o order) error {
-			got <- o
+	a := start(t, inMemory(queue.ProvideRunner("main"), handle("orders", func(_ context.Context, o order) error {
+		got <- o
 
-			return nil
-		}),
-	)
+		return nil
+	})))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 7}))
 
@@ -82,42 +86,79 @@ func TestLocalSingleProcess(t *testing.T) {
 	}
 }
 
-func TestLocalQueueTheProcessDoesNotHandle(t *testing.T) {
+func TestMemoryQueueTheProcessDoesNotHandle(t *testing.T) {
 	t.Parallel()
 
-	a := start(t,
-		queue.Module,
-		fx.Supply(queue.Config{Mode: "local"}),
-		queue.ProvideLocal(),
-		queue.ProvideRunner(),
-		queue.DeclareQueue("invoices"),
+	a := start(t, inMemory(
+		queue.ProvideRunner("main"),
+		queue.DeclareQueue("main", "invoices"),
 		handle("orders", func(context.Context, order) error { return nil }),
-	)
+	))
 
 	require.ErrorIs(t, a.Sender.Send(t.Context(), "invoices", order{ID: 7}), queue.ErrNoRoute)
 }
 
-func TestLocalWithoutTheRunnerHasNoRoute(t *testing.T) {
+func TestMemoryWithoutTheRunnerHasNoRoute(t *testing.T) {
 	t.Parallel()
 
-	a := start(t,
-		queue.Module,
-		fx.Supply(queue.Config{Mode: "local"}),
-		queue.ProvideLocal(),
-		handle("orders", func(context.Context, order) error { return nil }),
-	)
+	a := start(t, inMemory(handle("orders", func(context.Context, order) error { return nil })))
 
 	require.ErrorIs(t, a.Sender.Send(t.Context(), "orders", order{ID: 7}), queue.ErrNoRoute)
 }
 
-func TestLocalNotListed(t *testing.T) {
+// mainAndScratch returns the options of an app whose brokers main and scratch each handle orders, on the backend opts
+// register. Each handler sends its broker's name on got.
+func mainAndScratch(got chan<- string, opts ...fx.Option) fx.Option {
+	record := func(ctx context.Context, _ order) error {
+		info, _ := queue.DeliveryFrom(ctx)
+
+		got <- info.Broker
+
+		return nil
+	}
+
+	return fx.Options(append([]fx.Option{
+		queue.Module,
+		queue.ProvideBroker("main"), queue.ProvideBroker("scratch"),
+		handleOn("main", "orders", record), handleOn("scratch", "orders", record),
+	}, opts...)...)
+}
+
+func TestMemoryBrokersKeepTheirMessagesApart(t *testing.T) {
 	t.Parallel()
 
-	err := buildErr(t, queue.Module, fx.Supply(queue.Config{Mode: "local"}),
-		handle("orders", func(context.Context, order) error { return nil }))
+	got := make(chan string, 10)
+	a := start(t, mainAndScratch(got, queue.ProvideMemory(),
+		queue.ProvideRunner("main"), queue.ProvideRunner("scratch")))
 
-	require.ErrorIs(t, err, queue.ErrNothingDeclared)
-	assert.Contains(t, err.Error(), "queue")
+	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 1}))
+	assert.Equal(t, "main", <-got)
+
+	a.stop()
+	assert.Empty(t, got, "scratch's handler isn't called")
+}
+
+func TestMemoryBrokerWhoseWorkerDoesNotRunHasNoRoute(t *testing.T) {
+	t.Parallel()
+
+	a := build(t, mainAndScratch(make(chan string, 10), queue.ProvideMemory(), queue.ProvideRunner("scratch")))
+
+	require.ErrorIs(t, a.Sender.Send(t.Context(), "orders", order{ID: 1}), queue.ErrNoRoute,
+		"scratch receives orders, and main's are apart from them")
+}
+
+func TestMemoryFactorySharesItsQueuesAcrossBrokers(t *testing.T) {
+	t.Parallel()
+
+	var m queue.Memory
+
+	got := make(chan string, 10)
+	a := build(t, mainAndScratch(got, queue.ProvideBackend(memName, m.Factory), queue.ProvideRunner("scratch")))
+
+	a.run()
+
+	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 1}))
+	assert.Equal(t, "scratch", <-got, "a message sent on main reaches whoever receives from the same Memory")
 }
 
 func TestMemoryDeliversACopy(t *testing.T) {
@@ -308,7 +349,7 @@ func TestMemoryTwoAppsOnOneMemory(t *testing.T) {
 		return nil
 	})))
 
-	sender := start(t, onMemory(&m, queue.DeclareQueue("orders")))
+	sender := start(t, onMemory(&m, queue.DeclareQueue("main", "orders")))
 
 	require.NoError(t, sender.Sender.Send(t.Context(), "orders", order{ID: 3}))
 

@@ -29,9 +29,9 @@ func TestTwoReplicas(t *testing.T) {
 	var a, b collector[string]
 
 	h := &hub{}
-	ra := start(t, receiving(h, broadcast.Config{}, a.subscribe("cache.evict")))
+	ra := start(t, receiving(h, fakeName, a.subscribe("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{}, b.subscribe("cache.evict")))
+	start(t, receiving(h, fakeName, b.subscribe("cache.evict")))
 
 	require.NoError(t, ra.Sender.Broadcast(t.Context(), "cache.evict", "k"))
 	assert.Equal(t, []string{"k"}, b.waitFor(t, 1))
@@ -44,9 +44,9 @@ func TestNoSubscriberForTheTopic(t *testing.T) {
 	var other collector[string]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict", "other")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict", "other")))
 
-	start(t, receiving(h, broadcast.Config{}, other.subscribe("other")))
+	start(t, receiving(h, fakeName, other.subscribe("other")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", "k"))
 	h.inject(t.Context(), "cache.evict", rawFrame(t, "cache.evict", "application/json", `"k"`))
@@ -64,9 +64,9 @@ func TestFailingSubscriberDoesntStopTheOthers(t *testing.T) {
 	h := &hub{}
 	logs := &recorder{}
 	m := newMeter(t)
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		failing.subscribe("cache.evict"),
 		ok.subscribe("cache.evict"),
 		fx.Supply(slog.New(logs)),
@@ -93,11 +93,11 @@ func TestReceiverThatWasntRunning(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", "before"))
 
-	start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict")))
+	start(t, receiving(h, fakeName, got.subscribe("cache.evict")))
 
 	require.NoError(t, sender.Sender.Broadcast(t.Context(), "cache.evict", "after"))
 	assert.Equal(t, []string{"after"}, got.waitFor(t, 1))
@@ -132,9 +132,9 @@ func TestTopicMessagesAreHandledInOrder(t *testing.T) {
 	}
 
 	h := &hub{}
-	sender := start(t, on(h, broadcast.Config{}, ignoring("cache.evict")))
+	sender := start(t, on(h, fakeName, ignoring("cache.evict")))
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		broadcast.ProvideSubscriber[string]("cache.evict", record("x")),
 		broadcast.ProvideSubscriber[string]("cache.evict", record("y")),
 	))
@@ -171,7 +171,7 @@ func TestSlowTopicDoesntHoldUpAnother(t *testing.T) {
 
 	var fast collector[string]
 
-	r := start(t, receiving(&hub{}, broadcast.Config{},
+	r := start(t, receiving(&hub{}, fakeName,
 		broadcast.ProvideSubscriber[string]("a", func() func(context.Context, string) error {
 			return func(context.Context, string) error {
 				<-release
@@ -198,7 +198,7 @@ func TestFullTopicQueueDropsTheNewest(t *testing.T) {
 
 	var fast collector[string]
 
-	r := start(t, receiving(&hub{}, broadcast.Config{}, broadcast.WithSettings(broadcast.Settings{QueueSize: 2}),
+	r := start(t, receiving(&hub{}, fakeName, broadcast.WithSettings(broadcast.Settings{QueueSize: 2}),
 		broadcast.ProvideSubscriber[string]("a", func() func(context.Context, string) error {
 			return func(context.Context, string) error {
 				select {
@@ -240,7 +240,7 @@ func TestReceivingNeedsTheRunner(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	r := start(t, on(h, broadcast.Config{}, got.subscribe("cache.evict")))
+	r := start(t, on(h, fakeName, got.subscribe("cache.evict")))
 	check := r.Receiver.Check()
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "k"))
@@ -257,7 +257,7 @@ func TestCorruptFrameIsDroppedAndCounted(t *testing.T) {
 
 	h := &hub{}
 	m := newMeter(t)
-	r := start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict"), m.option()))
+	r := start(t, receiving(h, fakeName, got.subscribe("cache.evict"), m.option()))
 
 	h.inject(t.Context(), "cache.evict", []byte{0xff, 0xff, 0xff})
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "marker"))
@@ -274,7 +274,7 @@ func TestOpenSubscriberGetsEveryTopicAndTheHeartbeat(t *testing.T) {
 
 	h := &hub{}
 
-	start(t, receiving(h, broadcast.Config{}, b.subscribe("b"), a.subscribe("a"), a.subscribe("a")))
+	start(t, receiving(h, fakeName, b.subscribe("b"), a.subscribe("a"), a.subscribe("a")))
 
 	h.openedTopicMu.Lock()
 	defer h.openedTopicMu.Unlock()
@@ -285,7 +285,7 @@ func TestOpenSubscriberGetsEveryTopicAndTheHeartbeat(t *testing.T) {
 func TestReceiverCheck(t *testing.T) {
 	t.Parallel()
 
-	app := build(t, receiving(&hub{}, broadcast.Config{}))
+	app := build(t, receiving(&hub{}, fakeName))
 	check := app.replica.Receiver.Check()
 
 	require.ErrorIs(t, check(t.Context()), broadcast.ErrNotServing, "started, not serving yet")
@@ -315,7 +315,7 @@ func TestPanickingSubscriberIsItsOwnFailure(t *testing.T) {
 
 	logs := &recorder{}
 	m := newMeter(t)
-	r := start(t, receiving(&hub{}, broadcast.Config{Mode: "local"},
+	r := start(t, receiving(&hub{}, "local",
 		broadcast.ProvideSubscriber[string]("cache.evict", func() func(context.Context, string) error {
 			return func(_ context.Context, v string) error {
 				panic("subscriber bug on " + v)
@@ -356,7 +356,7 @@ func TestMessageNoCodecDecodesForASubscriber(t *testing.T) {
 	logs := &recorder{}
 	m := newMeter(t)
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		broadcast.ProvideCodec(func() codec.Codec { return rawBytes{} }),
 		keys.subscribe("fields"),
 		raw.subscribe("fields"),
@@ -383,7 +383,7 @@ func TestNoSubscriberRunsAfterTheReceiverStops(t *testing.T) {
 
 	var got collector[string]
 
-	a := build(t, receiving(&hub{}, broadcast.Config{Mode: "local"},
+	a := build(t, receiving(&hub{}, "local",
 		broadcast.ProvideSubscriber[string]("cache.evict", func() func(context.Context, string) error {
 			return func(ctx context.Context, v string) error {
 				if v == "in hand" {
@@ -422,7 +422,7 @@ func TestFailureEpisodeLogsOnce(t *testing.T) {
 	var flaky collector[string]
 
 	logs := &recorder{}
-	r := start(t, receiving(&hub{}, broadcast.Config{Mode: "local"},
+	r := start(t, receiving(&hub{}, "local",
 		flaky.subscribe("cache.evict"),
 		fx.Supply(slog.New(logs)),
 	))
@@ -457,7 +457,7 @@ func TestUndecodableFramesLogOncePerRun(t *testing.T) {
 	h := &hub{}
 	logs := &recorder{}
 	m := newMeter(t)
-	r := start(t, receiving(h, broadcast.Config{}, got.subscribe("cache.evict"), fx.Supply(slog.New(logs)), m.option()))
+	r := start(t, receiving(h, fakeName, got.subscribe("cache.evict"), fx.Supply(slog.New(logs)), m.option()))
 
 	// The receiver's own first heartbeat is a good frame too, and would end the run if it came among the bad ones.
 	require.Eventually(t, func() bool { return h.heartbeats(t) > 0 }, 5*time.Second, time.Millisecond)
@@ -482,7 +482,7 @@ func TestFailuresCarryTheirOwnErrorType(t *testing.T) {
 	h := &hub{}
 	m := newMeter(t)
 
-	start(t, receiving(h, broadcast.Config{},
+	start(t, receiving(h, fakeName,
 		broadcast.ProvideSubscriber[key]("cache.evict", func() func(context.Context, key) error {
 			return func(context.Context, key) error { panic("bug") }
 		}),
@@ -503,10 +503,8 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	cfg := broadcast.Config{Mode: fakeMode}
 	receiver, err := broadcast.NewReceiver(broadcast.Settings{}, broadcast.ReceiverParams{
-		Config:      cfg,
-		Backend:     h.backend(),
+		Backend:     named(h),
 		Subscribers: []broadcast.Subscriber{broadcast.NewSubscriber("cache.evict", got.handle)},
 	})
 	require.NoError(t, err)
@@ -514,8 +512,7 @@ func TestHandBuiltReceiverReceives(t *testing.T) {
 	lc := fxtest.NewLifecycle(t)
 	own, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
-		Config:    cfg,
-		Backend:   h.backend(),
+		Backend:   named(h),
 		Receiver:  receiver,
 	})
 	require.NoError(t, err)
@@ -555,7 +552,7 @@ func TestServeAgainDeliversNoStaleMessages(t *testing.T) {
 
 	var got collector[string]
 
-	a := build(t, receiving(&hub{}, broadcast.Config{Mode: "local"},
+	a := build(t, receiving(&hub{}, "local",
 		broadcast.ProvideSubscriber[string]("cache.evict", func() func(context.Context, string) error {
 			return func(ctx context.Context, v string) error {
 				if v == "in hand" {
@@ -596,7 +593,7 @@ func TestLocalCopyWhileNotServingIsCounted(t *testing.T) {
 	var got collector[string]
 
 	m := newMeter(t)
-	r := start(t, on(&hub{}, broadcast.Config{}, got.subscribe("cache.evict"), m.option()))
+	r := start(t, on(&hub{}, fakeName, got.subscribe("cache.evict"), m.option()))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Equal(t, int64(1), m.sum(t, "broadcast.dropped.messages",

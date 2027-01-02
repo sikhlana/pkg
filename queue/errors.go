@@ -8,38 +8,51 @@ import (
 )
 
 var (
-	// ErrInvalidName fails startup for a [ProvideBackend] given an empty name, or one with a character other than a
-	// lowercase letter, a digit, "-" or "_". The error carries the name.
+	// ErrInvalidName fails startup for a broker's or a backend's name that's empty or holds a character other than a
+	// lowercase letter, a digit, "-" or "_", and is what [Brokers.Sender] returns for one. The error carries the name.
 	ErrInvalidName = fxwiring.ErrInvalidName
 
-	// ErrUndeclared fails startup when [Config.Mode] names no registered backend, and building the app when a key
-	// under [Config.Queues] names no queue with a handler, naming the key and the declared names. [Producer.Send]
-	// returns it for a queue the app declares neither by a handler nor by [DeclareQueue], naming the queue.
+	// ErrUndeclared fails startup for a name nothing declares: a broker no [ProvideBroker] does, named by a key under the
+	// queue section, a handler, a [DeclareQueue] or a [ProvideRunner]; a backend the app doesn't list, named by a broker's
+	// backend key or by a field of the app's backend sections; or a queue with no handler on the broker, named by a key
+	// under [BrokerConfig.Queues]. [NewWorker] returns it for a handler on another broker, [Brokers.Sender] for a broker
+	// nothing declares, and [Producer.Send] for a queue the app declares on the broker neither by a handler nor by
+	// DeclareQueue. The error names the name and the declared ones.
 	ErrUndeclared = fxwiring.ErrUndeclared
 
-	// ErrChoiceRequired fails startup when [Config.Mode] is unset and several backends are registered, naming them.
+	// ErrChoiceRequired fails startup when a broker's backend key is unset and several backends are registered. The error
+	// names the key, such as queue.main.backend, and the backends.
 	ErrChoiceRequired = fxwiring.ErrChoiceRequired
 
-	// ErrNothingDeclared fails startup when no backend is registered, whatever [Config.Mode] says: the app lists
-	// [ProvideLocal] or a backend module.
+	// ErrNothingDeclared fails startup when a broker is declared and no backend is registered: the app lists
+	// [ProvideMemory] or a backend module. The error names the broker's backend key.
 	ErrNothingDeclared = fxwiring.ErrNothingDeclared
+
+	// ErrInvalidBuild fails startup for a [ProvideBackend] constructor that doesn't return a factory of a broker's
+	// [Backend], a [ProvideConfig] constructor that doesn't return a [Config], and a field of the app's backend sections of
+	// another type than its backend's section. The error names the types.
+	ErrInvalidBuild = fxwiring.ErrInvalidBuild
+
+	// ErrStarted is what [Brokers.Sender] returns while the app runs for a broker that isn't open for sending, which would
+	// never open. The error carries the broker.
+	ErrStarted = errors.New("broker asked for after start")
 
 	// ErrDuplicateBackend fails startup when two backends are registered under one name. The error carries the
 	// name.
 	ErrDuplicateBackend = errors.New("duplicate backend name")
 
-	// ErrInvalidQueue is returned by Producer.Send, and fails startup for a handler or a [DeclareQueue], for a queue
-	// name that is empty or holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry
-	// in Config.Queues can reach. A backend returns it from OpenReceiver for a name its broker can't take. The error
-	// carries the name.
+	// ErrInvalidQueue is returned by [Producer.Send], and fails startup for a handler or a [DeclareQueue], for a queue
+	// name that is empty or holds a character other than a lowercase letter, a digit, "-" or "_", the names an entry in
+	// [BrokerConfig.Queues] can reach. A backend returns it from [Backend.OpenReceiver] for a name its broker can't take.
+	// The error carries the name.
 	ErrInvalidQueue = errors.New("invalid queue name")
 
-	// ErrDuplicateHandler fails startup when two handlers are registered on one queue, since they would compete for
-	// its messages rather than each getting every one. The error carries the queue.
+	// ErrDuplicateHandler fails startup when two handlers are registered on one queue of one broker, since they would
+	// compete for its messages rather than each getting every one. The error carries the broker and the queue.
 	ErrDuplicateHandler = errors.New("duplicate handler")
 
 	// ErrNoRoute is what a backend's send fails with, wrapped, when its broker has no destination for the queue, so
-	// the message would be discarded, and the backend can tell; one that can't says so. The local backend returns
+	// the message would be discarded, and the backend can tell; one that can't says so. The memory backend returns
 	// it for a queue no receiver has open.
 	ErrNoRoute = errors.New("no route to queue")
 

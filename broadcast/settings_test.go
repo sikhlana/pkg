@@ -71,7 +71,7 @@ func TestSettingsChecked(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := broadcast.NewReceiver(tt.settings, broadcast.ReceiverParams{Backend: (&hub{}).backend()})
+			_, err := broadcast.NewReceiver(tt.settings, broadcast.ReceiverParams{Backend: named(&hub{})})
 
 			require.Error(t, err)
 
@@ -95,7 +95,7 @@ func TestSettingsReachTheModulesReceiver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			err := buildErr(t, on(&hub{}, broadcast.Config{}, opt))
+			err := buildErr(t, on(&hub{}, fakeName, opt))
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "Settings.QueueSize")

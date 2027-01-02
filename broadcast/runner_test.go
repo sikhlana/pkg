@@ -21,7 +21,7 @@ func TestRunnerUnderKernelrun(t *testing.T) {
 	h := &hub{}
 	err := kernelrun.Run(t.Context(), kernelrun.Options{StopTimeout: 5 * time.Second},
 		fx.NopLogger,
-		receiving(h, broadcast.Config{}, got.subscribe("cache.evict")),
+		receiving(h, fakeName, got.subscribe("cache.evict")),
 		kernelrun.ProvideRunner("probe", func(s broadcast.Sender, r *broadcast.Receiver) kernelrun.Func {
 			return func(ctx context.Context) error {
 				check := r.Check()
@@ -56,7 +56,7 @@ func TestRunnerUnderKernelrun(t *testing.T) {
 func TestRunnerName(t *testing.T) {
 	t.Parallel()
 
-	a := build(t, receiving(&hub{}, broadcast.Config{}))
+	a := build(t, receiving(&hub{}, fakeName))
 
 	require.Len(t, a.runners, 1)
 	assert.Equal(t, broadcast.DefaultRunnerName, a.runners[0].Name)

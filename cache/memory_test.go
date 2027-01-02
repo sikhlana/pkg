@@ -391,11 +391,11 @@ func TestMemoryLongestLifetimeDoesNotWrap(t *testing.T) {
 	assert.Equal(t, int64(2), n)
 }
 
-// memoryInstances lists the memory store, declares each instance of cfg and makes sessions, also declared, the default.
+// memoryInstances lists the memory store, and declares sessions and each instance of cfg.
 func memoryInstances(cfg cache.Config[noStores]) fx.Option {
 	opts := []fx.Option{
 		cache.Module, cache.ProvideMemory(), cache.ProvideInstance("sessions"),
-		cache.WithSettings(cache.Settings{Default: "sessions"}), provideConfig(cfg),
+		provideConfig(cfg),
 	}
 
 	for name := range cfg {
@@ -457,7 +457,7 @@ func TestMemoryInstanceBudgetIsASize(t *testing.T) {
 	var c *cache.Cache
 
 	startApp(t, memoryInstances(cache.Config[noStores]{"sessions": {Memory: cache.MemoryConfig{MaxSize: budget}}}),
-		fx.Populate(&c))
+		populateNamed("sessions", &c))
 
 	value := strings.Repeat("v", 100)
 	keys := make([]string, 100)
@@ -482,7 +482,7 @@ func TestMemoryInstanceNegativeBudgetFailsWhenUsed(t *testing.T) {
 
 	app := fx.New(fx.NopLogger,
 		memoryInstances(cache.Config[noStores]{"sessions": {Memory: cache.MemoryConfig{MaxSize: -1}}}),
-		fx.Invoke(func(*cache.Cache) {}),
+		asking("sessions"),
 	)
 	require.NoError(t, app.Err())
 
@@ -500,7 +500,7 @@ func TestMemoryInstanceNegativeBudgetUnusedFailsNothing(t *testing.T) {
 	t.Parallel()
 
 	startApp(t, memoryInstances(cache.Config[noStores]{"unused": {Memory: cache.MemoryConfig{MaxSize: -1}}}),
-		fx.Invoke(func(*cache.Cache) {}))
+		asking("sessions"))
 }
 
 func TestMemoryInstanceNeedsNoSection(t *testing.T) {
@@ -508,7 +508,7 @@ func TestMemoryInstanceNeedsNoSection(t *testing.T) {
 
 	var c *cache.Cache
 
-	startApp(t, memoryInstances(cache.Config[noStores]{"sessions": {Store: "memory"}}), fx.Populate(&c))
+	startApp(t, memoryInstances(cache.Config[noStores]{"sessions": {Store: "memory"}}), populateNamed("sessions", &c))
 
 	require.NoError(t, c.Put(t.Context(), "k", "v", time.Minute))
 

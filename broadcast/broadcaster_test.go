@@ -26,8 +26,7 @@ func newBroadcaster(t *testing.T, h *hub, spans *tracetest.SpanRecorder) *broadc
 	lc := fxtest.NewLifecycle(t)
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle:      lc,
-		Config:         broadcast.Config{Mode: fakeMode},
-		Backend:        h.backend(),
+		Backend:        named(h),
 		Receiver:       subscribing(t, h, "cache.evict"),
 		TracerProvider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
 		Propagator:     propagation.TraceContext{},
@@ -73,7 +72,7 @@ func TestBackendErrorReturnsAndMakesNoLocalCopy(t *testing.T) {
 
 	var got collector[string]
 
-	r := start(t, receiving(&hub{publishErr: errBroken}, broadcast.Config{}, got.subscribe("cache.evict")))
+	r := start(t, receiving(&hub{publishErr: errBroken}, fakeName, got.subscribe("cache.evict")))
 
 	require.ErrorIs(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"), errBroken)
 	assert.Empty(t, got.values())
@@ -111,8 +110,7 @@ func TestBroadcastBeforeStart(t *testing.T) {
 	h := &hub{}
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: fxtest.NewLifecycle(t),
-		Config:    broadcast.Config{Mode: fakeMode},
-		Backend:   h.backend(),
+		Backend:   named(h),
 		Receiver:  subscribing(t, h, "cache.evict"),
 	})
 	require.NoError(t, err)
@@ -127,8 +125,7 @@ func TestBroadcastAndCloseOverlap(t *testing.T) {
 	lc := fxtest.NewLifecycle(t)
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
-		Config:    broadcast.Config{Mode: fakeMode},
-		Backend:   h.backend(),
+		Backend:   named(h),
 		Receiver:  subscribing(t, h, "cache.evict"),
 	})
 	require.NoError(t, err)
@@ -170,7 +167,7 @@ func TestEncodeFailureIsAFailedSend(t *testing.T) {
 
 	h := &hub{}
 	m := newMeter(t)
-	r := start(t, on(h, broadcast.Config{}, m.option(), ignoring("cache.evict")))
+	r := start(t, on(h, fakeName, m.option(), ignoring("cache.evict")))
 
 	err := r.Sender.Broadcast(t.Context(), "cache.evict", make(chan int))
 
@@ -196,7 +193,7 @@ func TestBroadcastOnATopicNobodySubscribesTo(t *testing.T) {
 
 	h := &hub{}
 	m := newMeter(t)
-	r := start(t, receiving(h, broadcast.Config{}, m.option(), got.subscribe("cache.evict")))
+	r := start(t, receiving(h, fakeName, m.option(), got.subscribe("cache.evict")))
 
 	err := r.Sender.Broadcast(t.Context(), "cache.flush", "a")
 
@@ -216,7 +213,7 @@ func TestBroadcastOnATopicNobodySubscribesTo(t *testing.T) {
 func TestBroadcastChecksTheTopicsFormFirst(t *testing.T) {
 	t.Parallel()
 
-	r := start(t, on(&hub{}, broadcast.Config{}, ignoring("cache.evict")))
+	r := start(t, on(&hub{}, fakeName, ignoring("cache.evict")))
 
 	require.ErrorIs(t, r.Sender.Broadcast(t.Context(), "cache:flush", "a"), broadcast.ErrInvalidTopic)
 	require.ErrorIs(t, r.Sender.Broadcast(t.Context(), broadcast.HeartbeatTopic, "a"), broadcast.ErrReservedTopic)
@@ -228,7 +225,7 @@ func TestBroadcastOnATopicOnlyASkipSelfSubscriberTakes(t *testing.T) {
 	var skipping collector[string]
 
 	h := &hub{}
-	r := start(t, receiving(h, broadcast.Config{}, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
+	r := start(t, receiving(h, fakeName, skipping.subscribe("cache.evict", broadcast.SkipSelf())))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Len(t, h.published(t), 1)
@@ -240,7 +237,7 @@ func TestBroadcastFromACommandWithoutTheRunner(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	r := start(t, on(h, broadcast.Config{}, got.subscribe("cache.evict")))
+	r := start(t, on(h, fakeName, got.subscribe("cache.evict")))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "cache.evict", "a"))
 	assert.Len(t, h.published(t), 1)
@@ -253,7 +250,7 @@ func TestBroadcastOnATopicWithCapitals(t *testing.T) {
 	var got collector[string]
 
 	h := &hub{}
-	r := start(t, receiving(h, broadcast.Config{}, got.subscribe("Cache.Evict")))
+	r := start(t, receiving(h, fakeName, got.subscribe("Cache.Evict")))
 
 	require.NoError(t, r.Sender.Broadcast(t.Context(), "Cache.Evict", "a"))
 	assert.Equal(t, []string{"a"}, got.waitFor(t, 1))
@@ -266,8 +263,7 @@ func TestHandBuiltBroadcasterWithoutAReceiverRefusesEveryTopic(t *testing.T) {
 	lc := fxtest.NewLifecycle(t)
 	b, err := broadcast.NewBroadcaster(broadcast.BroadcasterParams{
 		Lifecycle: lc,
-		Config:    broadcast.Config{Mode: fakeMode},
-		Backend:   h.backend(),
+		Backend:   named(h),
 	})
 	require.NoError(t, err)
 

@@ -3,33 +3,23 @@ package queue
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
-// BackendGroup is the fx group tag backends are registered in. ProvideBackend registers into it, under the name
-// Config.Mode selects a backend by.
-const BackendGroup = `group:"queue:backend"`
-
-// builtBackend names a ProvideBackend constructor's result inside the private module that pairs it with its name,
-// and selectedBackend names the backend Config.Mode selects, which the Producer and the Worker take.
-const (
-	builtBackend    = `name:"queue:backend::built"`
-	selectedBackend = `name:"queue:backend::selected"`
-)
-
-// backendKind is the kind Config.Mode chooses among, in its errors.
+// backendKind is the kind a broker's backend is chosen among, in errors.
 const backendKind = "backend"
 
-// localMode is the name ProvideLocal registers the local backend under.
-const localMode = "local"
+// backends registers the backends brokers are on, in the group group:"queue:backend::registered".
+var backends = fxwiring.FactoriesOf[Backend](wiring, backendKind, ErrDuplicateBackend)
 
-// Backend carries queue messages to and from a broker. Its two halves open separately: the send half when the
-// Producer starts, and a receiving half per queue with a handler only when the Worker's runner starts, so a command
-// that only sends never receives. Building a Backend opens nothing: clients are built and connections dialled when
-// a half opens, so a backend the mode doesn't select costs nothing.
+// Backend carries queue messages to and from one broker. Its two halves open separately: the send half when the
+// broker's [Producer] starts, and a receiving half per queue with a handler only when its [Worker]'s runner starts, so
+// a command that only sends never receives. Building a Backend opens nothing: clients are built and connections dialled
+// when a half opens.
 type Backend interface {
 	// OpenSender opens the send half. An error fails startup.
 	OpenSender(ctx context.Context) (SendCloser, error)
@@ -83,8 +73,9 @@ type SendCloser interface {
 	// contexts and calls Close, which may then run beside a Send still returning.
 	Send(ctx context.Context, name string, m Message) error
 
-	// Close releases what OpenSender acquired. It must return when ctx ends, which is before the app's stop does, so
-	// the stop hooks after it still run; it may finish in the background.
+	// Close releases what [Backend.OpenSender] acquired. It must return when ctx ends, which is before the app's stop
+	// does, so the stop hooks after it still run; it may finish in the background. An app closes its brokers' send halves
+	// together.
 	Close(ctx context.Context) error
 }
 
@@ -136,97 +127,37 @@ type Lease interface {
 	Renew(ctx context.Context) (time.Time, error)
 }
 
-// registration is a member of BackendGroup: a backend with the name it was registered under.
-type registration struct {
-	name    string
-	backend Backend
+// NamedBackend is a [Backend] and the name it's registered under, which a [Producer] and a [Worker] take.
+type NamedBackend struct {
+	// Name labels spans and metrics, as queue.<name>.
+	Name string
+
+	// Backend is the backend itself, built and not opened.
+	Backend Backend
 }
 
-// registrationParams is the input of the adapter ProvideBackend registers to pair a built backend with its name.
-type registrationParams struct {
-	fx.In
-
-	Backend Backend `name:"queue:backend::built"`
-}
-
-// backendsParams is the input of the mode resolution and the selection Module runs.
-type backendsParams struct {
-	fx.In
-
-	Config   Config
-	Backends []registration `group:"queue:backend"`
-}
-
-// ProvideBackend registers the backend constructor builds from the graph under name, for Config.Mode to select.
-// constructor can take any parameters fx can supply, and returns any type that implements Backend, optionally
-// followed by an error. Every registered backend is built when queue is, so a constructor only keeps its inputs;
-// opening a half does the work. anns are applied to constructor after ProvideBackend's own fx.As and result tag,
-// for its inputs and hooks: fx.ParamTags to take a tagged dependency, fx.From, fx.OnStart, fx.OnStop. One that repeats
-// what ProvideBackend sets, by converting or tagging the result, fails startup with fx's error. An invalid name
-// fails startup with ErrInvalidName, and a name registered twice with ErrDuplicateBackend.
+// ProvideBackend registers the backend name, which a broker's backend key may then choose. constructor can take anything
+// fx can supply, and returns a factory, optionally followed by an error: a func taking a broker's name and the section
+// its entry holds under name, of the backend's own section type, and returning the broker's backend, any type
+// implementing [Backend], optionally followed by an error. The factory checks its section, and runs once for each broker
+// in use that's on the backend, given a zero section when the app's [Config] names none for it; a broker is in use once
+// something asks for its sender or its worker. A problem it returns fails startup under the section's key, so it returns
+// configvalidator's errors as they are. It opens nothing, which the backend's halves do.
+//
+// constructor hooks what the backend's brokers share, such as a client, into the lifecycle, so that it stops after every
+// broker's halves have closed. A hook the factory adds may run while they close.
+//
+// anns are applied to constructor after ProvideBackend's own, and are for its inputs: [fx.ParamTags] to take a tagged
+// dependency, or [fx.From]; one that tags the result fails startup with fx's error. An invalid name fails startup with
+// [ErrInvalidName], a name registered twice with [ErrDuplicateBackend], and a constructor of another shape with
+// [ErrInvalidBuild].
 func ProvideBackend(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := wiring.CheckName(name); err != nil {
-		return fx.Error(err)
-	}
-
-	return wiring.Module(
-		fx.Provide(fx.Private, fx.Annotate(
-			constructor,
-			append([]fx.Annotation{fx.As(new(Backend)), fx.ResultTags(builtBackend)}, anns...)...,
-		)),
-		fx.Provide(fx.Annotate(func(p registrationParams) registration {
-			return registration{name: name, backend: p.Backend}
-		}, fx.ResultTags(BackendGroup))),
-	)
+	return backends.Provide(name, constructor, anns...)
 }
 
-// ProvideLocal registers [Local] as the local backend, for an app that runs its queues in memory, within the process.
-// No backend is registered unless the app lists one.
-func ProvideLocal() fx.Option {
-	return ProvideBackend(localMode, func() Backend { return &Local{} })
-}
-
-// resolveMode returns p.Config with its Mode resolved among the registered backends: the one it names, or the only
-// one when it's unset. It fails with ErrDuplicateBackend for the first name, in sorted order, registered twice, and
-// with ErrNothingDeclared, ErrChoiceRequired or ErrUndeclared, naming the registered names, when the mode selects no
-// single backend.
-func resolveMode(p backendsParams) (Config, error) {
-	names := make([]string, 0, len(p.Backends))
-
-	for _, r := range p.Backends {
-		names = append(names, r.name)
-	}
-
-	slices.Sort(names)
-
-	for i := 1; i < len(names); i++ {
-		if names[i] == names[i-1] {
-			return Config{}, fmt.Errorf("%w: %q", ErrDuplicateBackend, names[i])
-		}
-	}
-
-	mode, err := wiring.Choose(backendKind, "mode", p.Config.Mode, names)
-	if err != nil {
-		return Config{}, err
-	}
-
-	cfg := p.Config
-	cfg.Mode = mode
-
-	return cfg, nil
-}
-
-// selectBackend returns the backend registered under p.Config.Mode, which resolveMode has resolved to a registered
-// name.
-func selectBackend(p backendsParams) Backend {
-	i := slices.IndexFunc(p.Backends, func(r registration) bool { return r.name == p.Config.Mode })
-
-	return p.Backends[i].backend
-}
-
-// checkQueue returns ErrInvalidQueue for a queue name that is empty or holds anything but lowercase ASCII letters,
+// checkQueue returns [ErrInvalidQueue] for a queue name that is empty or holds anything but lowercase ASCII letters,
 // digits, "-" and "_". configloader lowercases map keys and reads a dot as nesting, so a queue named otherwise could
-// never be reached by its entry in Config.Queues.
+// never be reached by its entry in [BrokerConfig.Queues].
 func checkQueue(name string) error {
 	if name == "" {
 		return fmt.Errorf("%w: %q", ErrInvalidQueue, name)

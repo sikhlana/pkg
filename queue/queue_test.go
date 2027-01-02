@@ -39,7 +39,7 @@ func TestTwoAppsExchangeAMessage(t *testing.T) {
 			return nil
 		})))
 
-	a := start(t, onMemory(&m, traced(spansA, metersA), queue.DeclareQueue("orders")))
+	a := start(t, onMemory(&m, traced(spansA, metersA), queue.DeclareQueue("main", "orders")))
 
 	require.NoError(t, a.Sender.Send(t.Context(), "orders", order{ID: 42}))
 

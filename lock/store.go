@@ -2,32 +2,34 @@ package lock
 
 import (
 	"context"
-	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	"go.uber.org/fx"
+
+	"go.saifmahmud.name/pkg/config/configvalidator"
+	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
 //go:generate mockgen -typed -destination=mock_store_test.go -package=lock_test . Store
 
-// StoreGroup is the fx group tag stores are registered in. [ProvideStore] registers into it, under the name
-// [Config.Mode] selects a store by.
-const StoreGroup = `group:"lock:store"`
+// storeKind is the kind of name a store is registered under, in errors.
+const storeKind = "store"
 
-// builtStore names a [ProvideStore] constructor's result inside the private module that pairs it with its name, and
-// selectedStore names the store [Config.Mode] selects, which the [Locker] takes.
+// pickedStore names the store the app's [Config] picks, which the [Locker] takes, and replacedStore the one
+// [ReplaceStore] puts in its place.
 const (
-	builtStore    = `name:"lock:store::built"`
-	selectedStore = `name:"lock:store::selected"`
+	pickedStore   = `name:"lock:store::picked"`
+	replacedStore = `name:"lock:store::replaced"`
 )
 
-// storeKind is the kind of name a store is registered under, which [Config.Mode] chooses among.
-const storeKind = "store"
+// stores registers what the app's locks are kept in, in the group group:"lock:store::registered".
+var stores = fxwiring.FactoriesOf[Store](wiring, storeKind, ErrDuplicateStore).Unnamed()
 
 // Store keeps leases on names: three atomic, owner-checked operations, opened by [Store.Open] and closed by
 // [Store.Close]. Building a [Store] opens nothing: clients are built and connections dialled in [Store.Open], so a
-// store the mode doesn't select costs nothing. Each operation returns false with a nil error for "not yours" or "not
+// store that isn't in use costs nothing. Each operation returns false with a nil error for "not yours" or "not
 // free", and an error when the outcome is unknown; the [Locker] never reads an error as success. Expiry follows the
 // store's own clock. The [Locker] checks names, owners and TTLs before calling a [Store], so a [Store] only sees
 // valid input, and starts no new operation before [Store.Open] succeeds or once its stop begins. An operation already
@@ -55,79 +57,94 @@ type Store interface {
 	Close(ctx context.Context) error
 }
 
-// registration is a member of [StoreGroup]: a store with the name it was registered under.
-type registration struct {
-	name  string
-	store Store
-}
-
-// registrationParams is the input of the adapter [ProvideStore] registers to pair a built store with its name.
-type registrationParams struct {
-	fx.In
-
-	Store Store `name:"lock:store::built"`
-}
-
-// selectParams is the input of the selection [Module] runs.
-type selectParams struct {
-	fx.In
-
-	Config Config
-	Stores []registration `group:"lock:store"`
-}
-
-// ProvideStore registers the store constructor builds from the graph under name, for [Config.Mode] to select.
-// constructor can take any parameters fx can supply, and returns any type that implements [Store], optionally followed
-// by an error. Every registered store is built when lock is, so a constructor only keeps its inputs; a store does its
-// work in [Store.Open] and [Store.Close], never in lifecycle hooks, which would run for stores the mode doesn't select
-// too. anns are applied to constructor after [ProvideStore]'s own [fx.As] and result tag, for its inputs:
-// [fx.ParamTags] to take a tagged dependency, or [fx.From]. One that repeats what [ProvideStore] sets, by converting or
-// tagging the result, fails startup with fx's error. A name that's empty or holds a character other than a lowercase
-// letter, a digit, "-" or "_" fails startup with [ErrInvalidName], and a name registered twice with
-// [ErrDuplicateStore].
+// ProvideStore registers the store name, which [Config.Store] may then pick. constructor can take anything fx can supply,
+// and returns a factory, optionally followed by an error: a func taking the section the app's [Config] holds under name,
+// of the store's own section type, and returning the store, any type implementing [Store], optionally followed by an
+// error. The factory checks its section, and runs once, only when the store is picked and something uses the [Locker],
+// given a zero section when the Config names none for it. A problem it returns fails startup under the section's key, so
+// it returns configvalidator's errors as they are. It opens nothing, which [Store.Open] does.
+//
+// anns are applied to constructor after ProvideStore's own, and are for its inputs: [fx.ParamTags] to take a tagged
+// dependency, or [fx.From]; one that tags the result fails startup with fx's error. An invalid name fails startup with
+// [ErrInvalidName], a name registered twice with [ErrDuplicateStore], and a constructor of another shape with
+// [ErrInvalidBuild].
 func ProvideStore(name string, constructor any, anns ...fx.Annotation) fx.Option {
-	if err := wiring.CheckName(name); err != nil {
-		return fx.Error(err)
-	}
-
-	return wiring.Module(
-		fx.Provide(fx.Private, fx.Annotate(
-			constructor,
-			append([]fx.Annotation{fx.As(new(Store)), fx.ResultTags(builtStore)}, anns...)...,
-		)),
-		fx.Provide(fx.Annotate(func(p registrationParams) registration {
-			return registration{name: name, store: p.Store}
-		}, fx.ResultTags(StoreGroup))),
-	)
+	return stores.Provide(name, constructor, anns...)
 }
 
-// selectStore returns the store [Config.Mode] chooses among the registered ones, or the only one when it's unset. It
-// fails with [ErrDuplicateStore] for the first name, in sorted order, registered twice, and otherwise as
-// [fxwiring.Wiring.Choose] does: [ErrNothingDeclared], [ErrChoiceRequired] or [ErrUndeclared], naming the registered
-// stores.
-func selectStore(p selectParams) (Store, error) {
-	names := make([]string, 0, len(p.Stores))
+// ReplaceStore puts s in place of the app's store, for a test's double: the app's [Config] then picks nothing, none of
+// its sections is checked and none of its stores is built, so a test needs no config for them. Nor need the stores the
+// Config's sections name be listed, so a test can leave their modules out. The [Locker] opens and closes s as it would the
+// app's own. Replacing the store twice fails startup with fx's error.
+func ReplaceStore(s Store) fx.Option {
+	return fx.Supply(fx.Annotate(s, fx.As(new(Store)), fx.ResultTags(replacedStore)))
+}
 
-	for _, r := range p.Stores {
-		names = append(names, r.name)
+// pickParams is the input of [pickStore].
+type pickParams struct {
+	fx.In
+
+	// Registered are the stores registered with [ProvideStore].
+	Registered []fxwiring.Factory[Store] `group:"lock:store::registered"`
+
+	// Config is the app's [Config], from [ProvideConfig], or nil, which is as good as an empty one.
+	Config configSource `name:"lock:config::provided" optional:"true"`
+
+	// Replacement is the store [ReplaceStore] gave, or nil.
+	Replacement Store `name:"lock:store::replaced" optional:"true"`
+}
+
+// storeBuild builds the store the app's locks are kept in.
+type storeBuild func() (Store, error)
+
+// pickStore returns what builds the store p.Config, the app's [Config], resolves to, building nothing. It fails with
+// [ErrDuplicateStore] for a store registered twice, and with fxwiring's sentinels for a field of the app's store
+// sections that names no registered store or holds another section type, and for a store that doesn't resolve. With
+// p.Replacement it checks nothing.
+func pickStore(p pickParams) (storeBuild, error) {
+	if p.Replacement != nil {
+		return func() (Store, error) { return p.Replacement, nil }, nil
 	}
 
-	slices.Sort(names)
+	var (
+		given    string
+		sections []fxwiring.Section
+	)
 
-	for i := 1; i < len(names); i++ {
-		if names[i] == names[i-1] {
-			return nil, fmt.Errorf("%w: %q", ErrDuplicateStore, names[i])
-		}
+	if p.Config != nil {
+		given, sections = p.Config.choice()
 	}
 
-	mode, err := wiring.Choose(storeKind, "mode", p.Config.Mode, names)
+	registered, err := stores.Index(p.Registered, sections)
 	if err != nil {
 		return nil, err
 	}
 
-	i := slices.IndexFunc(p.Stores, func(r registration) bool { return r.name == mode })
+	name, err := wiring.Choose(storeKind, lockSection+".store", given, slices.Collect(maps.Keys(registered)))
+	if err != nil {
+		return nil, err
+	}
 
-	return p.Stores[i].store, nil
+	return func() (Store, error) {
+		store, problem := registered[name].Build("", sections)
+		if problem != nil {
+			return nil, configvalidator.UnderKey(problem, lockSection, name)
+		}
+
+		return store, nil
+	}, nil
+}
+
+// buildParams is the input of [buildStore].
+type buildParams struct {
+	fx.In
+
+	Build storeBuild
+}
+
+// buildStore builds the picked store, which fx asks for once something uses the [Locker].
+func buildStore(p buildParams) (Store, error) {
+	return p.Build()
 }
 
 // plainRune reports whether r is an ASCII letter, a digit, "-", "_" or ".".

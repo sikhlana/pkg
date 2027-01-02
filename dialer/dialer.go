@@ -15,6 +15,7 @@ import (
 
 	"go.uber.org/fx"
 
+	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/fx/fxwiring"
 )
 
@@ -101,10 +102,10 @@ func New(p Params) (*Dialers, error) {
 	return newDialersOver(p.Lifecycle, entries), nil
 }
 
-// newDialers returns the [Dialers] over the entries of p's Config, each on the backend its mode resolves to, building
-// none. It fails with [ErrDuplicateBackend] for a backend registered twice, with fxwiring's sentinels for a field of
-// the app's backend sections that names no registered backend or holds another section type, and then with each entry's
-// invalid name or mode that resolves to no backend, joined.
+// newDialers returns the [Dialers] over the entries of p.Config, the app's [Config], each on the backend it resolves
+// to, building none. It fails with [ErrDuplicateBackend] for a backend registered twice, with fxwiring's sentinels for
+// a field of the app's backend sections that names no registered backend or holds another section type, and then with
+// each entry's invalid name or backend that resolves to none, joined.
 func newDialers(p dialersParams) (*Dialers, error) {
 	var (
 		configured map[string]entryConfig
@@ -131,19 +132,19 @@ func newDialers(p dialersParams) (*Dialers, error) {
 	return d, nil
 }
 
-// resolveEntries returns the configured entries, sorted by name, each to be built on the backend its mode resolves to
+// resolveEntries returns the configured entries, sorted by name, each to be built on the backend it resolves to
 // among registered, joining the failures.
 func resolveEntries(
 	configured map[string]entryConfig,
 	registered map[string]fxwiring.Factory[Backend],
 ) ([]*entry, error) {
-	modes := slices.Collect(maps.Keys(registered))
+	choices := slices.Collect(maps.Keys(registered))
 	entries := make([]*entry, 0, len(configured))
 
 	var errs []error
 
 	for _, name := range slices.Sorted(maps.Keys(configured)) {
-		mode, err := resolveMode(name, configured[name].mode, modes)
+		backend, err := resolveBackend(name, configured[name].backend, choices)
 		if err != nil {
 			errs = append(errs, err)
 
@@ -151,7 +152,7 @@ func resolveEntries(
 		}
 
 		entries = append(entries, &entry{name: name, build: func() (Backend, error) {
-			return build(registered[mode], name, mode, configured[name].sections)
+			return build(registered[backend], name, backend, configured[name].sections)
 		}})
 	}
 
@@ -162,29 +163,31 @@ func resolveEntries(
 	return entries, nil
 }
 
-// build builds the backend of the dialer name with factory, which mode names, from the entry's sections, reporting what
+// build builds the backend of the dialer name with factory, which choice names, from the entry's sections, reporting what
 // it finds wrong with its own under the keys the operator wrote.
 func build(
 	factory fxwiring.Factory[Backend],
-	name, mode string,
+	name, choice string,
 	sections []fxwiring.Section,
 ) (Backend, error) {
 	backend, err := factory.Build(name, sections)
 	if err != nil {
-		return nil, underKey(name, mode, err)
+		return nil, configvalidator.UnderKey(err, dialersSection, name, choice)
 	}
 
 	return backend, nil
 }
 
-// resolveMode returns the backend the dialer name is on: the one given names among modes, or the only one. It fails
+// resolveBackend returns the backend the dialer name is on: the one given names among choices, or the only one. It fails
 // with [ErrInvalidName] for a name that breaks the name rule.
-func resolveMode(name, given string, modes []string) (string, error) {
+func resolveBackend(name, given string, choices []string) (string, error) {
 	if err := wiring.CheckName(name); err != nil {
 		return "", err //nolint:wrapcheck // fxwiring's error names dialer and the name.
 	}
 
-	return wiring.Choose(backendKind, dialersSection+"."+name+".mode", given, modes) //nolint:wrapcheck // as above.
+	key := dialersSection + "." + name + ".backend"
+
+	return wiring.Choose(backendKind, key, given, choices) //nolint:wrapcheck // as above.
 }
 
 // newDialersOver returns the [Dialers] over entries, sorted by name.

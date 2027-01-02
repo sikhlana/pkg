@@ -11,11 +11,6 @@ func Resolve(s Settings, own Policy) Policy {
 	return s.resolve(own)
 }
 
-// Concurrency returns the queue name's concurrency under c.
-func Concurrency(c Config, name string) int {
-	return c.concurrency(name)
-}
-
 // NewChain returns the queue codec chain with codecs added.
 func NewChain(codecs ...codec.Codec) (codec.Chain, error) {
 	return newChain(codecs)

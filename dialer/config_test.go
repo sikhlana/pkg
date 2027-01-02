@@ -22,10 +22,10 @@ func TestTwoDialersOverOneBackend(t *testing.T) {
 		provideFile[wireSections](t, `
 dialers:
   private:
-    mode: wire
+    backend: wire
     wire: {server: "`+listen(t, "private")+`"}
   partner:
-    mode: wire
+    backend: wire
     wire: {server: "`+listen(t, "partner")+`"}
 `),
 		useDialers(got, "private", "partner"))
@@ -35,7 +35,7 @@ dialers:
 }
 
 func TestEntryEmptyInTheFileIsFilledFromTheEnvironment(t *testing.T) {
-	t.Setenv("APP_DIALERS_PRIVATE_MODE", "wire")
+	t.Setenv("APP_DIALERS_PRIVATE_BACKEND", "wire")
 	t.Setenv("APP_DIALERS_PRIVATE_WIRE_SERVER", listen(t, "private"))
 
 	var d *dialer.Dialer
@@ -59,7 +59,7 @@ func TestInvalidNamesFailStartup(t *testing.T) {
 	assert.NotContains(t, err.Error(), `"ok"`)
 }
 
-func TestOnlyBackendListedNeedsNoMode(t *testing.T) {
+func TestOnlyBackendListedNeedsNoChoice(t *testing.T) {
 	t.Parallel()
 
 	var d *dialer.Dialer
@@ -73,32 +73,32 @@ func TestOnlyBackendListedNeedsNoMode(t *testing.T) {
 	assert.Equal(t, "private", greetingThrough(t, d, "db.internal:5432", 7))
 }
 
-func TestModeThatResolvesToNoBackendFailsStartup(t *testing.T) {
+func TestChoiceThatResolvesToNoBackendFailsStartup(t *testing.T) {
 	t.Parallel()
 
 	wire, native := provideWire("wire", &journal{}), dialer.ProvideNative()
 
 	cases := map[string]struct {
 		backends fx.Option
-		mode     string
+		backend  string
 		err      error
 		message  string
 	}{
-		"several and no mode": {
+		"several and no backend": {
 			fx.Options(wire, native), "", dialer.ErrChoiceRequired,
-			"dialers.private.mode is unset, and more than one backend is declared; declared: native, wire",
+			"dialers.private.backend is unset, and more than one backend is declared; declared: native, wire",
 		},
 		"native, not listed": {
 			wire, "native", dialer.ErrUndeclared,
-			`dialers.private.mode "native" names no declared backend; declared: wire`,
+			`dialers.private.backend "native" names no declared backend; declared: wire`,
 		},
-		"a mistyped mode": {
+		"a mistyped backend": {
 			fx.Options(wire, native), "wier", dialer.ErrUndeclared,
-			`dialers.private.mode "wier" names no declared backend; declared: native, wire`,
+			`dialers.private.backend "wier" names no declared backend; declared: native, wire`,
 		},
 		"none listed": {
 			fx.Options(), "native", dialer.ErrNothingDeclared,
-			"no backend is declared for dialers.private.mode",
+			"no backend is declared for dialers.private.backend",
 		},
 	}
 
@@ -108,7 +108,7 @@ func TestModeThatResolvesToNoBackendFailsStartup(t *testing.T) {
 
 			// Nothing asks for the dialer, or even for the Dialers.
 			err := appErr(dialer.Module, tc.backends,
-				provideConfig(dialer.Config[noSections]{"private": {Mode: tc.mode}}))
+				provideConfig(dialer.Config[noSections]{"private": {Backend: tc.backend}}))
 
 			require.ErrorIs(t, err, tc.err)
 			assert.ErrorContains(t, err, tc.message)
@@ -116,14 +116,14 @@ func TestModeThatResolvesToNoBackendFailsStartup(t *testing.T) {
 	}
 }
 
-func TestEveryEntrysModeIsReported(t *testing.T) {
+func TestEveryEntrysUnresolvedBackendIsReported(t *testing.T) {
 	t.Parallel()
 
 	err := appErr(dialer.Module, dialer.ProvideNative(),
-		provideConfig(dialer.Config[noSections]{"b": {Mode: "x"}, "a": {Mode: "y"}, "c": {}}))
+		provideConfig(dialer.Config[noSections]{"b": {Backend: "x"}, "a": {Backend: "y"}, "c": {}}))
 
-	assert.ErrorContains(t, err, `dialers.a.mode "y" names no declared backend; declared: native`+"\n"+
-		`undeclared name: dialer: dialers.b.mode "x" names no declared backend; declared: native`)
+	assert.ErrorContains(t, err, `dialers.a.backend "y" names no declared backend; declared: native`+"\n"+
+		`undeclared name: dialer: dialers.b.backend "x" names no declared backend; declared: native`)
 }
 
 func TestNoEntriesAndNoBackendsStarts(t *testing.T) {
@@ -133,13 +133,13 @@ func TestNoEntriesAndNoBackendsStarts(t *testing.T) {
 	startApp(t, dialer.Module, provideNames())
 }
 
-func TestEnvironmentsDifferByModeAlone(t *testing.T) {
+func TestEnvironmentsDifferByBackendAlone(t *testing.T) {
 	t.Parallel()
 
 	far, direct := listen(t, "far side"), listen(t, "directly")
 
-	for mode, want := range map[string]string{"wire": "far side", "native": "directly"} {
-		t.Run(mode, func(t *testing.T) {
+	for backend, want := range map[string]string{"wire": "far side", "native": "directly"} {
+		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
 
 			var d *dialer.Dialer
@@ -148,7 +148,7 @@ func TestEnvironmentsDifferByModeAlone(t *testing.T) {
 				provideFile[wireSections](t, `
 dialers:
   private:
-    mode: `+mode+`
+    backend: `+backend+`
     wire: {server: "`+far+`"}
 `),
 				useDialer(&d, "private"))
@@ -164,7 +164,7 @@ func TestIncompleteSectionInUseFailsUnderItsKey(t *testing.T) {
 	var d *dialer.Dialer
 
 	err := appErr(dialer.Module, provideWire("wire", &journal{}),
-		provideFile[wireSections](t, "dialers:\n  private:\n    mode: wire\n"),
+		provideFile[wireSections](t, "dialers:\n  private:\n    backend: wire\n"),
 		useDialer(&d, "private"))
 
 	require.ErrorContains(t, err, "dialers.private.wire.server: fails required")
@@ -198,7 +198,7 @@ func TestIncompleteSectionNobodyUsesStarts(t *testing.T) {
 	j := &journal{}
 
 	startApp(t, dialer.Module, provideWire("wire", j),
-		provideFile[wireSections](t, "dialers:\n  private:\n    mode: wire\n"))
+		provideFile[wireSections](t, "dialers:\n  private:\n    backend: wire\n"))
 
 	assert.Empty(t, j.all(), "nothing is built, opened or closed for it")
 }
